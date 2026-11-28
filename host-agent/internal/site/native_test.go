@@ -262,6 +262,39 @@ func TestAStreamFallsBackToFFmpegOnlyAfterNativeKeepsFailing(t *testing.T) {
 	}
 }
 
+// A camera that stays off: every retry fails, and the stream must show
+// "error" with its reason and its first failure time all along (never a
+// bare "starting"), or the server can't tell how long it has been down.
+func TestAStreamThatKeepsFailingKeepsItsErrorAndSince(t *testing.T) {
+	rec := &recorder{}
+	a := testAgent(rec)
+	a.d.liveAfter = time.Hour
+	a.d.ffmpeg = ""
+	var runs atomic.Int64
+	a.d.native = func(string, int, string, string) publisher.Process {
+		runs.Add(1)
+		p := &failingProc{done: make(chan struct{})}
+		close(p.done)
+		return p
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer a.stopAll()
+	a.apply(ctx, &Answer{Desired: []Desired{{CameraID: 7, StreamName: "cam-7", MainURL: "rtsp://a/main"}}})
+	waitFor(t, func() bool { return runs.Load() >= 1 && a.report().Publishers[0].State == "error" })
+	first := a.report().Publishers[0]
+	for runs.Load() < 6 {
+		st := a.report().Publishers[0]
+		if st.State != "error" || st.Detail == "" {
+			t.Fatalf("after %d runs the stream shows %q %q", runs.Load(), st.State, st.Detail)
+		}
+		if st.Since != first.Since {
+			t.Fatalf("since moved from %v to %v", first.Since, st.Since)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestWithoutFFmpegTheNativeRelayIsUsed(t *testing.T) {
 	rec := &recorder{}
 	a := testAgent(rec)

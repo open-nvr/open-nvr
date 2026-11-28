@@ -1328,6 +1328,45 @@ def test_an_offline_site_and_a_down_camera_raise_an_alert_once_and_clear(env, ev
     assert events(f"site_offline:{site['id']}") == "inactive"
 
 
+def test_a_camera_that_keeps_retrying_is_counted_down_from_its_first_failure(env, events, monkeypatch):
+    import time as _t
+
+    from services import site_health
+
+    monkeypatch.setattr(site_health, "_down_since", {})
+    monkeypatch.setattr(site_health, "_down_detail", {})
+    site = _create(env)
+    token = _enrol(env, site["enrol_code"]).json()["token"]
+    env.tc.put(f"/api/v1/sites/{site['id']}/cameras/{env.ids['pushed']}", json={"main_url": "rtsp://192.168.1.64/m"})
+    cam = env.ids["pushed"]
+    start = _t.time() - 15 * 60  # simulated minutes end before "now": the site stays online
+
+    def report(state, detail, since):
+        r = {**REPORT, "publishers": [{"camera_id": cam, "stream": "main", "state": state,
+                                       "detail": detail, "since": since}]}
+        env.tc.post("/api/v1/site-agent/sync", json=r, headers=_auth(token))
+
+    # An older agent: every retry shows a fresh "starting" between errors,
+    # each with a new since. The server keeps its own count.
+    rows = []
+    for minute in range(0, 13):
+        now = start + minute * 60
+        if minute % 2:
+            report("starting", "", now)
+        else:
+            report("error", "dial tcp 192.168.1.64:554: connect: connection refused", now)
+        with env.SessionLocal() as s:
+            rows += site_health.tick(s, now=now)
+    assert [r["event_type"] for r in rows] == [f"site_camera_down:{cam}"]
+    assert "is down" in rows[0]["description"]
+    # It works again: cleared, and the count starts over.
+    report("live", "", start + 14 * 60)
+    with env.SessionLocal() as s:
+        site_health.tick(s, now=start + 14 * 60)
+    assert events(f"site_camera_down:{cam}") == "inactive"
+    assert cam not in site_health._down_since
+
+
 def test_alerts_and_updates_can_be_switched_off_per_site(env, events, agent_dir):
     import datetime as dt
 
@@ -1361,3 +1400,36 @@ def test_run_checks_reaches_the_agent_and_its_answer_is_shown(env):
     env.tc.post("/api/v1/site-agent/sync", json=report, headers=_auth(token))
     checks = env.tc.get(f"/api/v1/sites/{site['id']}").json()["checks"]
     assert checks["pending"] is False and [i["ok"] for i in checks["items"]] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_a_camera_that_ties_its_digest_nonce_to_a_connection_is_reached_with_basic(env, monkeypatch):
+    """Found in the end-to-end test: gortsplib-based cameras (MediaMTX)
+    offer Basic and Digest, and accept a Digest nonce only on the connection
+    that issued it; through the agent each request is a new connection."""
+    import base64 as _b64
+
+    from services import onvif_digest_service as ods
+    from services import site_probe, site_relay
+
+    site, _ = _enrolled_with_devices(env, monkeypatch)
+
+    async def no_onvif(*a, **k):
+        raise RuntimeError("no ONVIF")
+
+    good = "Basic " + _b64.b64encode(b"admin:camPass1").decode()
+
+    async def exchange(host, port, request, timeout=6.0):
+        if port != 554 or b"/Streaming/Channels/101" not in request.split(b"\r\n", 1)[0]:
+            return None if port != 554 else b"RTSP/1.0 404 Not Found\r\n\r\n"
+        if f"Authorization: {good}".encode() in request:
+            return b"RTSP/1.0 200 OK\r\n\r\n"
+        return (b'RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm="ipcam"\r\n'
+                b'WWW-Authenticate: Digest realm="ipcam", nonce="fresh-each-time"\r\n\r\n')
+
+    monkeypatch.setattr(ods, "connect_and_get_profiles", no_onvif)
+    monkeypatch.setattr(site_relay, "rtsp_exchange", exchange)
+    res = await site_probe.probe_device(site["id"], "192.168.1.70", "admin", "camPass1")
+    assert res["status"] == "ok", res
+    res = await site_probe.probe_device(site["id"], "192.168.1.70", "admin", "nope")
+    assert res["status"] == "wrong_password"

@@ -127,6 +127,32 @@ def _since(ts: Any) -> float | None:
     return float(ts) if isinstance(ts, (int, float)) else None
 
 
+# Per camera: when this server first saw it not working, and the last reason
+# the agent gave. Kept here so a camera's down time doesn't rest on what one
+# report says (an agent restarting the stream, or an older agent that shows
+# "starting" with no reason between retries, would start the count again).
+_down_since: dict[int, float] = {}
+_down_detail: dict[int, tuple[str, str]] = {}
+_WORKING = ("live", "uplink_cap")
+_NOT_WORKING = ("error", "waiting", "starting")
+
+
+def _down_from(cam_id: int, st: dict[str, Any], now: float) -> float | None:
+    """When the camera's main stream stopped working, or None if it works."""
+    state = st.get("state")
+    if state in _WORKING:
+        _down_since.pop(cam_id, None)
+        _down_detail.pop(cam_id, None)
+        return None
+    if state not in _NOT_WORKING:
+        return _down_since.get(cam_id)
+    if st.get("detail") and state != "starting":
+        _down_detail[cam_id] = (state, str(st.get("detail")))
+    first = _down_since.setdefault(cam_id, now)
+    agent = _since(st.get("since")) if state != "starting" else None
+    return min(first, agent) if agent is not None else first
+
+
 def tick(db: Session, now: float | None = None) -> list[dict[str, Any]]:
     """One pass over the enrolled sites; returns the alert rows written
     (edge-triggered: only when a site or camera changes state)."""
@@ -158,12 +184,17 @@ def tick(db: Session, now: float | None = None) -> list[dict[str, Any]]:
                   if isinstance(p, dict) and p.get("stream") == "main"}
         for cam in site_cameras(db, site.id):
             st = states.get(cam.id) or {}
-            since = _since(st.get("since"))
-            bad = st.get("state") in ("error", "waiting")
+            since = _down_from(cam.id, st, now)
             # While the site is offline the site's alert says it all.
-            down = (site.alert_camera_down and not offline and cam.is_active and bad
+            down = (site.alert_camera_down and not offline and cam.is_active
                     and since is not None and now - since > CAMERA_DOWN_AFTER_S)
-            problem = camera_problem(st.get("state"), st.get("detail")) if down else None
+            problem = None
+            if down:
+                state, detail = st.get("state"), st.get("detail")
+                if not detail and cam.id in _down_detail:
+                    state, detail = _down_detail[cam.id]
+                problem = camera_problem(state, detail)
+                problem = problem or {"code": "error", "text": "The stream has not started."}
             row = record_system_event_edge(
                 event_type=f"site_camera_down:{cam.id}", active=down, severity="warning",
                 description=(f"Camera \"{cam.name}\" at site \"{site.name}\" is down: {problem['text']}"

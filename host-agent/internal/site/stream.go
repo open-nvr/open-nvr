@@ -87,7 +87,13 @@ func (s *stream) set(state, detail string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.st.State != state || s.st.Detail != detail || s.st.Relay != s.relay {
-		s.st = PublisherState{CameraID: s.cameraID, Stream: s.kind, State: state, Detail: detail, Since: nowF(), Relay: s.relay}
+		since := nowF()
+		// A stream that keeps failing has been down since its first
+		// failure, whatever each retry's reason says.
+		if s.st.State == "error" && state == "error" {
+			since = s.st.Since
+		}
+		s.st = PublisherState{CameraID: s.cameraID, Stream: s.kind, State: state, Detail: detail, Since: since, Relay: s.relay}
 	}
 }
 
@@ -212,7 +218,11 @@ func (s *stream) run() {
 			}
 			continue
 		}
-		s.set("starting", "")
+		// A retry after a failure keeps the failure and its reason on show:
+		// only a stream that works again clears them.
+		if s.state().State != "error" {
+			s.set("starting", "")
+		}
 		tok, err := d.tokens(s.ctx, s.cameraID)
 		if err != nil {
 			if s.ctx.Err() != nil {

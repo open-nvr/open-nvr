@@ -144,10 +144,19 @@ async def _probe_rtsp(site_id: int, ip: str, username: str, password: str) -> di
                 break  # nothing on this port
             answered = True
             if code == 401 and username:
-                auth = _build_rtsp_auth("DESCRIBE", uri, username, password or "",
-                                        headers.get("www-authenticate", ""))
-                if auth:
+                # Digest first. Through the agent each request is its own
+                # connection, and some cameras (gortsplib-based ones, for
+                # one) only accept a Digest nonce on the connection that
+                # issued it: then Basic, when the camera offered it too.
+                # Only ticked devices ever get the password this way.
+                challenges = (headers.get("www-authenticate-all") or headers.get("www-authenticate") or "").split("\n")
+                for www in challenges:
+                    auth = _build_rtsp_auth("DESCRIBE", uri, username, password or "", www)
+                    if not auth:
+                        continue
                     code, _ = await _describe(host, port, uri, auth, 4.0)
+                    if code != 401:
+                        break
                 if code == 401:
                     refused = True
                     continue

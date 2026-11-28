@@ -235,12 +235,22 @@ def _parse_rtsp_head(raw: bytes) -> tuple[int | None, dict[str, str]]:
     parts = (lines[0] if lines else "").split()
     code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
     headers: dict[str, str] = {}
+    challenges: list[str] = []
     for line in lines[1:]:
         line = line.rstrip("\r")
         if not line:
             break
         k, _, v = line.partition(":")
-        headers[k.strip().lower()] = v.strip()
+        key = k.strip().lower()
+        if key == "www-authenticate":
+            challenges.append(v.strip())
+        headers[key] = v.strip()
+    # A camera may offer several schemes (Basic and Digest): keep them all,
+    # Digest first, so the caller can try each in turn.
+    if challenges:
+        challenges.sort(key=lambda c: 0 if c.lower().startswith("digest") else 1)
+        headers["www-authenticate"] = challenges[0]
+        headers["www-authenticate-all"] = "\n".join(challenges)
     return code, headers
 
 
