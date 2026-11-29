@@ -26,6 +26,7 @@ import (
 	"github.com/open-nvr/open-nvr/host-agent/internal/logx"
 	"github.com/open-nvr/open-nvr/host-agent/internal/singleton"
 	"github.com/open-nvr/open-nvr/host-agent/internal/site"
+	"github.com/open-nvr/open-nvr/host-agent/internal/winservice"
 )
 
 // enrolCmd: `opennvr-host enrol [-config F] [-pin sha256/...] <server> <code>`
@@ -113,17 +114,26 @@ func siteCmd(args []string) int {
 	} else {
 		log.Printf("cameras are relayed by the built-in relay; ffmpeg %s at %s is the fallback", ffmpeg.Version(ff), ff)
 	}
+	run := func(ctx context.Context) int {
+		log.Printf("OpenNVR site agent %s for site %d at %s", buildinfo.Build, cfg.SiteID, cfg.Server)
+		_ = site.Run(ctx, site.Options{
+			Config: cfg, FFmpeg: ff, Version: buildinfo.Build, Logf: log.Printf, Discover: !*noDiscovery,
+			ConfigPath: *cfgPath,
+			StatePath:  statePath(),
+			Updates:    siteUpdates(statePath()),
+		})
+		log.Printf("site agent stopped")
+		return 0
+	}
+	// Started by the Windows service manager: it stops the agent, not a
+	// signal (install-service, internal/winservice).
+	if winservice.IsService() {
+		return winservice.RunService(run)
+	}
+	// Ctrl+C, and on Windows closing the window or shutting down (SIGTERM).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Printf("OpenNVR site agent %s for site %d at %s", buildinfo.Build, cfg.SiteID, cfg.Server)
-	_ = site.Run(ctx, site.Options{
-		Config: cfg, FFmpeg: ff, Version: buildinfo.Build, Logf: log.Printf, Discover: !*noDiscovery,
-		ConfigPath: *cfgPath,
-		StatePath:  statePath(),
-		Updates:    siteUpdates(statePath()),
-	})
-	log.Printf("site agent stopped")
-	return 0
+	return run(ctx)
 }
 
 // siteLock keeps one agent per site on this machine: two would relay every
@@ -148,6 +158,16 @@ func siteLock(cfg *site.Config) (io.Closer, error) {
 			return nil, fmt.Errorf("cannot take the site agent's lock: %w", err)
 		}
 		return ln, nil
+	}
+	if runtime.GOOS == "windows" {
+		l, taken, err := winLock(key)
+		if taken {
+			return nil, held
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cannot take the site agent's lock: %w", err)
+		}
+		return l, nil
 	}
 	f, err := singleton.Acquire(filepath.Join(os.TempDir(), key+".lock"))
 	if errors.Is(err, singleton.ErrHeld) {

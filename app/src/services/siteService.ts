@@ -11,7 +11,9 @@ import { api } from '../lib/api'
 export type SitePublisher = {
   camera_id: number
   stream: 'main' | 'sub'
-  state: 'starting' | 'live' | 'error' | 'waiting' | 'uplink_cap'
+  /** unknown: the site is offline, so this is not known (last_state was its last report). */
+  state: 'starting' | 'live' | 'error' | 'waiting' | 'uplink_cap' | 'unknown'
+  last_state?: string | null
   detail?: string | null
   since?: number | null
   /** What the stream sends upstream, last 10 s. */
@@ -53,6 +55,8 @@ export type Site = {
   code_pending: boolean
   code_expires_at: string | null
   online: boolean
+  /** The agent said goodbye (a clean stop) at this time; cleared by its next report. */
+  stopped_at?: number | null
   last_seen_at: string | null
   last_ip: string | null
   agent_version: string | null
@@ -70,7 +74,8 @@ export type Site = {
   /** The site machine: clock, temperature, disk, and what is wrong with it. */
   health?: { temp_c?: number | null; disk_free_mb?: number | null; clock_skew_s?: number | null; problems: { code: string; text: string }[] }
   /** The last "Run checks". */
-  checks?: { requested: number | null; pending: boolean; at: number | null; items: CheckItem[] }
+  /** timed_out: asked, and the agent never answered (it is off). */
+  checks?: { requested: number | null; pending: boolean; timed_out?: boolean; at: number | null; items: CheckItem[] }
   alert_offline?: boolean
   alert_camera_down?: boolean
   agent_updates?: boolean

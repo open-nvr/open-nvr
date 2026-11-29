@@ -321,6 +321,12 @@ func (c *Client) Wait(ctx context.Context, etag string) (*Answer, error) {
 	return &out, err
 }
 
+// Bye tells the server the agent is stopping cleanly, so the site shows
+// offline at once instead of when its check-ins run out.
+func (c *Client) Bye(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/bye", nil, 2*time.Second, nil)
+}
+
 // RPCResult returns the answer to one camera request.
 func (c *Client) RPCResult(ctx context.Context, id string, r RPCResult) error {
 	return c.do(ctx, http.MethodPost, "/rpc/"+url.PathEscape(id)+"/result", r, 30*time.Second, nil)

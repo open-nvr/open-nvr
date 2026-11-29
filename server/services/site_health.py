@@ -109,12 +109,20 @@ def checks_request(site_id: int) -> int | None:
     return _check_requests.get(site_id)
 
 
+#: How long the page waits for the site's answer to Run checks.
+CHECKS_TIMEOUT_S = 90
+
+
 def checks_view(site_id: int, report: dict[str, Any]) -> dict[str, Any]:
     got = report.get("checks") or {}
     asked = checks_request(site_id)
+    waiting = bool(asked) and got.get("id") != asked
+    # An agent that is off never answers: stop waiting, and say so.
+    timed_out = waiting and time.time() - asked / 1000 > CHECKS_TIMEOUT_S
     return {
         "requested": asked,
-        "pending": bool(asked) and got.get("id") != asked,
+        "pending": waiting and not timed_out,
+        "timed_out": timed_out,
         "at": got.get("at"),
         "items": got.get("items") or [],
     }

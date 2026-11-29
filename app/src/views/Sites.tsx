@@ -185,6 +185,11 @@ function SetupLinks({ site }: { site: Site }) {
   )
 }
 
+/** "0.1.12+c4a1da7ad71e…" (a build's full commit) → "0.1.12+c4a1da7a". */
+function shortVersion(v: string | null | undefined): string {
+  return (v ?? '').replace(/\+([0-9a-f]{8})[0-9a-f]{8,}$/, '+$1')
+}
+
 function EnrolDialog({ site, code, onClose }: { site: Site; code: EnrolCode; onClose: () => void }) {
   const expires = new Date(code.enrol_expires_at)
   const setups = code.setup ?? []
@@ -214,7 +219,9 @@ function EnrolDialog({ site, code, onClose }: { site: Site; code: EnrolCode; onC
             <CopyBox text={setup.download} label="the download command" />
             <p className="font-medium">2. Connect it to this server</p>
             <CopyBox text={setup.enrol} label="the connect command" />
-            <p className="font-medium">3. {setup.os === 'linux' ? 'Install it as a service (it starts again after a reboot)' : 'Start it'}</p>
+            <p className="font-medium">3. {setup.os === 'linux' ? 'Install it as a service (it starts again after a reboot)'
+              : setup.os === 'windows' ? 'Install it as a service, in PowerShell opened with "Run as administrator" (it starts with Windows)'
+              : 'Start it'}</p>
             <CopyBox text={setup.run} label="the start command" />
           </>
         ) : (
@@ -391,7 +398,11 @@ function ChecksDialog({ siteId, onClose }: { siteId: number; onClose: () => void
     <Modal open title={`Checks from "${site?.name ?? ''}"`} onClose={onClose}
       footer={<div className="flex justify-end"><Button variant="outline" onClick={onClose}>Close</Button></div>}>
       <div className="space-y-2 text-sm">
-        {!checks || checks.pending ? (
+        {site && !site.online && (!checks || checks.pending || checks.timed_out) ? (
+          <p>The site is offline: its agent runs the checks when it is connected again.</p>
+        ) : checks?.timed_out ? (
+          <p>The site's agent did not answer. Try again in a minute.</p>
+        ) : !checks || checks.pending ? (
           <p className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> The site's agent is running the checks…</p>
         ) : (
           <>
@@ -528,8 +539,20 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
     }
   }
 
+  // Opened from the cameras list (/sites#site-<id>): bring this site into
+  // view and mark it for a moment.
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [flash, setFlash] = useState(false)
+  useEffect(() => {
+    if (window.location.hash !== `#site-${site.id}`) return
+    cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setFlash(true)
+    const t = setTimeout(() => setFlash(false), 2500)
+    return () => clearTimeout(t)
+  }, [site.id])
   return (
-    <div className="border border-[var(--border)] bg-[var(--panel)]">
+    <div id={`site-${site.id}`} ref={cardRef}
+      className={`border border-[var(--border)] bg-[var(--panel)] ${flash ? 'ring-2 ring-[var(--accent)]' : ''}`}>
       {site.approval_pending && (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--border)] bg-[var(--panel-2)] text-sm">
           <ShieldAlert size={15} className="text-[var(--warning,orange)]" />
@@ -562,7 +585,7 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
         <span className="font-semibold">{site.name}</span>
         <Badge variant={status.variant} title={status.hint}>{status.label}</Badge>
         {site.enrolled && site.hostname && (
-          <span className="text-xs text-[var(--text-dim)]">{site.hostname} · {site.agent_version}</span>
+          <span className="text-xs text-[var(--text-dim)]" title={site.agent_version ?? undefined}>{site.hostname} · {shortVersion(site.agent_version)}</span>
         )}
         {site.online && (
           <span className="text-xs text-[var(--text-dim)]" title="What the site sends upstream now">

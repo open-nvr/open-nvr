@@ -22,11 +22,12 @@ That's all. It keeps working after a reboot.
 
 **Windows**
 1. Click **Download the OpenNVR agent**.
-2. Open PowerShell in your Downloads folder and type `.\opennvr-host.exe setup`.
+2. Open PowerShell **as administrator** (right-click PowerShell, "Run as administrator"), go to your Downloads folder (`cd $HOME\Downloads`) and type `.\opennvr-host.exe setup`.
 3. Paste the setup code when it asks.
-4. Then type `.\opennvr-host.exe site`, and leave that window open.
 
-**Mac**: the same as Windows, in Terminal: `./opennvr-host setup`, then `./opennvr-host site`.
+That's all: it is installed as a Windows service, starts with Windows, and keeps working with nobody logged in.
+
+**Mac**: in Terminal, `./opennvr-host setup`, then `./opennvr-host site`, and leave that window open.
 
 ## 3. Tell whoever sent the link
 

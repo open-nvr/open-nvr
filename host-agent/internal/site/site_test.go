@@ -329,6 +329,52 @@ func TestClientSendsTheCredentialAndMaps404ToRejected(t *testing.T) {
 	}
 }
 
+// A clean stop (closing the window, stopping the service) says goodbye, so
+// the site shows offline at once.
+func TestAnAgentStoppedCleanlySaysGoodbye(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v1/site-agent/sync", "/api/v1/site-agent/wait":
+			if r.URL.Path == "/api/v1/site-agent/wait" {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
+			}
+			_ = json.NewEncoder(w).Encode(Answer{ETag: "e1"})
+		default:
+			_, _ = w.Write([]byte("{}"))
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{Config: &Config{Server: srv.URL, SiteID: 1, Token: "site_1_x", Insecure: true}})
+	}()
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(paths) > 0
+	})
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent did not stop")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if paths[len(paths)-1] != "/api/v1/site-agent/bye" {
+		t.Fatalf("calls %v", paths)
+	}
+}
+
 // ── config ─────────────────────────────────────────────────────────────
 
 func TestConfigIsSavedPrivatelyAndLoadedBack(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"github.com/open-nvr/open-nvr/host-agent/internal/onvifdisc"
 	"github.com/open-nvr/open-nvr/host-agent/internal/site"
 	"github.com/open-nvr/open-nvr/host-agent/internal/siteinstall"
+	"github.com/open-nvr/open-nvr/host-agent/internal/winservice"
 )
 
 // setupCmd: `opennvr-host setup` asks for the setup code (from the setup
@@ -40,9 +41,9 @@ func setupCmd(args []string) int {
 		return 2
 	}
 	// Decide before asking for the code: the code is single use.
-	service := !*noService && siteinstall.Supported() == nil
-	if !*noService && runtime.GOOS == "linux" && !service {
-		fmt.Fprintf(os.Stderr, "Note: %v. Setting up without the service.\n", siteinstall.Supported())
+	service := !*noService && serviceSupported() == nil
+	if !*noService && (runtime.GOOS == "linux" || runtime.GOOS == "windows") && !service {
+		fmt.Fprintf(os.Stderr, "Note: %v. Setting up without the service.\n", serviceSupported())
 	}
 	raw, err := readSetupCode(os.Stdin, os.Stderr)
 	if err != nil {
@@ -71,14 +72,18 @@ func setupCmd(args []string) int {
 		}
 		fmt.Printf("Set up as site %d (%s) on %s. Config: %s\nStart relaying with:  opennvr-host site -config %s\n",
 			res.SiteID, res.Name, res.Server, *cfgPath, *cfgPath)
-		if runtime.GOOS == "linux" {
+		switch runtime.GOOS {
+		case "linux":
 			fmt.Printf("To run it as a service instead (it starts again after a reboot):  sudo %s install-service -config %s\n",
+				os.Args[0], *cfgPath)
+		case "windows":
+			fmt.Printf("To run it as a service instead (it starts with Windows), in PowerShell run as administrator:  %s install-service -config \"%s\"\n",
 				os.Args[0], *cfgPath)
 		}
 		return 0
 	}
 	if rc := installService(cfg); rc != 0 {
-		fmt.Fprintf(os.Stderr, "The site is enrolled; its config is in /%s.\n", siteinstall.ConfigPath)
+		fmt.Fprintf(os.Stderr, "The site is enrolled; its config is in %s.\n", serviceConfigFile())
 		return rc
 	}
 	report(res.Server, res.SiteID, res.Name)
@@ -91,7 +96,7 @@ func installServiceCmd(args []string) int {
 	fs := flag.NewFlagSet("install-service", flag.ExitOnError)
 	cfgPath := fs.String("config", site.DefaultPath(), "the site's config, written by enrol or setup")
 	_ = fs.Parse(args)
-	if err := siteinstall.Supported(); err != nil {
+	if err := serviceSupported(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -104,9 +109,9 @@ func installServiceCmd(args []string) int {
 		return rc
 	}
 	report(cfg.Server, cfg.SiteID, "")
-	if *cfgPath != "/"+siteinstall.ConfigPath {
-		fmt.Printf("The service uses its own copy of the config (/%s); %s is no longer needed.\n",
-			siteinstall.ConfigPath, *cfgPath)
+	if *cfgPath != serviceConfigFile() {
+		fmt.Printf("The service uses its own copy of the config (%s); %s is no longer needed.\n",
+			serviceConfigFile(), *cfgPath)
 	}
 	return 0
 }
@@ -117,7 +122,7 @@ func uninstallCmd(args []string) int {
 	fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
 	yes := fs.Bool("yes", false, "do not ask")
 	_ = fs.Parse(args)
-	if err := siteinstall.Supported(); err != nil {
+	if err := serviceSupported(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -129,7 +134,11 @@ func uninstallCmd(args []string) int {
 			return 1
 		}
 	}
-	if err := siteinstall.New(os.Stdout).Uninstall(); err != nil {
+	uninstall := siteinstall.New(os.Stdout).Uninstall
+	if runtime.GOOS == "windows" {
+		uninstall = func() error { return winservice.Uninstall(os.Stdout) }
+	}
+	if err := uninstall(); err != nil {
 		fmt.Fprintln(os.Stderr, "uninstall:", err)
 		return 1
 	}
@@ -147,6 +156,9 @@ func installService(cfg *site.Config) int {
 		fmt.Fprintln(os.Stderr, "cannot find this program's own file:", err)
 		return 1
 	}
+	if runtime.GOOS == "windows" {
+		return installWindowsService(cfg, exe, data)
+	}
 	in := siteinstall.New(os.Stdout)
 	if err := in.Install(exe, data); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -162,6 +174,46 @@ func installService(cfg *site.Config) int {
 	if others := siteinstall.OtherAgents(os.Getpid()); len(others) > 0 {
 		fmt.Fprintf(os.Stderr, "Another `opennvr-host site` is running here (process %s), probably started by hand before: stop it, the service does its work now.\n",
 			strings.Join(others, ", "))
+	}
+	return 0
+}
+
+// serviceSupported: can this machine, run like this, install the service?
+func serviceSupported() error {
+	if runtime.GOOS == "windows" {
+		return winservice.Supported()
+	}
+	return siteinstall.Supported()
+}
+
+// serviceConfigFile: where the installed service keeps its config.
+func serviceConfigFile() string {
+	if runtime.GOOS == "windows" {
+		return winservice.ConfigFile()
+	}
+	return "/" + siteinstall.ConfigPath
+}
+
+func installWindowsService(cfg *site.Config, exe string, data []byte) int {
+	// The service and an agent started by hand would relay every camera
+	// twice: with the old service stopped, the site's lock must be free.
+	free := func() error {
+		l, err := siteLock(cfg)
+		if err != nil {
+			return fmt.Errorf("%v: close it first (the window running `opennvr-host site`), then run install-service again", err)
+		}
+		return l.Close()
+	}
+	if err := winservice.Install(exe, data, os.Stdout, free); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	for i := 0; i < 20 && !winservice.Running(); i++ {
+		time.Sleep(500 * time.Millisecond)
+	}
+	if !winservice.Running() {
+		fmt.Fprintf(os.Stderr, "The service did not start. See its log: %s\n", winservice.LogFile())
+		return 1
 	}
 	return 0
 }

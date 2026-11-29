@@ -126,6 +126,13 @@ func Run(ctx context.Context, o Options) error {
 		},
 	}
 	defer a.stopAll()
+	// First thing on a clean stop (deferred calls run last-in first-out):
+	// Windows gives a closing console window about 5 s in all.
+	defer func() {
+		bctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.client.Bye(bctx)
+	}()
 
 	if o.Discover {
 		go a.discoverLoop(ctx)

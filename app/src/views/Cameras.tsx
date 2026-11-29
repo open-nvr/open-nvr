@@ -1470,8 +1470,11 @@ export function Cameras() {
                   <TD>{activeBadge(c)}</TD>
                   {c.source_type === 'publisher' ? (
                     c.site_id ? (
-                      <TD className="whitespace-nowrap truncate" title="Relayed from a remote site by its site agent (Administration → Sites)">
-                        <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Globe size={13} /> Site · {c.site_lan_host || 'remote'}</span>
+                      <TD className="whitespace-nowrap truncate" title="Relayed from a remote site by its site agent: open the site">
+                        <button type="button" onClick={() => navigate(`/sites#site-${c.site_id}`)}
+                          className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
+                          <Globe size={13} /> Site · {c.site_lan_host || 'remote'}
+                        </button>
                       </TD>
                     ) : c.source_device && isLocalDevice(c.source_device) ? (
                       <TD className="whitespace-nowrap truncate" title={`USB webcam on the OpenNVR server, captured by its media server (${localDeviceLabel(c.source_device)})`}>

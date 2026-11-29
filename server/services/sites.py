@@ -584,6 +584,29 @@ def record_report(db: Session, site: Site, report: dict[str, Any], ip: str | Non
     db.commit()
 
 
+def record_stop(db: Session, site: Site) -> None:
+    """The agent is stopping cleanly (closed, its service stopped, the
+    machine shutting down): the site shows offline now, not a minute later.
+    Its next report clears this."""
+    try:
+        report = json.loads(site.report) if site.report else {}
+    except ValueError:
+        report = {}
+    import time as _time
+
+    report["stopped_at"] = _time.time()
+    site.report = json.dumps(report, separators=(",", ":"), default=str)[:200_000]
+    db.commit()
+
+
+def _offline_publisher(p: dict[str, Any]) -> dict[str, Any]:
+    """A camera's last report from a site that is offline now: its state is
+    not known (the last one, "live" say, would be shown as if current)."""
+    return {**p, "state": "unknown", "detail": None, "kbps": None,
+            "last_state": p.get("state"),
+            "problem": {"code": "site_offline", "text": "The site is offline: this camera's state is not known."}}
+
+
 #: nginx's certificate as core sees it (compose mounts ./nginx-certs read-only).
 NGINX_CERT_PATH_DEFAULT = "/app/nginx-certs/server.crt"
 _pin_cache: tuple[float, str | None] = (-1.0, None)
@@ -798,7 +821,7 @@ def setup_commands(host: str, code: str, pin: str | None) -> list[dict[str, str]
          "run": "sudo ./opennvr-host install-service"},
         {"os": "windows", "label": "Windows (PowerShell)", "download": win_dl,
          "enrol": f".\\opennvr-host.exe enrol {pin_arg}https://{host} {code}",
-         "run": ".\\opennvr-host.exe site"},
+         "run": ".\\opennvr-host.exe install-service"},
     ]
 
 
@@ -809,6 +832,10 @@ def public_view(db: Session, site: Site) -> dict[str, Any]:
     except ValueError:
         report = {}
     cams = site_cameras(db, site.id)
+    online = bool(last and (_now() - last).total_seconds() < ONLINE_WITHIN_S) and not report.get("stopped_at")
+    publishers = [_with_problem(p) for p in (report.get("publishers") or []) if isinstance(p, dict)]
+    if not online:
+        publishers = [_offline_publisher(p) for p in publishers]
     onvif = (report.get("onvif") or {}).get("devices") or []
     linked_hosts = {c.site_lan_host for c in cams if c.site_lan_host}
     return {
@@ -821,12 +848,13 @@ def public_view(db: Session, site: Site) -> dict[str, Any]:
         "credential_prefix": site.credential_prefix,
         "code_pending": bool(site.enrol_code_hash),
         "code_expires_at": site.enrol_expires_at,
-        "online": bool(last and (_now() - last).total_seconds() < ONLINE_WITHIN_S),
+        "online": online,
+        "stopped_at": report.get("stopped_at"),
         "last_seen_at": site.last_seen_at,
         "last_ip": site.last_ip,
         "agent_version": site.agent_version,
         "hostname": report.get("hostname"),
-        "publishers": [_with_problem(p) for p in (report.get("publishers") or []) if isinstance(p, dict)],
+        "publishers": publishers,
         "cameras": [
             {"id": c.id, "name": c.name, "lan_host": c.site_lan_host,
              "main_url": c.site_main_url, "sub_url": c.site_sub_url, "is_active": c.is_active}

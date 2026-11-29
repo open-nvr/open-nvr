@@ -818,6 +818,13 @@ def sync(report: SiteReport, request: Request, site: Site = Depends(_require_sit
     return _agent_answer(db, site, request)
 
 
+@agent_router.post("/bye")
+def bye(site: Site = Depends(_require_site), db: Session = Depends(get_db)):
+    """The agent is stopping cleanly: the site shows offline at once."""
+    svc.record_stop(db, site)
+    return {"ok": True}
+
+
 @agent_router.get("/wait")
 async def wait(
     request: Request,

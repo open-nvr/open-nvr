@@ -445,6 +445,46 @@ def test_with_agents_on_another_port_the_dialog_says_so(env, monkeypatch, links)
     assert _create(env, name="Shop 13")["agent_port"] == 443
 
 
+def test_an_agent_that_says_goodbye_is_offline_at_once_and_its_cameras_unknown(env):
+    site = _create(env)
+    token = _enrol(env, site["enrol_code"]).json()["token"]
+    env.tc.put(f"/api/v1/sites/{site['id']}/cameras/{env.ids['pushed']}", json={"main_url": "rtsp://192.168.1.64/m"})
+    live = {**REPORT, "publishers": [{"camera_id": env.ids["pushed"], "stream": "main", "state": "live", "kbps": 2100.0}]}
+    env.tc.post("/api/v1/site-agent/sync", json=live, headers=_auth(token))
+    view = env.tc.get(f"/api/v1/sites/{site['id']}").json()
+    assert view["online"] is True and view["publishers"][0]["state"] == "live"
+    assert env.tc.post("/api/v1/site-agent/bye", headers=_auth(token)).status_code == 200
+    view = env.tc.get(f"/api/v1/sites/{site['id']}").json()
+    assert view["online"] is False
+    # Its last report is not shown as if it were current.
+    pub = view["publishers"][0]
+    assert pub["state"] == "unknown" and pub["kbps"] is None and pub["last_state"] == "live"
+    assert pub["problem"]["code"] == "site_offline"
+    # Back: its next report clears the goodbye.
+    env.tc.post("/api/v1/site-agent/sync", json=live, headers=_auth(token))
+    assert env.tc.get(f"/api/v1/sites/{site['id']}").json()["online"] is True
+    # Only the site's own agent can say it.
+    assert env.tc.post("/api/v1/site-agent/bye", headers=_auth("site_999_nope")).status_code == 404
+
+
+def test_checks_nobody_answers_stop_waiting(env, monkeypatch):
+    from services import site_health
+
+    site = _create(env)
+    _enrol(env, site["enrol_code"])
+    env.tc.post(f"/api/v1/sites/{site['id']}/checks")
+    checks = env.tc.get(f"/api/v1/sites/{site['id']}").json()["checks"]
+    assert checks["pending"] is True and checks["timed_out"] is False
+    monkeypatch.setattr(site_health, "CHECKS_TIMEOUT_S", -1)
+    checks = env.tc.get(f"/api/v1/sites/{site['id']}").json()["checks"]
+    assert checks["pending"] is False and checks["timed_out"] is True
+
+
+def test_the_windows_setup_installs_the_service():
+    win = next(c for c in svc.setup_commands("nvr.example.com", "ABCDE-FGHIJ", None) if c["os"] == "windows")
+    assert win["run"] == ".\\opennvr-host.exe install-service"
+
+
 def test_the_enrol_command_carries_the_servers_pin(env, monkeypatch, tmp_path):
     import base64
     import hashlib

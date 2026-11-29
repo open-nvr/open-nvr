@@ -29,7 +29,7 @@ This page is for whoever runs the OpenNVR server. [SITE_SETUP_AT_THE_SITE.md](SI
    | The site's computer | What they do |
    |---|---|
    | **Linux or Raspberry Pi** (Ubuntu, Debian, Raspberry Pi OS 32/64-bit) | Paste one line into a terminal, then paste the setup code. It installs the agent as a service that starts again after a reboot, and says when it is done ("3 cameras answered on this network"). |
-   | **Windows** | Download the agent, then in PowerShell run `.\opennvr-host.exe setup` (paste the code) and `.\opennvr-host.exe site`. A one-click Windows installer is coming. |
+   | **Windows** | Download the agent, then in PowerShell **run as administrator**: `.\opennvr-host.exe setup` (paste the code). It installs the Windows service `opennvr-site`, which starts with Windows. A one-click installer is coming. |
    | **macOS** | The same in Terminal: `./opennvr-host setup`, then `./opennvr-host site`. |
    | **A box supplied by us** | Plug in power and network. *Coming: see the plan.* |
 
@@ -107,7 +107,7 @@ On Linux the agent keeps itself up to date with the agent builds this server shi
   - If you don't recognise it, click **Not mine: revoke**.
 - **Revoke** cuts the agent off at once and ends its streams. Its cameras and recordings stay, and a new setup link lets an agent back.
 - **Unlink** stops one camera being relayed; the camera and its recordings stay. A site with no cameras left can be deleted.
-- **On the site's computer**, `sudo ./opennvr-host uninstall` removes the agent, its service and its credential.
+- **On the site's computer**, `sudo ./opennvr-host uninstall` (Windows: `.\opennvr-host.exe uninstall` as administrator) removes the agent, its service and its credential.
 
 ## Limits
 
@@ -137,7 +137,7 @@ For a server without a publicly trusted certificate, or behind a front proxy tha
 2. **The `-pin`** is the server certificate's fingerprint, as the Sites page shows it.
    - With a self-signed certificate the download accepts the server only if its key matches the pin; curl checks `--pinnedpubkey` even with `-k`.
    - Without `-pin`, `enrol` refuses a self-signed server and prints the fingerprint it saw. Compare that with the Sites page.
-3. **On Windows**, start `opennvr-host site` at startup as SYSTEM with a scheduled task, with the config under `C:\ProgramData\opennvr-site\config.json` (`enrol -config` and `site -config`).
+3. **On Windows**, in PowerShell run as administrator: `.\opennvr-host.exe install-service`. It copies the agent to `C:\Program Files\OpenNVR Site`, its config to `C:\ProgramData\opennvr-site\config.json` (SYSTEM and Administrators only) and installs the service `opennvr-site`: automatic start, LocalSystem, restarted if it stops. Its log is `C:\ProgramData\opennvr-site\agent.log`. Close an agent started by hand first: two agents for one site are refused.
 
 ### Getting the agent
 

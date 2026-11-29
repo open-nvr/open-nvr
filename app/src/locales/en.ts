@@ -25,7 +25,7 @@ export const translations: TranslationCatalog = {
   'nav.mediaServerConfig': 'Media Server Config',
   'nav.integrations': 'Integrations',
   'nav.sites': 'Sites',
-  'sites.description': 'Cameras at other locations, relayed here by an agent at each site over port 443',
+  'sites.description': 'Cameras at other locations, relayed here by an agent at each site (it only connects out)',
   'nav.cloud': 'Cloud',
   'nav.firmware': 'Firmware',
   'nav.support': 'Support',
