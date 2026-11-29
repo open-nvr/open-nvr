@@ -95,6 +95,14 @@ function SetupLinkPanel({ site }: { site: Site }) {
   }, [link?.url])
 
   if (!status) return null
+  if (!status.ready && status.reason === 'agents_use_another_address') {
+    return (
+      <p className="text-[var(--text-dim)]">
+        <Link2 size={13} className="inline mr-1" />
+        {status.detail}
+      </p>
+    )
+  }
   if (!status.ready) {
     return (
       <p className="text-[var(--text-dim)]">
@@ -214,7 +222,7 @@ function EnrolDialog({ site, code, onClose }: { site: Site; code: EnrolCode; onC
         )}
         <p className="text-[var(--text-dim)]">
           The code <b>{code.enrol_code}</b> works once, until {expires.toLocaleTimeString()}. The agent only
-          connects out, on port 443: nothing needs opening on the site's router.
+          connects out, on port {code.agent_port ?? 443}: nothing needs opening on the site's router.
         </p>
         <p className="text-[var(--text-dim)]">
           Or download it here and copy it over:{' '}

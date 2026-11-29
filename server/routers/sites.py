@@ -127,7 +127,8 @@ def _enrol_command(request: Request, code: str) -> str:
 def _enrol_answer(request: Request, code: str, expires) -> dict:
     return {"enrol_code": code, "enrol_expires_at": expires,
             "enrol_command": _enrol_command(request, code),
-            "setup": svc.setup_commands(_enrol_host(request), code, svc.server_pin())}
+            "setup": svc.setup_commands(_enrol_host(request), code, svc.server_pin()),
+            "agent_port": svc.agent_address(request.headers.get("host"))[1]}
 
 
 @router.get("")

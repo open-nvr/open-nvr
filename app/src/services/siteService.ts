@@ -127,7 +127,7 @@ export type BulkCamera = { name: string; main_url: string; sub_url?: string | nu
 /** Whether this server can hand out setup links (a public, trusted certificate). */
 export type SetupLinkStatus = {
   ready: boolean
-  reason: 'no_public_hostname' | 'certificate_not_trusted' | 'front_proxy_ends_tls' | null
+  reason: 'no_public_hostname' | 'certificate_not_trusted' | 'front_proxy_ends_tls' | 'agents_use_another_address' | null
   detail: string
   host: string | null
 }
@@ -168,6 +168,8 @@ export type EnrolCode = {
   enrol_command: string
   /** Absent from servers older than the download route. */
   setup?: SetupCommands[]
+  /** The port agents connect out to (SITE_AGENT_ADDRESS); absent = 443. */
+  agent_port?: number
 }
 
 /** Builds of the agent this server serves at /api/v1/site-agent/download/<platform>. */

@@ -432,6 +432,19 @@ def test_agent_addresses_are_read_with_or_without_a_port():
     assert split("nvr.example.com:99999") == ("nvr.example.com", 443)
 
 
+def test_with_agents_on_another_port_the_dialog_says_so(env, monkeypatch, links):
+    # The setup dialog: no "set PUBLIC_HOSTNAME" advice that would not help,
+    # and the port the agent connects out to.
+    monkeypatch.setattr(svc.settings, "public_hostname", "", raising=False)
+    monkeypatch.setattr(svc.settings, "site_agent_address", "vms.example.com:8443", raising=False)
+    status = links.readiness(force=True)
+    assert status["ready"] is False and status["reason"] == "agents_use_another_address"
+    assert "vms.example.com:8443" in status["detail"] and "PUBLIC_HOSTNAME" not in status["detail"]
+    assert _create(env)["agent_port"] == 8443
+    monkeypatch.setattr(svc.settings, "site_agent_address", "", raising=False)
+    assert _create(env, name="Shop 13")["agent_port"] == 443
+
+
 def test_the_enrol_command_carries_the_servers_pin(env, monkeypatch, tmp_path):
     import base64
     import hashlib

@@ -138,13 +138,21 @@ def readiness(force: bool = False) -> dict[str, Any]:
     global _ready_cache
     import os
 
-    from services.sites import server_pin
+    from services.sites import agent_host, server_pin
 
     if not force and _ready_cache and time.monotonic() - _ready_cache[0] < READY_CACHE_S:
         return _ready_cache[1]
     host = (getattr(settings, "public_hostname", "") or "").strip().rstrip(".").lower()
     out: dict[str, Any] = {"ready": False, "reason": None, "detail": "", "host": host or None}
-    if not host:
+    configured = (getattr(settings, "site_agent_address", "") or "").strip()
+    agents = agent_host(None) if configured else ""
+    if configured and agents != host:
+        # Agents come in past a proxy that keeps 443 (SITE_AGENT_ADDRESS):
+        # a link's page and its agent would meet the proxy's certificate.
+        out.update(reason="agents_use_another_address",
+                   detail=f"Setup links are not available here: site agents reach this server at {agents} "
+                          "(SITE_AGENT_ADDRESS), past a proxy that keeps port 443. Use the code below.")
+    elif not host:
         out.update(reason="no_public_hostname",
                    detail="Set PUBLIC_HOSTNAME (this server's name on the internet) to use setup links.")
     else:
