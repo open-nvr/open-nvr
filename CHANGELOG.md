@@ -8,6 +8,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Answer Ask a person from Telegram.** A Telegram integration with
+  *Ask a person here* on gets each live question with a button per reply.
+  A tap counts only from that chat and from an account linked to an
+  OpenNVR user who may answer (active, `workflows.approve`, can see the
+  camera); the run carries on as that person, audited `via: telegram`,
+  and the message says who answered. The bot polls Telegram for taps, so
+  the box needs no open port.
+
 - **Release notices and an install count, both asked for.** The installer
   offers one short mail per release (type an address, or `no`; Enter
   subscribes nobody) and asks, with no default, whether the installation

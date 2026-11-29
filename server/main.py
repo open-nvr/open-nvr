@@ -733,6 +733,10 @@ async def lifespan(app: FastAPI):
         from workflows.consumer import sweep_timeouts
 
         spawn_background(sweep_timeouts(engine), name="workflow-approval-timeouts")
+        from workflows.telegram import TelegramApprovals
+
+        # Ask a person answered from Telegram: polled, so no open port.
+        spawn_background(TelegramApprovals(engine).run(), name="workflow-telegram-approvals")
 
         async def _loop():
             await run_consumer_loop(engine)
