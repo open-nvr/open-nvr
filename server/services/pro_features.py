@@ -239,8 +239,64 @@ def forget(provider_id: str | None = None) -> None:
         _cache.pop(provider_id, None)
 
 
+# ── a plugin's first registration, without the site key ──────────────────
+
+#: Where core keeps each feature's bootstrap token: one folder per app id,
+#: and only that app's container mounts its own folder (read-only).
+PLUGIN_KEYS_DIR_DEFAULT = "/app/plugin-keys"
+TOKEN_FILE = "token"
+
+
+def _keys_dir() -> str:
+    import os
+
+    return os.environ.get("OPENNVR_PLUGIN_KEYS_DIR") or PLUGIN_KEYS_DIR_DEFAULT
+
+
+def ensure_bootstrap_tokens() -> None:
+    """A random token per feature in the table, written once: a plugin
+    registers with it the first time (or after losing its own key) and is
+    given its own app key, so it never needs the site key. Core startup."""
+    import os
+    import secrets
+
+    for f in FEATURES.values():
+        d = os.path.join(_keys_dir(), f.app_id)
+        path = os.path.join(d, TOKEN_FILE)
+        try:
+            os.makedirs(d, exist_ok=True)
+            if not os.path.exists(path):
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="ascii") as fh:
+                    fh.write(secrets.token_urlsafe(32))
+                os.chmod(tmp, 0o644)  # the folder is mounted into one container only
+                os.replace(tmp, path)
+        except OSError:
+            # No folder mounted (an install without the plugin keys
+            # volume): plugins register with the site key or a user, as
+            # apps do.
+            continue
+
+
+def bootstrap_token_ok(app_id: str, supplied: str | None) -> bool:
+    """Is ``supplied`` the bootstrap token of the feature ``app_id``
+    provides? Only an app id in core's table has one."""
+    import os
+    import secrets
+
+    if not supplied or not any(f.app_id == app_id for f in FEATURES.values()):
+        return False
+    try:
+        with open(os.path.join(_keys_dir(), app_id, TOKEN_FILE), encoding="ascii") as fh:
+            expected = fh.read().strip()
+    except OSError:
+        return False
+    return bool(expected) and secrets.compare_digest(expected.encode("utf-8"), supplied.strip().encode("utf-8"))
+
+
 def install() -> None:
     """Point services/camera_http.py at this table (core startup)."""
     from services import camera_http
 
     camera_http.set_resolver(provider_for)
+    ensure_bootstrap_tokens()
