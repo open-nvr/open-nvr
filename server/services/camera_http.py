@@ -74,8 +74,9 @@ RTSP_REQUEST_MAX = 8 << 10
 class Provider:
     id: str
     base_url: str  # e.g. http://sites:9400 (core's own configuration)
-    #: Fresh auth headers for each call (a short-lived signed token).
-    headers: Callable[[], dict[str, str]] = field(default=lambda: {}, compare=False)
+    #: Fresh auth headers for each call (a short-lived signed token), for a
+    #: purpose: "relay" (camera requests) or "events" (provider_events.py).
+    headers: Callable[..., dict[str, str]] = field(default=lambda purpose="relay": {}, compare=False)
 
 
 _providers: dict[str, Provider] = {}
@@ -93,7 +94,7 @@ def register_provider(provider_id: str, base_url: str,
     """A fixed provider (tests, and nothing a provider supplies)."""
     if not re.fullmatch(_PROVIDER_RE, provider_id):
         raise ValueError(f"bad provider id {provider_id!r}")
-    _providers[provider_id] = Provider(provider_id, base_url.rstrip("/"), headers or (lambda: {}))
+    _providers[provider_id] = Provider(provider_id, base_url.rstrip("/"), headers or (lambda purpose="relay": {}))
 
 
 def unregister_provider(provider_id: str) -> None:

@@ -72,6 +72,7 @@ from routers import (
     camera_settings,
     cameras,
     app_platform,
+    provider_api,
     internal_camera_agent,
     search,
     timeline_events,
@@ -132,6 +133,11 @@ async def lifespan(app: FastAPI):
     # Initialize logging first
     setup_logging()
     main_logger.info("Logging system initialized")
+
+    # Camera requests for a provider's cameras go to the provider core's own
+    # feature table names (services/pro_features.py, services/camera_http.py).
+    from services import pro_features
+    pro_features.install()
 
     # Record the offline-first posture in the audit log before DB init, so it's
     # captured even if the database is unreachable later. See V-009 / V-022.
@@ -1137,6 +1143,9 @@ app.include_router(internal_camera_agent.router, prefix=settings.api_prefix)
 # The app platform door (snapshot, recordings, plates, alerts, state) —
 # app-key scoped; see routers/app_platform.py and docs/APP_PLATFORM.md.
 app.include_router(app_platform.router, prefix=settings.api_prefix)
+# Installed plugins that own cameras (services/pro_features.py): their own
+# app key only. See routers/provider_api.py.
+app.include_router(provider_api.router, prefix=settings.api_prefix)
 app.include_router(timeline_events.router, prefix=settings.api_prefix)
 app.include_router(search.router, prefix=settings.api_prefix)
 app.include_router(alerts_inbox.router, prefix=settings.api_prefix)
