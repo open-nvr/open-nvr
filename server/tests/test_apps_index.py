@@ -203,6 +203,7 @@ _EXPECTED_IDS = {
     "garbage-dumping",
     "ppe-check",
     "attendly",
+    "sites",
     "gold-bar-desk",
     "xray-screening",
 }
@@ -241,11 +242,18 @@ def test_index_yaml_entries_are_well_formed():
 def test_index_yaml_has_no_secrets():
     """No literal secret ever ships in the index — the compose snippets
     reference ${INTERNAL_API_KEY} from the operator's .env, never a
-    baked value."""
+    baked value. A feature's plugin (services/pro_features.py) never gets
+    the site key at all: it registers with its own one-time token."""
+    from services.pro_features import FEATURES
+
+    plugins = {f.app_id for f in FEATURES.values()}
     for e in _load_apps_index():
         if e.install is None:          # external listing — nothing to install
             continue
-        assert "${INTERNAL_API_KEY}" in e.install.compose
+        if e.id in plugins:
+            assert "INTERNAL_API_KEY" not in e.install.compose
+        else:
+            assert "${INTERNAL_API_KEY}" in e.install.compose
         # The effective test-env secret must not have leaked into the file.
         assert os.environ["INTERNAL_API_KEY"] not in e.install.compose
 
@@ -360,7 +368,8 @@ def test_index_says_which_apps_release_on_their_own_and_what_the_host_found(clie
     update = apps["attendly"]["update"]
     assert update["installed_version"] == "1.2.0"
     assert update["available"]["version"] == "1.3.0" and update["available"]["signature"] == "unchecked"
-    assert all(a["update"] is None and a["updates"] is None for i, a in apps.items() if i != "attendly")
+    assert apps["sites"]["updates"] == "registry" and apps["sites"]["update"] is None  # releases on its own too
+    assert all(a["update"] is None and a["updates"] is None for i, a in apps.items() if i not in ("attendly", "sites"))
 
 
 def test_index_enabled_tracks_stored_flag(client):
