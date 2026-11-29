@@ -46,6 +46,7 @@ import httpx
 from fastapi import HTTPException
 
 from core.logging_config import main_logger
+from services.camera_http import camera_http_client
 
 
 def _xml_text(raw: str) -> str:
@@ -321,7 +322,7 @@ async def _onvif_request(
 
     # verify=False: cameras use self-signed certs on the LAN; the whole point of
     # supporting https here is reaching devices whose control API is TLS-only.
-    async with httpx.AsyncClient(timeout=timeout, verify=False) as client:
+    async with camera_http_client(timeout=timeout, verify=False) as client:
         try:
             first = _wsse_request() if wsse_first else _digest_request()
             reused_challenge = _has_challenge(first.get("auth"))
@@ -405,6 +406,26 @@ def _extract_xaddr(capabilities_xml: str, service_tag: str) -> str | None:
     if match:
         return match.group(1)
     return None
+
+
+def route_xaddr(xaddr: str, ip: str) -> str:
+    """An XAddr the camera returned, for use from here.
+
+    A camera names its services by its own address (``http://192.168.1.64/
+    onvif/media``). For a camera its provider carries (services/camera_http.py)
+    that address means nothing here, and worse, it may be a device on THIS
+    server's network: the request must go through the provider like the
+    first one did. So for a route name the XAddr's host is replaced by that
+    route; its scheme, port and path are kept."""
+    from services.camera_http import is_route
+
+    if not is_route(ip):
+        return xaddr
+    parsed = urlparse(xaddr)
+    if not parsed.scheme or not parsed.netloc:
+        return xaddr
+    netloc = ip + (f":{parsed.port}" if parsed.port else "")
+    return parsed._replace(netloc=netloc).geturl()
 
 
 def _extract_path(url: str) -> str:
@@ -491,7 +512,7 @@ async def get_capabilities(
     for service in ["Device", "Media", "PTZ", "Events", "Imaging", "Analytics"]:
         xaddr = _extract_xaddr(text, service)
         if xaddr:
-            services[service.lower()] = xaddr
+            services[service.lower()] = route_xaddr(xaddr, ip)
 
     return services
 
@@ -548,7 +569,7 @@ async def get_services(
             if ns_m and xa_m:
                 key = _SERVICE_NS_MAP.get(ns_m.group(1).strip())
                 if key:
-                    services[key] = _xml_text(xa_m.group(1).strip())
+                    services[key] = route_xaddr(_xml_text(xa_m.group(1).strip()), ip)
 
     if not services:
         # Fallback: older GetCapabilities (no media2/analytics granularity).
