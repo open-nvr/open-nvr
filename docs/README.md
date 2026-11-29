@@ -27,6 +27,7 @@ Start here. Pick the row that matches what you're doing.
 - **[APP_CREDENTIALS.md](APP_CREDENTIALS.md)** — per-app keys: the register handshake, roster scoping, rotate/revoke.
 - **[APP_NETWORK.md](APP_NETWORK.md)** — enforced egress: the internal apps network, the proxy, declared and allowed hosts, what the operator sees, plain-TCP clients.
 - **[APP_PLATFORM.md](APP_PLATFORM.md)** — the `OpenNVR` client: cameras, snapshots, recordings, timeline, AI, alerts, durable state, domain-event consumption.
+- **[SITE_AGENT.md](SITE_AGENT.md)** — Remote sites: cameras at other places, relayed by a small agent at each (provided by the Sites plugin); and **[SITE_SETUP_AT_THE_SITE.md](SITE_SETUP_AT_THE_SITE.md)**, for the person at the site.
 - **[PLUGIN_FEATURES.md](PLUGIN_FEATURES.md)** — features a separately installed plugin provides: core's feature gateway, the provider API, plugin cameras, registration without the site key, licences and trials.
 - **[SDK_REFERENCE.md](SDK_REFERENCE.md)** — index of every public `opennvr_app_sdk` name, by task.
 - **[opennvr.org/sdk](https://opennvr.org/sdk)** — the published API reference, generated from the SDK docstrings (`make sdk-site`).
