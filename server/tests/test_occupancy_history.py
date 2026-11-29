@@ -122,8 +122,14 @@ def test_retention_prunes_old_rows(db, monkeypatch):
     s.commit()
     monkeypatch.setattr(occ, "_PRUNE_EVERY", 1)
     monkeypatch.setattr(occ, "_applies_since_prune", 0)
+    # The prune compares against the real clock, so the fresh row is "now"
+    # (NOW is a fixed date, and was itself past retention by late November).
+    fresh = datetime.now(timezone.utc)
+    s.query(models.OccupancySample).filter_by(ts=old).update(
+        {"ts": fresh - timedelta(days=120)})
+    s.commit()
     assert occ.apply_occupancy_event(
-        _envelope(2, camera=f"cam{cams['hall'].id}")) == "applied"
+        _envelope(2, camera=f"cam{cams['hall'].id}", ts=fresh)) == "applied"
     counts = [r.count for r in s.query(models.OccupancySample).all()]
     assert counts == [2]  # the 120-day-old row was pruned
 
