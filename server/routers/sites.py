@@ -112,7 +112,8 @@ def _site_or_404(db: Session, site_id: int) -> Site:
 
 
 def _enrol_host(request: Request) -> str:
-    return svc.ingest_target(request.headers.get("host"))["host"] or "<this-server>"
+    host = svc.agent_host(request.headers.get("host"))
+    return host if not host.startswith(":") and host else "<this-server>"
 
 
 def _enrol_command(request: Request, code: str) -> str:

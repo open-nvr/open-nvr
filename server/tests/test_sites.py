@@ -403,6 +403,35 @@ def _self_signed(path):
     return key
 
 
+def test_behind_a_proxy_that_ends_tls_agents_are_sent_to_the_site_agent_address(env, monkeypatch):
+    # The proxy keeps 443 for the web pages; port 8443 reaches this server's
+    # own nginx. The setup commands and the agents' video must both use it.
+    monkeypatch.setattr(svc.settings, "site_agent_address", "vms.example.com:8443", raising=False)
+    site = _create(env)
+    assert "https://vms.example.com:8443 " in site["enrol_command"]
+    win = next(c for c in site["setup"] if c["os"] == "windows")
+    assert "https://vms.example.com:8443/api/v1/site-agent/download/" in win["download"]
+    assert "https://vms.example.com:8443 " in win["enrol"]
+    body = _enrol(env, site["enrol_code"]).json()
+    assert body["ingest"] == {"host": "vms.example.com", "port": 8443, "alpn": "opennvr-rtsps"}
+
+
+def test_an_agent_on_another_port_sends_its_video_there_too(env):
+    site = _create(env)
+    r = env.tc.post("/api/v1/site-agent/enrol", json={"code": site["enrol_code"], "version": "0.2.0"},
+                    headers={"Host": "nvr.example.com:8443"})
+    assert r.json()["ingest"] == {"host": "nvr.example.com", "port": 8443, "alpn": "opennvr-rtsps"}
+
+
+def test_agent_addresses_are_read_with_or_without_a_port():
+    split = svc._split_host_port
+    assert split("NVR.example.com.") == ("nvr.example.com", 443)
+    assert split("nvr.example.com:8443") == ("nvr.example.com", 8443)
+    assert split("[2001:db8::1]:8443") == ("2001:db8::1", 8443)
+    assert split("2001:db8::1") == ("2001:db8::1", 443)
+    assert split("nvr.example.com:99999") == ("nvr.example.com", 443)
+
+
 def test_the_enrol_command_carries_the_servers_pin(env, monkeypatch, tmp_path):
     import base64
     import hashlib

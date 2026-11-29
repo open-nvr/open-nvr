@@ -621,14 +621,50 @@ def server_pin() -> str | None:
     return pin
 
 
+def _split_host_port(value: str) -> tuple[str, int]:
+    """``name``, ``name:port``, ``[v6]`` or ``[v6]:port`` → (host, port)."""
+    value = value.strip().rstrip(".").lower()
+    if value.startswith("["):
+        host, _, rest = value[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+    elif value.count(":") == 1:
+        host, _, port = value.partition(":")
+    else:
+        host, port = value, ""
+    try:
+        p = int(port) if port else 443
+    except ValueError:
+        p = 443
+    return host, p if 0 < p < 65536 else 443
+
+
+def agent_address(request_host: str | None) -> tuple[str, int]:
+    """The host and port site agents reach this server on: SITE_AGENT_ADDRESS
+    when set (a front proxy that ends TLS on 443 sends agents to another
+    port that reaches this server's own nginx), else PUBLIC_HOSTNAME on 443,
+    else the host and port the request came in on."""
+    configured = (getattr(settings, "site_agent_address", "") or "").strip()
+    if configured:
+        return _split_host_port(configured)
+    public = (getattr(settings, "public_hostname", "") or "").strip()
+    if public:
+        return _split_host_port(public)
+    return _split_host_port(request_host or "")
+
+
+def agent_host(request_host: str | None) -> str:
+    """``host`` or ``host:port`` (not 443) for the setup commands."""
+    host, port = agent_address(request_host)
+    if ":" in host:
+        host = f"[{host}]"
+    return host if port == 443 else f"{host}:{port}"
+
+
 def ingest_target(request_host: str | None) -> dict[str, Any]:
-    """Where the agent sends video: this site's public name when set,
-    otherwise the host the agent reached core on; always 443 with the
-    ingest ALPN."""
-    host = (getattr(settings, "public_hostname", "") or "").strip().rstrip(".").lower()
-    if not host:
-        host = (request_host or "").split(":")[0].strip("[]")
-    return {"host": host, "port": 443, "alpn": INGEST_ALPN}
+    """Where the agent sends video: the same host and port it reaches this
+    server on (agent_address), with the ingest ALPN."""
+    host, port = agent_address(request_host)
+    return {"host": host, "port": port, "alpn": INGEST_ALPN}
 
 
 # ── the agent binary, served by this server ──────────────────────────────

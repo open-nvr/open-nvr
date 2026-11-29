@@ -218,6 +218,12 @@ class Settings(BaseSettings):
     # none, so a viewer who opens the page by that name gets a candidate
     # without STUN; the `acme` service gets its certificate for it.
     public_hostname: str = ""
+    # Where site agents reach this server, ``host`` or ``host:port``
+    # (SITE_AGENT_ADDRESS). Only needed when that differs from
+    # PUBLIC_HOSTNAME on 443: a front proxy that ends TLS on 443 itself, with
+    # another port passed straight through to this server's nginx. The setup
+    # commands and the agents' video then use it.
+    site_agent_address: str = ""
     #: Optional comma-separated allowlist of hosts an integration webhook
     #: may POST to (e.g. "hooks.slack.com,ntfy.local"). Empty = no
     #: restriction beyond the cloud-metadata deny that always applies.

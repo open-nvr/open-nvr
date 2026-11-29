@@ -693,6 +693,7 @@ services:
       # WebRTC public address when none is set under Settings → WebRTC, and
       # the name the `acme` service gets a Let's Encrypt certificate for.
       - PUBLIC_HOSTNAME=${PUBLIC_HOSTNAME:-}
+      - SITE_AGENT_ADDRESS=${SITE_AGENT_ADDRESS:-}
       - KAI_C_URL=http://127.0.0.1:8100
       # Duplicate-sighting dedup for plate reads: a fragmented track
       # (moving camera, occlusion) re-reads the car just read; the same

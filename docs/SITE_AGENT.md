@@ -17,7 +17,7 @@ This page is for whoever runs the OpenNVR server. [SITE_SETUP_AT_THE_SITE.md](SI
 ## Before you start: the server
 
 - **Reachable on 443 from the sites, at a DNS name, with a publicly trusted certificate.** Set `PUBLIC_HOSTNAME` in `.env`, which gets a Let's Encrypt certificate (see [REMOTE_ACCESS.md](REMOTE_ACCESS.md)). With that, sites are set up with one link. A self-signed certificate works too, with a short code and a fingerprint instead ([Set up a site with a code](#set-up-a-site-with-a-code)).
-- **Nothing in front of the server that ends TLS.** A proxy or load balancer in front of OpenNVR must pass TLS through to it: the video route needs OpenNVR's own nginx to see the connection.
+- **Nothing in front of the server that ends TLS.** A proxy or load balancer in front of OpenNVR must pass TLS through to it: the video route needs OpenNVR's own nginx to see the connection. If the proxy has to keep ending TLS on 443 for the web pages, forward another public port straight to OpenNVR's port 443 and set `SITE_AGENT_ADDRESS=<name>:<port>` in `.env` (for example `nvr.example.com:8443`): the setup commands then use that address, and agents send their video there too. Setup links still need TLS passed through on the name itself; use the code instead.
 - **The default `NGINX_SINGLE_PORT_WEBRTC=on`.** The 443 layer carries the video route.
 
 ## Set up a site
