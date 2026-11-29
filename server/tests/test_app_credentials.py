@@ -799,6 +799,10 @@ def test_licensed_app_cannot_be_enabled_without_an_accepted_key(licensed):
     # The key went to the app over the site-key-gated verify route, and
     # is never readable back.
     assert calls[-1]["url"] == "http://paid:9200/entitlement/verify"
+    # What core sends fits the plugin contract (docs/api/pro-features.yaml).
+    from tests._contract import conforms
+
+    conforms(calls[-1]["json"], "VerifyIn")
     assert calls[-1]["json"]["license_key"] == "BAD"
     # With what core recorded before (nothing verified yet): an app that lost its own
     # state still learns, e.g., that a trial was already used.
