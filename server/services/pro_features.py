@@ -145,7 +145,9 @@ def feature_view(db: Session, feature: Feature) -> dict[str, Any]:
         # server already had one: the plugin's licence check decides.
         trial = manifest.get("trial")
         out["trial"] = trial if isinstance(trial, dict) else None
-        out["trial_used"] = (row.entitlement_plan or "") == "trial"
+        from services.app_entitlements import trial_used_until
+
+        out["trial_used"] = (row.entitlement_plan or "") == "trial" or trial_used_until(row, db) is not None
     return out
 
 

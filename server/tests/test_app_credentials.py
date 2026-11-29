@@ -799,7 +799,11 @@ def test_licensed_app_cannot_be_enabled_without_an_accepted_key(licensed):
     # The key went to the app over the site-key-gated verify route, and
     # is never readable back.
     assert calls[-1]["url"] == "http://paid:9200/entitlement/verify"
-    assert calls[-1]["json"] == {"license_key": "BAD"}
+    assert calls[-1]["json"]["license_key"] == "BAD"
+    # With what core recorded before (nothing verified yet): an app that lost its own
+    # state still learns, e.g., that a trial was already used.
+    assert calls[-1]["json"]["previous"] == {"status": "unverified", "plan": None, "expires_at": None,
+                                             "trial_until": None}
     assert "X-Internal-Api-Key" in calls[-1]["headers"]
     assert "BAD" not in tc.get("/apps", headers=_site()).text
 
@@ -809,6 +813,9 @@ def test_licensed_app_cannot_be_enabled_without_an_accepted_key(licensed):
     assert ent["status"] == "valid" and ent["plan"] == "pro"
     assert ent["limits"] == {"cameras": 8} and ent["expires_at"].startswith("2099")
     assert tc.post("/apps/paid-app/enable").json()["enabled"] is True
+    tc.post("/apps/paid-app/license/verify")
+    prev = calls[-1]["json"]["previous"]
+    assert prev["status"] == "valid" and prev["plan"] == "pro" and prev["expires_at"].startswith("2099")
     # Stored encrypted, not in the clear.
     s = SessionLocal()
     row = s.get(InstalledApp, "paid-app")

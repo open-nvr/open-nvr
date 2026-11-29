@@ -111,6 +111,64 @@ def _stored_key(row) -> str | None:
         return None
 
 
+# ── A trial, remembered for good ────────────────────────────────────────
+#
+# A trial verdict's end is kept apart from the verdict itself: a later key
+# (or none) replaces the verdict, but never the record that this server had
+# a trial and until when. It goes to the app with every check, so a
+# reinstalled app with no state of its own cannot start the trial again.
+
+
+def _trial_key(app_id: str) -> str:
+    return f"trial_used:{app_id}"[:50]
+
+
+def _session_of(row, db=None):
+    from sqlalchemy.orm import object_session
+
+    return db or object_session(row)
+
+
+def trial_used_until(row, db=None) -> datetime | None:
+    """Until when this server's trial of ``row`` (an InstalledApp) ran, or
+    None if it never had one. In the row's own session."""
+    import json
+
+    from models import SecuritySetting
+
+    sess = _session_of(row, db)
+    if sess is None:
+        return None
+    rec = sess.query(SecuritySetting).filter(SecuritySetting.key == _trial_key(row.id)).first()
+    if rec is None:
+        return None
+    try:
+        until = datetime.fromisoformat(json.loads(rec.json_value)["until"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    return until if until.tzinfo else until.replace(tzinfo=UTC)
+
+
+def _remember_trial(row, until: datetime) -> None:
+    """Kept, and only ever moved later; committed with the verdict."""
+    import json
+
+    from models import SecuritySetting
+
+    sess = _session_of(row)
+    if sess is None:
+        return
+    prev = trial_used_until(row, sess)
+    if prev is not None and prev >= until:
+        return
+    rec = sess.query(SecuritySetting).filter(SecuritySetting.key == _trial_key(row.id)).first()
+    value = json.dumps({"until": until.isoformat()})
+    if rec is None:
+        sess.add(SecuritySetting(key=_trial_key(row.id), json_value=value))
+    else:
+        rec.json_value = value
+
+
 async def verify_with_app(row) -> dict[str, Any]:
     """Ask the app; record and return its verdict.
 
@@ -131,16 +189,25 @@ async def verify_with_app(row) -> dict[str, Any]:
     from services.app_user_context import call_headers
 
     headers = call_headers(row, purpose="entitlement")
+    # What core recorded last time, so an app that lost its own state (a
+    # reinstall) still knows, e.g., that a trial was used and until when.
+    trial_until = trial_used_until(row)
+    previous = {
+        "status": row.entitlement_status or "none",
+        "plan": row.entitlement_plan,
+        "expires_at": row.entitlement_expires_at.isoformat() if row.entitlement_expires_at else None,
+        "trial_until": trial_until.isoformat() if trial_until else None,
+    }
     try:
         async with httpx.AsyncClient(timeout=VERIFY_TIMEOUT_S) as client:
             resp = await client.post(f"{row.url.rstrip('/')}/entitlement/verify",
-                                     json={"license_key": key}, headers=headers)
+                                     json={"license_key": key, "previous": previous}, headers=headers)
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         verdict = resp.json()
         if not isinstance(verdict, dict):
             raise RuntimeError("non-object verdict")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("app %s: licence verification unreachable: %s", row.id, exc)
         if row.entitlement_status in ("none", "unverified"):
             row.entitlement_status = "unverified"
@@ -162,4 +229,6 @@ async def verify_with_app(row) -> dict[str, Any]:
         except ValueError:
             pass
     row.entitlement_checked_at = now
+    if row.entitlement_plan == "trial" and row.entitlement_expires_at is not None:
+        _remember_trial(row, row.entitlement_expires_at)
     return entitlement_view(row)
