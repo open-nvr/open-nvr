@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.13] — 2026-11-29
+
+Workflows that act, and an installer that asks. A workflow can start on any event, save a clip, move a PTZ camera, call a webhook or a Home Assistant service, and be tried on recent events first. Alerts reach Telegram. A fresh install takes the admin's email as the login and asks, once each, about release notices by email and an anonymous install count; nothing is sent unless the answer is yes ([what OpenNVR sends](docs/WHAT_OPENNVR_SENDS.md)). ROS 2 bridge, phase 1.
+
 ### Added
 
 - **Release notices and an install count, both asked for.** The installer
@@ -95,8 +99,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   was read from) and `.../plate-evidence` (the plate cut out of it). The
   events listing carries `has_plate_frame` and `has_plate_evidence`. In the
   App SDK: `nvr.timeline.plate_frame(event_id)` and `plate_crop(event_id)`,
-  sync and async, `None` when the visit has none. The SDK version is not
-  bumped here; apps get the calls with its next release.
+  sync and async, `None` when the visit has none.
 
 - **Attendly updates itself, without an OpenNVR release.** An app whose
   catalog entry says `updates: registry` is released by its own
@@ -112,6 +115,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `APPS_MODE` / `APP_<ID>_MODE`) and spread over 12 hours instead of
   72. `./start.sh update --apps --app <id>` installs one now. Attendly is
   the first app released this way; release manifests no longer pin it.
+
+- **App SDK 0.14.0.** Publishes what `main` carried since 0.13.0:
+  `nvr.timeline.plate_frame()` and `plate_crop()` (the frame a plate was
+  read from and the plate cut out of it), `stay_active()` (the camera
+  stay-active lease), all sync and async; the workflow validator accepts
+  the `save_clip`, `ptz_preset`, `webhook` and `home_assistant` actions;
+  and the Look step's reason is bounded.
 
 ### Fixed
 
@@ -7031,7 +7041,8 @@ address in the README.
 
 ---
 
-[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/open-nvr/open-nvr/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/open-nvr/open-nvr/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/open-nvr/open-nvr/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/open-nvr/open-nvr/compare/v0.1.9...v0.1.10
