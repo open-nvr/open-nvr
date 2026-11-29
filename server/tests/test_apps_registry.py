@@ -108,7 +108,16 @@ from core.auth import (  # noqa: E402
     create_access_token, get_current_active_user, get_current_superuser,
 )
 from core.database import Base, get_db  # noqa: E402
-from models import AuditLog, Camera, InstalledApp, Role, SkillAssignment, User  # noqa: E402
+from models import (  # noqa: E402
+    AuditLog,
+    Camera,
+    InstalledApp,
+    Permission,
+    Role,
+    RolePermission,
+    SkillAssignment,
+    User,
+)
 from routers import apps as apps_router  # noqa: E402
 from routers.apps import (  # noqa: E402
     get_read_principal,
@@ -144,6 +153,9 @@ def _make_app():
             InstalledApp.__table__,
             AuditLog.__table__,
             Role.__table__,
+            # Registering as a user checks the user's permissions.
+            Permission.__table__,
+            RolePermission.__table__,
             User.__table__,
             # The app list and the config poll both report each app's
             # camera picks, which live in the claim table.
@@ -220,6 +232,18 @@ def auth_client(monkeypatch):
             email="operator@example.com",
             hashed_password="x",  # never verified — the JWT is the credential
             is_active=True,
+            # Registering an app as a user takes apps.install (a superuser has it).
+            is_superuser=True,
+            role_id=role.id,
+        )
+    )
+    session.add(
+        User(
+            username="viewer",
+            email="viewer@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
             role_id=role.id,
         )
     )
@@ -1450,3 +1474,17 @@ def test_action_disabled_app_is_409(auth_client, monkeypatch):
         "/apps/loitering-detection/actions/search", json={"query": "x"}
     )
     assert resp.status_code == 409
+
+
+def test_registering_an_app_as_a_user_needs_apps_install(auth_client):
+    """A registration replaces an app's address and manifest and can hand
+    out its key: a signed-in user without apps.install may not."""
+    token = create_access_token({"sub": "viewer"})
+    resp = auth_client.post(
+        "/apps/register",
+        json={"url": "http://loitering:9200", "manifest": _manifest(), "wants_key": True},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+    with auth_client.session_factory() as s:
+        assert s.query(InstalledApp).count() == 0

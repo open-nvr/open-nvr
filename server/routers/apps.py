@@ -990,6 +990,15 @@ async def register_app(
         )
     # An app key registers only the app it was minted for.
     _own_app_only(principal, str(manifest["id"]))
+    # A signed-in user registers apps only with apps.install, as for
+    # installing one: a registration replaces the app's address and manifest
+    # (what it may do on the apps bus), and can hand out its key.
+    if isinstance(principal, User):
+        from core.permissions import user_has_permission
+
+        if not user_has_permission(principal, "apps.install"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Registering an app needs the apps.install permission")
 
     url_error = validate_app_url(request.url)
     if url_error is not None:
