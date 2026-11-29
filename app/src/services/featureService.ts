@@ -1,0 +1,52 @@
+/**
+ * Copyright (c) 2026 OpenNVR
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { api } from '../lib/api'
+import { appsService } from './appsService'
+
+/** A feature a separately installed plugin provides (server:
+ *  services/pro_features.py), and whether it can run on this server. */
+export type FeatureState = 'not_installed' | 'disabled' | 'unlicensed' | 'expired' | 'ready'
+
+export type FeatureView = {
+  feature: string
+  state: FeatureState
+  title: string
+  summary: string
+  app_id: string
+  licence_required?: boolean
+  licence?: {
+    mode: string
+    status: string
+    plan: string | null
+    expires_at: string | null
+    message: string
+  }
+  /** The plugin's trial terms, when it offers one (its manifest). */
+  trial?: { days?: number; limits?: Record<string, number> } | null
+  trial_used?: boolean
+  /** Whether the installed plugin answers now (null: not installed). */
+  running?: boolean | null
+}
+
+/** The body of a 402 from a feature's API paths (routers/pro_gateway.py). */
+export function proRequired(err: unknown): FeatureView | null {
+  const data = (err as { response?: { status?: number; data?: { pro_required?: FeatureView } } })?.response
+  return data?.status === 402 ? data.data?.pro_required ?? null : null
+}
+
+export const featureService = {
+  list: async (): Promise<FeatureView[]> => (await api.get('/api/v1/features')).data,
+  /** Start the plugin's trial: a trial licence the plugin itself checks,
+   *  then switch it on. */
+  startTrial: async (appId: string) => {
+    await appsService.setAppLicense(appId, 'trial')
+    await appsService.enableApp(appId)
+  },
+  enterLicence: async (appId: string, key: string) => {
+    await appsService.setAppLicense(appId, key)
+    await appsService.enableApp(appId)
+  },
+  enable: (appId: string) => appsService.enableApp(appId),
+}

@@ -245,6 +245,18 @@ def test_no_publish_token_while_the_feature_cannot_run(env, monkeypatch):
     assert e.value.status_code == 402
 
 
+def test_the_feature_view_carries_the_plugins_trial_terms(env):
+    env.set_app(entitlement_status="unverified",
+                manifest_json={"provides": ["feature:sites"], "entitlement": "license_key",
+                               "trial": {"days": 30, "limits": {"sites": 1, "cameras": 4}}})
+    view = env.tc.get("/api/v1/features").json()[0]
+    assert view["trial"] == {"days": 30, "limits": {"sites": 1, "cameras": 4}} and view["trial_used"] is False
+    env.set_app(entitlement_plan="trial", entitlement_status="valid",
+                entitlement_expires_at=datetime.now(UTC) - timedelta(days=1))
+    view = env.tc.get("/api/v1/features").json()[0]
+    assert view["state"] == "expired" and view["trial_used"] is True
+
+
 def test_the_plugin_gets_a_grant_only_core_can_sign(env):
     from services.app_user_context import USER_GRANT_HEADER, verify_user_grant
 
