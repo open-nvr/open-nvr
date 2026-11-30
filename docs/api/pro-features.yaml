@@ -352,6 +352,9 @@ components:
       properties:
         license_key: {type: string}
         previous: {type: [object, "null"]}
+        # This server's ID (services/server_identity.py), for a licence
+        # sold for one server. Absent from a core older than this field.
+        server_id: {type: string}
     Verdict:
       type: object
       required: [valid]

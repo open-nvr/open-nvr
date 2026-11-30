@@ -17,6 +17,7 @@ import { useSnackbar } from './Snackbar'
 import { usePermissions } from '../hooks/usePermissions'
 import { extractApiError } from '../lib/apiError'
 import { featureService, type FeatureView } from '../services/featureService'
+import { ServerIdLine } from './ServerIdLine'
 
 const STATE_TEXT: Record<FeatureView['state'], string> = {
   not_installed: 'Not installed on this server.',
@@ -90,6 +91,7 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
               </Button>
             </div>
           </Field>
+          {view.licence?.server_id && <ServerIdLine id={view.licence.server_id} />}
         </div>
       )}
     </div>
