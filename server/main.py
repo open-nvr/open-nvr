@@ -627,6 +627,12 @@ async def lifespan(app: FastAPI):
 
     spawn_background(_update_notifier(), name="update-notifier")
 
+    # Licensed apps: their verdict is asked for again once a day, so a
+    # licence an app has since withdrawn stops working (services/licence_recheck.py).
+    from services.licence_recheck import run_forever as _licence_recheck
+
+    spawn_background(_licence_recheck(), name="licence-recheck")
+
     # Recording-health watchdog: surfaces "camera silently stopped recording"
     # as a camera event within minutes instead of being discovered days later.
     async def background_recording_watchdog():
