@@ -1739,6 +1739,40 @@ services:
       start_period: 30s
       retries: 10
 
+  # Remote sites (docs/PLUGIN_FEATURES.md): a plugin that provides the
+  # "sites" feature. Core's gateway forwards /api/v1/sites and
+  # /api/v1/site-agent to it, at the address core's feature table names
+  # (http://sites:9400). Least privilege: no site key (it registers with
+  # its bootstrap token, then its own key), only nginx's certificate (the
+  # agents' pin, never the key), its own volume, no internet.
+  sites:
+    profiles: [apps, sites]
+    image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.0}
+    pull_policy: missing
+    container_name: opennvr_sites
+    hostname: sites
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      opennvr-core:
+        condition: service_healthy
+      nginx-certs-init:
+        condition: service_completed_successfully
+    environment:
+      - TZ=${TZ:-UTC}
+      - OPENNVR_CORE_URL=http://opennvr-core:8000
+      - SITES_SELF_URL=http://sites:9400
+      - PUBLIC_HOSTNAME=${PUBLIC_HOSTNAME:-}
+      - SITE_AGENT_ADDRESS=${SITE_AGENT_ADDRESS:-}
+      - NGINX_CERT_PATH=/certs/server.crt
+      - SITE_SETUP_TLS_CHECK_HOST=nginx
+    volumes:
+      - opennvr_sites_data:/data
+      - ./nginx-certs/server.crt:/certs/server.crt:ro
+      - ./data/plugin-keys/sites:/run/opennvr-plugin:ro
+    networks:
+      - opennvr_internal
+
   # ──────────────────────────────────────────────────────────────
   # Smart doorbell — face recognition at the door via InsightFace
   # through KAI-C (FrameApp); known visitors low-severity, strangers
@@ -2884,6 +2918,7 @@ services:
 
 volumes:
   # Runtime cache for the selected caption/VQA adapter (caption-adapter).
+  opennvr_sites_data:
   opennvr_caption_cache:
   # Faster-whisper model cache for the speech adapter (whisper-adapter).
   opennvr_whisper_models:
