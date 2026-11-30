@@ -1,0 +1,363 @@
+# The contract between OpenNVR core and a feature plugin (docs/PLUGIN_FEATURES.md).
+#
+# Two directions, one file:
+#   - tag "provider":  core serves these; a plugin calls them with its own app key
+#                      (X-Internal-Api-Key), and with core's user grant when it
+#                      acts for a user (X-OpenNVR-User-Grant).
+#   - tag "plugin":    a plugin serves these; core calls them with a call token
+#                      (X-OpenNVR-Call, purpose as noted on each operation).
+#
+# Both sides test against this file: core in server/tests/test_pro_features_contract.py,
+# a plugin in its own tests. A change here is a change for every plugin: add
+# optional fields freely; never drop a field, rename one or make one required
+# without a new path.
+#
+# The schemas use a small subset of JSON Schema (type, properties, required,
+# items, additionalProperties, enum, nullable via a type list), which both
+# sides' checks understand.
+openapi: 3.1.0
+info:
+  title: OpenNVR feature plugins
+  version: "1.0"
+paths:
+  # ── provider: plugin -> core ──────────────────────────────────────────
+  /api/v1/apps/register:
+    post:
+      tags: [provider]
+      summary: Register (the first time with X-OpenNVR-Plugin-Token, then the plugin's own key).
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RegisterIn"}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RegisterOut"}
+  /api/v1/internal/provider/cameras:
+    get:
+      tags: [provider]
+      summary: The plugin's own cameras.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Camera"}}
+    post:
+      tags: [provider]
+      summary: A publisher camera the plugin feeds. Acts for a user; only while the feature may run.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CameraIn"}
+      responses:
+        "201":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Camera"}
+  /api/v1/internal/provider/cameras/{camera_id}:
+    patch:
+      tags: [provider]
+      summary: Change one of its cameras. Acts for a user; only while the feature may run.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CameraPatch"}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Camera"}
+    delete:
+      tags: [provider]
+      summary: Delete one of its cameras as an admin would (bin, recordings kept). Acts for a user.
+      responses:
+        "200": {}
+  /api/v1/internal/provider/cameras/{camera_id}/publish-token:
+    post:
+      tags: [provider]
+      summary: A short publish token for the camera's paths (402 while the feature may not run).
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PublishToken"}
+  /api/v1/internal/provider/cameras/{camera_id}/kick:
+    post:
+      tags: [provider]
+      summary: End the camera's running sessions.
+      responses:
+        "200": {}
+  /api/v1/internal/provider/cameras/{camera_id}/release:
+    post:
+      tags: [provider]
+      summary: Hand the camera back to core (no longer the plugin's; recordings kept). Acts for a user.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Released"}
+  /api/v1/internal/provider/probe:
+    post:
+      tags: [provider]
+      summary: Core probes devices the plugin found (ONVIF, then RTSP), through the plugin's relay. Acts for a user.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProbeIn"}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProbeOut"}
+  /api/v1/internal/provider/system-events:
+    post:
+      tags: [provider]
+      summary: Raise or clear one of the plugin's own alerts (shown as <plugin>:<key>).
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SystemEventIn"}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {type: object, required: [changed], properties: {changed: {type: boolean}}}
+  /api/v1/internal/provider/audit:
+    post:
+      tags: [provider]
+      summary: An audit row, always <plugin>.<action>; as the user when a grant is sent.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuditIn"}
+      responses:
+        "204": {}
+
+  # ── plugin: core -> plugin ────────────────────────────────────────────
+  /health:
+    get:
+      tags: [plugin]
+      summary: Liveness, no token (core's Cameras page, the container's health check).
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {type: object, required: [status], properties: {status: {type: string}}}
+  /_core/relay/http:
+    post:
+      tags: [plugin]
+      summary: One HTTP request from core's camera code to a camera or device the plugin reaches. Call token purpose "relay".
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RelayHttpIn"}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RelayOut"}
+  /_core/relay/rtsp:
+    post:
+      tags: [plugin]
+      summary: One RTSP request (DESCRIBE, ...), passed on unchanged. Call token purpose "relay".
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RelayRtspIn"}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RelayOut"}
+  /_core/events:
+    post:
+      tags: [plugin]
+      summary: What core tells its providers. Call token purpose "events". Unknown events are ignored.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CoreEvent"}
+      responses:
+        "204": {}
+  /entitlement/verify:
+    post:
+      tags: [plugin]
+      summary: Is this licence key (or "trial") good? Call token purpose "entitlement".
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/VerifyIn"}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Verdict"}
+
+components:
+  schemas:
+    RegisterIn:
+      type: object
+      required: [url, manifest]
+      properties:
+        url: {type: string}
+        manifest:
+          type: object
+          required: [id, name, version]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            version: {type: string}
+            provides: {type: array, items: {type: string}}
+            entitlement: {type: string}
+            trial: {type: [object, "null"]}
+        sdk_version: {type: [string, "null"]}
+        wants_key: {type: boolean}
+    RegisterOut:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+        api_key: {type: string}
+    CameraIn:
+      type: object
+      required: [name, external_ref]
+      properties:
+        name: {type: string}
+        external_ref: {type: string}
+        external_label: {type: [string, "null"]}
+        location: {type: [string, "null"]}
+        control_via_provider: {type: boolean}
+        publisher_substream: {type: boolean}
+        username: {type: [string, "null"]}
+        password: {type: [string, "null"]}
+    CameraPatch:
+      type: object
+      properties:
+        name: {type: [string, "null"]}
+        external_label: {type: [string, "null"]}
+        control_via_provider: {type: [boolean, "null"]}
+        publisher_substream: {type: [boolean, "null"]}
+        username: {type: [string, "null"]}
+        password: {type: [string, "null"]}
+    Camera:
+      type: object
+      required: [id, name, external_ref, is_active, control_via_provider, publisher_substream,
+                 has_password, stream_name, sub_stream_name]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        external_ref: {type: [string, "null"]}
+        external_label: {type: [string, "null"]}
+        is_active: {type: boolean}
+        control_via_provider: {type: boolean}
+        publisher_substream: {type: boolean}
+        username: {type: [string, "null"]}
+        has_password: {type: boolean}
+        stream_name: {type: string}
+        sub_stream_name: {type: [string, "null"]}
+    PublishToken:
+      type: object
+      required: [token, stream_name, sub_stream_name, expires_in]
+      properties:
+        token: {type: string}
+        stream_name: {type: string}
+        sub_stream_name: {type: [string, "null"]}
+        expires_in: {type: integer}
+    Released:
+      type: object
+      required: [released]
+      properties:
+        released: {type: integer}
+        kicked: {}
+    ProbeIn:
+      type: object
+      required: [context, devices]
+      properties:
+        context: {type: string}
+        devices: {type: array, items: {type: string}}
+        username: {type: [string, "null"]}
+        password: {type: [string, "null"]}
+    ProbeOut:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [ip, status]
+            properties:
+              ip: {type: string}
+              status: {type: string}
+    SystemEventIn:
+      type: object
+      required: [key, active]
+      properties:
+        key: {type: string}
+        active: {type: boolean}
+        severity: {type: string, enum: [info, warning, critical]}
+        description: {type: [string, "null"]}
+        data: {type: [object, "null"]}
+    AuditIn:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string}
+        entity_type: {type: [string, "null"]}
+        entity_id: {type: [string, "null"]}
+        details: {type: [object, "null"]}
+    RelayHttpIn:
+      # The target is camera_id (one of the plugin's cameras) or device +
+      # context (a device the plugin found, in its own context word).
+      type: object
+      properties:
+        camera_id: {type: [integer, "null"]}
+        device: {type: [string, "null"]}
+        context: {type: [string, "null"]}
+        method: {type: string}
+        scheme: {type: [string, "null"]}
+        port: {type: [integer, "null"]}
+        path: {type: string}
+        headers: {type: object, additionalProperties: {type: array, items: {type: string}}}
+        body_b64: {type: string}
+        timeout_s: {type: [number, "null"]}
+    RelayRtspIn:
+      type: object
+      required: [port, body_b64]
+      properties:
+        camera_id: {type: [integer, "null"]}
+        device: {type: [string, "null"]}
+        context: {type: [string, "null"]}
+        port: {type: integer}
+        body_b64: {type: string}
+        timeout_s: {type: [number, "null"]}
+    RelayOut:
+      # The device's answer, or {"error": "..."} when it could not be reached.
+      type: object
+      properties:
+        status: {type: integer}
+        headers: {type: object, additionalProperties: {type: array, items: {type: string}}}
+        body_b64: {type: string}
+        error: {type: string}
+    CoreEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event: {type: string}
+        data: {type: object}
+    VerifyIn:
+      type: object
+      required: [license_key]
+      properties:
+        license_key: {type: string}
+        previous: {type: [object, "null"]}
+    Verdict:
+      type: object
+      required: [valid]
+      properties:
+        valid: {type: boolean}
+        plan: {type: [string, "null"]}
+        expires_at: {type: [string, "null"]}
+        message: {type: [string, "null"]}
+        limits: {type: [object, "null"]}

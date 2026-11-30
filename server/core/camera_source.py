@@ -34,6 +34,26 @@ def is_publisher(camera: Any) -> bool:
     return getattr(camera, "source_type", None) == SOURCE_PUBLISHER
 
 
+def is_provider_camera(camera: Any) -> bool:
+    """A camera owned by a provider: an installed app or plugin created it
+    and feeds it (``managed_by``), not an admin adding an IP camera."""
+    return bool(getattr(camera, "managed_by", None))
+
+
+def has_control_route(camera: Any) -> bool:
+    """Can ONVIF, PTZ and settings requests reach this camera? An IP camera
+    is dialled at its address; a publisher camera only when its provider
+    carries those requests (``control_via_provider``)."""
+    if not is_publisher(camera):
+        return True
+    return bool(getattr(camera, "control_via_provider", None)) and is_provider_camera(camera)
+
+
+def publishes_substream(camera: Any) -> bool:
+    """Does this publisher camera's publisher also feed ``<path>-sub``?"""
+    return is_publisher(camera) and bool(getattr(camera, "publisher_substream", None))
+
+
 #: A USB webcam served by MediaMTX itself (Linux, the device passed into
 #: its container): ``source_device`` is its stable ``/dev/v4l/by-id`` name.
 #: The host agent's device ids (dshow, avfoundation, v4l2 names) never

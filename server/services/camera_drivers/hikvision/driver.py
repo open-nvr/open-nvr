@@ -32,6 +32,8 @@ from datetime import UTC, datetime
 import httpx
 from fastapi import HTTPException
 
+from services.camera_http import camera_http_client
+
 from ..base import (
     Capabilities,
     ImagingInfo,
@@ -641,7 +643,7 @@ class HikvisionIsapiDriver(OnvifDriver):
     async def get_snapshot(self) -> bytes:
         url = f"http://{self.ip}:{self.http_port}{_SNAPSHOT_PATH}"
         auth = httpx.DigestAuth(self.username, self.password)
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with camera_http_client(timeout=20.0) as client:
             resp = await client.get(url, auth=auth)
         if resp.status_code != 200:
             raise HTTPException(
@@ -664,7 +666,7 @@ class HikvisionIsapiDriver(OnvifDriver):
             )
         url = f"http://{self.ip}:{self.http_port}{_CONFIG_EXPORT_PATH}"
         auth = httpx.DigestAuth(self.username, self.password)
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with camera_http_client(timeout=60.0) as client:
             resp = await client.get(
                 url, auth=auth, params={"secretkey": secret_key.strip()}
             )

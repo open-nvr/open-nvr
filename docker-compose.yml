@@ -629,6 +629,9 @@ services:
       # The host agent (services/host_agent.py): only the sha256 of its key.
       # The key itself is in ./data/host-agent-key, which no container mounts.
       - ./data/host-agent:/app/host-agent:ro
+      # Bootstrap tokens of plugin-provided features (services/pro_features.py):
+      # core writes one folder per plugin; each plugin mounts only its own.
+      - ./data/plugin-keys:/app/plugin-keys
     environment:
       # Must match the mediamtx service's TZ — recording directories are
       # named in local time and parsed with the same zone.
