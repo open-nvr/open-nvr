@@ -8,6 +8,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **App category `fashion`.** `opennvr-app validate` knows `fashion` as a
+  catalog category (virtual trial rooms, styling and similar apparel
+  apps), so a manifest that uses it no longer gets the "not one the
+  catalog groups by" warning.
 - **Answer Ask a person from Telegram.** A Telegram integration with
   *Ask a person here* on gets each live question with a button per reply.
   A tap counts only from that chat and from an account linked to an
