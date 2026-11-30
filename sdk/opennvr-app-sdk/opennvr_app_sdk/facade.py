@@ -70,7 +70,7 @@ from typing import Any, Callable, Iterable, Sequence
 
 from .alerts import Alert, AlertDispatcher
 from .config import BaseAppConfig, load_app_config
-from .contract import Entitlement
+from .contract import Entitlement, call_license_verifier
 from .detector import AppRunner, Detector
 from .geometry import Point, Zone, bbox_center, scale_vertices
 from .manifest import Action, AlertType, AppManifest, Param, StateView
@@ -883,7 +883,10 @@ class App:
         collects a key from the administrator and refuses to enable the
         app until this function says it is good. Return an
         :class:`~.contract.Entitlement`, or a bool for the simple case.
-        OpenNVR takes no part in the transaction."""
+        The function may also take ``previous`` and ``server_id`` keyword
+        arguments (see :meth:`~.contract.ContractMixin.verify_license`), as
+        ``opennvr_app_sdk.licensing.make_verifier``'s does: pass that
+        straight in. OpenNVR takes no part in the transaction."""
 
         def decorate(fn: Callable[[str], Any]):
             self._license_fn = fn
@@ -1428,12 +1431,14 @@ def _build_detector_class(owner: App, manifest: AppManifest) -> type[Detector]:
                     _ACTIVE.reset(token)
             raise KeyError(name)
 
-        def verify_license(self, license_key: str) -> Any:
+        def verify_license(self, license_key: str, *, previous: dict[str, Any] | None = None,
+                           server_id: str | None = None) -> Any:
             if owner._license_fn is None:
-                return super().verify_license(license_key)
+                return super().verify_license(license_key, previous=previous, server_id=server_id)
             token = _ACTIVE.set(self)
             try:
-                verdict = owner._license_fn(license_key)
+                verdict = call_license_verifier(owner._license_fn, license_key,
+                                                previous=previous, server_id=server_id)
             finally:
                 _ACTIVE.reset(token)
             if isinstance(verdict, bool):

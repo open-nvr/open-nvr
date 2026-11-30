@@ -48,7 +48,7 @@ CLI, loads config, wires signals).
 
 | Name | Purpose |
 |---|---|
-| `AppManifest` | Identity + schema: `id`, `name`, `version`, `category`, `summary`, `requires_tasks`, `requires_adapters`, `requires_scopes`, `provides`, `subscribes`, `params`, `emits`, `state_schema`, `actions`, `tier0_labels` (classes the app needs Tier-0 to track; the platform widens Tier-0 with them on the cameras picked for the app — see [tier0-consumption.md](tier0-consumption.md)), `has_ui` / `ui_mode` / `ui_url`, `description`, `author`, `website`, `license`, `use_cases`, `contact`, `pricing`, `price_note`, `entitlement` |
+| `AppManifest` | Identity + schema: `id`, `name`, `version`, `category`, `summary`, `requires_tasks`, `requires_adapters`, `requires_scopes`, `provides`, `subscribes`, `params`, `emits`, `state_schema`, `actions`, `tier0_labels` (classes the app needs Tier-0 to track; the platform widens Tier-0 with them on the cameras picked for the app — see [tier0-consumption.md](tier0-consumption.md)), `has_ui` / `ui_mode` / `ui_url`, `description`, `author`, `website`, `license`, `use_cases`, `contact`, `pricing`, `price_note`, `entitlement`, `trial` (`{days, limits}`, the built-in trial of a licensed app) |
 | `Param` | One config field the catalog renders (`key`, `type`, `default`, `per_camera`, …) |
 | `AlertType` | One kind of alert the app `emits` |
 | `StateView` | One live view of `/state` the catalog renders (`state_schema`) |
@@ -56,6 +56,7 @@ CLI, loads config, wires signals).
 | `PRICING_MODELS` | `free`, `paid`, `subscription`, `contact` |
 | `ENTITLEMENT_MODES` | `none`, `license_key` |
 | `Entitlement` | What `verify_license` returns: `valid`, `plan`, `expires_at`, `message`, `limits` |
+| `opennvr_app_sdk.licensing` | The `[licensing]` extra: `make_verifier`, `Gate`, `FileTrialStore`, `check`, `sign_licence`, `OPENNVR_KEYS`; CLI `opennvr-licence` (`keygen`, `sign`, `show`). See the [selling guide](../sdk/opennvr-app-sdk/docs_src/guides/selling.md) |
 
 ## Talk to the platform — `OpenNVR`
 

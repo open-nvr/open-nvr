@@ -66,6 +66,7 @@ Config keys read (all via ``getattr``, all optional):
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -117,6 +118,26 @@ class Entitlement:
     message: str = ""                  # shown to the administrator
     #: Optional limits the app wants the catalog to display ("2 cameras").
     limits: dict[str, Any] = field(default_factory=dict)
+
+
+def call_license_verifier(fn: Callable[..., Any], license_key: str, *,
+                          previous: dict[str, Any] | None = None,
+                          server_id: str | None = None) -> Any:
+    """Call a ``verify_license``-shaped function, passing core's ``previous``
+    verdict and ``server_id`` only when it takes them (keyword arguments
+    named so, or ``**kwargs``). A ``verify_license(self, license_key)``
+    written before they existed keeps working."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return fn(license_key)
+    takes_any = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    extra: dict[str, Any] = {}
+    if takes_any or "previous" in params:
+        extra["previous"] = previous
+    if takes_any or "server_id" in params:
+        extra["server_id"] = server_id
+    return fn(license_key, **extra)
 
 
 def _entitlement_dict(verdict: Any) -> dict[str, Any]:
@@ -265,12 +286,19 @@ class _ContractRequestHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if 0 < length <= 64 * 1024 else b"{}"
             body = json.loads(raw.decode("utf-8") or "{}")
-            key = str((body or {}).get("license_key") or "")
+            if not isinstance(body, dict):
+                body = {}
+            key = str(body.get("license_key") or "")
+            # Core also sends its last verdict (with its lasting trial
+            # record) and this server's ID; a verifier that takes them gets
+            # them (opennvr_app_sdk.licensing uses both).
+            previous = body.get("previous") if isinstance(body.get("previous"), dict) else None
+            server_id = body.get("server_id") if isinstance(body.get("server_id"), str) else None
         except (ValueError, RecursionError) as exc:
             self._send_json(400, {"error": f"bad body: {exc}"})
             return
         try:
-            verdict = verifier(key)
+            verdict = call_license_verifier(verifier, key, previous=previous, server_id=server_id)
         except Exception:
             logger.exception("verify_license raised")
             self._send_json(500, {"error": "internal error"})
@@ -343,7 +371,8 @@ class _ContractHTTPServer(ThreadingHTTPServer):
     # app key) or None, plus the manifest id the token must be for.
     user_secret: "Callable[[], str | None] | None"
     app_id: "str | None"
-    # POST /entitlement/verify: (license_key) -> Entitlement | dict.
+    # POST /entitlement/verify: (license_key, *, previous=None,
+    # server_id=None) -> Entitlement | dict (see call_license_verifier).
     license_verifier: "Callable[[str], Any] | None"
 
 
@@ -589,7 +618,8 @@ class ContractMixin:
     #: declares no entitlement), "unverified", "valid" or "invalid".
     entitlement: dict[str, Any] | None = None
 
-    def verify_license(self, license_key: str) -> "Entitlement | dict[str, Any]":
+    def verify_license(self, license_key: str, *, previous: dict[str, Any] | None = None,
+                       server_id: str | None = None) -> "Entitlement | dict[str, Any]":
         """Override in a licensed app (``manifest.entitlement ==
         "license_key"``): decide whether ``license_key`` is valid for
         THIS deployment — check a signature, call your licence server,
@@ -599,7 +629,13 @@ class ContractMixin:
         logic, only the verdict. The default answers "valid" for apps
         that declare no entitlement and "invalid" otherwise, so a
         licensed app that forgets to override cannot be enabled by
-        accident."""
+        accident.
+
+        An override may also take ``previous`` (core's last verdict, with
+        ``trial_until``, its lasting record of a trial) and ``server_id``
+        (this OpenNVR server's ID, for licences made out to one server) as
+        keyword arguments; ``opennvr_app_sdk.licensing.make_verifier``
+        builds one that uses both."""
         mode = getattr(self.manifest, "entitlement", "none") if self.manifest else "none"
         if mode == "none":
             return Entitlement(valid=True, plan="free")
