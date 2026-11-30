@@ -12,6 +12,36 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   catalog category (virtual trial rooms, styling and similar apparel
   apps), so a manifest that uses it no longer gets the "not one the
   catalog groups by" warning.
+- **Answer Ask a person from Telegram.** A Telegram integration with
+  *Ask a person here* on gets each live question with a button per reply.
+  A tap counts only from that chat and from an account linked to an
+  OpenNVR user who may answer (active, `workflows.approve`, can see the
+  camera); the run carries on as that person, audited `via: telegram`,
+  and the message says who answered. The bot polls Telegram for taps, so
+  the box needs no open port.
+
+- **Release notices and an install count, both asked for.** The installer
+  offers one short mail per release (type an address, or `no`; Enter
+  subscribes nobody) and asks, with no default, whether the installation
+  may be counted. A counted installation sends a random ID, the version
+  and the platform once a day with the update check
+  (`server/updater/ping.py`); `INSTALL_COUNT=off` in `.env` stops it and
+  deletes the ID. A scripted or offline install is asked nothing and sends
+  nothing. `docs/WHAT_OPENNVR_SENDS.md` lists exactly what leaves the
+  machine.
+- **The admin's email address as the login.** On a fresh install the
+  installer asks for an email address and makes it the first admin's login
+  name (type `admin` for the plain login). It stays on the machine.
+  Existing installations and scripted installs keep the two questions, and
+  the admin, they had.
+
+- **Telegram integration.** A Telegram type in Settings > Integrations
+  (a bot token, sealed like the other secrets, and a chat id): alerts go
+  to the chat, and a workflow's `webhook: { to: ... }` can send to it as
+  text. Test checks the bot can post to the chat (`getMe`, `getChat`)
+  without sending anything. The alert-notifier app's Telegram channel
+  (pictures, severity routing) is unchanged; use one or the other for
+  alerts, or a chat gets them twice.
 
 - **ROS 2 bridge, phase 1** (`examples/ros2-bridge/`, discussion #985).
   Publishes the contracted events (detections, plates, visits, occupancy)
@@ -96,6 +126,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the first app released this way; release manifests no longer pin it.
 
 ### Fixed
+
+- **The yard Look step ignores a guard only on a sign it can see.** It
+  now reports `guard_sign` beside `who`, and a guard with no sign alerts
+  like a stranger. On the public night-yard cases, strangers let through
+  fell from 25 to 8 of 54 and the pass rate rose from 77% to 87%, the
+  first run that meets the step's bar
+  (`examples/camera-agent/MODELS_AND_LATENCY.md`). No public set has a
+  real guard: check on the site's recording before relying on it.
 
 - **Browser webcam that can't reach the server now says why, on the right side** (#1025).
   The publish page used to blame the viewer's network for a missing port 8189.
