@@ -251,6 +251,9 @@ def test_the_feature_view_carries_the_plugins_trial_terms(env):
                                "trial": {"days": 30, "limits": {"sites": 1, "cameras": 4}}})
     view = env.tc.get("/api/v1/features").json()[0]
     assert view["trial"] == {"days": 30, "limits": {"sites": 1, "cameras": 4}} and view["trial_used"] is False
+    # Where a longer trial is asked for comes from core's own table, never
+    # from the plugin's manifest (the admin's browser opens it).
+    assert view["trial_request_url"] == "https://opennvr.org/trial"
     env.set_app(entitlement_plan="trial", entitlement_status="valid",
                 entitlement_expires_at=datetime.now(UTC) - timedelta(days=1))
     view = env.tc.get("/api/v1/features").json()[0]

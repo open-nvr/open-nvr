@@ -28,6 +28,7 @@ import {
 } from '../services/siteService'
 import { AddCamerasDialog } from './SiteAddCameras'
 import { ProFeaturePanel } from '../components/ProFeaturePanel'
+import { FeatureLicenceStrip } from '../components/FeatureLicenceStrip'
 import { featureService } from '../services/featureService'
 
 const SITES_KEY = ['sites']
@@ -735,10 +736,16 @@ export function Sites() {
   })
   const view = features?.find((f) => f.feature === 'sites')
   if (isLoading) return null
+  const changed = () => { void refetch(); void queryClient.invalidateQueries({ queryKey: SITES_KEY }) }
   if (view && view.state !== 'ready') {
-    return <ProFeaturePanel view={view} onChanged={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: SITES_KEY }) }} />
+    return <ProFeaturePanel view={view} onChanged={changed} />
   }
-  return <SitesPage />
+  return (
+    <div className="space-y-3">
+      {view && <FeatureLicenceStrip view={view} onChanged={changed} />}
+      <SitesPage />
+    </div>
+  )
 }
 
 function SitesPage() {
