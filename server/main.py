@@ -72,6 +72,7 @@ from routers import (
     camera_settings,
     cameras,
     app_platform,
+    pro_gateway,
     provider_api,
     internal_camera_agent,
     search,
@@ -1146,6 +1147,9 @@ app.include_router(app_platform.router, prefix=settings.api_prefix)
 # Installed plugins that own cameras (services/pro_features.py): their own
 # app key only. See routers/provider_api.py.
 app.include_router(provider_api.router, prefix=settings.api_prefix)
+# A plugin-provided feature's API paths, forwarded while it is installed and
+# licensed (routers/pro_gateway.py); 402 with what it takes otherwise.
+app.include_router(pro_gateway.router)
 app.include_router(timeline_events.router, prefix=settings.api_prefix)
 app.include_router(search.router, prefix=settings.api_prefix)
 app.include_router(alerts_inbox.router, prefix=settings.api_prefix)

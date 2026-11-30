@@ -46,6 +46,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 # pytest collects every file first, and a later one may stub it again.
 import middleware.device_firewall  # noqa: E402, F401
 import routers.cameras  # noqa: E402
+import routers.pro_gateway  # noqa: E402
 import routers.provider_api  # noqa: E402, F401
 import services.audit_service  # noqa: E402
 import services.mediamtx_admin_service  # noqa: E402
@@ -365,6 +366,18 @@ def test_a_scoped_manager_acts_only_on_their_own_cameras(env):
     assert env.tc.patch(url, json={"external_label": "x"}, headers=_h(env.sites_key, env.ctx())).status_code == 403
     assert env.tc.delete(url, headers=_h(env.sites_key, env.ctx())).status_code == 403
     assert env.tc.post(url + "/release", headers=_h(env.sites_key, env.ctx())).status_code == 403
+
+
+def test_new_cameras_and_changes_only_while_the_feature_may_run(env, monkeypatch):
+    from services import pro_features
+
+    cam = _add(env).json()
+    monkeypatch.setattr(pro_features, "feature_state", lambda db, f: ("expired", None))
+    assert _add(env, ref="later").status_code == 402
+    url = f"/api/v1/internal/provider/cameras/{cam['id']}"
+    assert env.tc.patch(url, json={"external_label": "x"}, headers=_h(env.sites_key, env.ctx())).status_code == 402
+    # Winding down stays possible: kick, release, alerts.
+    assert env.tc.post(url + "/kick", headers=_h(env.sites_key)).status_code == 200
 
 
 def test_a_provider_cannot_overwrite_who_it_is_in_an_alert_or_audit(env, monkeypatch):

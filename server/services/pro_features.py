@@ -13,15 +13,38 @@ An app provides a feature when it is installed and enabled, holds its own
 key (services/app_keys.py), and its manifest ``provides`` names
 ``feature:<id>``. Calls from core to it carry a short-lived token signed
 with that key (``X-OpenNVR-Call``), never the site key.
+
+The table also names the API paths core forwards to the plugin
+(routers/pro_gateway.py): each either for signed-in users with a
+permission, or public (the plugin authenticates its own clients). A plugin
+cannot add or widen them. A feature that needs a licence (the app's
+``entitlement: license_key``) is forwarded to only while its licence is
+valid and not expired (services/app_entitlements.py).
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
+
+
+@dataclass(frozen=True)
+class GatewayPrefix:
+    #: e.g. "/api/v1/sites": the path itself and everything under it.
+    path: str
+    #: Public: no core login; the plugin authenticates its own clients
+    #: (a site agent's bearer). Otherwise a signed-in user with
+    #: ``permission`` (a superuser always).
+    public: bool = False
+    permission: str | None = None
+    #: On a public path: the only Authorization passed on is a bearer
+    #: starting with this (the plugin's own clients' credential), never a
+    #: user's core token.
+    client_token_prefix: str | None = None
 
 
 @dataclass(frozen=True)
@@ -32,15 +55,127 @@ class Feature:
     #: Where core calls it (Docker service name and port), never taken
     #: from a registration.
     base_url: str
+    #: What core forwards to it (routers/pro_gateway.py).
+    prefixes: tuple[GatewayPrefix, ...] = ()
+    #: Request body limits: (path prefix, bytes), the longest match wins;
+    #: anything else gets ``body_max``.
+    body_limits: tuple[tuple[str, int], ...] = ()
+    body_max: int = 1 << 20
+    #: Shown when the feature is not available (the UI's Pro panel).
+    title: str = ""
+    summary: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def body_limit(self, path: str) -> int:
+        best = ("", self.body_max)
+        for prefix, limit in self.body_limits:
+            if path.startswith(prefix) and len(prefix) > len(best[0]):
+                best = (prefix, limit)
+        return best[1]
 
 
 #: Core's own list. A new pro feature is a row here.
 FEATURES: dict[str, Feature] = {
-    "sites": Feature(id="sites", app_id="sites", base_url="http://sites:9400"),
+    "sites": Feature(
+        id="sites", app_id="sites", base_url="http://sites:9400",
+        prefixes=(
+            GatewayPrefix("/api/v1/sites", permission="cameras.manage"),
+            GatewayPrefix("/api/v1/site-agent", public=True, client_token_prefix="site_"),
+        ),
+        body_limits=(
+            ("/api/v1/site-agent/rpc/", 8 << 20),
+            ("/api/v1/site-agent/speedtest/", 12 << 20),
+        ),
+        title="Remote sites",
+        summary="Cameras at other places (shops, branches, warehouses), sent here by a small "
+                "agent at each place over an outgoing connection: nothing to open on their router.",
+    ),
 }
 
+
+def public_prefixes() -> tuple[str, ...]:
+    """Paths any client may reach without a core login (the device
+    firewall lets them through; the plugin authenticates them)."""
+    return tuple(p.path + "/" for f in FEATURES.values() for p in f.prefixes if p.public)
+
+
+# ── a feature's state ────────────────────────────────────────────────────
+
+#: not_installed: no app provides it. disabled: installed, switched off.
+#: unlicensed: it needs a licence that is missing or refused. expired: its
+#: licence (or trial) ran out. ready: forwarded to.
+STATES = ("not_installed", "disabled", "unlicensed", "expired", "ready")
+
+
+def feature_state(db: Session, feature: Feature) -> tuple[str, Any]:
+    """``(state, app row or None)``."""
+    from models import InstalledApp
+    from services.app_entitlements import requires_license
+
+    row = db.get(InstalledApp, feature.app_id)
+    provides = {str(p) for p in (((row.manifest_json or {}) if row else {}).get("provides") or [])}
+    if row is None or f"feature:{feature.id}" not in provides or not row.api_key_hash:
+        return "not_installed", None
+    if requires_license(row):
+        if (row.entitlement_status or "none") != "valid":
+            return "unlicensed", row
+        exp = row.entitlement_expires_at
+        if exp is not None:
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=UTC)
+            if exp <= datetime.now(UTC):
+                return "expired", row
+    if not row.enabled:
+        return "disabled", row
+    return "ready", row
+
+
+def feature_view(db: Session, feature: Feature) -> dict[str, Any]:
+    """What the UI shows about a feature (never a key)."""
+    from services.app_entitlements import entitlement_view, requires_license
+
+    state, row = feature_state(db, feature)
+    out: dict[str, Any] = {"feature": feature.id, "state": state, "title": feature.title,
+                           "summary": feature.summary, "app_id": feature.app_id}
+    if row is not None:
+        out["licence_required"] = requires_license(row)
+        out["licence"] = entitlement_view(row)
+    return out
+
+
+#: How long a plugin's health answer is trusted (GET /api/v1/features).
+RUNNING_CACHE_S = 10.0
+RUNNING_TIMEOUT_S = 2.0
+_running: dict[str, tuple[float, bool]] = {}
+
+
+async def is_running(feature: Feature, client: Any) -> bool:
+    """Whether the plugin answers its health check now (cached briefly), on
+    ``client`` (the gateway's httpx client). For the UI only: "managed by
+    Sites (not running)" on its cameras."""
+    import httpx
+
+    hit = _running.get(feature.id)
+    if hit and time.monotonic() - hit[0] < RUNNING_CACHE_S:
+        return hit[1]
+    try:
+        r = await client.get(f"{feature.base_url}/health", timeout=RUNNING_TIMEOUT_S)
+        ok = r.is_success
+    except httpx.HTTPError:
+        ok = False
+    _running[feature.id] = (time.monotonic(), ok)
+    return ok
+
+
+def feature_for_prefix(path: str) -> tuple[Feature, GatewayPrefix] | None:
+    for f in FEATURES.values():
+        for p in f.prefixes:
+            if path == p.path or path.startswith(p.path + "/"):
+                return f, p
+    return None
+
 #: How long a lookup of the providing app is trusted.
-_CACHE_S = 15.0
+_CACHE_S = 2.0
 _cache: dict[str, tuple[float, Any]] = {}
 
 
@@ -56,10 +191,9 @@ def feature_for_app(row: Any) -> Feature | None:
 
 
 def _providing_app(db: Session, feature: Feature) -> Any:
-    from models import InstalledApp
-
-    row = db.get(InstalledApp, feature.app_id)
-    return row if feature_for_app(row) is feature else None
+    """The app, while the feature may run (enabled, licensed, in date)."""
+    state, row = feature_state(db, feature)
+    return row if state == "ready" else None
 
 
 def provider_for(provider_id: str):

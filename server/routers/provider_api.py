@@ -114,6 +114,14 @@ def _may_manage(db: Session, user: User, camera_id: int) -> None:
         raise HTTPException(status_code=403, detail="the user may not manage this camera")
 
 
+def _feature_ready(db: Session, caller: ProviderCaller) -> None:
+    """Writes (new cameras, changes) only while the feature may run."""
+    from services.pro_features import feature_state
+
+    if feature_state(db, caller.feature)[0] != "ready":
+        raise HTTPException(status_code=402, detail="the feature is not licensed or not enabled")
+
+
 def _own_camera(db: Session, caller: ProviderCaller, camera_id: int) -> Camera:
     cam = db.get(Camera, camera_id)
     if cam is None or cam.deleted_at is not None or (cam.managed_by or "") != caller.id:
@@ -210,6 +218,7 @@ async def create_camera(body: ProviderCameraIn, request: Request, caller: Provid
     from routers.cameras import create_camera_checked
     from schemas import CameraCreate
 
+    _feature_ready(db, caller)
     taken = db.query(Camera.id).filter(Camera.managed_by == caller.id, Camera.external_ref == body.external_ref,
                                        Camera.deleted_at.is_(None)).first()
     if taken:
@@ -235,6 +244,7 @@ async def create_camera(body: ProviderCameraIn, request: Request, caller: Provid
 async def update_camera(camera_id: int, body: ProviderCameraPatch, request: Request,
                         caller: ProviderCaller = Depends(_provider), user: User = Depends(_acting_user),
                         db: Session = Depends(get_db)):
+    _feature_ready(db, caller)
     cam = _own_camera(db, caller, camera_id)
     _may_manage(db, user, cam.id)
     sub_before = bool(cam.publisher_substream)
@@ -279,7 +289,12 @@ def publish_token(camera_id: int, caller: ProviderCaller = Depends(_provider), d
     """A short publish token for the camera's path (and its sub path)."""
     from core.camera_source import PUBLISH_TOKEN_MINUTES
     from services.mediamtx_jwt_service import MediaMtxJwtService
+    from services.pro_features import feature_state
 
+    if feature_state(db, caller.feature)[0] != "ready":
+        # Disabled, unlicensed or out of date: no new stream starts (and the
+        # provider kicks the running ones).
+        raise HTTPException(status_code=402, detail="the feature is not licensed or not enabled")
     cam = _own_camera(db, caller, camera_id)
     if not cam.is_active:
         raise HTTPException(status_code=409, detail="the camera is paused")
