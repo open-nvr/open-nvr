@@ -10,7 +10,7 @@ Cameras at other places (shops, branches, warehouses) are sent to this server by
 
 Remote sites is a **plugin-provided feature** ([PLUGIN_FEATURES.md](../PLUGIN_FEATURES.md)):
 
-- **It is licensed.** A free 30-day trial covers one site and up to four cameras.
+- **It is licensed.** A free 14-day trial covers one site and up to four cameras. A longer trial can be requested from the Sites page.
 - **To start it:** install it from the App Catalog, then start the trial or enter a licence key on the Sites page.
 - **Until then** the Sites page shows what it takes. Without it, core works exactly as before.
 

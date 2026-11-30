@@ -37,7 +37,7 @@ A feature may run when the providing app is:
 2. licensed and in date, when its manifest says `entitlement: license_key`;
 3. enabled.
 
-`GET /api/v1/features` reports each feature's state: `not_installed`, `disabled`, `unlicensed`, `expired` or `ready`. It also reports the plugin's trial terms (`trial` in its manifest) and whether this server already used a trial.
+`GET /api/v1/features` reports each feature's state: `not_installed`, `disabled`, `unlicensed`, `expired` or `ready`. It also reports the plugin's trial terms (`trial` in its manifest) and whether this server already used a trial. A feature row in core's table may also name a `trial_request_url`: a page where an administrator asks for a longer trial. The UI links to it (https only) with `feature` and `server` (the server ID) in the query; the admin's browser opens it, and core never calls it. While a trial runs, the feature's page shows a strip with the days left, that link and a licence-key box.
 
 ## The gateway (`routers/pro_gateway.py`)
 
