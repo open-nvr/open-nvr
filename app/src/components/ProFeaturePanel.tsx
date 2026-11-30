@@ -10,13 +10,14 @@
 
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Boxes, KeyRound, Sparkles } from 'lucide-react'
+import { Boxes, ExternalLink, KeyRound, Sparkles } from 'lucide-react'
 import { Badge, Button } from './ui'
 import { Field, Input } from './ui/form'
 import { useSnackbar } from './Snackbar'
 import { usePermissions } from '../hooks/usePermissions'
 import { extractApiError } from '../lib/apiError'
 import { featureService, type FeatureView } from '../services/featureService'
+import { trialRequestHref } from '../lib/featureLinks'
 import { ServerIdLine } from './ServerIdLine'
 
 const STATE_TEXT: Record<FeatureView['state'], string> = {
@@ -34,6 +35,7 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   const trialDays = view.trial?.days
+  const requestHref = trialRequestHref(view)
   const canTrial = !!trialDays && !view.trial_used && (view.state === 'unlicensed' || view.state === 'disabled')
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -91,6 +93,14 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
               </Button>
             </div>
           </Field>
+          {requestHref && (
+            <p className="text-sm">
+              <a href={requestHref} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
+                Need longer, or more cameras? Request an extended trial <ExternalLink size={12} />
+              </a>
+            </p>
+          )}
           {view.licence?.server_id && <ServerIdLine id={view.licence.server_id} />}
         </div>
       )}

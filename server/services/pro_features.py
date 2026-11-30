@@ -64,6 +64,10 @@ class Feature:
     #: Shown when the feature is not available (the UI's Pro panel).
     title: str = ""
     summary: str = ""
+    #: Where an administrator asks for a longer trial (a page the admin's
+    #: browser opens, with ``feature`` and ``server`` in the query; core
+    #: itself never calls it). Empty: no such offer.
+    trial_request_url: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
     def body_limit(self, path: str) -> int:
@@ -89,6 +93,7 @@ FEATURES: dict[str, Feature] = {
         title="Remote sites",
         summary="Cameras at other places (shops, branches, warehouses), sent here by a small "
                 "agent at each place over an outgoing connection: nothing to open on their router.",
+        trial_request_url="https://opennvr.org/trial",
     ),
 }
 
@@ -136,7 +141,8 @@ def feature_view(db: Session, feature: Feature) -> dict[str, Any]:
 
     state, row = feature_state(db, feature)
     out: dict[str, Any] = {"feature": feature.id, "state": state, "title": feature.title,
-                           "summary": feature.summary, "app_id": feature.app_id}
+                           "summary": feature.summary, "app_id": feature.app_id,
+                           "trial_request_url": feature.trial_request_url or None}
     if row is not None:
         manifest = row.manifest_json if isinstance(row.manifest_json, dict) else {}
         out["licence_required"] = requires_license(row)
