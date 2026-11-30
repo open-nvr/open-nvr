@@ -17,14 +17,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/open-nvr/open-nvr/host-agent/internal/buildinfo"
 	"github.com/open-nvr/open-nvr/host-agent/internal/core"
-	"github.com/open-nvr/open-nvr/host-agent/internal/ffmpeg"
 	"github.com/open-nvr/open-nvr/host-agent/internal/metrics"
 	"github.com/open-nvr/open-nvr/host-agent/internal/nethints"
-	"github.com/open-nvr/open-nvr/host-agent/internal/onvifdisc"
 	"github.com/open-nvr/open-nvr/host-agent/internal/publisher"
 	"github.com/open-nvr/open-nvr/host-agent/internal/webcams"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/buildinfo"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/ffmpeg"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/onvifdisc"
 )
 
 // ExitReplaced is the exit code for "a newer agent was installed next to me":
