@@ -438,3 +438,31 @@ def test_provider_events_are_signed_for_their_own_purpose():
     import json
 
     assert json.loads(seen[0].content) == {"event": "camera.deleted", "data": {"camera_id": 7}}
+
+
+
+def test_the_provider_api_answers_as_the_contract_says(env):
+    """Every answer a plugin reads has the shape docs/api/pro-features.yaml
+    gives it (test_pro_features_contract.py checks the routes and requests)."""
+    from tests._contract import conforms
+
+    r = _add(env, ref="site:6/contract", publisher_substream=True)
+    assert r.status_code == 201
+    conforms(r.json(), "Camera")
+    cid = r.json()["id"]
+    conforms(env.tc.get("/api/v1/internal/provider/cameras", headers=_h(env.sites_key)).json(),
+             {"type": "array", "items": {"$ref": "#/components/schemas/Camera"}})
+    r = env.tc.patch(f"/api/v1/internal/provider/cameras/{cid}", json={"external_label": "y"},
+                     headers=_h(env.sites_key, env.ctx()))
+    conforms(r.json(), "Camera")
+    conforms(env.tc.post(f"/api/v1/internal/provider/cameras/{cid}/publish-token", headers=_h(env.sites_key)).json(),
+             "PublishToken")
+    r = env.tc.post("/api/v1/internal/provider/system-events", json={"key": "k2", "active": True},
+                    headers=_h(env.sites_key))
+    conforms(r.json(), {"type": "object", "required": ["changed"]})
+    r = env.tc.post("/api/v1/internal/provider/probe", json={"context": "site6", "devices": ["192.168.1.64"]},
+                    headers=_h(env.sites_key, env.ctx()))
+    assert r.status_code == 200, r.text
+    conforms(r.json(), "ProbeOut")
+    r = env.tc.post(f"/api/v1/internal/provider/cameras/{cid}/release", headers=_h(env.sites_key, env.ctx()))
+    conforms(r.json(), "Released")
