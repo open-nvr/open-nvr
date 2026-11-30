@@ -29,6 +29,7 @@ import httpx
 from fastapi import HTTPException
 
 from services import camera_auth_guard
+from services.camera_http import camera_http_client
 
 
 async def isapi_request(
@@ -60,7 +61,7 @@ async def isapi_request(
         camera_auth_guard.WEB, ip, username, password
     ) is not None:
         return 401, ""
-    async with httpx.AsyncClient(timeout=timeout, verify=False) as client:
+    async with camera_http_client(timeout=timeout, verify=False) as client:
         try:
             resp = await client.request(
                 method, url, content=body, headers=headers, auth=auth

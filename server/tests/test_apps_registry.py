@@ -108,7 +108,16 @@ from core.auth import (  # noqa: E402
     create_access_token, get_current_active_user, get_current_superuser,
 )
 from core.database import Base, get_db  # noqa: E402
-from models import AuditLog, Camera, InstalledApp, Role, SkillAssignment, User  # noqa: E402
+from models import (  # noqa: E402
+    AuditLog,
+    Camera,
+    InstalledApp,
+    Permission,
+    Role,
+    RolePermission,
+    SkillAssignment,
+    User,
+)
 from routers import apps as apps_router  # noqa: E402
 from routers.apps import (  # noqa: E402
     get_read_principal,
@@ -144,6 +153,9 @@ def _make_app():
             InstalledApp.__table__,
             AuditLog.__table__,
             Role.__table__,
+            # Registering as a user checks the user's permissions.
+            Permission.__table__,
+            RolePermission.__table__,
             User.__table__,
             # The app list and the config poll both report each app's
             # camera picks, which live in the claim table.
@@ -220,6 +232,18 @@ def auth_client(monkeypatch):
             email="operator@example.com",
             hashed_password="x",  # never verified — the JWT is the credential
             is_active=True,
+            # Registering an app as a user takes apps.install (a superuser has it).
+            is_superuser=True,
+            role_id=role.id,
+        )
+    )
+    session.add(
+        User(
+            username="viewer",
+            email="viewer@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
             role_id=role.id,
         )
     )
@@ -1450,3 +1474,92 @@ def test_action_disabled_app_is_409(auth_client, monkeypatch):
         "/apps/loitering-detection/actions/search", json={"query": "x"}
     )
     assert resp.status_code == 409
+
+
+# ─── A plugin's first registration, with its bootstrap token ──────────────
+
+
+@pytest.fixture
+def plugin_token(tmp_path, monkeypatch):
+    """services/pro_features.py writes one token per feature in core's
+    table; the plugin's container mounts only its own folder."""
+    from services import pro_features
+
+    monkeypatch.setenv("OPENNVR_PLUGIN_KEYS_DIR", str(tmp_path))
+    pro_features.ensure_bootstrap_tokens()
+    return (tmp_path / "sites" / "token").read_text().strip()
+
+
+def _register_plugin(client, token, app_id="sites"):
+    return client.post(
+        "/apps/register",
+        json={"url": f"http://{app_id}:9400", "wants_key": True,
+              "manifest": _manifest(id=app_id, name=app_id, provides=["feature:sites"])},
+        headers={"X-OpenNVR-Plugin-Token": token},
+    )
+
+
+def test_a_plugin_registers_with_its_bootstrap_token_and_gets_its_own_key(auth_client, plugin_token):
+    resp = _register_plugin(auth_client, plugin_token)
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get("api_key", "").startswith("oak_sites_")
+
+
+def test_a_bootstrap_token_registers_nothing_else(auth_client, plugin_token, tmp_path):
+    # Another app id: not the one core's table gives this token.
+    assert _register_plugin(auth_client, plugin_token, app_id="loitering-detection").status_code == 401
+    # A wrong token.
+    assert _register_plugin(auth_client, "not-the-token").status_code == 401
+    # Token files are written once and kept.
+    from services import pro_features
+
+    pro_features.ensure_bootstrap_tokens()
+    assert (tmp_path / "sites" / "token").read_text().strip() == plugin_token
+
+
+def test_only_features_in_cores_table_have_a_token(plugin_token, tmp_path):
+    from services import pro_features
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(f.app_id for f in pro_features.FEATURES.values())
+    assert not pro_features.bootstrap_token_ok("loitering-detection", plugin_token)
+
+
+
+def test_registering_an_app_as_a_user_needs_apps_install(auth_client):
+    """A registration replaces an app's address and manifest and can hand
+    out its key: a signed-in user without apps.install may not."""
+    token = create_access_token({"sub": "viewer"})
+    resp = auth_client.post(
+        "/apps/register",
+        json={"url": "http://loitering:9200", "manifest": _manifest(), "wants_key": True},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+    with auth_client.session_factory() as s:
+        assert s.query(InstalledApp).count() == 0
+
+
+def test_a_features_plugin_registers_only_as_itself(auth_client, plugin_token):
+    """Neither the site key nor an administrator may (re)register the app a
+    feature's plugin is: that would hand its key, and the feature, over."""
+    body = {"url": "http://sites:9400", "wants_key": True,
+            "manifest": _manifest(id="sites", name="sites", provides=["feature:sites"])}
+    assert auth_client.post("/apps/register", json=body,
+                            headers={"X-Internal-Api-Key": _effective_internal_key()}).status_code == 403
+    admin = create_access_token({"sub": "operator"})
+    assert auth_client.post("/apps/register", json=body,
+                            headers={"Authorization": f"Bearer {admin}"}).status_code == 403
+    # Its bootstrap token works once, while it has no key; then it is refused.
+    first = _register_plugin(auth_client, plugin_token)
+    assert first.status_code == 200
+    assert _register_plugin(auth_client, plugin_token).status_code == 409
+    # Its own key keeps working.
+    own = auth_client.post("/apps/register", json={"url": "http://sites:9400", "manifest": body["manifest"]},
+                           headers={"X-Internal-Api-Key": first.json()["api_key"]})
+    assert own.status_code == 200
+
+
+def test_a_bootstrap_token_that_is_not_text_is_refused_cleanly(auth_client, plugin_token):
+    resp = auth_client.post("/apps/register", json={"url": "http://sites:9400", "manifest": _manifest(id="sites")},
+                            headers={"X-OpenNVR-Plugin-Token": "töken".encode("latin-1")})
+    assert resp.status_code == 401

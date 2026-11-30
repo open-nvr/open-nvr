@@ -29,6 +29,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes, Check, Copy, Download, ExternalLink, KeyRound, RefreshCw, Search, Settings2, Trash2 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
+import { copyText } from '../lib/copyText'
+import { ServerIdLine } from '../components/ServerIdLine'
 import { extractApiError } from '../lib/apiError'
 import { Modal } from '../components/Modal'
 import { useSnackbar } from '../components/Snackbar'
@@ -150,6 +152,8 @@ export type Entitlement = {
   limits?: Record<string, any>
   checked_at?: string | null
   has_license_key: boolean
+  /** This server's ID, for a licence sold for one server. */
+  server_id?: string
 }
 
 /** A small pricing badge for cards and listings; nothing for free apps. */
@@ -396,26 +400,6 @@ export function isForbidden(e: any): boolean {
 // than the curated catalog (its own overlay, a developer's compose file).
 export function isNotFound(e: any): boolean {
   return e?.status === 404 || e?.response?.status === 404
-}
-
-// Copies text to the clipboard, or falls back to execCommand: the
-// clipboard API is unavailable in non-secure (plain-HTTP) or sandboxed
-// contexts, and an operator on a LAN http:// deployment still needs to
-// copy the command.
-async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  const ok = document.execCommand('copy')
-  document.body.removeChild(ta)
-  if (!ok) throw new Error('copy command rejected')
 }
 
 // A command or file to copy, with its Copy button: the install modal's
@@ -1794,6 +1778,7 @@ function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           </span>
         )}
       </div>
+      {isAdmin && ent?.server_id && <ServerIdLine id={ent.server_id} />}
       {isAdmin && (
         <div className="flex items-center gap-2">
           <input

@@ -878,6 +878,11 @@ class CameraResponse(CameraBase):
         return v or "opennvr"
 
     deleted_at: datetime | None = None
+    # A camera owned by a provider (an installed app or plugin): its id and
+    # where the camera is, in its words. Read-only here: only the provider
+    # API sets them, never a camera create or update.
+    managed_by: str | None = None
+    external_label: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
     # Optional MediaMTX provisioning info (populated at creation time)
