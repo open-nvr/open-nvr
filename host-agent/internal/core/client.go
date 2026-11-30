@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/open-nvr/open-nvr/host-agent/internal/onvifdisc"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/onvifdisc"
 )
 
 // ErrRejected is core's single answer to a wrong key, a proxied request or a
@@ -85,7 +85,7 @@ type Report struct {
 
 // OnvifScan is one WS-Discovery round: when, and what answered.
 type OnvifScan struct {
-	ScannedAt float64            `json:"scanned_at"`
+	ScannedAt float64 `json:"scanned_at"`
 	// The request this round answered (0 for a background round): core
 	// matches it against the sequence it asked for, so no shared clock.
 	Seq     int                `json:"seq"`

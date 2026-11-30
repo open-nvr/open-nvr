@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/open-nvr/open-nvr/host-agent/internal/proc"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/proc"
 )
 
 // Enumerate lists the webcams through ffmpeg's own device listing (DirectShow

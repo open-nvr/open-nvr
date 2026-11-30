@@ -55,6 +55,188 @@ function Configure-Value([string]$Key, [string]$Label, [string]$Default, [string
     Set-EnvValue $Key (Ask-Value $Label $Default)
 }
 
+# -- The admin login, release notices and the install count ---------------
+# docs/WHAT_OPENNVR_SENDS.md is the promise these functions keep: nothing
+# leaves this machine unless a person typed an address or answered y, and a
+# script is never asked.
+
+# A person is at the keyboard. OPENNVR_INSTALLER_INTERACTIVE=1/0 overrides
+# the console test (the tests drive the prompts through a pipe).
+function Test-InstallerInteractive {
+    if ($env:OPENNVR_INSTALLER_INTERACTIVE -eq '1') { return $true }
+    if ($env:OPENNVR_INSTALLER_INTERACTIVE -eq '0') { return $false }
+    try { return -not ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) } catch { return $false }
+}
+# One line from the person, or $null when the input has ended. On redirected,
+# exhausted input Read-Host returns "" forever without throwing, so a loop
+# that re-asks on an empty answer must be told the input is gone.
+function Read-PromptLine([string]$Prompt) {
+    try {
+        if ([Console]::IsInputRedirected) {
+            Write-Host "  ${Prompt}: " -NoNewline
+            $line = [Console]::In.ReadLine()
+            Write-Host ''
+            return $line
+        }
+    } catch { return $null }
+    try { return (Read-Host "  $Prompt") } catch { return $null }
+}
+# Shape only; whether the address is real is what the confirmation mail is for.
+function Test-LooksLikeEmail([string]$Value) {
+    if ([string]::IsNullOrEmpty($Value) -or $Value.Length -gt 254) { return $false }
+    return $Value -cmatch '^[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$'
+}
+
+# The first admin account. On a fresh install with a person present, their
+# email address is the login name; it is stored on this machine only.
+function Configure-AdminAccount {
+    # An existing installation keeps its admin: the account is already in
+    # the database under that name. A script gets the two questions it
+    # always got, with the same defaults.
+    if (-not $script:FreshEnv -or -not (Test-InstallerInteractive)) {
+        Configure-Value DEFAULT_ADMIN_USERNAME 'Administrator username' 'admin' `
+            'Login name for the first OpenNVR admin account.' 'yes' `
+            'You pick this yourself - no external account involved.'
+        Configure-Value DEFAULT_ADMIN_EMAIL 'Administrator email' 'admin@opennvr.local' `
+            'Contact email tied to the admin account.' 'yes' `
+            'Any address works; the placeholder is fine for an offline setup.'
+        return
+    }
+    Write-Host ''
+    Write-Host '  Your email address is the login name of the first OpenNVR admin account.'
+    Write-Host '    It stays on this machine. Type "admin" for a plain admin login instead.'
+    while ($true) {
+        $answer = Read-PromptLine 'Administrator email (your login)'
+        if ($null -eq $answer) { $answer = 'admin' }
+        $answer = $answer.Trim().ToLowerInvariant()
+        if ($answer -eq 'admin') {
+            Set-EnvValue DEFAULT_ADMIN_USERNAME 'admin'
+            Set-EnvValue DEFAULT_ADMIN_EMAIL 'admin@opennvr.local'
+            Ok 'Admin login: admin'
+            return
+        }
+        if (-not (Test-LooksLikeEmail $answer)) {
+            Warn 'That is not an email address. Type one, or "admin".'
+        } elseif ($answer.Length -gt 50) {
+            Warn 'A login name can be at most 50 characters. Type a shorter address, or "admin".'
+        } else {
+            Set-EnvValue DEFAULT_ADMIN_USERNAME $answer
+            Set-EnvValue DEFAULT_ADMIN_EMAIL $answer
+            Ok "Admin login: $answer"
+            return
+        }
+    }
+}
+
+# POST one address to the notices service. 0 = accepted (a confirmation
+# mail is on its way), 1 = refused as not an address, 2 = not reachable.
+function Send-NoticesAddress([string]$Email) {
+    $base = if ($env:OPENNVR_NOTIFY_URL) { $env:OPENNVR_NOTIFY_URL } else { 'https://updates.opennvr.org' }
+    $body = @{ email = $Email; source = 'installer' } | ConvertTo-Json -Compress
+    try {
+        Invoke-WebRequest -Uri "$($base.TrimEnd('/'))/v1/subscribe" -Method Post -Body $body `
+            -ContentType 'application/json' -TimeoutSec 10 -UseBasicParsing | Out-Null
+        return 0
+    } catch {
+        $status = 0
+        try { $status = [int]$_.Exception.Response.StatusCode } catch { $status = 0 }
+        if ($status -eq 400) { return 1 }
+        return 2
+    }
+}
+function Request-ReleaseNotices([string]$Email) {
+    switch (Send-NoticesAddress $Email) {
+        0 { Set-EnvValue RELEASE_NOTICES 'subscribed'
+            Ok "Check $Email for a confirmation link from OpenNVR. Nothing is sent until you use it." }
+        1 { Warn "OpenNVR did not accept $Email as an email address. Nothing was stored. Sign up any time at https://opennvr.org/notify/" }
+        default { Warn 'Could not reach OpenNVR from here, so nothing was sent. Sign up any time at https://opennvr.org/notify/' }
+    }
+}
+
+# Release notices by email. Asked once; typing an address is the consent.
+# The admin login is offered but never used unless the person says so.
+function Configure-ReleaseNotices {
+    # A script says what it wants in the environment and is never asked.
+    if (-not [string]::IsNullOrWhiteSpace($env:OPENNVR_NOTIFY_EMAIL)) {
+        $wanted = $env:OPENNVR_NOTIFY_EMAIL.Trim().ToLowerInvariant()
+        if ($wanted -in @('no', 'off', 'false', '0')) { Set-EnvValue RELEASE_NOTICES 'declined' }
+        elseif (Test-LooksLikeEmail $wanted) { Request-ReleaseNotices $wanted }
+        else { Warn 'OPENNVR_NOTIFY_EMAIL is not an email address; no release notices were requested.' }
+        return
+    }
+    if (-not [string]::IsNullOrWhiteSpace((Get-EnvValue RELEASE_NOTICES))) { return }   # answered on an earlier run
+    if (-not (Test-InstallerInteractive)) { return }
+
+    $adminEmail = Get-EnvValue DEFAULT_ADMIN_EMAIL
+    $sameHint = ''
+    if ((Test-LooksLikeEmail $adminEmail) -and -not $adminEmail.EndsWith('.local')) {
+        $sameHint = ", `"same`" for $adminEmail"
+    } else {
+        $adminEmail = ''
+    }
+    Write-Host ''
+    Write-Host '  ----------------------------------------------------------------'
+    Write-Host '   Get more out of this box'
+    Write-Host ''
+    Write-Host '   OpenNVR is moving fast. One short mail per release tells you'
+    Write-Host '   what your installation can do next.'
+    Write-Host ''
+    Write-Host '     + Security fixes, the day they ship'
+    Write-Host '     + New releases and what they add'
+    Write-Host '     + New apps, new camera and hardware support'
+    Write-Host '     + Performance gains you get by updating'
+    Write-Host ''
+    Write-Host '   About 2 mails a month. Unsubscribe in one click.'
+    Write-Host '   Your email goes to OpenNVR only and is never shared or sold.'
+    Write-Host '  ----------------------------------------------------------------'
+    while ($true) {
+        $answer = Read-PromptLine "Email (or type `"no`" to skip$sameHint)"
+        if ($null -eq $answer) { $answer = 'no' }
+        $answer = $answer.Trim().ToLowerInvariant()
+        if ($answer -in @('no', 'n', 'skip')) {
+            Set-EnvValue RELEASE_NOTICES 'declined'
+            Info 'Skipped. You can sign up any time at https://opennvr.org/notify/'
+            return
+        }
+        if ($answer -in @('same', 'y', 'yes')) {
+            if ($adminEmail) { $answer = $adminEmail }
+            else { Warn 'Type the address itself, or "no" to skip.'; continue }
+        }
+        if (Test-LooksLikeEmail $answer) { Request-ReleaseNotices $answer; return }
+        Warn 'That is not an email address. Type one, or "no" to skip.'
+    }
+}
+
+# The install count: a random ID, the version and the platform, once a day
+# with the update check (server/updater/ping.py). Asked once, no default.
+function Configure-InstallCount {
+    $wanted = if ($env:OPENNVR_INSTALL_COUNT) { $env:OPENNVR_INSTALL_COUNT.Trim().ToLowerInvariant() } else { '' }
+    if ($wanted -in @('on', 'yes', 'true', '1')) { Set-EnvValue INSTALL_COUNT 'on'; Ok 'Install count: on (OPENNVR_INSTALL_COUNT)'; return }
+    if ($wanted -in @('off', 'no', 'false', '0')) { Set-EnvValue INSTALL_COUNT 'off'; return }
+    if (-not [string]::IsNullOrWhiteSpace((Get-EnvValue INSTALL_COUNT))) { return }     # answered on an earlier run
+    if (-not (Test-InstallerInteractive)) { return }
+    Write-Host ''
+    Write-Host '  May we count this installation?'
+    Write-Host '    It tells us how many OpenNVR boxes are running, on which versions and'
+    Write-Host '    hardware, which decides where the work goes.'
+    Write-Host '    Sends once a day: a random install ID, the version, the platform'
+    Write-Host '    (for example linux/arm64). No email, no camera data, and the IP'
+    Write-Host '    address is not stored.'
+    while ($true) {
+        $answer = Read-PromptLine 'Count this installation? (y/n)'
+        if ($null -eq $answer) { $answer = 'n' }
+        $answer = $answer.Trim().ToLowerInvariant()
+        if ($answer -in @('y', 'yes')) {
+            Set-EnvValue INSTALL_COUNT 'on'
+            Ok 'Counted from the next update check. Turn it off any time: INSTALL_COUNT=off in .env'
+            return
+        }
+        if ($answer -in @('n', 'no')) { Set-EnvValue INSTALL_COUNT 'off'; Info 'Not counted.'; return }
+        Info 'Please type y or n.'
+    }
+}
+# -- end of the admin login, release notices and the install count --
+
 # Docker's platform vocabulary ('amd64'/'arm64'), not .NET's. Returns an
 # empty string for anything unrecognised, which disables the preflight
 # rather than guessing a platform string and rejecting a valid install.
@@ -368,12 +550,7 @@ function Prepare-Environment {
     # Curated, explained settings. Enter keeps the [default]; all local.
     Write-Host ''
     Write-Host '  -- Basic settings -------------------------------------'
-    Configure-Value DEFAULT_ADMIN_USERNAME 'Administrator username' 'admin' `
-        'Login name for the first OpenNVR admin account.' 'yes' `
-        'You pick this yourself - no external account involved.'
-    Configure-Value DEFAULT_ADMIN_EMAIL 'Administrator email' 'admin@opennvr.local' `
-        'Contact email tied to the admin account.' 'yes' `
-        'Any address works; the placeholder is fine for an offline setup.'
+    Configure-AdminAccount
     Configure-Value RECORDINGS_PATH 'Recordings folder on this machine' $script:DefaultRecordings `
         'Host directory where recorded video segments are written.' 'yes' `
         'Created automatically if it does not exist yet.'
@@ -387,6 +564,11 @@ function Prepare-Environment {
 
     $recordings = Get-EnvValue RECORDINGS_PATH
     if (-not (Test-Path $recordings)) { try { New-Item -ItemType Directory -Force -Path $recordings | Out-Null } catch { Warn 'Could not create recordings directory; Docker will try' } }
+
+    # The only two things that can leave this machine for the project, each
+    # asked once and each skipped for a script (docs/WHAT_OPENNVR_SENDS.md).
+    Configure-ReleaseNotices
+    Configure-InstallCount
 }
 
 function Find-ExampleCompose([string]$Name) {
