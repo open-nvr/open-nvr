@@ -2130,6 +2130,14 @@ async def delete_camera(
         except Exception as e:
             camera_logger.error(f"Failed to write audit log: {e}", exc_info=True)
 
+        # A camera a provider (plugin) feeds: tell it, so it stops carrying
+        # the camera now (its own reconcile pass is the backstop).
+        if camera.managed_by:
+            from services.provider_events import send_soon
+
+            send_soon(camera.managed_by, "camera.deleted",
+                      {"camera_id": camera_id, "external_ref": camera.external_ref})
+
         return {"message": "Camera deleted successfully"}
 
     except HTTPException:

@@ -788,6 +788,30 @@ async def get_stream_uri_digest(
     return _xml_text(uri_match.group(1))
 
 
+async def get_snapshot_uri_digest(
+    ip: str,
+    username: str,
+    password: str,
+    profile_token: str,
+    port: int = 80,
+    scheme: str = "http",
+) -> str | None:
+    """The JPEG snapshot URI of a profile (ONVIF GetSnapshotUri), or None."""
+    try:
+        capabilities = await get_capabilities(ip, username, password, port, scheme)
+        media_url = capabilities.get("media") or f"{scheme}://{ip}:{port}/onvif/media_service"
+    except Exception:
+        media_url = f"{scheme}://{ip}:{port}/onvif/media_service"
+    body = f"""<trt:GetSnapshotUri>
+      <trt:ProfileToken>{profile_token}</trt:ProfileToken>
+    </trt:GetSnapshotUri>"""
+    status, text = await _onvif_request(media_url, body, username, password)
+    if status != 200:
+        return None
+    m = re.search(r"<tt:Uri>([^<]+)</tt:Uri>", text)
+    return _xml_text(m.group(1)) if m else None
+
+
 # Common ONVIF control ports across vendors (kept in sync with the discovery
 # scan in onvif_service._ONVIF_CANDIDATE_PORTS). 443/8443 are included so a
 # camera that serves ONVIF over TLS only is still resolved (each port is probed
