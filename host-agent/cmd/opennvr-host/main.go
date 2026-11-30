@@ -23,9 +23,9 @@ import (
 	"time"
 
 	"github.com/open-nvr/open-nvr/host-agent/internal/agent"
-	"github.com/open-nvr/open-nvr/host-agent/internal/buildinfo"
-	"github.com/open-nvr/open-nvr/host-agent/internal/logx"
-	"github.com/open-nvr/open-nvr/host-agent/internal/singleton"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/buildinfo"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/logx"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/singleton"
 )
 
 func main() {

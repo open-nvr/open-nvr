@@ -11,7 +11,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
@@ -232,7 +232,15 @@ async def test_other_frames_are_forwarded(
     await setup_mock_config_entry(hass, entry)
     [stream] = mock_stream.instances
     seen = []
-    async_dispatcher_connect(hass, signal_frame(entry.entry_id), seen.append)
+
+    # A @callback runs in the event loop, in the order sent, as the
+    # integration's own listener does; a plain function would be run in a
+    # worker thread, and two frames could land in either order.
+    @callback
+    def on_frame(frame: dict) -> None:
+        seen.append(frame)
+
+    async_dispatcher_connect(hass, signal_frame(entry.entry_id), on_frame)
     for kind in ("heartbeat", "subscribed", "app_alert", "media_ready"):
         stream.on_frame({"v": 2, "seq": 9, "event_type": kind, "payload": {}})
     await hass.async_block_till_done()
