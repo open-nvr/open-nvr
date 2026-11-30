@@ -43,14 +43,8 @@ export function proRequired(err: unknown): FeatureView | null {
 export const featureService = {
   list: async (): Promise<FeatureView[]> => (await api.get('/api/v1/features')).data,
   /** Start the plugin's trial: a trial licence the plugin itself checks,
-   *  then switch it on. */
-  startTrial: async (appId: string) => {
-    await appsService.setAppLicense(appId, 'trial')
-    await appsService.enableApp(appId)
-  },
-  enterLicence: async (appId: string, key: string) => {
-    await appsService.setAppLicense(appId, key)
-    await appsService.enableApp(appId)
-  },
+   *  then switch it on (the same as an app's, appsService). */
+  startTrial: (appId: string) => appsService.startTrial(appId),
+  enterLicence: (appId: string, key: string) => appsService.enterLicence(appId, key),
   enable: (appId: string) => appsService.enableApp(appId),
 }

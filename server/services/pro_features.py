@@ -144,16 +144,13 @@ def feature_view(db: Session, feature: Feature) -> dict[str, Any]:
                            "summary": feature.summary, "app_id": feature.app_id,
                            "trial_request_url": feature.trial_request_url or None}
     if row is not None:
-        manifest = row.manifest_json if isinstance(row.manifest_json, dict) else {}
         out["licence_required"] = requires_license(row)
         out["licence"] = entitlement_view(row)
         # The plugin's own trial terms (its manifest), and whether this
         # server already had one: the plugin's licence check decides.
-        trial = manifest.get("trial")
-        out["trial"] = trial if isinstance(trial, dict) else None
-        from services.app_entitlements import trial_used_until
+        from services.app_entitlements import trial_view
 
-        out["trial_used"] = (row.entitlement_plan or "") == "trial" or trial_used_until(row, db) is not None
+        out.update(trial_view(row, db))
     return out
 
 
