@@ -808,6 +808,11 @@ def test_licensed_app_cannot_be_enabled_without_an_accepted_key(licensed):
     # state still learns, e.g., that a trial was already used.
     assert calls[-1]["json"]["previous"] == {"status": "unverified", "plan": None, "expires_at": None,
                                              "trial_until": None}
+    # And this server's ID, for a licence sold for one server; the admin
+    # sees the same ID beside the licence box.
+    from services.server_identity import server_id
+
+    assert calls[-1]["json"]["server_id"] == server_id() == r.json()["entitlement"]["server_id"]
     assert "X-Internal-Api-Key" in calls[-1]["headers"]
     assert "BAD" not in tc.get("/apps", headers=_site()).text
 
