@@ -202,6 +202,15 @@ export function Integrations() {
               Add the bot to the chat first. Alerts and workflow messages (webhook: to this name) are sent here.
               Test checks the bot can post to the chat without sending anything.
             </p>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="accent-[var(--accent)]" checked={!!config.approvals} onChange={e => setConfig({...config, approvals: e.target.checked})} />
+              Ask a person here (workflow questions come with reply buttons)
+            </label>
+            {config.approvals && (
+              <Field label="Who may answer (Telegram user id = OpenNVR username, one per line)">
+                <textarea className="input" rows={3} value={typeof config.approvers === 'string' ? config.approvers : Object.entries(config.approvers || {}).map(([k, v]) => `${k} = ${v}`).join('\n')} onChange={e => setConfig({...config, approvers: e.target.value})} placeholder={'123456789 = guard1'} />
+              </Field>
+            )}
           </>
         )
       case 'slack':
