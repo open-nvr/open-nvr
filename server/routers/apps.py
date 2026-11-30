@@ -574,18 +574,32 @@ def _internal_api_key() -> str:
         return os.environ.get("INTERNAL_API_KEY", "")
 
 
+class PluginBootstrap:
+    """A plugin's first registration with its bootstrap token
+    (services/pro_features.py): it may register the one app id core's
+    feature table names for it, and is given its own key. Nothing else."""
+
+    def __init__(self, token: str) -> None:
+        self.token = token
+
+
 def get_register_principal(
     request: Request,
     x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
+    x_plugin_token: str | None = Header(default=None, alias="X-OpenNVR-Plugin-Token"),
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
     db: Session = Depends(get_db),
-) -> User | AppPrincipal | None:
+) -> User | AppPrincipal | PluginBootstrap | None:
     """Authenticate a registration call.
 
     Returns the ``User`` for the JWT path, or ``None`` for the
     service-key path (audit-logged as the ``app-sdk`` service
-    identity). Raises 401 when neither credential is valid.
+    identity), or a :class:`PluginBootstrap` for a plugin's bootstrap
+    token (checked against the app id in the body). Raises 401 when no
+    credential is valid.
     """
+    if x_plugin_token and not x_internal_api_key and credentials is None:
+        return PluginBootstrap(x_plugin_token)
     return _service_or_user_principal(x_internal_api_key, credentials, db, request)
 
 
@@ -990,6 +1004,35 @@ async def register_app(
         )
     # An app key registers only the app it was minted for.
     _own_app_only(principal, str(manifest["id"]))
+    # A signed-in user registers apps only with apps.install, as for
+    # installing one: a registration replaces the app's address and manifest
+    # (what it may do on the apps bus), and can hand out its key.
+    if isinstance(principal, User):
+        from core.permissions import user_has_permission
+
+        if not user_has_permission(principal, "apps.install"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Registering an app needs the apps.install permission")
+    from services.pro_features import FEATURES, bootstrap_token_ok
+
+    feature_app = any(f.app_id == str(manifest["id"]) for f in FEATURES.values())
+    existing = db.query(InstalledApp).filter(InstalledApp.id == str(manifest["id"])).first()
+    # A plugin's bootstrap token registers only the app id core's feature
+    # table names for it, only while that app holds no key (its first start,
+    # or after an administrator revoked its key), and is no identity after.
+    if isinstance(principal, PluginBootstrap):
+        if not bootstrap_token_ok(str(manifest["id"]), principal.token):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid plugin token")
+        if existing is not None and existing.api_key_hash:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail="This plugin already has its key; an administrator can revoke it")
+        principal = None
+    # A feature's plugin registers only as itself: its own key or its
+    # bootstrap token. Neither a user nor the site key may (re)register it:
+    # that would hand its key, and the feature, to whoever did.
+    elif feature_app and not isinstance(principal, AppPrincipal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This plugin registers with its own key or its bootstrap token")
 
     url_error = validate_app_url(request.url)
     if url_error is not None:
@@ -1062,6 +1105,10 @@ async def register_app(
         issued_key = issue_key(db, row)
     db.commit()
     db.refresh(row)
+    if feature_app:
+        from services.pro_features import forget
+
+        forget(str(manifest["id"]))  # core's view of the plugin (its key, its address)
     # The users file carries each app's permissions as well as its
     # credential. It used to be rewritten only when a key was issued, so
     # an upgrade whose manifest asked for a new event scope was granted

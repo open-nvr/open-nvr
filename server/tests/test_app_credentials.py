@@ -799,7 +799,20 @@ def test_licensed_app_cannot_be_enabled_without_an_accepted_key(licensed):
     # The key went to the app over the site-key-gated verify route, and
     # is never readable back.
     assert calls[-1]["url"] == "http://paid:9200/entitlement/verify"
-    assert calls[-1]["json"] == {"license_key": "BAD"}
+    # What core sends fits the plugin contract (docs/api/pro-features.yaml).
+    from tests._contract import conforms
+
+    conforms(calls[-1]["json"], "VerifyIn")
+    assert calls[-1]["json"]["license_key"] == "BAD"
+    # With what core recorded before (nothing verified yet): an app that lost its own
+    # state still learns, e.g., that a trial was already used.
+    assert calls[-1]["json"]["previous"] == {"status": "unverified", "plan": None, "expires_at": None,
+                                             "trial_until": None}
+    # And this server's ID, for a licence sold for one server; the admin
+    # sees the same ID beside the licence box.
+    from services.server_identity import server_id
+
+    assert calls[-1]["json"]["server_id"] == server_id() == r.json()["entitlement"]["server_id"]
     assert "X-Internal-Api-Key" in calls[-1]["headers"]
     assert "BAD" not in tc.get("/apps", headers=_site()).text
 
@@ -809,10 +822,52 @@ def test_licensed_app_cannot_be_enabled_without_an_accepted_key(licensed):
     assert ent["status"] == "valid" and ent["plan"] == "pro"
     assert ent["limits"] == {"cameras": 8} and ent["expires_at"].startswith("2099")
     assert tc.post("/apps/paid-app/enable").json()["enabled"] is True
+    tc.post("/apps/paid-app/license/verify")
+    prev = calls[-1]["json"]["previous"]
+    assert prev["status"] == "valid" and prev["plan"] == "pro" and prev["expires_at"].startswith("2099")
     # Stored encrypted, not in the clear.
     s = SessionLocal()
     row = s.get(InstalledApp, "paid-app")
     assert row.license_key_encrypted and "GOOD-KEY" not in row.license_key_encrypted
+    s.close()
+
+
+def test_licences_are_re_checked_once_a_day(licensed):
+    """A verdict older than a day is asked for again (services/licence_recheck.py):
+    what the app says now replaces it, a fresh one is left alone, and an app
+    that does not answer keeps its verdict."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from services import licence_recheck
+
+    tc, SessionLocal, calls, state = licensed
+    tc.put("/apps/paid-app/license", json={"license_key": "GOOD-KEY"})
+    n = len(calls)
+    now = datetime.now(UTC)
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, now)) == {}
+    assert len(calls) == n
+
+    later = now + timedelta(hours=25)
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, later)) == {"paid-app": "valid"}
+    assert len(calls) == n + 1 and calls[-1]["json"]["license_key"] == "GOOD-KEY"
+
+    # The app has since withdrawn this key: the next daily check records that.
+    s = SessionLocal()
+    from services.app_entitlements import store_license_key
+
+    row = s.get(InstalledApp, "paid-app")
+    store_license_key(row, "WITHDRAWN")
+    row.entitlement_status, row.entitlement_checked_at = "valid", now
+    s.commit()
+    s.close()
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, later)) == {"paid-app": "invalid"}
+
+    # Unreachable: the last verdict stands.
+    state["reachable"] = False
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, later + timedelta(days=2))) ==         {"paid-app": "invalid"}
+    s = SessionLocal()
+    assert s.get(InstalledApp, "paid-app").entitlement_status == "invalid"
     s.close()
 
 

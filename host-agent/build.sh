@@ -24,7 +24,7 @@ else
     SRC_HASH=$(cd "$(dirname "$0")" && find . -name '*.go' -o -name 'go.mod' -o -name 'go.sum' | sort | xargs cat | sha256sum | cut -c1-8)
     BUILD="$VERSION+src$SRC_HASH"
 fi
-PKG=github.com/open-nvr/open-nvr/host-agent/internal/buildinfo
+PKG=github.com/open-nvr/open-nvr/host-agent/pkg/buildinfo
 
 for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
     os=${t%/*}
