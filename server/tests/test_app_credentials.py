@@ -832,6 +832,45 @@ def test_licensed_app_cannot_be_enabled_without_an_accepted_key(licensed):
     s.close()
 
 
+def test_licences_are_re_checked_once_a_day(licensed):
+    """A verdict older than a day is asked for again (services/licence_recheck.py):
+    what the app says now replaces it, a fresh one is left alone, and an app
+    that does not answer keeps its verdict."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from services import licence_recheck
+
+    tc, SessionLocal, calls, state = licensed
+    tc.put("/apps/paid-app/license", json={"license_key": "GOOD-KEY"})
+    n = len(calls)
+    now = datetime.now(UTC)
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, now)) == {}
+    assert len(calls) == n
+
+    later = now + timedelta(hours=25)
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, later)) == {"paid-app": "valid"}
+    assert len(calls) == n + 1 and calls[-1]["json"]["license_key"] == "GOOD-KEY"
+
+    # The app has since withdrawn this key: the next daily check records that.
+    s = SessionLocal()
+    from services.app_entitlements import store_license_key
+
+    row = s.get(InstalledApp, "paid-app")
+    store_license_key(row, "WITHDRAWN")
+    row.entitlement_status, row.entitlement_checked_at = "valid", now
+    s.commit()
+    s.close()
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, later)) == {"paid-app": "invalid"}
+
+    # Unreachable: the last verdict stands.
+    state["reachable"] = False
+    assert asyncio.run(licence_recheck.recheck_once(SessionLocal, later + timedelta(days=2))) ==         {"paid-app": "invalid"}
+    s = SessionLocal()
+    assert s.get(InstalledApp, "paid-app").entitlement_status == "invalid"
+    s.close()
+
+
 def test_unreachable_app_keeps_its_last_verdict(licensed):
     tc, SessionLocal, calls, state = licensed
     tc.put("/apps/paid-app/license", json={"license_key": "GOOD-KEY"})
