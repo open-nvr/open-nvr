@@ -294,7 +294,8 @@ class IntegrationService:
 
     @staticmethod
     async def _telegram(integration: Integration, method: str, body: dict,
-                        *, transport: httpx.AsyncBaseTransport | None = None) -> dict:
+                        *, transport: httpx.AsyncBaseTransport | None = None,
+                        timeout: float = 10.0) -> dict:
         """One Bot API call as the integration's bot: ``{"success", "message",
         "result"}``. The token is in the URL, so neither it nor the URL is
         ever logged or returned; errors are Telegram's own description."""
@@ -308,7 +309,7 @@ class IntegrationService:
             try:
                 resp = await client.post(
                     f"{IntegrationService.TELEGRAM_API}/bot{token}/{method}", json=body,
-                    timeout=10.0)
+                    timeout=timeout)
             except httpx.RequestError:
                 logger.warning("telegram %s failed for integration %s (connection)",
                                method, getattr(integration, "id", "?"))
@@ -327,16 +328,19 @@ class IntegrationService:
 
     @staticmethod
     async def send_telegram(integration: Integration, text: str, *, silent: bool = False,
+                            reply_markup: dict | None = None,
                             transport: httpx.AsyncBaseTransport | None = None) -> dict:
         """A message to the integration's chat (``disable_notification`` when
-        ``silent``). Telegram caps a message at 4096 characters."""
+        ``silent``; ``reply_markup`` for buttons). Telegram caps a message at
+        4096 characters."""
         chat = (integration.config or {}).get("chat_id")
         if not chat:
             return {"success": False, "message": "the integration has no chat id"}
-        out = await IntegrationService._telegram(
-            integration, "sendMessage",
-            {"chat_id": chat, "text": text[:4096], "disable_notification": silent},
-            transport=transport)
+        body = {"chat_id": chat, "text": text[:4096], "disable_notification": silent}
+        if reply_markup is not None:
+            body["reply_markup"] = reply_markup
+        out = await IntegrationService._telegram(integration, "sendMessage", body,
+                                                 transport=transport)
         if out["success"]:
             out["message"] = "Telegram message sent"
         return out

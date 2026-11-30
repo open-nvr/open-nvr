@@ -52,6 +52,9 @@ def start_engine() -> Engine:
     this process is still walking. Waiting runs are left waiting: their
     approvals carry them on."""
     eng = engine()
+    from workflows import telegram
+    if not eng.approval_hooks:
+        eng.approval_hooks.append(lambda aid: telegram.notify(eng.session, aid))
     closed = eng.close_interrupted()
     if closed:
         log.warning("workflows: %d run(s) were interrupted by a restart and marked failed",
