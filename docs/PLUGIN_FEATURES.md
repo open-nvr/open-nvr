@@ -142,8 +142,11 @@ Licences use core's existing entitlement flow (`services/app_entitlements.py`):
 
 1. An administrator enters a key, or starts the plugin's trial (the key `trial`).
 2. Core asks the plugin (`POST /entitlement/verify`, call token `purpose: entitlement`). It sends the key and core's previous verdict (`previous`). Core also keeps a lasting record of a trial and until when it ran (`trial_until` in `previous`), which a later key or none never replaces, so neither a plugin that lost its own state nor a new key starts the trial again.
+   It also sends this server's ID (`server_id`), so a licence sold for one server can be refused on any other.
 3. Core records the verdict.
 4. The gateway forwards only while the verdict is valid and in date.
+
+**The server ID** (`services/server_identity.py`) is derived from core's `SECRET_KEY`: the same across restarts, updates and a plugin's reinstall, different on every server, and it reveals nothing of the key. Administrators see it beside the licence box, on the feature's page and on the app's card, and send it with a licence request. It changes only if `SECRET_KEY` changes; a licence made out to the old ID then needs re-issuing. It is a soft lock: a server copied whole, secret included, has the same ID.
 
 The plugin decides what a key means. When a licence or trial ends:
 

@@ -22,6 +22,8 @@ export type FeatureView = {
     plan: string | null
     expires_at: string | null
     message: string
+    /** This server's ID, for a licence sold for one server. */
+    server_id?: string
   }
   /** The plugin's trial terms, when it offers one (its manifest). */
   trial?: { days?: number; limits?: Record<string, number> } | null

@@ -28,6 +28,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from core.config import settings
+from services.server_identity import server_id
 
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,9 @@ def entitlement_view(row) -> dict[str, Any]:
         "checked_at": row.entitlement_checked_at.isoformat()
         if row.entitlement_checked_at else None,
         "has_license_key": bool(row.license_key_encrypted),
+        # What a licence sold for one server is made out to (shown beside
+        # the licence box; services/server_identity.py).
+        "server_id": server_id(),
     }
 
 
@@ -201,7 +205,9 @@ async def verify_with_app(row) -> dict[str, Any]:
     try:
         async with httpx.AsyncClient(timeout=VERIFY_TIMEOUT_S) as client:
             resp = await client.post(f"{row.url.rstrip('/')}/entitlement/verify",
-                                     json={"license_key": key, "previous": previous}, headers=headers)
+                                     json={"license_key": key, "previous": previous,
+                                           "server_id": server_id()},
+                                     headers=headers)
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         verdict = resp.json()
