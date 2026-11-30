@@ -61,6 +61,70 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
     return jwt.encode(claims, secret, algorithm="HS256")
 
 
+# ── User grants: what a plugin hands back to act for a user ────────────
+#
+# The user context above is signed with the app's own key secret, which the
+# app can compute: fine for the app to read, worthless as proof to core (the
+# app could make one up). When core forwards a user's request to a plugin
+# (routers/pro_gateway.py) it also sends a grant, signed with a key derived
+# from core's own SECRET_KEY: the plugin can only pass it back, unchanged,
+# when it acts for that user (routers/provider_api.py).
+
+USER_GRANT_HEADER = "X-OpenNVR-User-Grant"
+#: Long enough for one admin action that adds many cameras one by one.
+USER_GRANT_TTL_SECONDS = 300
+
+
+def _grant_key(app_id: str) -> str:
+    import hashlib
+    import hmac
+
+    from core.config import settings
+
+    return hmac.new(settings.secret_key.encode("utf-8"), f"opennvr-user-grant:{app_id}".encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def mint_user_grant(row, user) -> str:
+    now = datetime.now(UTC)
+    claims = {"iss": ISSUER, "aud": row.id, "sub": str(user.id), "purpose": "gateway",
+              "jti": secrets.token_hex(8), "iat": now,
+              "exp": now + timedelta(seconds=USER_GRANT_TTL_SECONDS)}
+    return jwt.encode(claims, _grant_key(row.id), algorithm="HS256")
+
+
+def verify_user_grant(row, token: str | None) -> dict | None:
+    """The claims of a grant core minted for this app (and a user), still
+    fresh; ``None`` for anything else, a self-made one included."""
+    if not token or row is None:
+        return None
+    try:
+        claims = jwt.decode(token, _grant_key(row.id), algorithms=["HS256"], audience=row.id, issuer=ISSUER,
+                            options={"require_exp": True, "require_iat": True})
+    except Exception:  # any failure is "not a valid grant"
+        return None
+    if claims.get("purpose") != "gateway" or not claims.get("sub"):
+        return None
+    return claims
+
+
+def verify_user_context(row, token: str | None, *, purposes: tuple[str, ...] | None = None) -> dict | None:
+    """The claims of an ``X-OpenNVR-User`` token core minted for this app
+    (``row``), handed back by the app when it acts for that user, e.g. a
+    plugin creating cameras for the admin who asked. ``None`` for anything
+    else: another app's token, an expired one, a forged one."""
+    secret = getattr(row, "api_key_hash", None)
+    if not secret or not token:
+        return None
+    try:
+        claims = jwt.decode(token, secret, algorithms=["HS256"], audience=row.id, issuer=ISSUER)
+    except Exception:  # any failure is "not a valid context"
+        return None
+    if purposes is not None and claims.get("purpose") not in purposes:
+        return None
+    return claims
+
+
 def user_context_headers(db: Session, row, user, *, purpose: str) -> dict[str, str]:
     token = mint_user_context(db, row, user, purpose=purpose)
     return {USER_CONTEXT_HEADER: token} if token else {}

@@ -249,6 +249,16 @@ When `timeout` (default `5m`) passes with no answer, the run takes the
 of "Let in" can never open a gate on silence. Approvals are their own
 records: acknowledging alerts never clears one.
 
+**From Telegram.** Turn on *Ask a person here* on a Telegram
+integration (Settings > Integrations) and list who may answer, one
+`Telegram user id = OpenNVR username` per line. Each question then also
+goes to that chat with a button per reply. A tap counts only from that
+chat, from a listed account whose OpenNVR user is active, holds
+`workflows.approve` and can see the run's camera; the run carries on as
+that person, audited with `via: telegram`, and the message is edited to
+say who answered. The bot polls Telegram for taps, so the box needs no
+open port. A Telegram user finds their id by messaging `@userinfobot`.
+
 **Trying on recent events** (`POST /workflows/{id}/try`) replays up to 20
 of the last days' alerts the trigger matches, through the steps as in
 Test, and returns each one's decisions and AI trace. It can try an

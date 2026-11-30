@@ -27,7 +27,8 @@ import { useCameraStatusConnected } from '../hooks/useCameraStatus'
 import { extractApiError } from '../lib/apiError'
 import { useSnackbar } from '../components/Snackbar'
 import { usePermissions } from '../hooks/usePermissions'
-import { Camera as CameraIcon, CameraOff, Download, LayoutGrid, List, PauseCircle, Pencil, Play, PlayCircle, Plus, Search as SearchIcon, Trash2, Unplug, Upload, Video, Webcam } from 'lucide-react'
+import { featureService, type FeatureView } from '../services/featureService'
+import { Camera as CameraIcon, CameraOff, Download, Globe, LayoutGrid, List, PauseCircle, Pencil, Play, PlayCircle, Plus, Search as SearchIcon, Trash2, Unplug, Upload, Video, Webcam } from 'lucide-react'
 import { Badge, Button, EmptyState, Skeleton, Table, THead, TBody, TR, TH, TD } from '../components/ui'
 import { Checkbox, Field, Input, Select } from '../components/ui/form'
 import { IconButton, PageTitleBar, TITLE_ACTION_CLASS, TITLE_PANEL_BODY_CLASS } from '../components/ui/layout'
@@ -102,6 +103,10 @@ type Camera = {
   source_type?: string | null
   /** For a USB webcam on the OpenNVR server: the host agent's device id. */
   source_device?: string | null
+  /** A camera owned by an installed plugin (server: core/camera_source.py):
+   *  its id, and where the camera is in its words. */
+  managed_by?: string | null
+  external_label?: string | null
   /** Display-only aspect override; null = auto-detect. See lib/aspect.ts. */
   display_aspect_ratio?: string | null
   location?: string | null
@@ -175,6 +180,26 @@ type CameraForm = {
   status?: string
   is_active?: boolean
   detection_enabled?: boolean
+}
+
+/** Where a camera an installed plugin provides is managed (server:
+ *  services/pro_features.py), opened at that camera. */
+const FEATURE_CAMERA_PAGES: Record<string, string> = { sites: '/sites' }
+
+/** Why a plugin's camera is not being carried right now, or null when it
+ *  is: the plugin is stopped, turned off, unlicensed or gone. */
+function providerProblem(f: FeatureView | undefined): string | null {
+  if (!f || f.state === 'not_installed') return 'not installed'
+  if (f.state === 'disabled') return 'turned off'
+  if (f.state === 'unlicensed') return 'not licensed'
+  if (f.state === 'expired') return 'licence ended'
+  if (f.running === false) return 'not running'
+  return null
+}
+
+function featureCameraLink(c: { id: number; managed_by?: string | null }): string {
+  const page = (c.managed_by && FEATURE_CAMERA_PAGES[c.managed_by]) || '/app-catalog'
+  return `${page}#camera-${c.id}`
 }
 
 export function Cameras() {
@@ -253,6 +278,16 @@ export function Cameras() {
     [camsQuery.data],
   )
   const total = camsQuery.data?.total ?? 0
+  // Cameras an installed plugin provides: whether that plugin is carrying
+  // them now (GET /api/v1/features), asked only when there are some.
+  const hasManaged = cameras.some((c) => !!c.managed_by)
+  const featuresQuery = useQuery({
+    queryKey: ['features'], queryFn: featureService.list, staleTime: 15_000,
+    refetchInterval: hasManaged ? 30_000 : false, enabled: hasManaged,
+  })
+  const providerOf = (appId: string) => featuresQuery.data?.find((f) => f.app_id === appId)
+  const providerNote = (appId: string): string | null =>
+    featuresQuery.isSuccess ? providerProblem(providerOf(appId)) : null
   // USB webcams the host agent streams (Docker Desktop): its view names
   // their webcam and says how each stream is doing. Asked only when needed;
   // one MediaMTX serves itself (Linux, /dev/v4l/by-id/…) is not the agent's.
@@ -361,7 +396,7 @@ export function Cameras() {
       // A browser webcam has no source to dial: it is down because no tab is
       // sending it, or because a tab is and its video cannot get through.
       // Only this tab's own session is known here.
-      if (c.source_type === 'publisher' && !c.source_device) {
+      if (c.source_type === 'publisher' && !c.source_device && !c.managed_by) {
         const mine = webcamSessions.find((s) => s.cameraId === c.id)
         if (mine && mine.state.kind !== 'live') {
           const reason = mine.state.kind === 'retrying' || mine.state.kind === 'error' ? mine.state.reason : 'Connecting'
@@ -456,7 +491,7 @@ export function Cameras() {
   // One camera's buttons, shared by the table row and the grid card.
   const cameraActions = (c: Camera) => (
     <>
-      {canManageCameras && c.source_type === 'publisher' && !c.source_device && (
+      {canManageCameras && c.source_type === 'publisher' && !c.source_device && !c.managed_by && (
         <IconButton
           variant="outline"
           onClick={() => navigate(`/cameras/${c.id}/publish`)}
@@ -1466,7 +1501,22 @@ export function Cameras() {
                   </TD>
                   <TD>{activeBadge(c)}</TD>
                   {c.source_type === 'publisher' ? (
-                    c.source_device && isLocalDevice(c.source_device) ? (
+                    c.managed_by ? (
+                      <TD className="whitespace-nowrap truncate" title={
+                        `Provided by ${providerOf(c.managed_by)?.title || c.managed_by}`
+                        + (providerNote(c.managed_by) ? ` (${providerNote(c.managed_by)})` : '')
+                        + ': open where it is managed'}>
+                        <button type="button" onClick={() => navigate(featureCameraLink(c))}
+                          className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
+                          <Globe size={13} /> {c.external_label || c.managed_by}
+                        </button>
+                        {providerNote(c.managed_by) && (
+                          <span className="ml-1 text-xs text-[var(--danger)]">
+                            · {providerOf(c.managed_by)?.title || c.managed_by} {providerNote(c.managed_by)}
+                          </span>
+                        )}
+                      </TD>
+                    ) : c.source_device && isLocalDevice(c.source_device) ? (
                       <TD className="whitespace-nowrap truncate" title={`USB webcam on the OpenNVR server, captured by its media server (${localDeviceLabel(c.source_device)})`}>
                         <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> Server · {localDeviceLabel(c.source_device)}</span>
                       </TD>
@@ -1600,7 +1650,18 @@ export function Cameras() {
             </div>
 
             {editing.source_type === 'publisher' ? (
-              editing.source_device ? (
+              editing.managed_by ? (
+                <p className="text-sm text-[var(--text-dim)]">
+                  Its video, address and password are managed where it was added
+                  ({editing.external_label || editing.managed_by}).
+                  {providerNote(editing.managed_by) && (
+                    <span className="text-[var(--danger)]">
+                      {' '}{providerOf(editing.managed_by)?.title || editing.managed_by} is {providerNote(editing.managed_by)}, so
+                      this camera is not sending video.
+                    </span>
+                  )}
+                </p>
+              ) : editing.source_device ? (
                 <Field label="Webcam on the OpenNVR server">
                   <ServerWebcamPicker
                     value={form.source_device || null}

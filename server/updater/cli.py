@@ -34,7 +34,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from updater import check, envfile, manifest, revocations, source, verify
+from updater import check, envfile, manifest, ping, revocations, source, verify
 
 FAILED_VERIFY = 30
 
@@ -123,6 +123,10 @@ def cmd_check(a: argparse.Namespace) -> int:
         (a.work / "check.log").write_text("".join(said), encoding="utf-8")
     except OSError:
         pass  # the record is for the app; the check itself already answered
+    # The install count (updater/ping.py): only with INSTALL_COUNT=on, once a
+    # day, never from an offline bundle, and never able to change the answer.
+    if not a.bundle:
+        ping.send(a.work, envfile.read_env(a.repo / ".env"), a.installed_version or installed_version(), a.platform)
     return code
 
 
