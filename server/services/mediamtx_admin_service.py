@@ -641,10 +641,9 @@ class MediaMtxAdminService:
         paths.
 
         A publish JWT is checked only when a session starts, so taking a
-        publisher's access away (a site agent revoked, issue #925 cloud
-        ingest) needs its running sessions closed as well, or the stream
-        carries on until the link drops. Camera ingest over 443 arrives as
-        plain RTSP behind nginx, so both session kinds are swept.
+        publisher's access away (a provider revoked, or its licence ended)
+        needs its running sessions closed as well, or the stream carries on
+        until the link drops. Both RTSP and RTSPS sessions are swept.
 
         Returns ``{"status": "ok" | "partial" | "no_admin_api", "kicked":
         [...], "errors": [...]}``; a list that fails is reported, and the

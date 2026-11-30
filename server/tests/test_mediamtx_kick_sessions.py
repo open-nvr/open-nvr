@@ -2,7 +2,7 @@
 # Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
 """MediaMtxAdminService.kick_path_sessions: revoking a publisher must end
 its running sessions, because MediaMTX checks a publish JWT only when a
-session starts (issue #925, camera ingest over 443)."""
+session starts: a revoked publisher keeps streaming until its sessions are kicked."""
 import os
 import secrets
 import sys
@@ -22,6 +22,12 @@ try:
     os.environ.setdefault("CREDENTIAL_ENCRYPTION_KEY", Fernet.generate_key().decode())
 except Exception:  # pragma: no cover
     pass
+
+# Some test files put a stand-in core.logging_config in sys.modules that
+# lacks the loggers this module imports; use the real one here.
+_stub = sys.modules.get("core.logging_config")
+if _stub is not None and getattr(_stub, "__file__", None) is None:
+    del sys.modules["core.logging_config"]
 
 from core.config import settings  # noqa: E402
 from services import mediamtx_admin_service as mod  # noqa: E402
