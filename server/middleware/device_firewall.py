@@ -78,7 +78,14 @@ def _is_open(path: str) -> bool:
     # never gated, so only /api/* needs checking.
     if not path.startswith("/api/"):
         return True
-    return any(path.startswith(p) for p in _OPEN_API_PREFIXES)
+    if any(path.startswith(p) for p in _OPEN_API_PREFIXES):
+        return True
+    # A plugin-provided feature's public paths (a site agent, say): the
+    # plugin authenticates those clients itself; core's table names them,
+    # never the plugin (services/pro_features.py, routers/pro_gateway.py).
+    from services.pro_features import public_prefixes
+
+    return any(path.startswith(p) for p in public_prefixes())
 
 
 def _has_internal_key(request: Request) -> bool:

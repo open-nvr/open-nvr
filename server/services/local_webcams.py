@@ -254,16 +254,18 @@ def provisioning_for(camera: Any) -> dict[str, Any]:
       ffmpeg publishes the main path and ``<path>-sub`` from one capture, so
       both paths must exist; without the sub, MediaMTX refuses that output
       and ffmpeg exits, taking the main stream with it (issue #900).
+    * A publisher camera whose provider says it feeds a sub stream too
+      (``publisher_substream``): ``{"substream": True}``.
     * Any other camera (a browser webcam publishes the main path only):
       ``{}``."""
-    from core.camera_source import is_host_webcam
+    from core.camera_source import is_host_webcam, publishes_substream
     from core.config import settings
     from services.mediamtx_jwt_service import MediaMtxJwtService
     from services.stream_service import _build_stream_name, substream_name
 
     device = getattr(camera, "source_device", None)
     if not is_local_device(device):
-        return {"substream": True} if is_host_webcam(camera) else {}
+        return {"substream": True} if is_host_webcam(camera) or publishes_substream(camera) else {}
     name = _build_stream_name(settings.mediamtx_stream_prefix, camera.id, camera.ip_address)
     sub = substream_name(name)
     token = MediaMtxJwtService.create_publish_token(
