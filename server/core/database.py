@@ -80,6 +80,21 @@ engine = create_engine(
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
+#: Whether this process has initialised the database schema (init_db() ran
+#: to the end at startup). /health is 503 until then (#1091): a core whose
+#: schema setup failed has no admin, and must not pass as healthy.
+_schema_ready = False
+
+
+def mark_schema_ready() -> None:
+    global _schema_ready
+    _schema_ready = True
+
+
+def schema_ready() -> bool:
+    return _schema_ready
+
+
 def wait_for_database(timeout_s: float, *, interval_s: float = 2.0, max_interval_s: float = 10.0,
                       _engine=None, _sleep=None, _now=None) -> bool:
     """Wait until the database accepts a connection, for up to ``timeout_s``.

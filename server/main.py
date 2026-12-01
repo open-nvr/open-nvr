@@ -34,7 +34,7 @@ from core.config import settings
 from dependencies import get_current_active_user
 
 # Auto-provision imports
-from core.database import SessionLocal, init_db, wait_for_database
+from core.database import SessionLocal, init_db, mark_schema_ready, schema_ready, wait_for_database
 
 # Import logging configuration
 from core.logging_config import main_logger, setup_logging
@@ -178,6 +178,7 @@ async def lifespan(app: FastAPI):
     try:
         # Initialize database tables
         init_db()
+        mark_schema_ready()
         main_logger.info("Database initialized successfully")
     except Exception as e:
         main_logger.error(f"Database initialization failed: {e}", exc_info=True)
@@ -1128,13 +1129,25 @@ async def health_check():
     ``commit`` is the git commit the image was built from (Dockerfile
     GIT_COMMIT; null for a local build without it): the updater checks it,
     since every build between two releases carries the same ``version``.
+
+    503 until this process has initialised the database schema (#1091):
+    Docker's healthcheck, ``depends_on: service_healthy``, the installer and
+    the updater all read this, and a core with no schema has no admin. It
+    does not query the database on each probe: a database that goes away
+    later shows up on the requests that need it.
     """
-    return {
+    body = {
         "status": "healthy",
         "service": "OpenNVR Surveillance System API",
         "version": __version__,
         "commit": os.environ.get("OPENNVR_BUILD_COMMIT") or None,
     }
+    if not schema_ready():
+        return JSONResponse(status_code=503, content={
+            **body, "status": "starting", "database": "not initialised",
+            "detail": "the database schema has not been set up; see core's log",
+        })
+    return body
 
 
 # JWKS endpoint for MediaMTX JWT validation
