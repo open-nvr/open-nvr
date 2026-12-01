@@ -1505,6 +1505,17 @@ def test_a_plugin_registers_with_its_bootstrap_token_and_gets_its_own_key(auth_c
     assert resp.json().get("api_key", "").startswith("oak_sites_")
 
 
+def test_a_registered_plugin_is_not_listed_as_an_app(auth_client, plugin_token):
+    """A plugin registers like an app (its own key, its licence), but it is
+    part of OpenNVR, not an app: GET /apps (the App Catalog's Installed
+    group, the nav, the Agent's skills) leaves it out; GET /api/v1/features
+    shows it."""
+    assert _register_plugin(auth_client, plugin_token).status_code == 200
+    listing = auth_client.get("/apps", headers={"X-Internal-Api-Key": _effective_internal_key()})
+    assert listing.status_code == 200, listing.text
+    assert "sites" not in {a["id"] for a in listing.json()}
+
+
 def test_a_bootstrap_token_registers_nothing_else(auth_client, plugin_token, tmp_path):
     # Another app id: not the one core's table gives this token.
     assert _register_plugin(auth_client, plugin_token, app_id="loitering-detection").status_code == 401
