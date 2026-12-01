@@ -209,6 +209,15 @@ _EXPECTED_IDS = {
 }
 
 
+def _plugin_ids() -> frozenset[str]:
+    from services.pro_features import plugin_app_ids
+
+    return plugin_app_ids()
+
+
+_PLUGIN_IDS = _plugin_ids()
+
+
 def test_index_yaml_loads_and_validates():
     """Every seeded entry parses as an IndexEntry (curated yaml →
     lru_cache → validated pydantic, mirroring _load_use_case_map)."""
@@ -281,7 +290,18 @@ def test_index_returns_all_entries(client):
     assert resp.status_code == 200
     body = resp.json()
     assert set(body) == {"apps"}
-    assert {a["id"] for a in body["apps"]} == _EXPECTED_IDS
+    assert {a["id"] for a in body["apps"]} == _EXPECTED_IDS - _PLUGIN_IDS
+
+
+def test_plugins_are_not_in_the_catalog(client):
+    """A plugin (core's feature table) is part of OpenNVR, not an app: the
+    App Catalog never lists it, installed or not. Its index entry stays,
+    for the installer and the update runner (test_apps_install), and the
+    installed-apps list leaves it out too (test_apps_registry)."""
+    assert "sites" in _PLUGIN_IDS and "sites" in {e.id for e in _load_apps_index()}
+    _seed_installed(client, "sites", enabled=True)
+    listed = {a["id"] for a in client.get("/apps/index").json()["apps"]}
+    assert listed and not listed & _PLUGIN_IDS
 
 
 def test_index_response_shape_matches_contract(client):
@@ -383,8 +403,8 @@ def test_index_says_which_apps_release_on_their_own_and_what_the_host_found(clie
     update = apps["attendly"]["update"]
     assert update["installed_version"] == "1.2.0"
     assert update["available"]["version"] == "1.3.0" and update["available"]["signature"] == "unchecked"
-    assert apps["sites"]["updates"] == "registry" and apps["sites"]["update"] is None  # releases on its own too
-    assert all(a["update"] is None and a["updates"] is None for i, a in apps.items() if i not in ("attendly", "sites"))
+    assert "sites" not in apps  # a plugin: its updates show under Settings → Plugins
+    assert all(a["update"] is None and a["updates"] is None for i, a in apps.items() if i != "attendly")
 
 
 def test_index_enabled_tracks_stored_flag(client):

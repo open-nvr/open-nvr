@@ -149,6 +149,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The App Catalog fits its cards, and a phone.** On a licensed app's card
+  the licence key box kept its full width, so "Save & verify" and
+  "Re-check" stacked word by word and "Forget" was pushed out of the card;
+  the box now shrinks and the buttons wrap under it (the same for the
+  allow-host box). Each card's header is two lines, the name with its state
+  (enabled, health) on the right and then category, version and price, so
+  the state no longer drops onto a line of its own. The Network and Overlay
+  explanations, the same paragraph on every card, are folded behind "What
+  this means". On a card a working licence folds its server ID and key box
+  under "Manage licence" (open when the licence needs something; the app's
+  own page shows it all), and the allow-host box sits behind "Allow a
+  host", so a licensed app's card is no longer three times the height of
+  its row. Install and the card actions line up at the foot of the
+  cards, Uninstall at the end. On a phone the categories are one row to
+  swipe, and the top bar no longer makes every page scroll sideways.
+
 - **Live view falls back to HLS when the browser can't play the camera's
   codec over WebRTC** (#1084). MediaMTX refuses such a viewer with
   "codecs not supported by client" (Firefox without its OpenH264 plugin, as

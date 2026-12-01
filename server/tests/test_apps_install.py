@@ -300,6 +300,16 @@ def test_install_writes_intent_audit_and_copies_image(admin_client):
     assert audits[0].entity_id == REAL_APP_ID
 
 
+def test_a_plugin_installs_by_its_id(admin_client):
+    """A plugin (services/pro_features.py) is not listed in the App Catalog,
+    but its feature's page installs it through this same signed path: its
+    index entry stays, so the image comes from the index as for an app."""
+    resp = admin_client.post("/apps/index/sites/install")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["desired"] == "installed"
+    assert resp.json()["image"].startswith("ghcr.io/open-nvr/sites:")
+
+
 def test_install_is_idempotent_upsert(admin_client):
     admin_client.post(f"/apps/index/{REAL_APP_ID}/install")
     admin_client.post(f"/apps/index/{REAL_APP_ID}/install")

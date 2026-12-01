@@ -687,6 +687,10 @@
   version: "0.1.0"
   image: ghcr.io/open-nvr/sites:0.1.0
   image_digest: sha256:80cf5f4167dbb9709aafce943c6404770995d157bbc0e98df4f48a8081d4e801
+  # A plugin, not an app: the App Catalog does not list it (its id is in
+  # core's feature table, services/pro_features.py); Administration → Sites
+  # and Settings → Plugins install it. This entry is what they and the
+  # update runner use.
   # First-party, closed source (docs/APP_LISTING_TERMS.md §1), like
   # attendly: built and signed by OpenNVR's CI in a private open-nvr
   # repository. It provides the "sites" feature in core's own table

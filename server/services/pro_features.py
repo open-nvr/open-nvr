@@ -68,6 +68,9 @@ class Feature:
     #: browser opens, with ``feature`` and ``server`` in the query; core
     #: itself never calls it). Empty: no such offer.
     trial_request_url: str = ""
+    #: The UI page the feature lives on (installed from there, not from the
+    #: App Catalog: a plugin is part of OpenNVR, not an app).
+    page: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
     def body_limit(self, path: str) -> int:
@@ -94,8 +97,47 @@ FEATURES: dict[str, Feature] = {
         summary="Cameras at other places (shops, branches, warehouses), sent here by a small "
                 "agent at each place over an outgoing connection: nothing to open on their router.",
         trial_request_url="https://opennvr.org/trial",
+        page="/sites",
     ),
 }
+
+
+def plugin_app_ids() -> frozenset[str]:
+    """The app ids that provide a feature: plugins. They install from the
+    feature's own page and Settings → Plugins, and stay out of the App
+    Catalog and the installed-apps list, which are for apps. Install,
+    signing and updates are shared: a plugin keeps its apps_index.yml
+    entry, so the same signed installer and update runner handle it."""
+    return frozenset(f.app_id for f in FEATURES.values())
+
+
+def install_view(feature: Feature) -> dict[str, Any] | None:
+    """How this plugin is installed here: its catalog entry's version, who
+    signs it, the command to run, and whether one-click install is on.
+    None when the catalog has no entry for it (a broken deploy)."""
+    from core.config import settings
+    from routers.apps import _load_apps_index, _signed_by, removal_command
+    from services.update_status import app_offer, app_reports
+
+    try:
+        entry = next((e for e in _load_apps_index() if e.id == feature.app_id), None)
+    except Exception:  # noqa: BLE001 - a broken index is reported by the catalog
+        return None
+    if entry is None or entry.install is None:
+        return None
+    report = app_reports().get(entry.id) if entry.updates == "registry" else None
+    return {
+        "version": entry.version,
+        "signed_by": _signed_by(entry),
+        # The installer checks the signature only of a digest-pinned image
+        # (scripts/app-installer/reconciler.py); the UI says so only then.
+        "pinned": bool(entry.image_digest),
+        "command": entry.install.command,
+        "remove_command": removal_command(entry.id),
+        "one_click": bool(settings.apps_install_enabled),
+        "installed_version": (report or {}).get("installed_version") or None,
+        "update": app_offer(report) if report else None,
+    }
 
 
 def public_prefixes() -> tuple[str, ...]:
@@ -142,7 +184,9 @@ def feature_view(db: Session, feature: Feature) -> dict[str, Any]:
     state, row = feature_state(db, feature)
     out: dict[str, Any] = {"feature": feature.id, "state": state, "title": feature.title,
                            "summary": feature.summary, "app_id": feature.app_id,
-                           "trial_request_url": feature.trial_request_url or None}
+                           "trial_request_url": feature.trial_request_url or None,
+                           "page": feature.page or None,
+                           "install": install_view(feature)}
     if row is not None:
         out["licence_required"] = requires_license(row)
         out["licence"] = entitlement_view(row)
@@ -276,10 +320,16 @@ def ensure_bootstrap_tokens() -> None:
                     fh.write(secrets.token_urlsafe(32))
                 os.chmod(tmp, 0o644)  # the folder is mounted into one container only
                 os.replace(tmp, path)
-        except OSError:
-            # No folder mounted (an install without the plugin keys
-            # volume): plugins register with the site key or a user, as
-            # apps do.
+        except OSError as e:
+            # Without its token a plugin can never register the first
+            # time, and its page says "Not installed" while it runs: say
+            # why where an operator looks (docker-entrypoint.sh chowns the
+            # folder; a mount it cannot fix shows up here).
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "plugin %s: cannot write its bootstrap token %s (%s); it cannot "
+                "register until core can write to %s", f.app_id, path, e, _keys_dir())
             continue
 
 

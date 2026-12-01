@@ -52,6 +52,16 @@ if [ -d "/var/lib/opennvr/nats" ]; then
     chown -R opennvr:opennvr /var/lib/opennvr/nats 2>/dev/null || true
 fi
 
+# Plugin bootstrap tokens (services/pro_features.py): core writes one per
+# plugin, /app/plugin-keys/<app id>/token, at startup. On Linux, when the
+# host folder ./data/plugin-keys does not exist yet, Docker creates it for
+# the bind mount as root:root 755, so core (uid opennvr) could not write a
+# token and the plugin, which needs one to register the first time, never
+# registered: its page stayed "Not installed" with the container running.
+if [ -d "/app/plugin-keys" ]; then
+    chown -R opennvr:opennvr /app/plugin-keys 2>/dev/null || true
+fi
+
 # Recordings tree: MediaMTX used to run as root, so segment dirs it created
 # under the shared mount were root-owned — unlinkable by the backend
 # (uid 1000), which broke retention aging and the camera hard-delete purge
