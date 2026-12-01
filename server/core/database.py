@@ -149,6 +149,8 @@ def run_alembic_migrations():
         alembic_cfg.set_main_option(
             "script_location", str(server_dir / "migrations")
         )
+        # Core's logging is already set up: env.py must not reconfigure it (#1096).
+        alembic_cfg.attributes["configure_logger"] = False
 
         # Fast check: See if migrations are needed before running
         # This prevents hanging on command.upgrade() when DB is already up-to-date
@@ -223,6 +225,8 @@ def _make_alembic_config():
         return None
     cfg = Config(str(ini))
     cfg.set_main_option("script_location", str(server_dir / "migrations"))
+    # Core's logging is already set up: env.py must not reconfigure it (#1096).
+    cfg.attributes["configure_logger"] = False
     return cfg
 
 
