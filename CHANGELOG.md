@@ -157,7 +157,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (enabled, health) on the right and then category, version and price, so
   the state no longer drops onto a line of its own. The Network and Overlay
   explanations, the same paragraph on every card, are folded behind "What
-  this means". Install and the card actions line up at the foot of the
+  this means". On a card a working licence folds its server ID and key box
+  under "Manage licence" (open when the licence needs something; the app's
+  own page shows it all), and the allow-host box sits behind "Allow a
+  host", so a licensed app's card is no longer three times the height of
+  its row. Install and the card actions line up at the foot of the
   cards, Uninstall at the end. On a phone the categories are one row to
   swipe, and the top bar no longer makes every page scroll sideways.
 
