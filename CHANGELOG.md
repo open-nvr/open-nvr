@@ -149,6 +149,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Live view falls back to HLS when the browser can't play the camera's
+  codec over WebRTC** (#1084). MediaMTX refuses such a viewer with
+  "codecs not supported by client" (Firefox without its OpenH264 plugin, as
+  at an air-gapped site; an H.265 camera in most browsers). The player read
+  that as an expired token and showed "Reconnecting…" for ever. It now
+  switches the tile to HLS and remembers it, like a network where WebRTC
+  can't connect, and looks again at the usual 15-minute interval.
+
 - **A paid app's licence and trial are on its own page too.** Applications →
   Attendly (or any licensed app) now shows the same licence panel as its App
   Catalog card: the trial's days left, Start a trial, the extended-trial link,

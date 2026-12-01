@@ -35,6 +35,7 @@ import {
   GATHER_WAIT_MS,
   ICE_GIVE_UP_MS,
   BLIP_PROBE_MS,
+  CODEC_REFUSED,
   PROBE_INTERVAL_MS,
   RETURN_PROBE_DELAY_MS,
   SLOW_RETRY_MS,
@@ -48,6 +49,7 @@ import {
   hostCandidates,
   initialTransport,
   insertCandidates,
+  isCodecRefusal,
   makeStallTracker,
   pagePortOf,
   parseExtras,
@@ -584,13 +586,22 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         setStreamType('hls')
         return
       }
+      if (reason === 'codec') {
+        // No HLS to fall back to, and retrying gets the same refusal.
+        cleanup()
+        setIsReconnecting(false)
+        setIsLoading(false)
+        setError("This browser can't play this camera's video in real time (codec not supported)")
+        onError?.('codec not supported by this browser')
+        return
+      }
       scheduleAutoRetry(
         reason === 'ice-failed' ? 'WebRTC connection failed'
           : reason === 'ice-timeout' ? 'WebRTC connection timed out'
             : reason === 'no-frames' ? 'No video frames'
               : 'WebRTC connection lost',
       )
-    }, [mode, hlsUrl, memoryKey, cleanup, scheduleAutoRetry])
+    }, [mode, hlsUrl, memoryKey, cleanup, scheduleAutoRetry, onError])
     giveUpRef.current = giveUpWebRTC
 
     // The RTCPeerConnection configuration. ICE servers come from Settings >
@@ -652,6 +663,13 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           // 404 means the stream/path doesn't exist or camera is not streaming
           if (resp.status === 404) {
             throw new Error('Camera offline')
+          }
+          // This browser can't receive the camera's codec over WebRTC: no
+          // token or retry changes that, so say so and let the tile take
+          // HLS (issue #1084). Before, this 400 was read as an expired
+          // token and the tile reconnected for ever.
+          if (resp.status === 400 && isCodecRefusal(400, await resp.text().catch(() => ''))) {
+            throw new Error(CODEC_REFUSED)
           }
           // MediaMTX rejects an expired/invalid stream JWT with 400/401 on
           // the WHEP POST (observed: 400 for "token is expired"). Retrying
@@ -852,6 +870,13 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         }, ICE_GIVE_UP_MS)
       } catch (e: any) {
         const msg = e?.message || 'WebRTC setup failed'
+        if (msg === CODEC_REFUSED) {
+          // The HLS rung, remembered like an ICE failure; without an HLS
+          // URL, a message that says why instead of an endless reconnect.
+          offlinePollingRef.current = false
+          giveUpRef.current('codec')
+          return
+        }
         onError?.(msg)
         if (msg === 'Camera offline') {
           // The path doesn't exist server-side — e.g. a MediaMTX restart and
@@ -1532,13 +1557,16 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           return
         }
         resource = done.resource
-      } catch {
+      } catch (e: unknown) {
         // WHEP refused before any ICE (e.g. this camera has no stream yet: a
         // browser webcam nobody is publishing, a camera still starting).
         // Nothing learnt about the network, so no record either way, and look
         // again soon: waiting out PROBE_INTERVAL_MS left a camera that came
-        // online on HLS for a quarter of an hour.
-        finish(false, SLOW_RETRY_MS)
+        // online on HLS for a quarter of an hour. A codec refusal (#1084) is
+        // the exception: this browser won't gain the codec in 30 s, so look
+        // again at the usual interval instead of every half minute.
+        const codec = e instanceof Error && e.message === CODEC_REFUSED
+        finish(false, codec ? PROBE_INTERVAL_MS : SLOW_RETRY_MS)
       }
     }, [whepUrl, rtcConfig, negotiateWhep, backToWebRTC])
 
