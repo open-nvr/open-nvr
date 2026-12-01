@@ -325,7 +325,6 @@ func ipLess(a, b string) bool {
 	return false
 }
 
-
 // virtualInterface: docker bridges, VPN tunnels and the like carry no
 // cameras; probing them only costs replies that core would drop.
 func virtualInterface(name string) bool {

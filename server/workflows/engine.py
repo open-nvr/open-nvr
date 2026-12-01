@@ -303,6 +303,22 @@ class Engine:
         self._offline_since: dict[int, datetime] = {}
         self._offline_fired: set[tuple[int, int]] = set()
         self._schemas: set[str] | None = None
+        #: Called with each new approval's id once it is saved: other places
+        #: Ask a person asks (Telegram). A hook that fails never fails the run.
+        self.approval_hooks: list[Callable[[int], Any]] = []
+
+    def asked(self, approval_id: int) -> None:
+        """A live run is waiting on this approval: tell the hooks."""
+        for hook in self.approval_hooks:
+            async def go(h=hook) -> None:
+                try:
+                    await h(approval_id)
+                except Exception:   # Telegram down must not fail the run that asked
+                    log.warning("workflows: approval %s hook failed", approval_id,
+                                exc_info=True)
+            task = asyncio.get_event_loop().create_task(go())
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
 
     def later(self, seconds: float, fn: Callable[..., Any], *args: Any) -> None:
         """Run ``fn(*args)`` after ``seconds`` in the background; a failure
@@ -771,6 +787,7 @@ class _Walker:
             resume={"tokens": tokens})
         self.db.add(approval)
         self.db.commit()
+        self.engine.asked(approval.id)
         raise _WaitingError(approval.id)
 
     async def ai(self, raw: dict[str, Any], sp: str, tokens: list[Any]) -> None:

@@ -33,6 +33,7 @@ import { Login } from './views/Login'
 import { MFASetup } from './views/MFASetup'
 import { MFAVerify } from './views/MFAVerify'
 import { ResetPassword } from './views/ResetPassword'
+import { SiteSetup } from './views/SiteSetup'
 import { I18nProvider } from './i18n'
 
 // Views are lazy-loaded so each route becomes its own chunk instead of one
@@ -102,6 +103,7 @@ const Updates = lazy(reloadOnStale(() => import('./views/Updates').then((m) => (
 const Logs = lazy(reloadOnStale(() => import('./views/Logs').then((m) => ({ default: m.Logs }))))
 const Compliance = lazy(reloadOnStale(() => import('./views/Compliance').then((m) => ({ default: m.Compliance }))))
 const AlertsIncidents = lazy(reloadOnStale(() => import('./views/AlertsIncidents').then((m) => ({ default: m.AlertsIncidents }))))
+const Sites = lazy(reloadOnStale(() => import('./views/Sites').then((m) => ({ default: m.Sites }))))
 const Integrations = lazy(reloadOnStale(() => import('./views/Integrations').then((m) => ({ default: m.Integrations }))))
 const Support = lazy(reloadOnStale(() => import('./views/Support').then((m) => ({ default: m.Support }))))
 const AccessControl = lazy(reloadOnStale(() => import('./views/AccessControl').then((m) => ({ default: m.AccessControl }))))
@@ -216,6 +218,7 @@ const router = createBrowserRouter([
           // renders this same view. /alarms stays valid for old links.
           { path: 'alarms', element: <Navigate to="/alerts-incidents" replace /> },
           { path: 'integrations', element: <Integrations /> },
+          { path: 'sites', element: <Sites /> },
           { path: 'cloud', element: <Cloud /> },
           { path: 'support', element: <Support /> },
           { path: 'settings/*', element: <Settings /> },
@@ -242,6 +245,8 @@ const router = createBrowserRouter([
   { path: '/mfa-setup', element: <MFASetup /> },
   { path: '/mfa-verify', element: <MFAVerify /> },
   { path: '/reset-password', element: lazyRoute(<ResetPassword />) },
+  // A remote site's setup link (no login): views/SiteSetup.tsx.
+  { path: '/site-setup', element: lazyRoute(<SiteSetup />) },
 ])
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
