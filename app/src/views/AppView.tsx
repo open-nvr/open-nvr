@@ -49,7 +49,9 @@ import {
   RemoveByHand,
   isForbidden,
   isNotFound,
+  LicensePanel,
 } from './AppCatalog'
+import { useAuth } from '../auth/AuthContext'
 import { AppNoCamerasNotice } from './apps/AppSetup'
 import { skillLabel } from '../lib/skillNames'
 import { Switch } from '../components/ui/Switch'
@@ -153,6 +155,8 @@ export function AppView() {
   const { t } = useTranslation()
   const confirm = useConfirm()
   const { showSuccess, showError } = useSnackbar()
+  const { user: me } = useAuth()
+  const isAdmin = !!me?.is_superuser
 
   const appQuery = useApp(appId)
   const app = appQuery.data
@@ -372,6 +376,12 @@ export function AppView() {
         <AppNoCamerasNotice app={app} />
       </AppHeader>
       {removeNote && <RemoveByHand app={app} reason={removeNote} />}
+      {/* A paid app's licence and trial, the same panel as its App Catalog
+          card: this page is where the app's own "Licence needed" and
+          "Trial: N days left" notices send people. */}
+      {app.manifest?.entitlement === 'license_key' && (
+        <LicensePanel app={app} isAdmin={isAdmin} />
+      )}
       {/* The app's cameras and the skills it brings them — on the app's page,
           like every other application page. */}
       <AppCamerasCard app={app} />
