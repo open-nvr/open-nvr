@@ -1754,7 +1754,7 @@ function PanelHelp({ children }: { children: ReactNode }) {
  * app's own message; and, for administrators, the key entry itself. The
  * key is sent once and never read back. Also on the app's own page
  * (AppView), which is where an app's "Licence needed" notice sends people. */
-export function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
+export function LicensePanel({ app, isAdmin, compact = false }: { app: RegisteredApp; isAdmin: boolean; compact?: boolean }) {
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
   const { t } = useTranslation()
@@ -1809,28 +1809,9 @@ export function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: bo
   const canStartTrial = isAdmin && !!trialDays && !app.trial_used && status !== 'valid'
   // Offered while the app has no licence, or runs on a trial.
   const requestHref = isAdmin && (status !== 'valid' || onTrial) ? trialRequestHref(app) : null
-  return (
-    <div className="border border-[var(--border)] p-2 space-y-2">
-      {(canStartTrial || onTrial || requestHref) && (
-        <div className="flex items-center gap-3 flex-wrap text-sm">
-          {canStartTrial && trialDays && (
-            <StartTrialButton days={trialDays} busy={startTrial.isPending} onStart={() => startTrial.mutate()} />
-          )}
-          {onTrial && <TrialDaysLeft expiresAt={ent?.expires_at} />}
-          <ExtendedTrialLink href={requestHref} />
-        </div>
-      )}
-      <div className="flex items-center gap-2 flex-wrap text-xs">
-        <Badge variant={variant}>{label}</Badge>
-        {ent?.message && status !== 'valid' && (
-          <span className="text-[var(--text-dim)]">{ent.message}</span>
-        )}
-        {ent?.limits && Object.keys(ent.limits).length > 0 && (
-          <span className="text-[var(--text-dim)]">
-            {Object.entries(ent.limits).map(([k, v]) => `${k}: ${String(v)}`).join(' · ')}
-          </span>
-        )}
-      </div>
+  // The server ID and the key box: what an admin needs to change a licence.
+  const manage = (
+    <>
       {isAdmin && ent?.server_id && <ServerIdLine id={ent.server_id} />}
       {isAdmin && (
         // The box shrinks and the buttons wrap under it: before, the box
@@ -1870,6 +1851,44 @@ export function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: bo
           )}
         </div>
       )}
+    </>
+  )
+  // On a card (compact) a licence that works folds its management away, so
+  // a licensed app's card is about as tall as any other; one that needs
+  // something (none, rejected, not yet verified) keeps it open.
+  const fold = compact && isAdmin && status === 'valid'
+  return (
+    <div className="border border-[var(--border)] p-2 space-y-2">
+      {(canStartTrial || onTrial || requestHref) && (
+        <div className="flex items-center gap-3 flex-wrap text-sm">
+          {canStartTrial && trialDays && (
+            <StartTrialButton days={trialDays} busy={startTrial.isPending} onStart={() => startTrial.mutate()} />
+          )}
+          {onTrial && <TrialDaysLeft expiresAt={ent?.expires_at} />}
+          <ExtendedTrialLink href={requestHref} />
+        </div>
+      )}
+      <div className="flex items-center gap-2 flex-wrap text-xs">
+        <Badge variant={variant}>{label}</Badge>
+        {ent?.message && status !== 'valid' && (
+          <span className="text-[var(--text-dim)]">{ent.message}</span>
+        )}
+        {ent?.limits && Object.keys(ent.limits).length > 0 && (
+          <span className="text-[var(--text-dim)]">
+            {Object.entries(ent.limits).map(([k, v]) => `${k}: ${String(v)}`).join(' · ')}
+          </span>
+        )}
+      </div>
+      {fold ? (
+        <details className="group text-xs">
+          <summary className="cursor-pointer list-none inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text)] [&::-webkit-details-marker]:hidden">
+            <KeyRound size={12} aria-hidden />
+            <span className="group-open:hidden">Manage licence</span>
+            <span className="hidden group-open:inline">Hide</span>
+          </summary>
+          <div className="mt-2 space-y-2">{manage}</div>
+        </details>
+      ) : manage}
     </div>
   )
 }
@@ -1922,6 +1941,7 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
   const fmt = useDateFormat()
   const { showSuccess, showError } = useSnackbar()
   const [draft, setDraft] = useState('')
+  const [open, setOpen] = useState<null | 'help' | 'allow'>(null)
   const eg = app.egress
   const save = useMutation({
     mutationFn: (allow: string[]) => apiService.setAppEgress(app.id, allow),
@@ -1974,19 +1994,32 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           </span>
         )}
       </div>
-      {/* Say what this panel IS. It reads like a bare list of hostnames
-          otherwise, and the guarantee behind it — the reason to care
-          about an app's listed hosts BEFORE installing it — is invisible.
-          Folded since it is the same on every card; the status line
-          above it ("nothing outside OpenNVR", the hosts) stays in view. */}
-      <PanelHelp>
-        Apps run on an isolated network with no route to your camera
-        network or the internet. Everything above is what this app may
-        reach through the OpenNVR egress proxy — anything else is blocked
-        and reported here, so an app cannot quietly send footage or data
-        somewhere you did not approve.
-        {isAdmin && ' Allow a host only if you know why the app needs it.'}
-      </PanelHelp>
+      {/* Say what this panel IS (it reads like a bare list of hostnames
+          otherwise), and let an admin allow a host: two toggles on one
+          line, folded since both are the same on every card. The status
+          line above ("nothing outside OpenNVR", the hosts) stays in view. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-dim)]">
+        <button type="button" className="inline-flex items-center gap-1 hover:text-[var(--text)]"
+          aria-expanded={open === 'help'} onClick={() => setOpen(open === 'help' ? null : 'help')}>
+          <Info size={12} aria-hidden /> {open === 'help' ? 'Hide' : 'What this means'}
+        </button>
+        {isAdmin && (
+          <button type="button" className="inline-flex items-center gap-1 hover:text-[var(--text)]"
+            aria-expanded={open === 'allow'} onClick={() => setOpen(open === 'allow' ? null : 'allow')}>
+            <Check size={12} aria-hidden /> {open === 'allow' ? 'Hide' : 'Allow a host'}
+          </button>
+        )}
+      </div>
+      {open === 'help' && (
+        <p className="text-[var(--text-dim)] leading-relaxed">
+          Apps run on an isolated network with no route to your camera
+          network or the internet. Everything above is what this app may
+          reach through the OpenNVR egress proxy — anything else is blocked
+          and reported here, so an app cannot quietly send footage or data
+          somewhere you did not approve.
+          {isAdmin && ' Allow a host only if you know why the app needs it.'}
+        </p>
+      )}
       {denied.length > 0 && (
         <div className="space-y-1">
           <div className="text-[var(--text-dim)]">
@@ -2010,10 +2043,11 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           })}
         </div>
       )}
-      {isAdmin && (
+      {isAdmin && open === 'allow' && (
         <div className={`${KEY_ROW} [&_button]:whitespace-nowrap`}>
           <input
             className={KEY_INPUT}
+            autoFocus
             placeholder="allow a host: ha.local:8123, *.ntfy.sh, 192.168.1.0/24"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -2148,7 +2182,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
   }
 
   return (
-    <Card className="flex flex-col">
+    <Card className="flex h-full flex-col">
       {/* Two lines. The name with its state (enabled, health) on the right,
           then the facts (category, version, update, price) in one quiet
           line. One wrapping row used to break the state onto a line of its
@@ -2176,10 +2210,15 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
         </div>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 text-sm">
-        <div className="text-[var(--text-dim)]">{app.manifest?.summary || 'No summary provided.'}</div>
+        {/* Three lines on the card (the whole text on hover and on the
+            app's page): a six-line summary made one card twice as tall as
+            its row. */}
+        <div className="line-clamp-3 text-[var(--text-dim)]" title={app.manifest?.summary || undefined}>
+          {app.manifest?.summary || 'No summary provided.'}
+        </div>
 
         {app.manifest?.entitlement === 'license_key' && (
-          <LicensePanel app={app} isAdmin={isAdmin} />
+          <LicensePanel app={app} isAdmin={isAdmin} compact />
         )}
 
         <NetworkPanel app={app} isAdmin={isAdmin} />
@@ -3089,10 +3128,10 @@ export function AppCatalog() {
             No installed app matches this filter.
           </div>
         ) : (
-          // items-start: installed cards differ a lot in height (a licence
-          // or overlay panel), and stretched to the row they showed big
-          // empty gaps; each keeps its own height here.
-          <div className="grid grid-cols-1 items-start lg:grid-cols-2 xl:grid-cols-3 gap-3">
+          // Cards stretch to their row and keep the actions at the foot.
+          // A licensed card folds its key entry ("Manage licence"), so the
+          // cards are of a height and a row has no big empty block.
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
             {shownInstalled.map((app) => (
               <AppCard key={app.id} app={app} caps={capsQuery.data} tier0={tier0Query.data} skill={skillsByApp.get(app.id)} />
             ))}
