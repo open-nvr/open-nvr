@@ -248,6 +248,21 @@ def test_index_yaml_entries_are_well_formed():
         assert e.install.command.strip().startswith("docker compose")
 
 
+def test_apps_released_from_the_registry_are_pinned():
+    """An entry released from its own repository (``updates: registry``)
+    names a version tag, so it can be pinned, and must be: the one-click
+    installer checks an image's signature only when the entry carries its
+    digest (scripts/app-installer/reconciler.py). Unpinned, the first
+    install ran an image nobody verified."""
+    import re
+
+    released = [e for e in _load_apps_index() if e.updates == "registry"]
+    assert {e.id for e in released} >= {"attendly", "sites"}
+    for e in released:
+        assert e.image_digest and re.fullmatch(r"sha256:[0-9a-f]{64}", e.image_digest), e.id
+        assert e.image.rsplit(":", 1)[-1] == e.version, f"{e.id}: the pinned tag is not the listed version"
+
+
 def test_index_yaml_has_no_secrets():
     """No literal secret ever ships in the index — the compose snippets
     reference ${INTERNAL_API_KEY} from the operator's .env, never a
