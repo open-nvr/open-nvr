@@ -2158,6 +2158,44 @@ print_community_links() {
 # silent terminal for 15 min), THEN extract the banner from the logs.
 # Once healthy, the banner is unambiguously present — its absence then
 # means the admin is already activated, which we report as such.
+# What the database says about first-time setup (#1092). Core arms a setup
+# token while any user still has no password (first_time_setup_service), so
+# "healthy and no token in the log" alone proves nothing: a core that never
+# set up its database is healthy with no token too. Prints one word:
+#   complete   an active superuser has a password and nobody is pending
+#   pending    a user still has no password (its token is not in the log)
+#   no_admin   the tables exist but hold no user
+#   no_schema  there is no users table: core never set up the database
+#   unknown    the database could not be asked
+# $1 = psql's exit code, $2 = its output ("ready|pending|total" on success).
+classify_setup_state() {
+    local rc="$1" out="$2" ready pending total
+    if [ "$rc" -ne 0 ]; then
+        case "$out" in
+            *'relation "users" does not exist'*) echo no_schema ;;
+            *) echo unknown ;;
+        esac
+        return 0
+    fi
+    IFS='|' read -r ready pending total <<<"$(printf '%s' "$out" | tr -d '[:space:]')"
+    case "${ready}x${pending}x${total}" in
+        *[!0-9x]*|x*|*xx*|*x) echo unknown; return 0 ;;
+    esac
+    if [ "$pending" -gt 0 ]; then echo pending
+    elif [ "$ready" -gt 0 ]; then echo complete
+    elif [ "$total" -eq 0 ]; then echo no_admin
+    else echo unknown
+    fi
+}
+
+setup_state_from_db() {
+    local compose_args="$1" out rc
+    # The db container has POSTGRES_USER/POSTGRES_DB in its environment.
+    # shellcheck disable=SC2016
+    out=$(docker compose $compose_args exec -T db sh -c         'psql -X -q -tA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT (SELECT count(*) FROM users WHERE is_superuser AND is_active AND password_set), (SELECT count(*) FROM users WHERE NOT password_set), (SELECT count(*) FROM users)"'         2>&1) && rc=0 || rc=$?
+    classify_setup_state "$rc" "$out"
+}
+
 print_first_time_setup_token() {
     local compose_args="$1"
     local container="opennvr_core"   # container_name from docker-compose.*.yml
@@ -2272,16 +2310,44 @@ print_first_time_setup_token() {
         echo -e "  ${GRAY}./start.sh restart and paste the fresh token it prints.${NC}"
         echo ""
     else
-        # Container healthy AND no banner = admin already activated
-        # on a previous boot. Unambiguous now — give the operator the
-        # right next step.
-        local admin_user
+        # Healthy and no banner. That is what an install whose setup is
+        # done looks like, but also one whose core never set up its
+        # database (#1092): ask the database which it is.
+        local admin_user state lan_ip url
         admin_user=$(get_env_var "DEFAULT_ADMIN_USERNAME" 2>/dev/null || echo "admin")
         admin_user=${admin_user:-admin}
+        state=$(setup_state_from_db "$compose_args")
+        lan_ip=$(detect_lan_ip 2>/dev/null || true)
+        # Core's own port is bound to 127.0.0.1 over plain HTTP; the web UI
+        # is nginx's HTTPS, the address print_access_urls showed above.
+        url="https://${lan_ip:-localhost}/"
         echo ""
-        echo -e "  ${GREEN}First-time setup is already complete.${NC}"
-        echo -e "  ${GRAY}Log in at ${CYAN}http://localhost:8000${GRAY} as ${WHITE}${admin_user}${GRAY}.${NC}"
-        echo -e "  ${GRAY}(To re-arm the setup token, wipe the database volume and restart.)${NC}"
+        case "$state" in
+            complete)
+                echo -e "  ${GREEN}First-time setup is already complete.${NC}"
+                echo -e "  ${GRAY}Log in at ${CYAN}${url}${GRAY} as ${WHITE}${admin_user}${GRAY}.${NC}"
+                echo -e "  ${GRAY}(To re-arm the setup token, wipe the database volume and restart.)${NC}"
+                ;;
+            pending)
+                echo -e "  ${YELLOW}First-time setup is not done, and core's log no longer shows its token.${NC}"
+                echo -e "  ${GRAY}Run ${CYAN}./start.sh restart${GRAY}: core prints a fresh one.${NC}"
+                ;;
+            no_schema|no_admin)
+                if [ "$state" = no_schema ]; then
+                    echo -e "  ${YELLOW}opennvr-core is running but has not set up its database (it has no tables),${NC}"
+                else
+                    echo -e "  ${YELLOW}opennvr-core is running but its database has no administrator yet,${NC}"
+                fi
+                echo -e "  ${YELLOW}so there is no setup token and nobody can log in. See why:${NC}"
+                echo -e "  ${GRAY}    docker compose $compose_args logs opennvr-core | grep -iE 'database|error' | tail -20${NC}"
+                echo -e "  ${GRAY}Then run ${CYAN}./start.sh restart${GRAY}: core sets the database up and prints the token.${NC}"
+                ;;
+            *)
+                echo -e "  ${YELLOW}Could not ask the database whether first-time setup is done.${NC}"
+                echo -e "  ${GRAY}If you have set an admin password, log in at ${CYAN}${url}${GRAY} as ${WHITE}${admin_user}${GRAY}.${NC}"
+                echo -e "  ${GRAY}Otherwise run ${CYAN}./start.sh restart${GRAY} for a fresh setup token.${NC}"
+                ;;
+        esac
         echo ""
     fi
 }
