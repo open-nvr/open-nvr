@@ -333,6 +333,17 @@ class Camera(Base):
     # agent's stable id of the USB webcam on the OpenNVR machine. NULL for a
     # browser webcam and for every IP camera.
     source_device = Column(String(300), nullable=True)
+    # A camera owned by a provider (an installed app or plugin that creates
+    # and feeds it, core/camera_source.py): its id, its own reference and a
+    # label for lists. NULL for a camera added by hand. Nullable, so the
+    # additive self-heal can add them.
+    managed_by = Column(String(64), nullable=True)
+    external_ref = Column(String(128), nullable=True)
+    external_label = Column(String(200), nullable=True)
+    # ONVIF/PTZ/settings requests go through the provider (NULL = no).
+    control_via_provider = Column(Boolean, nullable=True)
+    # The publisher also feeds <path>-sub (NULL = no).
+    publisher_substream = Column(Boolean, nullable=True)
     is_active = Column(Boolean, default=True)
     # Tombstone for irreversible soft delete. NULL = live (active or paused);
     # set = camera is in the bin: hidden from every normal list, not editable,

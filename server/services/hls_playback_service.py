@@ -132,6 +132,10 @@ class HlsPlaybackService:
 
     # Configuration
     SEGMENT_DURATION: float = 5.0  # Target segment duration in seconds
+    # A session opens with this many single-fragment pieces (~1 s each with
+    # MediaMTX's 1 s parts) before the SEGMENT_DURATION ones: the first
+    # picture then waits for a ~1 s download instead of a 5 s one.
+    FAST_START_PIECES: int = 3
     SESSION_TTL_SECONDS: int = 7200  # 2 hours default session lifetime
     # A session covers at most this much media. Bounds manifest size (an
     # unbounded day over 1-min clips would be a multi-MB playlist) while still
@@ -602,10 +606,30 @@ class HlsPlaybackService:
                 file_duration = float(n)
             avg_part = file_duration / n if n else 1.0
             frags_per_seg = max(1, round(cls.SEGMENT_DURATION / avg_part))
+            file_end = file_start + timedelta(seconds=file_duration)
+
+            if not files and not needs_remux:
+                # The players treat the session's media as starting AT the
+                # session start, so the first file begins at the fragment
+                # holding it, not at the file's head (up to a minute earlier).
+                # A file that ended before the start adds nothing.
+                skip_s = (session_start - file_start).total_seconds()
+                if row_dur > 0 and skip_s >= file_duration:
+                    continue
+                skip = min(n - 1, int(max(0.0, skip_s) / avg_part)) if n else 0
+                fragments = fragments[skip:]
+                n = len(fragments)
+                file_duration = n * avg_part
 
             byte_segments: list[dict[str, Any]] = []
-            for i in range(0, n, frags_per_seg):
-                group = fragments[i : i + frags_per_seg]
+            i = 0
+            while i < n:
+                # The session's first pieces are single fragments (~1 s), so
+                # the first picture needs one small download, not a 5 s piece:
+                # that is most of the wait on a slow link.
+                size = 1 if not files and len(byte_segments) < cls.FAST_START_PIECES else frags_per_seg
+                group = fragments[i : i + size]
+                i += size
                 first_off = group[0][0]
                 last_off, last_len = group[-1]
                 byte_segments.append(
@@ -628,7 +652,7 @@ class HlsPlaybackService:
                 )
             )
             timeline += file_duration
-            prev_end = file_start + timedelta(seconds=file_duration)
+            prev_end = file_end
 
         if not files:
             return

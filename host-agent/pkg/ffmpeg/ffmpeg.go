@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/open-nvr/open-nvr/host-agent/internal/proc"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/proc"
 )
 
 // Find returns the ffmpeg to use: an explicit path, then PATH, then the places

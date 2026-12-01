@@ -3,7 +3,7 @@
 
 [project]
 name = "opennvr-app-sdk"
-version = "0.13.0"
+version = "0.14.0"
 description = "Shared SDK for OpenNVR monitoring apps: §11.5 alert dispatch, zone geometry, keyed TTL state, app manifests, and the Detector / FrameApp base loops."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -44,8 +44,14 @@ Licensing = "https://github.com/open-nvr/open-nvr/blob/main/sdk/opennvr-app-sdk/
 Cookbook = "https://github.com/open-nvr/open-nvr/tree/main/sdk/opennvr-app-sdk/cookbook"
 Issues = "https://github.com/open-nvr/open-nvr/issues?q=label%3Asdk"
 
+# Licences and trials for paid apps (opennvr_app_sdk.licensing): signed
+# licences are checked with Ed25519. Apps that sell nothing never need it.
+[project.optional-dependencies]
+licensing = ["cryptography>=42"]
+
 [project.scripts]
 opennvr-app = "opennvr_app_sdk.scaffold:main"
+opennvr-licence = "opennvr_app_sdk.licensing.cli:main"
 
 [dependency-groups]
 dev = [
@@ -57,6 +63,8 @@ dev = [
     # `opennvr-app ai try` shrinks pictures with Pillow when it is there;
     # the SDK itself does not need it (tests/test_ai_try.py).
     "pillow>=10.0",
+    # opennvr_app_sdk.licensing (the [licensing] extra) in the test suite.
+    "cryptography>=42",
 ]
 
 [build-system]

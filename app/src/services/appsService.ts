@@ -34,6 +34,17 @@ export const appsService = {
     api.put(`/api/v1/apps/${id}/license`, { license_key: licenseKey }),
   verifyAppLicense: (id: string) => api.post(`/api/v1/apps/${id}/license/verify`),
   clearAppLicense: (id: string) => api.delete(`/api/v1/apps/${id}/license`),
+  // Start a licensed app's (or plugin's) built-in trial: the licence key
+  // "trial", which the app itself checks against its own terms; then
+  // switch it on. Entering a key the same way.
+  startTrial: async (id: string) => {
+    await api.put(`/api/v1/apps/${id}/license`, { license_key: 'trial' })
+    await api.post(`/api/v1/apps/${id}/enable`)
+  },
+  enterLicence: async (id: string, licenseKey: string) => {
+    await api.put(`/api/v1/apps/${id}/license`, { license_key: licenseKey })
+    await api.post(`/api/v1/apps/${id}/enable`)
+  },
   // Network egress: what the listing declared, what the operator allowed,
   // what the proxy refused; replace the operator's allow list (superuser).
   getAppEgress: (id: string) => api.get(`/api/v1/apps/${id}/egress`),
