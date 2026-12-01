@@ -37,9 +37,14 @@ config = context.config
 # Set sqlalchemy.url from app settings
 config.set_main_option("sqlalchemy.url", settings.database_url)
 
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
+# Interpret the config file for Python logging, but only when alembic runs as
+# its own program (the `alembic` command line). Core runs migrations and the
+# baseline stamp in-process (core/database.py) with its logging already set
+# up, and says so with config.attributes["configure_logger"] = False:
+# fileConfig() would disable every logger alembic.ini does not name, core's
+# own included, and replace the root handlers (server.log), so core logged
+# nothing more until it restarted (#1096).
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 # autogenerate target metadata
