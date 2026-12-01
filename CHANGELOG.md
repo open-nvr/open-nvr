@@ -14,6 +14,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - *Request an extended trial*, linking to the page named in the app's catalog entry (`trial_request_url`), with this server's ID.
 
   An app that is running when an upgrade makes it licensed starts its trial by itself (once, audited `app.license.trial_auto`), instead of stopping on the upgrade. Attendly's catalog entry is marked paid, with a built-in trial.
+- **App SDK 0.14.0: licences and trials for paid apps.** The new
+  `[licensing]` extra (`opennvr_app_sdk.licensing`) is a ready-made licence
+  check any publisher can use with its own keys:
+  - Ed25519-signed licences, checked offline, made out to one server or to any;
+  - a built-in trial from the manifest's new `trial` field, which a
+    reinstall, a clock set back or an edited record can't stretch;
+  - optional trial-only keys bounded by caps;
+  - a `Gate` that stops an app's work at its licence's end time;
+  - the `opennvr-licence` tool (`keygen`, `sign`, `show`) to make keys and sign licences.
+
+  `verify_license` can now take `previous` and `server_id` as keyword
+  arguments; overrides written before keep working. The selling guide and
+  `cookbook/10_selling_an_app.py` show the whole flow.
 - **App category `fashion`.** `opennvr-app validate` knows `fashion` as a
   catalog category (virtual trial rooms, styling and similar apparel
   apps), so a manifest that uses it no longer gets the "not one the

@@ -153,28 +153,48 @@ def test_manifest_example_declares_every_surface():
     assert "/ui" in paths
 
 
-def test_selling_example_verifies_and_refuses_keys():
-    import hashlib
-    import hmac
+def test_selling_example_verifies_keys_runs_a_trial_and_gates(tmp_path, monkeypatch):
+    import base64
+    from datetime import UTC, datetime
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from opennvr_app_sdk.licensing import sign_licence
 
     module = load(COOKBOOK / "10_selling_an_app.py")
     from opennvr_app_sdk.testing import RecorderChannel, app_config
 
-    detector = module.AnprPro(app_config(max_cameras=2),
-                              RecorderChannel().dispatcher())
-    payload = "pro:2027-01-01:10"
-    signature = hmac.new(module._SECRET, payload.encode(),
-                         hashlib.sha256).hexdigest()[:16]
+    # The publisher's key pair (the example ships only a demo public key).
+    priv = Ed25519PrivateKey.generate()
+    raw = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    monkeypatch.setattr(module, "PUBLIC_KEYS", {"k1": base64.urlsafe_b64encode(raw).rstrip(b"=").decode()})
+    monkeypatch.setattr(module.AnprPro, "licence_file", str(tmp_path / "licence.json"))
+    detector = module.AnprPro(app_config(max_cameras=2), RecorderChannel().dispatcher())
+    assert not detector.gate.allowed()          # no verdict yet: no work
 
-    good = detector.verify_license(f"{payload}.{signature}")
-    assert good.valid and good.plan == "pro" and good.limits == {"cameras": 10}
-    assert detector.verify_license(f"{payload}.deadbeefdeadbeef").valid is False
-    assert detector.verify_license("nonsense").valid is False
+    now = int(datetime.now(UTC).timestamp())
+    good = sign_licence(priv, {"kid": "k1", "lid": "x", "licensee": "Acme", "features": ["anpr-pro"],
+                               "limits": {"cameras": 10}, "iat": now, "exp": now + 86400, "trial": False,
+                               "server": "AAAA-BBBB-CCCC-DDDD"})
+    v = detector.verify_license(good, server_id="AAAA-BBBB-CCCC-DDDD")
+    assert v["valid"] and v["plan"] == "pro" and v["limits"] == {"cameras": 10}
+    assert detector.gate.allowed() and detector.camera_limit() == 10
+    assert not detector.verify_license(good, server_id="ZZZZ-BBBB-CCCC-DDDD")["valid"]
+    assert not detector.verify_license("nonsense")["valid"]
+    assert not detector.gate.allowed()          # the last answer was no
 
-    # The verdict is applied live, and idempotently.
-    detector.on_entitlement_update({"plan": "pro", "limits": {"cameras": 10}})
-    detector.on_entitlement_update({"plan": "pro", "limits": {"cameras": 10}})
-    assert (detector.plan, detector.camera_limit) == ("pro", 10)
+    # The built-in trial, as core starts it.
+    v = detector.verify_license("trial", previous=None, server_id="AAAA-BBBB-CCCC-DDDD")
+    assert v["valid"] and v["plan"] == "trial" and v["limits"] == {"cameras": 2}
+
+    # Core's verdict is applied live, and idempotently.
+    view = {"status": "valid", "plan": "pro", "expires_at": None, "limits": {"cameras": 10}}
+    detector.on_entitlement_update(view)
+    detector.on_entitlement_update(view)
+    assert detector.gate.allowed() and detector.camera_limit() == 10
+    detector.on_entitlement_update({"status": "invalid"})
+    assert not detector.gate.allowed()
 
 
 def test_the_testing_example_passes_its_own_tests():

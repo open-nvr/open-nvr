@@ -289,6 +289,46 @@ asked keeps its previous verdict, so a restart never silently
 un-licenses a site. Core never sees your licence logic and never
 returns the key to anyone.
 
+Core's request also carries `previous` (its last verdict, with
+`trial_until`, its lasting record of a trial) and `server_id` (this
+server's ID, shown beside the licence box). Take them as keyword
+arguments, `verify_license(self, license_key, *, previous=None,
+server_id=None)`, and the SDK passes them through; an override without
+them keeps working.
+
+**A trial, signed licences and a gate, ready-made.** Declare
+`trial={"days": 14, "limits": {"cameras": 4}}` on the manifest and the
+catalog offers "Start a 14-day trial". The SDK's checker
+(`pip install "opennvr-app-sdk[licensing]"`) does the rest:
+
+```python
+from opennvr_app_sdk.licensing import FileTrialStore, Gate, make_verifier
+
+store = FileTrialStore("/data/licence.json")        # your lasting volume
+gate = Gate(store)
+verify = make_verifier("my-app", keys=MY_PUBLIC_KEYS, store=store, gate=gate,
+                       trial_terms={"days": 14, "limits": {"cameras": 4}})
+
+class MyApp(Detector):
+    def verify_license(self, license_key, *, previous=None, server_id=None):
+        return verify(license_key, previous=previous, server_id=server_id)
+
+    def on_entitlement_update(self, entitlement):
+        gate.update(entitlement)                     # then: if gate.allowed(): ...
+```
+
+- **Licences:** Ed25519-signed and checked offline, made out to one
+  server or to any.
+- **The trial:** runs once, survives a reinstall through core's record,
+  and isn't revived by a clock set back or an edited record.
+- **The gate:** stops work at the verdict's end time.
+
+Make keys and sign licences with `opennvr-licence` (`keygen`, `sign`,
+`show`). The guide is `sdk/opennvr-app-sdk/docs_src/guides/selling.md`,
+and `cookbook/10_selling_an_app.py` is a complete example. OpenNVR's own
+paid apps use the same code with OpenNVR's public keys
+(`opennvr_app_sdk.licensing.OPENNVR_KEYS`).
+
 ## 6. "What if I really need custom UI?"
 
 You don't ship one — that's the platform bet that keeps a community
