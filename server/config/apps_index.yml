@@ -627,6 +627,13 @@
   # build_context and no source — the image is built and signed by
   # OpenNVR's CI in a private open-nvr repository.
   license: proprietary
+  # A licensed app with a built-in trial (its manifest's terms), from
+  # Attendly 1.6.0: the card offers the trial, a key box and a link to ask
+  # for a longer trial (docs/apps/attendly.md, "Licence and trial").
+  pricing: paid
+  price_note: 14-day trial built in; a licence per server
+  entitlement: license_key
+  trial_request_url: https://opennvr.org/trial
   # Released by that repository, not with OpenNVR: each X.Y.Z tag it
   # publishes reaches every site through the update runner, with no change
   # to this file (docs/design/app-updates-from-registry.md). `image` and

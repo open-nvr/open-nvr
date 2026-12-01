@@ -3,17 +3,22 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+/** A pro feature's view (``feature``, ``licence``) or an installed app's
+ *  (``id``, ``entitlement``): both say where a longer trial is asked for. */
 type TrialRequestable = {
-  feature: string
+  feature?: string
+  id?: string
   trial_request_url?: string | null
   licence?: { server_id?: string } | null
+  entitlement?: { server_id?: string } | null
 }
 
-/** The page for a longer trial, with this feature and this server's ID
- *  filled in; opened by the admin's browser (core never calls it). Only
- *  an https page is offered. */
+/** The page for a longer trial, with this product (feature or app id) and
+ *  this server's ID filled in; opened by the admin's browser (core never
+ *  calls it). Only an https page is offered. */
 export function trialRequestHref(view: TrialRequestable): string | null {
-  if (!view.trial_request_url) return null
+  const product = view.feature ?? view.id
+  if (!view.trial_request_url || !product) return null
   let u: URL
   try {
     u = new URL(view.trial_request_url)
@@ -21,8 +26,9 @@ export function trialRequestHref(view: TrialRequestable): string | null {
     return null
   }
   if (u.protocol !== 'https:') return null
-  u.searchParams.set('feature', view.feature)
-  if (view.licence?.server_id) u.searchParams.set('server', view.licence.server_id)
+  u.searchParams.set('feature', product)
+  const server = view.licence?.server_id ?? view.entitlement?.server_id
+  if (server) u.searchParams.set('server', server)
   return u.toString()
 }
 

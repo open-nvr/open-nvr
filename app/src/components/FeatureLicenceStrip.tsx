@@ -9,7 +9,7 @@
  */
 
 import { useState } from 'react'
-import { ExternalLink, KeyRound } from 'lucide-react'
+import { KeyRound } from 'lucide-react'
 import { Button } from './ui'
 import { Input } from './ui/form'
 import { useSnackbar } from './Snackbar'
@@ -18,6 +18,7 @@ import { extractApiError } from '../lib/apiError'
 import { ServerIdLine } from './ServerIdLine'
 import { featureService, type FeatureView } from '../services/featureService'
 import { daysLeft, trialRequestHref } from '../lib/featureLinks'
+import { ExtendedTrialLink, TrialDaysLeft } from './TrialControls'
 
 /** A licence (not a trial) shows the strip this many days before it ends. */
 const RENEW_WARN_DAYS = 30
@@ -52,15 +53,8 @@ export function FeatureLicenceStrip({ view, onChanged }: { view: FeatureView; on
   return (
     <div className="border border-[var(--border)] bg-[var(--panel-2)] px-3 py-2 space-y-2 text-sm">
       <div className="flex items-center gap-3 flex-wrap">
-        <span>
-          {trial ? 'Trial' : 'Licence'}: {left === 0 ? 'ends today' : `${left} day${left === 1 ? '' : 's'} left`}
-        </span>
-        {requestHref && (
-          <a href={requestHref} target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
-            Request an extended trial <ExternalLink size={12} />
-          </a>
-        )}
+        <TrialDaysLeft expiresAt={lic.expires_at} label={trial ? 'Trial' : 'Licence'} />
+        <ExtendedTrialLink href={requestHref} />
         <Button size="sm" variant="ghost" onClick={() => setEntering((v) => !v)}>
           <KeyRound size={12} /> Enter licence key
         </Button>

@@ -8,6 +8,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
+  - *Start a N-day trial*, with the app's own terms;
+  - the days left while a trial runs;
+  - *Request an extended trial*, linking to the page named in the app's catalog entry (`trial_request_url`), with this server's ID.
+
+  An app that is running when an upgrade makes it licensed starts its trial by itself (once, audited `app.license.trial_auto`), instead of stopping on the upgrade. Attendly's catalog entry is marked paid, with a built-in trial.
 - **App SDK 0.14.0: licences and trials for paid apps.** The new
   `[licensing]` extra (`opennvr_app_sdk.licensing`) is a ready-made licence
   check any publisher can use with its own keys:

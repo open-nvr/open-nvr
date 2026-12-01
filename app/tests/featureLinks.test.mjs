@@ -21,3 +21,11 @@ test('days left round up, never go below zero', () => {
   assert.equal(daysLeft('2026-11-30T00:00:00Z', now), 0)
   assert.equal(daysLeft(null, now), null)
 })
+
+test("an app's card links with its own id and this server", () => {
+  const href = trialRequestHref({ id: 'attendly', trial_request_url: 'https://opennvr.org/trial',
+    entitlement: { server_id: 'PBIT-5ELL-CQI5-T3TB' } })
+  assert.equal(href, 'https://opennvr.org/trial?feature=attendly&server=PBIT-5ELL-CQI5-T3TB')
+  assert.equal(trialRequestHref({ id: 'attendly', trial_request_url: 'javascript:alert(1)' }), null)
+  assert.equal(trialRequestHref({ trial_request_url: 'https://opennvr.org/trial' }), null)
+})

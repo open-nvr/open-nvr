@@ -65,7 +65,8 @@ from services.app_keys import (
 from services.app_tls import app_verify
 from services.audit_service import write_audit_log
 from services.app_entitlements import (
-    entitlement_view, may_enable, store_license_key, verify_with_app,
+    entitlement_view, may_enable, start_trial_on_upgrade, store_license_key, trial_view, verify_soon,
+    verify_with_app,
 )
 from services import app_egress
 from services.app_egress import egress_view
@@ -138,6 +139,11 @@ class IndexEntry(BaseModel):
     pricing: str = "free"
     price_note: str = ""
     entitlement: str = "none"
+    # Where an administrator asks for a longer trial of a licensed app: a
+    # page the app's card links to with ?feature=<app id>&server=<server
+    # ID>. Set here, in the reviewed catalog, never taken from the app's
+    # own manifest; https only. Core never calls it.
+    trial_request_url: str | None = None
     author: str = ""
     # Catalog curation (reviewer-set, never by the submitter's manifest):
     # ``verified`` = the maintainers vouch for the author (identity
@@ -206,6 +212,8 @@ class IndexEntry(BaseModel):
             raise ValueError("pricing must be free | paid | subscription | contact")
         if self.entitlement not in ("none", "license_key"):
             raise ValueError("entitlement must be none | license_key")
+        if self.trial_request_url is not None and not self.trial_request_url.startswith("https://"):
+            raise ValueError("trial_request_url must be an https:// URL")
         return self
 
 
@@ -753,6 +761,10 @@ def _serialize_app(row: InstalledApp) -> dict[str, Any]:
         "api_key_issued_at": row.api_key_issued_at,
         # Licence verdict (never the key) — services/app_entitlements.py.
         "entitlement": entitlement_view(row),
+        # The app's built-in trial (its manifest's terms) and whether this
+        # server used it; where to ask for a longer one (the catalog's).
+        **trial_view(row),
+        "trial_request_url": _trial_request_url(row.id),
         # Network: what the listing declared, what the operator allowed,
         # what the proxy refused — services/app_egress.py.
         "egress": egress_view(row),
@@ -772,6 +784,18 @@ def _serialize_app(row: InstalledApp) -> dict[str, Any]:
         # refusal instead of a bare "disabled" note.
         "remove_command": removal_command(row.id),
     }
+
+
+def _trial_request_url(app_id: str) -> str | None:
+    """The catalog's extended-trial page for ``app_id``, or None."""
+    try:
+        entries = _load_apps_index()
+    except Exception:  # noqa: BLE001 - a broken index is reported elsewhere
+        return None
+    for entry in entries:
+        if entry.id == app_id:
+            return entry.trial_request_url
+    return None
 
 
 # A compose service name as the app blocks spell them: kebab-case, nothing
@@ -1103,6 +1127,9 @@ async def register_app(
     if not isinstance(principal, AppPrincipal) and (
             created or not row.api_key_hash or request.wants_key):
         issued_key = issue_key(db, row)
+    # A running app whose new version needs a licence starts its trial
+    # rather than stopping on the upgrade (services/app_entitlements.py).
+    trial_started = not created and start_trial_on_upgrade(row, db)
     db.commit()
     db.refresh(row)
     if feature_app:
@@ -1157,6 +1184,19 @@ async def register_app(
                 entity_id=app_id,
                 details={"scope": scope.strip(), "policy": "grant-on-registration"},
             )
+    if trial_started:
+        write_audit_log(
+            db,
+            action="app.license.trial_auto",
+            user_id=actor_user.id if actor_user is not None else None,
+            entity_type="app",
+            entity_id=app_id,
+            details={"reason": "trial started automatically on upgrade", "version": row.version},
+        )
+        # The app is still starting: ask it once it answers.
+        from core.background_tasks import spawn_background
+
+        spawn_background(verify_soon(app_id), name=f"licence-verify-{app_id}")
     out = _serialize_app(row)
     out["registry"] = _registry_info()
     if issued_key is not None:

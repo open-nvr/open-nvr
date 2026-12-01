@@ -20,6 +20,7 @@ silently un-licenses a site.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -171,6 +172,75 @@ def _remember_trial(row, until: datetime) -> None:
         sess.add(SecuritySetting(key=_trial_key(row.id), json_value=value))
     else:
         rec.json_value = value
+
+
+def trial_view(row, db=None) -> dict[str, Any]:
+    """The app's own trial terms (its manifest's ``trial``: days, limits),
+    and whether this server has used its trial (a trial verdict now, or
+    core's lasting record of one). Shared by the app and feature views."""
+    manifest = row.manifest_json if isinstance(row.manifest_json, dict) else {}
+    trial = manifest.get("trial")
+    if not requires_license(row):
+        # A free app has no trial: no need to look for a record of one
+        # (this runs for every app the catalog lists).
+        return {"trial": None, "trial_used": False}
+    return {
+        "trial": trial if isinstance(trial, dict) else None,
+        "trial_used": (row.entitlement_plan or "") == "trial" or trial_used_until(row, db) is not None,
+    }
+
+
+#: The licence key that starts an app's built-in trial (the app decides
+#: what it means; opennvr_app_sdk.licensing applies its manifest's terms).
+TRIAL_KEY = "trial"
+
+
+def start_trial_on_upgrade(row, db=None) -> bool:
+    """An installed app that is on, and whose new version needs a licence,
+    starts its trial by itself instead of stopping the moment it upgrades.
+    Only when it offers a trial, has no key yet and never had a trial here;
+    a new install, a disabled app or a used trial is left to the admin.
+    True when the trial key was stored (the caller verifies it)."""
+    if not row.enabled or not requires_license(row) or row.license_key_encrypted:
+        return False
+    view = trial_view(row, db)
+    if view["trial"] is None or view["trial_used"]:
+        return False
+    store_license_key(row, TRIAL_KEY)
+    return True
+
+
+#: Waits before each try to verify a key stored while the app was still
+#: starting (it registers before its contract server answers).
+VERIFY_SOON_DELAYS_S = (5.0, 15.0, 30.0, 60.0, 120.0)
+
+
+async def verify_soon(app_id: str, session_factory=None,
+                      delays: tuple[float, ...] = VERIFY_SOON_DELAYS_S) -> str | None:
+    """Ask the app about its stored key until it answers (valid or
+    invalid), trying after each delay; the status reached. An app that
+    never answers is left "unverified" for the daily re-check."""
+    from models import InstalledApp
+
+    if session_factory is None:
+        from core.database import SessionLocal as session_factory
+    status = None
+    for delay in delays:
+        await asyncio.sleep(delay)
+        try:
+            with session_factory() as db:
+                row = db.get(InstalledApp, app_id)
+                if row is None:
+                    return None
+                await verify_with_app(row)
+                db.commit()
+                status = row.entitlement_status
+        except Exception:  # noqa: BLE001 - a failed try is retried, never raised
+            logger.warning("app %s: licence verify after registration failed", app_id, exc_info=True)
+            continue
+        if status in ("valid", "invalid"):
+            return status
+    return status
 
 
 async def verify_with_app(row) -> dict[str, Any]:
