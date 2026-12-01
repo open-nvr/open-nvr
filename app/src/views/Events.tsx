@@ -62,8 +62,10 @@ export function Events() {
       setError(null)
       try {
         const params: Record<string, any> = { skip, limit: pageSize }
-        if (action) params.action = action
-        if (entityType) params.entity_type = entityType
+        const actionFilter = action.trim()
+        const entityFilter = entityType.trim()
+        if (actionFilter) params.action = actionFilter
+        if (entityFilter) params.entity_type = entityFilter
         if (userId) params.user_id = Number(userId)
         const { data } = await apiService.getAuditLogs(params)
         if (!cancelled) {

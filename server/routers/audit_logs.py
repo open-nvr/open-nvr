@@ -35,6 +35,12 @@ from schemas import AuditLogList, AuditLogResponse
 router = APIRouter(prefix="/audit-logs", tags=["audit-logs"])
 
 
+def _contains_ci(column, value: str):
+    """Case-insensitive substring match with SQL LIKE wildcards escaped."""
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return column.ilike(f"%{escaped}%", escape="\\")
+
+
 @router.get("/", response_model=AuditLogList)
 async def list_audit_logs(
     skip: int = Query(0, ge=0),
@@ -49,10 +55,10 @@ async def list_audit_logs(
     current_user=Depends(get_current_superuser),
 ):
     filters = []
-    if action:
-        filters.append(AuditLog.action == action)
-    if entity_type:
-        filters.append(AuditLog.entity_type == entity_type)
+    if action and action.strip():
+        filters.append(_contains_ci(AuditLog.action, action.strip()))
+    if entity_type and entity_type.strip():
+        filters.append(_contains_ci(AuditLog.entity_type, entity_type.strip()))
     if user_id is not None:
         filters.append(AuditLog.user_id == user_id)
     if start is not None:
