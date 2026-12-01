@@ -20,6 +20,7 @@ silently un-licenses a site.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -28,6 +29,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from core.config import settings
+from services.server_identity import server_id
 
 
 logger = logging.getLogger(__name__)
@@ -59,6 +61,9 @@ def entitlement_view(row) -> dict[str, Any]:
         "checked_at": row.entitlement_checked_at.isoformat()
         if row.entitlement_checked_at else None,
         "has_license_key": bool(row.license_key_encrypted),
+        # What a licence sold for one server is made out to (shown beside
+        # the licence box; services/server_identity.py).
+        "server_id": server_id(),
     }
 
 
@@ -111,6 +116,133 @@ def _stored_key(row) -> str | None:
         return None
 
 
+# ── A trial, remembered for good ────────────────────────────────────────
+#
+# A trial verdict's end is kept apart from the verdict itself: a later key
+# (or none) replaces the verdict, but never the record that this server had
+# a trial and until when. It goes to the app with every check, so a
+# reinstalled app with no state of its own cannot start the trial again.
+
+
+def _trial_key(app_id: str) -> str:
+    return f"trial_used:{app_id}"[:50]
+
+
+def _session_of(row, db=None):
+    from sqlalchemy.orm import object_session
+
+    return db or object_session(row)
+
+
+def trial_used_until(row, db=None) -> datetime | None:
+    """Until when this server's trial of ``row`` (an InstalledApp) ran, or
+    None if it never had one. In the row's own session."""
+    import json
+
+    from models import SecuritySetting
+
+    sess = _session_of(row, db)
+    if sess is None:
+        return None
+    rec = sess.query(SecuritySetting).filter(SecuritySetting.key == _trial_key(row.id)).first()
+    if rec is None:
+        return None
+    try:
+        until = datetime.fromisoformat(json.loads(rec.json_value)["until"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    return until if until.tzinfo else until.replace(tzinfo=UTC)
+
+
+def _remember_trial(row, until: datetime) -> None:
+    """Kept, and only ever moved later; committed with the verdict."""
+    import json
+
+    from models import SecuritySetting
+
+    sess = _session_of(row)
+    if sess is None:
+        return
+    prev = trial_used_until(row, sess)
+    if prev is not None and prev >= until:
+        return
+    rec = sess.query(SecuritySetting).filter(SecuritySetting.key == _trial_key(row.id)).first()
+    value = json.dumps({"until": until.isoformat()})
+    if rec is None:
+        sess.add(SecuritySetting(key=_trial_key(row.id), json_value=value))
+    else:
+        rec.json_value = value
+
+
+def trial_view(row, db=None) -> dict[str, Any]:
+    """The app's own trial terms (its manifest's ``trial``: days, limits),
+    and whether this server has used its trial (a trial verdict now, or
+    core's lasting record of one). Shared by the app and feature views."""
+    manifest = row.manifest_json if isinstance(row.manifest_json, dict) else {}
+    trial = manifest.get("trial")
+    if not requires_license(row):
+        # A free app has no trial: no need to look for a record of one
+        # (this runs for every app the catalog lists).
+        return {"trial": None, "trial_used": False}
+    return {
+        "trial": trial if isinstance(trial, dict) else None,
+        "trial_used": (row.entitlement_plan or "") == "trial" or trial_used_until(row, db) is not None,
+    }
+
+
+#: The licence key that starts an app's built-in trial (the app decides
+#: what it means; opennvr_app_sdk.licensing applies its manifest's terms).
+TRIAL_KEY = "trial"
+
+
+def start_trial_on_upgrade(row, db=None) -> bool:
+    """An installed app that is on, and whose new version needs a licence,
+    starts its trial by itself instead of stopping the moment it upgrades.
+    Only when it offers a trial, has no key yet and never had a trial here;
+    a new install, a disabled app or a used trial is left to the admin.
+    True when the trial key was stored (the caller verifies it)."""
+    if not row.enabled or not requires_license(row) or row.license_key_encrypted:
+        return False
+    view = trial_view(row, db)
+    if view["trial"] is None or view["trial_used"]:
+        return False
+    store_license_key(row, TRIAL_KEY)
+    return True
+
+
+#: Waits before each try to verify a key stored while the app was still
+#: starting (it registers before its contract server answers).
+VERIFY_SOON_DELAYS_S = (5.0, 15.0, 30.0, 60.0, 120.0)
+
+
+async def verify_soon(app_id: str, session_factory=None,
+                      delays: tuple[float, ...] = VERIFY_SOON_DELAYS_S) -> str | None:
+    """Ask the app about its stored key until it answers (valid or
+    invalid), trying after each delay; the status reached. An app that
+    never answers is left "unverified" for the daily re-check."""
+    from models import InstalledApp
+
+    if session_factory is None:
+        from core.database import SessionLocal as session_factory
+    status = None
+    for delay in delays:
+        await asyncio.sleep(delay)
+        try:
+            with session_factory() as db:
+                row = db.get(InstalledApp, app_id)
+                if row is None:
+                    return None
+                await verify_with_app(row)
+                db.commit()
+                status = row.entitlement_status
+        except Exception:  # noqa: BLE001 - a failed try is retried, never raised
+            logger.warning("app %s: licence verify after registration failed", app_id, exc_info=True)
+            continue
+        if status in ("valid", "invalid"):
+            return status
+    return status
+
+
 async def verify_with_app(row) -> dict[str, Any]:
     """Ask the app; record and return its verdict.
 
@@ -131,16 +263,27 @@ async def verify_with_app(row) -> dict[str, Any]:
     from services.app_user_context import call_headers
 
     headers = call_headers(row, purpose="entitlement")
+    # What core recorded last time, so an app that lost its own state (a
+    # reinstall) still knows, e.g., that a trial was used and until when.
+    trial_until = trial_used_until(row)
+    previous = {
+        "status": row.entitlement_status or "none",
+        "plan": row.entitlement_plan,
+        "expires_at": row.entitlement_expires_at.isoformat() if row.entitlement_expires_at else None,
+        "trial_until": trial_until.isoformat() if trial_until else None,
+    }
     try:
         async with httpx.AsyncClient(timeout=VERIFY_TIMEOUT_S) as client:
             resp = await client.post(f"{row.url.rstrip('/')}/entitlement/verify",
-                                     json={"license_key": key}, headers=headers)
+                                     json={"license_key": key, "previous": previous,
+                                           "server_id": server_id()},
+                                     headers=headers)
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         verdict = resp.json()
         if not isinstance(verdict, dict):
             raise RuntimeError("non-object verdict")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("app %s: licence verification unreachable: %s", row.id, exc)
         if row.entitlement_status in ("none", "unverified"):
             row.entitlement_status = "unverified"
@@ -162,4 +305,6 @@ async def verify_with_app(row) -> dict[str, Any]:
         except ValueError:
             pass
     row.entitlement_checked_at = now
+    if row.entitlement_plan == "trial" and row.entitlement_expires_at is not None:
+        _remember_trial(row, row.entitlement_expires_at)
     return entitlement_view(row)

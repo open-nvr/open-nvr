@@ -32,8 +32,8 @@ What runs today:
 
 * **save_clip** (protects the camera's recordings around the moment the
   run began from retention), **ptz_preset** (points a camera at a preset
-  by name) and **webhook** (to an enabled webhook, Slack or Teams
-  integration by name: the admin-approved destinations).
+  by name) and **webhook** (to an enabled webhook, Slack, Teams or Telegram
+  integration by name: the admin-approved destinations; Telegram gets the text).
 
 * **home_assistant** calls a Home Assistant service (``lock.unlock``)
   through an enabled Home Assistant integration (Settings >
@@ -85,7 +85,7 @@ LIMIT_DEFAULTS = {"cooldown": "1m", "one_at_a_time": "camera", "per_hour": 30,
                   "ai_per_hour": 60}
 NOT_YET = "not available yet in this engine"
 #: Integration types a workflow's webhook may send to.
-WEBHOOK_TYPES = ("webhook", "slack", "teams")
+WEBHOOK_TYPES = ("webhook", "slack", "teams", "telegram")
 #: How long after a clip's end its last segment is surely indexed (60 s
 #: segments, indexed when they close, plus lag).
 CLIP_INDEX_SLACK_S = 90.0
@@ -303,6 +303,22 @@ class Engine:
         self._offline_since: dict[int, datetime] = {}
         self._offline_fired: set[tuple[int, int]] = set()
         self._schemas: set[str] | None = None
+        #: Called with each new approval's id once it is saved: other places
+        #: Ask a person asks (Telegram). A hook that fails never fails the run.
+        self.approval_hooks: list[Callable[[int], Any]] = []
+
+    def asked(self, approval_id: int) -> None:
+        """A live run is waiting on this approval: tell the hooks."""
+        for hook in self.approval_hooks:
+            async def go(h=hook) -> None:
+                try:
+                    await h(approval_id)
+                except Exception:   # Telegram down must not fail the run that asked
+                    log.warning("workflows: approval %s hook failed", approval_id,
+                                exc_info=True)
+            task = asyncio.get_event_loop().create_task(go())
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
 
     def later(self, seconds: float, fn: Callable[..., Any], *args: Any) -> None:
         """Run ``fn(*args)`` after ``seconds`` in the background; a failure
@@ -771,6 +787,7 @@ class _Walker:
             resume={"tokens": tokens})
         self.db.add(approval)
         self.db.commit()
+        self.engine.asked(approval.id)
         raise _WaitingError(approval.id)
 
     async def ai(self, raw: dict[str, Any], sp: str, tokens: list[Any]) -> None:
@@ -934,9 +951,10 @@ class _Walker:
         return "done", f"{cam.name} to {name}"
 
     async def _webhook(self, spec: dict[str, Any]) -> tuple[str, str]:
-        """POST to an admin-approved destination: an enabled webhook, Slack
-        or Teams integration with this name, through the integrations'
-        own target policy."""
+        """Send to an admin-approved destination: an enabled webhook, Slack,
+        Teams or Telegram integration with this name, through the
+        integrations' own target policy. Telegram gets the text (and the
+        body's values as lines); the others get the JSON."""
         from models import Integration
         from services.integration_service import IntegrationService
 
@@ -944,7 +962,8 @@ class _Walker:
                       .filter(Integration.name == spec["to"], Integration.enabled.is_(True)).all()
                       if str(getattr(i.type, "value", i.type)) in WEBHOOK_TYPES), None)
         if integ is None:
-            return "failed", f"no enabled webhook, Slack or Teams integration named {spec['to']!r}"
+            return "failed", ("no enabled webhook, Slack, Teams or Telegram integration "
+                              f"named {spec['to']!r}")
         wf = self.db.get(Workflow, self.run.workflow_id) if self.run.workflow_id else None
         summary = " ".join(str(x) for x in (self.ctx.values.get("outcome"),
                                             self.ctx.values.get("reason")) if x)
@@ -955,7 +974,12 @@ class _Walker:
                    "outcome": self.ctx.values.get("outcome"),
                    "reason": self.ctx.values.get("reason"), **(spec.get("body") or {})}
         self.db.commit()
-        result = await IntegrationService._send_webhook(integ, payload)
+        if str(getattr(integ.type, "value", integ.type)) == "telegram":
+            extra = "\n".join(f"{k}: {v}" for k, v in (spec.get("body") or {}).items())
+            result = await IntegrationService.send_telegram(
+                integ, payload["text"] + (f"\n{extra}" if extra else ""))
+        else:
+            result = await IntegrationService._send_webhook(integ, payload)
         return ("done" if result.get("success") else "failed"), str(result.get("message"))[:300]
 
     async def _home_assistant(self, spec: dict[str, Any]) -> tuple[str, str]:

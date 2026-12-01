@@ -635,6 +635,62 @@ class MediaMtxAdminService:
         except Exception as e:
             return {"status": "error", "message": f"Request failed: {e!s}"}
 
+    @staticmethod
+    async def kick_path_sessions(path_names: list[str]) -> dict[str, Any]:
+        """End every RTSP and RTSPS session, publishing or reading, on these
+        paths.
+
+        A publish JWT is checked only when a session starts, so taking a
+        publisher's access away (a provider revoked, or its licence ended)
+        needs its running sessions closed as well, or the stream carries on
+        until the link drops. Both RTSP and RTSPS sessions are swept.
+
+        Returns ``{"status": "ok" | "partial" | "no_admin_api", "kicked":
+        [...], "errors": [...]}``; a list that fails is reported, and the
+        other kind is still swept."""
+        if not MediaMtxAdminService.is_configured():
+            return {"status": "no_admin_api", "kicked": [], "errors": []}
+        wanted = {p for p in path_names if p}
+        kicked: list[str] = []
+        errors: list[str] = []
+        if not wanted:
+            return {"status": "ok", "kicked": kicked, "errors": errors}
+        base = MediaMtxAdminService._base()
+        headers = MediaMtxAdminService._headers()
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                for kind in ("rtspsessions", "rtspssessions"):
+                    page = 0
+                    while True:
+                        resp = await client.get(
+                            f"{base}/{kind}/list",
+                            params={"page": page, "itemsPerPage": 200},
+                            headers=headers,
+                        )
+                        if resp.status_code != 200:
+                            errors.append(f"{kind}/list: HTTP {resp.status_code}")
+                            break
+                        data = resp.json() or {}
+                        for item in data.get("items") or []:
+                            if item.get("path") not in wanted or not item.get("id"):
+                                continue
+                            kick = await client.post(
+                                f"{base}/{kind}/kick/{item['id']}", headers=headers
+                            )
+                            label = f"{kind}:{item['id']}:{item.get('path')}"
+                            if kick.status_code == 200:
+                                kicked.append(label)
+                            else:
+                                errors.append(f"{label}: HTTP {kick.status_code}")
+                        page += 1
+                        if page >= int(data.get("pageCount") or 0):
+                            break
+        except Exception as e:  # noqa: BLE001 - reported to the caller
+            errors.append(f"request failed: {e!s}")
+        if kicked:
+            mediamtx_logger.info("Kicked MediaMTX sessions: %s", kicked)
+        return {"status": "ok" if not errors else "partial", "kicked": kicked, "errors": errors}
+
     # === PATH DEFAULTS ===
 
     @staticmethod
@@ -1605,15 +1661,25 @@ class MediaMtxAdminService:
             # pulling from the camera forever after every delete or re-path.
             from services.stream_service import substream_name
 
+            sub_http_status = None
             try:
-                await client.delete(
+                sub_resp = await client.delete(
                     MediaMtxAdminService._base()
                     + f"/config/paths/delete/{substream_name(name)}",
                     headers=MediaMtxAdminService._headers(),
                 )
+                sub_http_status = sub_resp.status_code
             except Exception:  # pragma: no cover - best effort
                 pass
-        return MediaMtxAdminService._to_result(name, resp)
+        result = MediaMtxAdminService._to_result(name, resp)
+        # Only MediaMTX's own "path configuration not found" 404 means the path
+        # is already gone (#926). Any other 404 (wrong base URL, other MediaMTX
+        # version) stays an error. The sub delete is best-effort and does not
+        # change the main status; its HTTP status is recorded for the audit.
+        if resp.status_code == 404 and "path configuration not found" in resp.text.lower():
+            result["status"] = "ok"
+        result["sub_http_status"] = sub_http_status
+        return result
 
     @staticmethod
     async def restart_recording_paths(

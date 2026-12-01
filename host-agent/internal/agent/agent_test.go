@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/open-nvr/open-nvr/host-agent/internal/buildinfo"
 	"github.com/open-nvr/open-nvr/host-agent/internal/core"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/buildinfo"
 )
 
 const testKey = "ohk_test-key"

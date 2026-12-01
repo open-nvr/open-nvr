@@ -1,0 +1,307 @@
+# Copyright (c) 2026 OpenNVR
+# Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
+"""Features an installed plugin provides: which app may serve which feature.
+
+Some features are provided by a separately installed plugin, which runs as
+its own container and talks to core over HTTP: core's open UI shows the
+feature, the plugin does the work. Core owns this table, not the plugin:
+the feature's id, the app id allowed to provide it, and the fixed address
+core calls it at. A plugin can neither add a feature nor point core at
+another address (no SSRF, no open paths a registration could add).
+
+An app provides a feature when it is installed and enabled, holds its own
+key (services/app_keys.py), and its manifest ``provides`` names
+``feature:<id>``. Calls from core to it carry a short-lived token signed
+with that key (``X-OpenNVR-Call``), never the site key.
+
+The table also names the API paths core forwards to the plugin
+(routers/pro_gateway.py): each either for signed-in users with a
+permission, or public (the plugin authenticates its own clients). A plugin
+cannot add or widen them. A feature that needs a licence (the app's
+``entitlement: license_key``) is forwarded to only while its licence is
+valid and not expired (services/app_entitlements.py).
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+
+@dataclass(frozen=True)
+class GatewayPrefix:
+    #: e.g. "/api/v1/sites": the path itself and everything under it.
+    path: str
+    #: Public: no core login; the plugin authenticates its own clients
+    #: (a site agent's bearer). Otherwise a signed-in user with
+    #: ``permission`` (a superuser always).
+    public: bool = False
+    permission: str | None = None
+    #: On a public path: the only Authorization passed on is a bearer
+    #: starting with this (the plugin's own clients' credential), never a
+    #: user's core token.
+    client_token_prefix: str | None = None
+
+
+@dataclass(frozen=True)
+class Feature:
+    id: str
+    #: The InstalledApp id that may provide it.
+    app_id: str
+    #: Where core calls it (Docker service name and port), never taken
+    #: from a registration.
+    base_url: str
+    #: What core forwards to it (routers/pro_gateway.py).
+    prefixes: tuple[GatewayPrefix, ...] = ()
+    #: Request body limits: (path prefix, bytes), the longest match wins;
+    #: anything else gets ``body_max``.
+    body_limits: tuple[tuple[str, int], ...] = ()
+    body_max: int = 1 << 20
+    #: Shown when the feature is not available (the UI's Pro panel).
+    title: str = ""
+    summary: str = ""
+    #: Where an administrator asks for a longer trial (a page the admin's
+    #: browser opens, with ``feature`` and ``server`` in the query; core
+    #: itself never calls it). Empty: no such offer.
+    trial_request_url: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def body_limit(self, path: str) -> int:
+        best = ("", self.body_max)
+        for prefix, limit in self.body_limits:
+            if path.startswith(prefix) and len(prefix) > len(best[0]):
+                best = (prefix, limit)
+        return best[1]
+
+
+#: Core's own list. A new pro feature is a row here.
+FEATURES: dict[str, Feature] = {
+    "sites": Feature(
+        id="sites", app_id="sites", base_url="http://sites:9400",
+        prefixes=(
+            GatewayPrefix("/api/v1/sites", permission="cameras.manage"),
+            GatewayPrefix("/api/v1/site-agent", public=True, client_token_prefix="site_"),
+        ),
+        body_limits=(
+            ("/api/v1/site-agent/rpc/", 8 << 20),
+            ("/api/v1/site-agent/speedtest/", 12 << 20),
+        ),
+        title="Remote sites",
+        summary="Cameras at other places (shops, branches, warehouses), sent here by a small "
+                "agent at each place over an outgoing connection: nothing to open on their router.",
+        trial_request_url="https://opennvr.org/trial",
+    ),
+}
+
+
+def public_prefixes() -> tuple[str, ...]:
+    """Paths any client may reach without a core login (the device
+    firewall lets them through; the plugin authenticates them)."""
+    return tuple(p.path + "/" for f in FEATURES.values() for p in f.prefixes if p.public)
+
+
+# ── a feature's state ────────────────────────────────────────────────────
+
+#: not_installed: no app provides it. disabled: installed, switched off.
+#: unlicensed: it needs a licence that is missing or refused. expired: its
+#: licence (or trial) ran out. ready: forwarded to.
+STATES = ("not_installed", "disabled", "unlicensed", "expired", "ready")
+
+
+def feature_state(db: Session, feature: Feature) -> tuple[str, Any]:
+    """``(state, app row or None)``."""
+    from models import InstalledApp
+    from services.app_entitlements import requires_license
+
+    row = db.get(InstalledApp, feature.app_id)
+    provides = {str(p) for p in (((row.manifest_json or {}) if row else {}).get("provides") or [])}
+    if row is None or f"feature:{feature.id}" not in provides or not row.api_key_hash:
+        return "not_installed", None
+    if requires_license(row):
+        if (row.entitlement_status or "none") != "valid":
+            return "unlicensed", row
+        exp = row.entitlement_expires_at
+        if exp is not None:
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=UTC)
+            if exp <= datetime.now(UTC):
+                return "expired", row
+    if not row.enabled:
+        return "disabled", row
+    return "ready", row
+
+
+def feature_view(db: Session, feature: Feature) -> dict[str, Any]:
+    """What the UI shows about a feature (never a key)."""
+    from services.app_entitlements import entitlement_view, requires_license
+
+    state, row = feature_state(db, feature)
+    out: dict[str, Any] = {"feature": feature.id, "state": state, "title": feature.title,
+                           "summary": feature.summary, "app_id": feature.app_id,
+                           "trial_request_url": feature.trial_request_url or None}
+    if row is not None:
+        out["licence_required"] = requires_license(row)
+        out["licence"] = entitlement_view(row)
+        # The plugin's own trial terms (its manifest), and whether this
+        # server already had one: the plugin's licence check decides.
+        from services.app_entitlements import trial_view
+
+        out.update(trial_view(row, db))
+    return out
+
+
+#: How long a plugin's health answer is trusted (GET /api/v1/features).
+RUNNING_CACHE_S = 10.0
+RUNNING_TIMEOUT_S = 2.0
+_running: dict[str, tuple[float, bool]] = {}
+
+
+async def is_running(feature: Feature, client: Any) -> bool:
+    """Whether the plugin answers its health check now (cached briefly), on
+    ``client`` (the gateway's httpx client). For the UI only: "managed by
+    Sites (not running)" on its cameras."""
+    import httpx
+
+    hit = _running.get(feature.id)
+    if hit and time.monotonic() - hit[0] < RUNNING_CACHE_S:
+        return hit[1]
+    try:
+        r = await client.get(f"{feature.base_url}/health", timeout=RUNNING_TIMEOUT_S)
+        ok = r.is_success
+    except httpx.HTTPError:
+        ok = False
+    _running[feature.id] = (time.monotonic(), ok)
+    return ok
+
+
+def feature_for_prefix(path: str) -> tuple[Feature, GatewayPrefix] | None:
+    for f in FEATURES.values():
+        for p in f.prefixes:
+            if path == p.path or path.startswith(p.path + "/"):
+                return f, p
+    return None
+
+#: How long a lookup of the providing app is trusted.
+_CACHE_S = 2.0
+_cache: dict[str, tuple[float, Any]] = {}
+
+
+def feature_for_app(row: Any) -> Feature | None:
+    """The feature this installed app may provide, or None."""
+    if row is None or not getattr(row, "enabled", False) or not getattr(row, "api_key_hash", None):
+        return None
+    provides = {str(p) for p in ((getattr(row, "manifest_json", None) or {}).get("provides") or [])}
+    for f in FEATURES.values():
+        if f.app_id == row.id and f"feature:{f.id}" in provides:
+            return f
+    return None
+
+
+def _providing_app(db: Session, feature: Feature) -> Any:
+    """The app, while the feature may run (enabled, licensed, in date)."""
+    state, row = feature_state(db, feature)
+    return row if state == "ready" else None
+
+
+def provider_for(provider_id: str):
+    """services/camera_http.py's resolver: the provider camera requests for
+    ``provider_id`` go to, or None. ``provider_id`` is a camera's
+    ``managed_by``, which is the providing app's id."""
+    from core.database import SessionLocal
+    from services.app_user_context import mint_call_token
+    from services.camera_http import Provider
+
+    hit = _cache.get(provider_id)
+    if hit and time.monotonic() - hit[0] < _CACHE_S:
+        return hit[1]
+    feature = next((f for f in FEATURES.values() if f.app_id == provider_id), None)
+    prov = None
+    if feature is not None:
+        with SessionLocal() as db:
+            row = _providing_app(db, feature)
+            if row is not None:
+                # Detached copy of what the token needs, not the session's row.
+                snap = type("AppKey", (), {"id": row.id, "api_key_hash": row.api_key_hash})()
+
+                def headers(purpose: str = "relay", snap=snap) -> dict[str, str]:
+                    token = mint_call_token(snap, purpose=purpose)
+                    return {"X-OpenNVR-Call": token} if token else {}
+
+                prov = Provider(provider_id, feature.base_url, headers)
+    _cache[provider_id] = (time.monotonic(), prov)
+    return prov
+
+
+def forget(provider_id: str | None = None) -> None:
+    """Drop cached lookups (an app was enabled, disabled or re-keyed)."""
+    if provider_id is None:
+        _cache.clear()
+    else:
+        _cache.pop(provider_id, None)
+
+
+# ── a plugin's first registration, without the site key ──────────────────
+
+#: Where core keeps each feature's bootstrap token: one folder per app id,
+#: and only that app's container mounts its own folder (read-only).
+PLUGIN_KEYS_DIR_DEFAULT = "/app/plugin-keys"
+TOKEN_FILE = "token"
+
+
+def _keys_dir() -> str:
+    import os
+
+    return os.environ.get("OPENNVR_PLUGIN_KEYS_DIR") or PLUGIN_KEYS_DIR_DEFAULT
+
+
+def ensure_bootstrap_tokens() -> None:
+    """A random token per feature in the table, written once: a plugin
+    registers with it the first time (or after losing its own key) and is
+    given its own app key, so it never needs the site key. Core startup."""
+    import os
+    import secrets
+
+    for f in FEATURES.values():
+        d = os.path.join(_keys_dir(), f.app_id)
+        path = os.path.join(d, TOKEN_FILE)
+        try:
+            os.makedirs(d, exist_ok=True)
+            if not os.path.exists(path):
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="ascii") as fh:
+                    fh.write(secrets.token_urlsafe(32))
+                os.chmod(tmp, 0o644)  # the folder is mounted into one container only
+                os.replace(tmp, path)
+        except OSError:
+            # No folder mounted (an install without the plugin keys
+            # volume): plugins register with the site key or a user, as
+            # apps do.
+            continue
+
+
+def bootstrap_token_ok(app_id: str, supplied: str | None) -> bool:
+    """Is ``supplied`` the bootstrap token of the feature ``app_id``
+    provides? Only an app id in core's table has one."""
+    import os
+    import secrets
+
+    if not supplied or not any(f.app_id == app_id for f in FEATURES.values()):
+        return False
+    try:
+        with open(os.path.join(_keys_dir(), app_id, TOKEN_FILE), encoding="ascii") as fh:
+            expected = fh.read().strip()
+    except OSError:
+        return False
+    return bool(expected) and secrets.compare_digest(expected.encode("utf-8"), supplied.strip().encode("utf-8"))
+
+
+def install() -> None:
+    """Point services/camera_http.py at this table (core startup)."""
+    from services import camera_http
+
+    camera_http.set_resolver(provider_for)
+    ensure_bootstrap_tokens()
