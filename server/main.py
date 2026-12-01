@@ -34,7 +34,7 @@ from core.config import settings
 from dependencies import get_current_active_user
 
 # Auto-provision imports
-from core.database import SessionLocal, init_db
+from core.database import SessionLocal, init_db, wait_for_database
 
 # Import logging configuration
 from core.logging_config import main_logger, setup_logging
@@ -166,6 +166,15 @@ async def lifespan(app: FastAPI):
 
     # Startup
     main_logger.info("Starting up FastAPI application...")
+    # Every step below needs the database. One that is not reachable yet
+    # (still starting, or this container not yet on its network) must not
+    # leave core serving with no schema and no admin (#1090): wait, and if
+    # it never comes, exit so supervisord starts core again.
+    if not wait_for_database(settings.db_startup_wait_seconds):
+        raise RuntimeError(
+            f"database unreachable for {settings.db_startup_wait_seconds} s; "
+            "exiting so core starts again (supervisord)"
+        )
     try:
         # Initialize database tables
         init_db()

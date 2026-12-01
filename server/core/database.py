@@ -79,6 +79,49 @@ engine = create_engine(
 # Create session factory
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
+
+def wait_for_database(timeout_s: float, *, interval_s: float = 2.0, max_interval_s: float = 10.0,
+                      _engine=None, _sleep=None, _now=None) -> bool:
+    """Wait until the database accepts a connection, for up to ``timeout_s``.
+
+    Core used to try its schema setup once: a database that was not reachable
+    at that instant (not started yet, or, as seen with Docker Compose 2.24 on
+    an arm64 board, core attached to the database's network 21 s after it
+    started) left core serving indefinitely with no schema, no admin and no
+    setup token (#1090). Only a connection failure (``OperationalError``) is
+    retried; a database that answers is init_db()'s business, unchanged.
+
+    True once a ``SELECT 1`` succeeds; False when ``timeout_s`` runs out.
+    """
+    import time
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    eng = _engine if _engine is not None else engine
+    sleep = _sleep or time.sleep
+    now = _now or time.monotonic
+    deadline = now() + timeout_s
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            with eng.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            if attempt > 1:
+                main_logger.info("Database reachable after %d attempts", attempt)
+            return True
+        except OperationalError as e:
+            reason = str(getattr(e, "orig", e)).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            if now() >= deadline:
+                main_logger.error("Database still unreachable after %.0f s (%d attempts): %s",
+                                  timeout_s, attempt, reason)
+                return False
+            main_logger.warning("Database not reachable yet (attempt %d): %s; retrying in %.0f s",
+                                attempt, reason, interval_s)
+            sleep(interval_s)
+            interval_s = min(interval_s * 1.5, max_interval_s)
+
 # Create base class for models
 Base = declarative_base()
 

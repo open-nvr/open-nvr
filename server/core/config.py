@@ -201,6 +201,9 @@ class Settings(BaseSettings):
 
     # Database settings
     database_url: str
+    # How long core waits at startup for the database to accept connections
+    # before it exits (supervisord then starts it again). #1090.
+    db_startup_wait_seconds: int = 300
 
     # JWT settings
     secret_key: str
