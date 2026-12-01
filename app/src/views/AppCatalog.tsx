@@ -1733,8 +1733,9 @@ function skillStatusVariant(status: SkillEntry['status']): BadgeVariant {
 
 /** The licence line on a licensed app's card: status, plan, expiry, the
  * app's own message; and, for administrators, the key entry itself. The
- * key is sent once and never read back. */
-function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
+ * key is sent once and never read back. Also on the app's own page
+ * (AppView), which is where an app's "Licence needed" notice sends people. */
+export function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
   const { t } = useTranslation()
