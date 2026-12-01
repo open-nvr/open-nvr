@@ -230,7 +230,41 @@ def _build_rtsp_auth(method: str, uri: str, user: str, pw: str, www: str) -> str
     return None
 
 
+def _parse_rtsp_head(raw: bytes) -> tuple[int | None, dict[str, str]]:
+    lines = raw.decode("latin-1", "replace").split("\n")
+    parts = (lines[0] if lines else "").split()
+    code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
+    headers: dict[str, str] = {}
+    challenges: list[str] = []
+    for line in lines[1:]:
+        line = line.rstrip("\r")
+        if not line:
+            break
+        k, _, v = line.partition(":")
+        key = k.strip().lower()
+        if key == "www-authenticate":
+            challenges.append(v.strip())
+        headers[key] = v.strip()
+    # A camera may offer several schemes (Basic and Digest): keep them all,
+    # Digest first, so the caller can try each in turn.
+    if challenges:
+        challenges.sort(key=lambda c: 0 if c.lower().startswith("digest") else 1)
+        headers["www-authenticate"] = challenges[0]
+        headers["www-authenticate-all"] = "\n".join(challenges)
+    return code, headers
+
+
 async def _describe(host: str, port: int, uri: str, auth: str | None, timeout: float):
+    from services import camera_http
+
+    if camera_http.is_route(host):
+        # A camera its provider carries: the provider sends the request on
+        # to it, unchanged.
+        lines = [f"DESCRIBE {uri} RTSP/1.0", "CSeq: 1", "Accept: application/sdp", "User-Agent: OpenNVR"]
+        if auth:
+            lines.append(f"Authorization: {auth}")
+        raw = await camera_http.rtsp_exchange(host, port, ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"), timeout)
+        return _parse_rtsp_head(raw) if raw else (None, {})
     try:
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(host, port), timeout

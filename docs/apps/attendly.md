@@ -209,6 +209,30 @@ To update now, from the OpenNVR folder:
 run a build of your own (`opennvr/attendly:local-build`), which updates then
 leave alone.
 
+## Licence and trial
+
+From Attendly 1.6.0, Attendly needs a licence. It comes with a trial: 14 days
+on up to 4 cameras.
+
+- **Start the trial** on Attendly's card under Applications: *Start a 14-day
+  trial*. It runs once per server; reinstalling Attendly doesn't start it
+  again.
+- **Updating from an earlier Attendly** starts the trial by itself, so
+  attendance carries on. The 4-camera limit applies from that moment.
+- **For longer, or more cameras**, the card's *Request an extended trial*
+  link gives one extended trial per server: 30 days on up to 16 cameras.
+- **To buy a licence,** send the server ID shown beside the licence box. A
+  licence is made out to that server and is entered in the same box.
+
+During a trial, Attendly's own pages say how many days are left. Cameras
+beyond the licence's limit, taken in order, show as not covered and take no
+attendance. When the trial or licence ends, Attendly stops recognising faces
+and marking attendance until a licence is entered. Everything already
+recorded stays readable.
+
+The licence is checked on the server itself, so it works offline and
+nothing is sent anywhere.
+
 ## Configuration
 
 | Variable | Default | Meaning |

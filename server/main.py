@@ -72,6 +72,8 @@ from routers import (
     camera_settings,
     cameras,
     app_platform,
+    pro_gateway,
+    provider_api,
     internal_camera_agent,
     search,
     timeline_events,
@@ -132,6 +134,11 @@ async def lifespan(app: FastAPI):
     # Initialize logging first
     setup_logging()
     main_logger.info("Logging system initialized")
+
+    # Camera requests for a provider's cameras go to the provider core's own
+    # feature table names (services/pro_features.py, services/camera_http.py).
+    from services import pro_features
+    pro_features.install()
 
     # Record the offline-first posture in the audit log before DB init, so it's
     # captured even if the database is unreachable later. See V-009 / V-022.
@@ -620,6 +627,12 @@ async def lifespan(app: FastAPI):
 
     spawn_background(_update_notifier(), name="update-notifier")
 
+    # Licensed apps: their verdict is asked for again once a day, so a
+    # licence an app has since withdrawn stops working (services/licence_recheck.py).
+    from services.licence_recheck import run_forever as _licence_recheck
+
+    spawn_background(_licence_recheck(), name="licence-recheck")
+
     # Recording-health watchdog: surfaces "camera silently stopped recording"
     # as a camera event within minutes instead of being discovered days later.
     async def background_recording_watchdog():
@@ -733,6 +746,10 @@ async def lifespan(app: FastAPI):
         from workflows.consumer import sweep_timeouts
 
         spawn_background(sweep_timeouts(engine), name="workflow-approval-timeouts")
+        from workflows.telegram import TelegramApprovals
+
+        # Ask a person answered from Telegram: polled, so no open port.
+        spawn_background(TelegramApprovals(engine).run(), name="workflow-telegram-approvals")
 
         async def _loop():
             await run_consumer_loop(engine)
@@ -932,6 +949,14 @@ async def lifespan(app: FastAPI):
         camera_status_task = None
         main_logger.error(f"Failed to start camera status reconciler: {e}")
 
+    # A step of the system clock (late NTP on a board with no RTC, or an
+    # admin setting the time) leaves running streams recording with the
+    # old time; reconnect them and audit the step (issue #1023).
+    if settings.mediamtx_admin_api:
+        from services.clock_jump import watch_clock_jumps
+
+        spawn_background(watch_clock_jumps(), name="clock-jump-watch")
+
     # FFmpeg-based RTSP proxy/recorder startup removed
 
     yield
@@ -1129,6 +1154,12 @@ app.include_router(internal_camera_agent.router, prefix=settings.api_prefix)
 # The app platform door (snapshot, recordings, plates, alerts, state) —
 # app-key scoped; see routers/app_platform.py and docs/APP_PLATFORM.md.
 app.include_router(app_platform.router, prefix=settings.api_prefix)
+# Installed plugins that own cameras (services/pro_features.py): their own
+# app key only. See routers/provider_api.py.
+app.include_router(provider_api.router, prefix=settings.api_prefix)
+# A plugin-provided feature's API paths, forwarded while it is installed and
+# licensed (routers/pro_gateway.py); 402 with what it takes otherwise.
+app.include_router(pro_gateway.router)
 app.include_router(timeline_events.router, prefix=settings.api_prefix)
 app.include_router(search.router, prefix=settings.api_prefix)
 app.include_router(alerts_inbox.router, prefix=settings.api_prefix)

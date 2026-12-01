@@ -323,7 +323,7 @@ The three-tier model, the wire contracts and the offline-first design are in [`d
 
 Nineteen of the twenty-three shipped examples are listed above; [`inference-listener`](examples/inference-listener) and [`alerts-subscriber`](examples/alerts-subscriber) are minimal subscriber templates, [`home-assistant-relay`](examples/home-assistant-relay) is kept only as a NATS-to-MQTT bridge example now that Home Assistant support is [built in](docs/HOME_ASSISTANT_USER_GUIDE.md), and [`ros2-bridge`](examples/ros2-bridge) publishes OpenNVR's events and alerts on ROS 2 topics for robots (phase 1, read-only). Every app is a copy-as-template starting point. Replace the predicate and you have a purpose-built NVR for your domain. Gallery and roadmap: [`examples/README.md`](examples/README.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-OpenNVR also ships first-party apps whose source is not published, installed from the same App Catalog as a signed image: [Attendly](docs/apps/attendly.md), attendance by face (classroom rosters, hostel and mess barriers, meal bookings, staff check-in). See [`docs/APP_LISTING_TERMS.md`](docs/APP_LISTING_TERMS.md) for how they are listed.
+OpenNVR also ships first-party apps whose source is not published, installed from the same App Catalog as a signed image: [Attendly](docs/apps/attendly.md), attendance by face (classroom rosters, hostel and mess barriers, meal bookings, staff check-in), and [Remote sites](docs/apps/sites.md), cameras at other places sent here by a small agent at each place, licensed with a free trial. See [`docs/APP_LISTING_TERMS.md`](docs/APP_LISTING_TERMS.md) for how they are listed.
 
 <a id="home-assistant"></a>
 
@@ -433,9 +433,9 @@ The most valuable help, in order: build an app or adapter and tell us · follow 
 
 | | |
 |---|---|
-| 🚀 **Getting started** | [Docker quickstart](DOCKER_QUICKSTART.md) · [User manual](USER_MANUAL.md) · [Camera assignments](docs/CAMERA_ASSIGNMENTS.md) · [Enrichment and search](docs/ENRICHMENT.md) · [Local dev setup](docs/LOCAL_SETUP.md) · [Use cases by industry](docs/USE_CASES.md) · [Home Assistant](docs/HOME_ASSISTANT_USER_GUIDE.md) |
+| 🚀 **Getting started** | [Docker quickstart](DOCKER_QUICKSTART.md) · [User manual](USER_MANUAL.md) · [Camera assignments](docs/CAMERA_ASSIGNMENTS.md) · [Enrichment and search](docs/ENRICHMENT.md) · [Remote access](docs/REMOTE_ACCESS.md) · [Local dev setup](docs/LOCAL_SETUP.md) · [Use cases by industry](docs/USE_CASES.md) · [Home Assistant](docs/HOME_ASSISTANT_USER_GUIDE.md) |
 | 🛠️ **Building apps and adapters** | [Your first detector](docs/FIRST_DETECTOR.md) · [Building efficient apps](docs/BUILDING_EFFICIENT_APPS.md) · [SDK reference](docs/SDK_REFERENCE.md) · [Platform client](docs/APP_PLATFORM.md) · [Event contracts](docs/EVENT_CONTRACTS.md) · [Publishing an app](docs/CONTRIBUTING_APPS.md) · [Developer program](docs/DEVELOPER_PROGRAM.md) |
-| 🏛️ **Architecture and security** | [Security architecture](docs/SECURITY_ARCHITECTURE.md) · [Compliance mapping](docs/COMPLIANCE.md) · [Government deployment brief](docs/GOVERNMENT_DEPLOYMENT.md) · [Enterprise](docs/ENTERPRISE.md) · [Reference appliance](docs/REFERENCE_APPLIANCE.md) · [AI Adapter Contract](docs/AI_ADAPTER_CONTRACT.md) · [Edge autonomy and robotics](docs/EDGE_AUTONOMY.md) · [The paper](https://doi.org/10.5281/zenodo.22804254) |
+| 🏛️ **Architecture and security** | [Security architecture](docs/SECURITY_ARCHITECTURE.md) · [What OpenNVR sends to the project](docs/WHAT_OPENNVR_SENDS.md) · [Compliance mapping](docs/COMPLIANCE.md) · [Government deployment brief](docs/GOVERNMENT_DEPLOYMENT.md) · [Enterprise](docs/ENTERPRISE.md) · [Reference appliance](docs/REFERENCE_APPLIANCE.md) · [AI Adapter Contract](docs/AI_ADAPTER_CONTRACT.md) · [Edge autonomy and robotics](docs/EDGE_AUTONOMY.md) · [The paper](https://doi.org/10.5281/zenodo.22804254) |
 | 📦 **Project** | [Roadmap](docs/ROADMAP.md) · [Support](docs/SUPPORT.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) |
 
 <a id="license"></a>

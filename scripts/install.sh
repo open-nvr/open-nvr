@@ -120,6 +120,192 @@ configure_value() {
     env_set "$key" "$REPLY"
 }
 
+# ── The admin login, release notices and the install count ─────────────
+# docs/WHAT_OPENNVR_SENDS.md is the promise these four functions keep:
+# nothing leaves this machine unless a person typed an address or answered
+# y, and a script is never asked.
+
+# A person is at the keyboard. OPENNVR_INSTALLER_INTERACTIVE=1/0 overrides
+# the terminal test (the tests drive the prompts through a pipe).
+installer_interactive() {
+    case "${OPENNVR_INSTALLER_INTERACTIVE:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    [[ -t 0 && -t 1 ]]
+}
+# Shape only; whether the address is real is what the confirmation mail is
+# for. The characters allowed are also safe inside the JSON sent below.
+looks_like_email() {
+    # In a variable: bash 3.2 (macOS) misreads a pattern written inline.
+    local shape='^[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$'
+    [[ ${#1} -le 254 && "$1" =~ $shape ]]
+}
+trim_lower() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'
+}
+
+# The first admin account. On a fresh install with a person present, their
+# email address is the login name; it is stored on this machine only.
+configure_admin_account() {
+    local answer
+    # An existing installation keeps its admin: the account is already in
+    # the database under that name. A script gets the two questions it
+    # always got, with the same defaults.
+    if [[ "${FRESH_ENV:-false}" != "true" ]] || ! installer_interactive; then
+        configure_value DEFAULT_ADMIN_USERNAME "Administrator username" "admin" \
+            "Login name for the first OpenNVR admin account." "yes" \
+            "You pick this yourself — no external account involved."
+        configure_value DEFAULT_ADMIN_EMAIL "Administrator email" "admin@opennvr.local" \
+            "Contact email tied to the admin account." "yes" \
+            "Any address works; the placeholder is fine for an offline setup."
+        return 0
+    fi
+    printf '\n'
+    printf '  Your email address is the login name of the first OpenNVR admin account.\n'
+    printf '    It stays on this machine. Type "admin" for a plain admin login instead.\n'
+    while :; do
+        read -r -p "  Administrator email (your login): " answer || answer="admin"
+        answer=$(trim_lower "$answer")
+        if [[ "$answer" == "admin" ]]; then
+            env_set DEFAULT_ADMIN_USERNAME admin
+            env_set DEFAULT_ADMIN_EMAIL admin@opennvr.local
+            ok "Admin login: admin"
+            return 0
+        fi
+        if ! looks_like_email "$answer"; then
+            warn 'That is not an email address. Type one, or "admin".'
+        elif [[ ${#answer} -gt 50 ]]; then
+            warn 'A login name can be at most 50 characters. Type a shorter address, or "admin".'
+        else
+            env_set DEFAULT_ADMIN_USERNAME "$answer"
+            env_set DEFAULT_ADMIN_EMAIL "$answer"
+            ok "Admin login: $answer"
+            return 0
+        fi
+    done
+}
+
+# POST one address to the notices service. 0 = accepted (a confirmation
+# mail is on its way), 1 = refused as not an address, 2 = not reachable.
+notices_post() {
+    local base="${OPENNVR_NOTIFY_URL:-https://updates.opennvr.org}" code
+    command -v curl >/dev/null 2>&1 || return 2
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
+        -H 'content-type: application/json' \
+        --data "{\"email\":\"$1\",\"source\":\"installer\"}" \
+        "${base%/}/v1/subscribe" 2>/dev/null) || code=000
+    case "$code" in
+        200) return 0 ;;
+        400) return 1 ;;
+        *)   return 2 ;;
+    esac
+}
+notices_subscribe() {
+    local rc=0
+    notices_post "$1" || rc=$?
+    case "$rc" in
+        0) env_set RELEASE_NOTICES subscribed
+           ok "Check $1 for a confirmation link from OpenNVR. Nothing is sent until you use it." ;;
+        1) warn "OpenNVR did not accept $1 as an email address. Nothing was stored. Sign up any time at https://opennvr.org/notify/" ;;
+        *) warn "Could not reach OpenNVR from here, so nothing was sent. Sign up any time at https://opennvr.org/notify/" ;;
+    esac
+    return 0
+}
+
+# Release notices by email. Asked once; typing an address is the consent.
+# The admin login is offered but never used unless the person says so.
+configure_release_notices() {
+    local answer admin_email same_hint=""
+    # A script says what it wants in the environment and is never asked.
+    if [[ -n "${OPENNVR_NOTIFY_EMAIL:-}" ]]; then
+        answer=$(trim_lower "$OPENNVR_NOTIFY_EMAIL")
+        case "$answer" in
+            no|off|false|0) env_set RELEASE_NOTICES declined ;;
+            *) if looks_like_email "$answer"; then notices_subscribe "$answer"
+               else warn "OPENNVR_NOTIFY_EMAIL is not an email address; no release notices were requested."; fi ;;
+        esac
+        return 0
+    fi
+    [[ -z "$(env_get RELEASE_NOTICES)" ]] || return 0    # answered on an earlier run
+    installer_interactive || return 0
+
+    admin_email=$(env_get DEFAULT_ADMIN_EMAIL)
+    if looks_like_email "$admin_email" && [[ "$admin_email" != *.local ]]; then
+        same_hint=", \"same\" for $admin_email"
+    else
+        admin_email=""
+    fi
+    cat <<'BOX'
+
+  ────────────────────────────────────────────────────────────────
+   Get more out of this box
+
+   OpenNVR is moving fast. One short mail per release tells you
+   what your installation can do next.
+
+     ✓ Security fixes, the day they ship
+     ✓ New releases and what they add
+     ✓ New apps, new camera and hardware support
+     ✓ Performance gains you get by updating
+
+   About 2 mails a month. Unsubscribe in one click.
+   Your email goes to OpenNVR only and is never shared or sold.
+  ────────────────────────────────────────────────────────────────
+BOX
+    while :; do
+        read -r -p "  Email (or type \"no\" to skip${same_hint}): " answer || answer="no"
+        answer=$(trim_lower "$answer")
+        case "$answer" in
+            no|n|skip)
+                env_set RELEASE_NOTICES declined
+                info "Skipped. You can sign up any time at https://opennvr.org/notify/"
+                return 0 ;;
+            same|y|yes)
+                if [[ -n "$admin_email" ]]; then answer="$admin_email"
+                else warn 'Type the address itself, or "no" to skip.'; continue; fi ;;
+        esac
+        if looks_like_email "$answer"; then
+            notices_subscribe "$answer"
+            return 0
+        fi
+        warn 'That is not an email address. Type one, or "no" to skip.'
+    done
+}
+
+# The install count: a random ID, the version and the platform, once a day
+# with the update check (server/updater/ping.py). Asked once, no default.
+configure_install_count() {
+    local answer
+    case "$(trim_lower "${OPENNVR_INSTALL_COUNT:-}")" in
+        on|yes|true|1)  env_set INSTALL_COUNT on;  ok "Install count: on (OPENNVR_INSTALL_COUNT)"; return 0 ;;
+        off|no|false|0) env_set INSTALL_COUNT off; return 0 ;;
+    esac
+    [[ -z "$(env_get INSTALL_COUNT)" ]] || return 0      # answered on an earlier run
+    installer_interactive || return 0
+    cat <<'BOX'
+
+  May we count this installation?
+    It tells us how many OpenNVR boxes are running, on which versions and
+    hardware, which decides where the work goes.
+    Sends once a day: a random install ID, the version, the platform
+    (for example linux/arm64). No email, no camera data, and the IP
+    address is not stored.
+BOX
+    while :; do
+        read -r -p "  Count this installation? (y/n): " answer || answer="n"
+        case "$(trim_lower "$answer")" in
+            y|yes) env_set INSTALL_COUNT on
+                   ok "Counted from the next update check. Turn it off any time: INSTALL_COUNT=off in .env"
+                   return 0 ;;
+            n|no)  env_set INSTALL_COUNT off
+                   info "Not counted."
+                   return 0 ;;
+            *)     info "Please type y or n." ;;
+        esac
+    done
+}
+
 banner() {
     cat <<'LOGO'
 
@@ -562,12 +748,7 @@ prepare_environment() {
     # in [brackets]; type a value to change it. All are local — no accounts,
     # no API keys.
     printf '\n  ── Basic settings ─────────────────────────────────────\n'
-    configure_value DEFAULT_ADMIN_USERNAME "Administrator username" "admin" \
-        "Login name for the first OpenNVR admin account." "yes" \
-        "You pick this yourself — no external account involved."
-    configure_value DEFAULT_ADMIN_EMAIL "Administrator email" "admin@opennvr.local" \
-        "Contact email tied to the admin account." "yes" \
-        "Any address works; the placeholder is fine for an offline setup."
+    configure_admin_account
     configure_value RECORDINGS_PATH "Recordings folder on this machine" "$DEFAULT_RECORDINGS" \
         "Host directory where recorded video segments are written." "yes" \
         "Created automatically if it does not exist yet."
@@ -580,6 +761,11 @@ prepare_environment() {
         warn "'$tz_value' does not look like an IANA timezone (e.g. Asia/Kolkata); the containers will fall back to UTC if it is invalid"
 
     mkdir -p "$(env_get RECORDINGS_PATH)" 2>/dev/null || warn "Could not create the recordings directory; Docker will try"
+
+    # The only two things that can leave this machine for the project, each
+    # asked once and each skipped for a script (docs/WHAT_OPENNVR_SENDS.md).
+    configure_release_notices
+    configure_install_count
 }
 
 find_example_compose() {
@@ -1882,6 +2068,15 @@ main() {
     else
         env_set UPDATE_RUNNER on
         ok "Update runner: installed when OpenNVR starts; releases install by themselves at night (change this in Configuration → OpenNVR Updates)"
+    fi
+    # No working RTC (many boards): `up` makes Docker wait for NTP at boot,
+    # so cameras never start recording on the time saved at shutdown (#1023).
+    if [[ "$(uname -s)" == "Linux" ]]; then
+        # shellcheck source=scripts/time-sync.sh
+        . "$PROJECT_ROOT/scripts/time-sync.sh"
+        if ts_applicable && ! ts_rtc_usable && [[ "$(env_get TIME_SYNC_WAIT)" != "off" ]]; then
+            ok "No working hardware clock: Docker will wait for NTP at boot, at most ${TS_WAIT_SECONDS} s (set up when OpenNVR starts; opt out: ./start.sh time-sync-wait disable)"
+        fi
     fi
     printf '\n  Configuration and images are ready. Starting OpenNVR...\n\n'
     # Last word before exec — after this, compose owns the terminal and a

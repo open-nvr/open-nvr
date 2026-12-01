@@ -8,7 +8,9 @@ import { apiService } from '../../lib/apiService'
 import { rebaseToCurrentOrigin } from '../../lib/streamUrl'
 import { Modal } from '../Modal'
 import { VideoPlayer } from '../VideoPlayer'
+import { useCameraStatus } from '../../hooks/useCameraStatus'
 import { detectionsPreferred } from '../../lib/detectionFeed'
+import { OverlayLayersButton } from './OverlayLayersButton'
 
 type PeekCamera = {
   name: string
@@ -30,6 +32,9 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
   footer?: ReactNode
 }) {
   const { t } = useTranslation()
+  // Same version as every other surface, so peek can pick up a warm
+  // connection (lib/liveStreams) and leave one behind.
+  const { version: streamVersion } = useCameraStatus(cameraId)
   const info = useQuery({
     queryKey: ['tour-stream', cameraId],
     queryFn: async () => (await apiService.getTourStreamInfo(cameraId)).data as { urls?: { webrtc?: string; hls?: string }; token?: string },
@@ -44,6 +49,8 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
           <VideoPlayer
             mode="live"
             chrome="controls"
+            keepWarm
+            warmKey={streamVersion}
             whepUrl={rebaseToCurrentOrigin(info.data.urls.webrtc)}
             hlsUrl={rebaseToCurrentOrigin(info.data.urls.hls)}
             mediamtxToken={info.data.token}
@@ -55,6 +62,7 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
             cameraId={cameraId}
             className="w-full h-full"
             showDetections={detectionsPreferred()}
+            overlayScope="peek"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-sm text-white/60">
@@ -62,12 +70,13 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
           </div>
         )}
       </div>
-      {(details || footer) && (
-        <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-[var(--text-dim)]">
-          <span className="truncate">{details}</span>
+      <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-[var(--text-dim)]">
+        <span className="truncate">{details}</span>
+        <span className="flex items-center gap-2">
+          {detectionsPreferred() && <OverlayLayersButton cameraId={cameraId} scope="peek" />}
           {footer}
-        </div>
-      )}
+        </span>
+      </div>
     </Modal>
   )
 }

@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   MEDIAMTX_HANDSHAKE_MS,
+  BLIP_PROBE_MS,
   PROBE_INTERVAL_MS,
   addressBarHost,
   candidateLines,
@@ -18,6 +19,7 @@ import {
   readMemory,
   rememberHls,
   shouldDeleteSession,
+  transportKey,
 } from '../src/lib/liveTransport.ts'
 
 const extras = (o = {}) => ({ icePort: 8189, publicIcePort: null, singlePortWebrtc: false, serverHosts: [], ...o })
@@ -171,6 +173,52 @@ test('the frame watchdog trips only when the count stands still long enough', ()
   assert.equal(live(71, 15000), false, 'one new frame resets it')
 })
 
+test('before the first frame, arriving packets wait for a slow keyframe', () => {
+  // A camera with a 15 s I-frame interval: bytes flow, nothing decodes yet.
+  const waiting = makeStallTracker(8000, 30000)
+  assert.equal(waiting(0, 0, 0), false)
+  assert.equal(waiting(0, 3000, 40_000), false)
+  assert.equal(waiting(0, 9000, 120_000), false, 'not a stall at 8 s while bytes arrive')
+  assert.equal(waiting(0, 15000, 200_000), false)
+  assert.equal(waiting(25, 18000, 260_000), false, 'the keyframe came')
+  assert.equal(waiting(25, 27000, 260_000), true, 'after the first frame the 8 s rule is back')
+
+  const never = makeStallTracker(8000, 30000)
+  never(0, 0, 0)
+  for (let t = 3000; t < 30000; t += 3000) assert.equal(never(0, t, t * 10), false)
+  assert.equal(never(0, 30000, 300_000), true, 'no keyframe in 30 s gives up')
+
+  const silent = makeStallTracker(8000, 30000)
+  silent(0, 0, 0)
+  assert.equal(silent(0, 3000, 0), false)
+  assert.equal(silent(0, 8000, 0), true, 'no bytes at all is still a stall at 8 s')
+
+  const dried = makeStallTracker(8000, 30000)
+  dried(0, 0, 0)
+  dried(0, 3000, 5000)
+  assert.equal(dried(0, 9000, 5000), false, 'bytes stopped 6 s ago')
+  assert.equal(dried(0, 11000, 5000), true, 'bytes stopped 8 s ago')
+})
+
+test('an adopted connection counts frames from adoption and waits for a keyframe like a new one', () => {
+  // Parked with 500 frames decoded; the browser stopped decoding while it
+  // was parked, so nothing new comes until the camera's next keyframe.
+  const adopted = makeStallTracker(8000, 30000, true)
+  assert.equal(adopted(500, 0, 1000), false)
+  assert.equal(adopted(500, 9000, 50_000), false)   // bytes arrive: waiting, not stalled
+  assert.equal(adopted(500, 29_000, 90_000), false)
+  assert.equal(adopted(500, 30_000, 95_000), true)  // first-frame patience runs out
+  // Without `relative`, the same samples trip the plain 8 s rule.
+  const plain = makeStallTracker(8000, 30000)
+  assert.equal(plain(500, 0, 1000), false)
+  assert.equal(plain(500, 9000, 50_000), true)
+  // Decoding carries on (Chromium): plain frame counting from there.
+  const flowing = makeStallTracker(8000, 30000, true)
+  assert.equal(flowing(500, 0, 1000), false)
+  assert.equal(flowing(530, 3000, 9000), false)
+  assert.equal(flowing(530, 11_100, 9000), true)
+})
+
 test('no DELETE for a never-connected session MediaMTX has already dropped', () => {
   assert.equal(shouldDeleteSession(true, MEDIAMTX_HANDSHAKE_MS * 5), true)
   assert.equal(shouldDeleteSession(false, 2000), true)
@@ -179,47 +227,99 @@ test('no DELETE for a never-connected session MediaMTX has already dropped', () 
 
 // ---- memory --------------------------------------------------------------
 
-test('a fresh session starts on WebRTC; after a fallback later tiles start on HLS', () => {
+const A = '/webrtc/cam-2/whep'
+const B = '/webrtc/cam-6/whep'
+
+test('the memory key is the WHEP path, without host or token', () => {
+  assert.equal(transportKey('https://vms.example.org/webrtc/cam-2/whep?jwt=abc'), A)
+  assert.equal(transportKey('/webrtc/cam-2/whep?jwt=def'), A)
+  assert.equal(transportKey(null), '')
+})
+
+test('a fresh session starts on WebRTC; after a fallback that path starts on HLS', () => {
   const s = new MemStorage()
   const now = 1_000_000
-  assert.deepEqual(initialTransport('webrtc', true, s, now), { start: 'webrtc', probing: false, fallenBack: false })
-  rememberHls(s, 'ice-timeout', now)
-  assert.deepEqual(initialTransport('webrtc', true, s, now + 1000), { start: 'hls', probing: false, fallenBack: true })
-  assert.equal(readMemory(s).reason, 'ice-timeout')
+  assert.deepEqual(initialTransport('webrtc', true, s, now, A), { start: 'webrtc', probing: false, fallenBack: false })
+  rememberHls(s, A, 'ice-timeout', now)
+  assert.deepEqual(initialTransport('webrtc', true, s, now + 1000, A), { start: 'hls', probing: false, fallenBack: true })
+  assert.equal(readMemory(s).paths[A].reason, 'ice-timeout')
 })
 
-test('one tile probes WebRTC again after the interval, and only one', () => {
+test('another path connecting by luck does not reset a path that fell back', () => {
+  // The vms case: the webcam connects over WebRTC by NAT hole punching, the
+  // classroom camera never does. The classroom tile must not wait out ICE
+  // again on the next visit.
+  const s = new MemStorage()
+  rememberHls(s, A, 'ice-timeout', 1_000_000)
+  clearMemory(s, B)
+  assert.deepEqual(initialTransport('webrtc', true, s, 1_000_100, A), { start: 'hls', probing: false, fallenBack: true })
+  clearMemory(s, A)
+  assert.equal(readMemory(s).paths[A], undefined)
+})
+
+test('a path with no record starts on HLS and probes at once while the site has fallen back', () => {
   const s = new MemStorage()
   const t0 = 1_000_000
-  rememberHls(s, 'ice-failed', t0)
-  const later = t0 + PROBE_INTERVAL_MS
-  assert.deepEqual(initialTransport('webrtc', true, s, later), { start: 'webrtc', probing: true, fallenBack: false })
-  assert.deepEqual(initialTransport('webrtc', true, s, later + 10), { start: 'hls', probing: false, fallenBack: true })
+  rememberHls(s, A, 'ice-timeout', t0)
+  assert.deepEqual(initialTransport('webrtc', true, s, t0 + 10, B), { start: 'hls', probing: true, fallenBack: true })
+  // Its probe is recorded: a second tile of the same path does not run another.
+  assert.deepEqual(initialTransport('webrtc', true, s, t0 + 20, B), { start: 'hls', probing: false, fallenBack: true })
+  // The hint expires with the probe interval.
+  assert.deepEqual(initialTransport('webrtc', true, s, t0 + PROBE_INTERVAL_MS, '/webrtc/cam-9/whep'), { start: 'webrtc', probing: false, fallenBack: false })
 })
 
-test('coming back online forces a probe; a successful connection clears everything', () => {
+test('one tile per path probes WebRTC again after the interval, from HLS', () => {
   const s = new MemStorage()
-  rememberHls(s, 'ice-timeout', 5000)
+  const t0 = 1_000_000
+  rememberHls(s, A, 'ice-failed', t0)
+  const later = t0 + PROBE_INTERVAL_MS
+  // The probing tile starts on HLS too: a picture at once, the probe runs
+  // in the background, never a black tile waiting out ICE.
+  assert.deepEqual(initialTransport('webrtc', true, s, later, A), { start: 'hls', probing: true, fallenBack: true })
+  assert.deepEqual(initialTransport('webrtc', true, s, later + 10, A), { start: 'hls', probing: false, fallenBack: true })
+})
+
+test('a fallback after WebRTC had worked probes again after BLIP_PROBE_MS, not the full interval', () => {
+  const s = new MemStorage()
+  const t0 = 1_000_000
+  rememberHls(s, A, 'ice-timeout', t0, BLIP_PROBE_MS)
+  assert.equal(initialTransport('webrtc', true, s, t0 + BLIP_PROBE_MS - 1, A).probing, false)
+  assert.equal(initialTransport('webrtc', true, s, t0 + BLIP_PROBE_MS, A).probing, true)
+})
+
+test('a plain fallback never pushes an earlier, sooner probe back', () => {
+  const s = new MemStorage()
+  rememberHls(s, A, 'ice-timeout', 1_000_000, BLIP_PROBE_MS)
+  const soon = readMemory(s).paths[A].probedAt
+  rememberHls(s, A, 'ice-timeout', 1_000_500)
+  assert.equal(readMemory(s).paths[A].probedAt, soon)
+})
+
+test('coming back online forces a probe for every path and drops the site hint', () => {
+  const s = new MemStorage()
+  rememberHls(s, A, 'ice-timeout', 5000)
   forgetProbe(s)
-  assert.equal(initialTransport('webrtc', true, s, 6000).probing, true)
-  clearMemory(s)
+  assert.equal(initialTransport('webrtc', true, s, 6000, A).probing, true)
+  assert.deepEqual(initialTransport('webrtc', true, s, 6000, B), { start: 'webrtc', probing: false, fallenBack: false })
+  clearMemory(s, A)
   assert.equal(readMemory(s), null)
-  assert.deepEqual(initialTransport('webrtc', true, s, 7000), { start: 'webrtc', probing: false, fallenBack: false })
 })
 
 test('a manual HLS preference, or no HLS URL, bypasses the memory', () => {
   const s = new MemStorage()
-  rememberHls(s, 'x', 1)
-  assert.deepEqual(initialTransport('hls', true, s, 2), { start: 'hls', probing: false, fallenBack: false })
-  assert.deepEqual(initialTransport('webrtc', false, s, 2), { start: 'webrtc', probing: false, fallenBack: false })
+  rememberHls(s, A, 'x', 1)
+  assert.deepEqual(initialTransport('hls', true, s, 2, A), { start: 'hls', probing: false, fallenBack: false })
+  assert.deepEqual(initialTransport('webrtc', false, s, 2, A), { start: 'webrtc', probing: false, fallenBack: false })
 })
 
-test('corrupt or missing storage is treated as no memory', () => {
+test('corrupt, missing or old-format storage is treated as no memory', () => {
   const s = new MemStorage()
   s.setItem('opennvr.live.transport', '{nope')
   assert.equal(readMemory(s), null)
+  s.setItem('opennvr.live.transport', JSON.stringify({ mode: 'hls', reason: 'x', at: 1, probedAt: 1 }))
+  assert.equal(readMemory(s), null)
   assert.equal(readMemory(null), null)
-  assert.doesNotThrow(() => rememberHls(null, 'x', 1))
+  assert.doesNotThrow(() => rememberHls(null, A, 'x', 1))
 })
 
 // ---- no hardcoded ICE servers anywhere in the app ----------------------------

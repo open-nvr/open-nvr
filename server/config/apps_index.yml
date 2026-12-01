@@ -627,6 +627,13 @@
   # build_context and no source — the image is built and signed by
   # OpenNVR's CI in a private open-nvr repository.
   license: proprietary
+  # A licensed app with a built-in trial (its manifest's terms), from
+  # Attendly 1.6.0: the card offers the trial, a key box and a link to ask
+  # for a longer trial (docs/apps/attendly.md, "Licence and trial").
+  pricing: paid
+  price_note: 14-day trial built in; a licence per server
+  entitlement: license_key
+  trial_request_url: https://opennvr.org/trial
   # Released by that repository, not with OpenNVR: each X.Y.Z tag it
   # publishes reaches every site through the update runner, with no change
   # to this file (docs/design/app-updates-from-registry.md). `image` and
@@ -671,6 +678,57 @@
           networks:
             - opennvr_internal
     command: docker compose up -d attendly
+
+- id: sites
+  name: Remote sites
+  summary: Cameras at other places (shops, branches, warehouses), sent here by a small agent at each place over an outgoing connection, so nothing is opened on their router. Each place shows as a site with its own health, cameras and agent. A licensed feature with a free trial; Administration → Sites starts it once installed.
+  category: infrastructure
+  version: "0.1.0"
+  image: ghcr.io/open-nvr/sites:0.1.0
+  # First-party, closed source (docs/APP_LISTING_TERMS.md §1), like
+  # attendly: built and signed by OpenNVR's CI in a private open-nvr
+  # repository. It provides the "sites" feature in core's own table
+  # (services/pro_features.py; docs/PLUGIN_FEATURES.md): core forwards
+  # /api/v1/sites and /api/v1/site-agent to it while it is licensed.
+  license: proprietary
+  # Released by that repository; each X.Y.Z tag reaches every site through
+  # the update runner. Only its own release workflow, run for a v* tag, may
+  # sign a release: the installer and the runner check that with cosign,
+  # so an image signed for any other plugin does not pass as this one.
+  updates: registry
+  signing:
+    identity: '^https://github\.com/open-nvr/opennvr-plugin-sites/\.github/workflows/release\.yml@refs/tags/v[0-9][A-Za-z0-9_.-]*$'
+  requires_tasks: []
+  emits: []
+  docs_url: https://github.com/open-nvr/open-nvr/blob/main/docs/SITE_AGENT.md
+  author: OpenNVR
+  contact: https://github.com/open-nvr/open-nvr/issues
+  network_egress: []
+  install:
+    compose: |
+      # INFORMATIONAL — this service already ships in
+      # docker-compose.apps.yml (with its data volume); you do NOT paste
+      # this anywhere. Run the command below and compose brings it up
+      # from the shipped overlay. It holds no site key: it registers with
+      # its own one-time token (./data/plugin-keys/sites) and gets its own
+      # app key, and reads only nginx's certificate, never its key.
+      services:
+        sites:
+          profiles: [apps, sites]
+          image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.0}
+          restart: unless-stopped
+          environment:
+            - OPENNVR_CORE_URL=http://opennvr-core:8000
+            - SITES_SELF_URL=http://sites:9400
+            - PUBLIC_HOSTNAME=${PUBLIC_HOSTNAME:-}
+            - SITE_AGENT_ADDRESS=${SITE_AGENT_ADDRESS:-}
+          volumes:
+            - opennvr_sites_data:/data
+            - ./nginx-certs/server.crt:/certs/server.crt:ro
+            - ./data/plugin-keys/sites:/run/opennvr-plugin:ro
+          networks:
+            - opennvr_internal
+    command: docker compose up -d sites
 
 - id: smart-doorbell
   name: Smart Doorbell

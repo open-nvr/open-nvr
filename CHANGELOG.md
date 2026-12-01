@@ -8,6 +8,60 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
+  - *Start a N-day trial*, with the app's own terms;
+  - the days left while a trial runs;
+  - *Request an extended trial*, linking to the page named in the app's catalog entry (`trial_request_url`), with this server's ID.
+
+  An app that is running when an upgrade makes it licensed starts its trial by itself (once, audited `app.license.trial_auto`), instead of stopping on the upgrade. Attendly's catalog entry is marked paid, with a built-in trial.
+- **App SDK 0.14.0: licences and trials for paid apps.** The new
+  `[licensing]` extra (`opennvr_app_sdk.licensing`) is a ready-made licence
+  check any publisher can use with its own keys:
+  - Ed25519-signed licences, checked offline, made out to one server or to any;
+  - a built-in trial from the manifest's new `trial` field, which a
+    reinstall, a clock set back or an edited record can't stretch;
+  - optional trial-only keys bounded by caps;
+  - a `Gate` that stops an app's work at its licence's end time;
+  - the `opennvr-licence` tool (`keygen`, `sign`, `show`) to make keys and sign licences.
+
+  `verify_license` can now take `previous` and `server_id` as keyword
+  arguments; overrides written before keep working. The selling guide and
+  `cookbook/10_selling_an_app.py` show the whole flow.
+- **App category `fashion`.** `opennvr-app validate` knows `fashion` as a
+  catalog category (virtual trial rooms, styling and similar apparel
+  apps), so a manifest that uses it no longer gets the "not one the
+  catalog groups by" warning.
+- **Answer Ask a person from Telegram.** A Telegram integration with
+  *Ask a person here* on gets each live question with a button per reply.
+  A tap counts only from that chat and from an account linked to an
+  OpenNVR user who may answer (active, `workflows.approve`, can see the
+  camera); the run carries on as that person, audited `via: telegram`,
+  and the message says who answered. The bot polls Telegram for taps, so
+  the box needs no open port.
+
+- **Release notices and an install count, both asked for.** The installer
+  offers one short mail per release (type an address, or `no`; Enter
+  subscribes nobody) and asks, with no default, whether the installation
+  may be counted. A counted installation sends a random ID, the version
+  and the platform once a day with the update check
+  (`server/updater/ping.py`); `INSTALL_COUNT=off` in `.env` stops it and
+  deletes the ID. A scripted or offline install is asked nothing and sends
+  nothing. `docs/WHAT_OPENNVR_SENDS.md` lists exactly what leaves the
+  machine.
+- **The admin's email address as the login.** On a fresh install the
+  installer asks for an email address and makes it the first admin's login
+  name (type `admin` for the plain login). It stays on the machine.
+  Existing installations and scripted installs keep the two questions, and
+  the admin, they had.
+
+- **Telegram integration.** A Telegram type in Settings > Integrations
+  (a bot token, sealed like the other secrets, and a chat id): alerts go
+  to the chat, and a workflow's `webhook: { to: ... }` can send to it as
+  text. Test checks the bot can post to the chat (`getMe`, `getChat`)
+  without sending anything. The alert-notifier app's Telegram channel
+  (pictures, severity routing) is unchanged; use one or the other for
+  alerts, or a chat gets them twice.
+
 - **ROS 2 bridge, phase 1** (`examples/ros2-bridge/`, discussion #985).
   Publishes the contracted events (detections, plates, visits, occupancy)
   and the alerts on ROS 2 topics, `/opennvr/<site>/<camera>/<schema>` and
@@ -92,6 +146,46 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The yard Look step ignores a guard only on a sign it can see.** It
+  now reports `guard_sign` beside `who`, and a guard with no sign alerts
+  like a stranger. On the public night-yard cases, strangers let through
+  fell from 25 to 8 of 54 and the pass rate rose from 77% to 87%, the
+  first run that meets the step's bar
+  (`examples/camera-agent/MODELS_AND_LATENCY.md`). No public set has a
+  real guard: check on the site's recording before relying on it.
+
+- **Browser webcam that can't reach the server now says why, on the right side** (#1025).
+  The publish page used to blame the viewer's network for a missing port 8189.
+  It now names the router or firewall in front of the server, and explains why
+  it can work from home broadband but not from mobile data. The hint also
+  appears when a session that was live loses its path (laptop moved to a
+  hotspot). The Cameras list shows *Not publishing* or *Can't reach server*
+  for a browser webcam instead of a bare *Disconnected*. New
+  `docs/REMOTE_ACCESS.md` covers the 443 + 8189 forwards, two servers behind
+  one public IP, and how to check from the MediaMTX log.
+
+- **A step of the system clock no longer takes the media server "down" or
+  leaves recordings on the old time** (#1023). On a board with no
+  battery-backed clock, NTP can step the time long after the stack started
+  (seen: +50 min); an admin can also set it by hand. Core's cached MediaMTX
+  tokens are now re-minted as soon as the wall clock moves, instead of being
+  rejected as expired for up to four minutes. Core also watches for steps of
+  more than 10 s: it reconnects every recording camera stream (a 1-3 s gap),
+  because a stream connected before the step kept dating its segments by
+  the old clock, so footage landed at the wrong time and the camera read
+  "Recording stalled" while it recorded. Each step is written to the audit
+  log (`system.clock_jump`) with its size; footage recorded between the step
+  and the reconnect keeps its wrong time. The dashboard's health bar gains a
+  **Clock** chip: "Not synced" (a warning) while the kernel says no time
+  server disciplines the clock, the same flag `timedatectl` shows, and
+  "Changed +10 min" for an hour after a step. Hidden on Docker Desktop and
+  WSL2, whose host sets the clock without NTP. And on a Linux host with no
+  working hardware clock (none, or one reading before 2020), `up` offers once
+  to make Docker start after NTP has set the clock: a drop-in orders
+  `docker.service` after `time-sync.target` and enables the time service's
+  own wait (`systemd-time-wait-sync` or `chrony-wait`), capped at 120 s so an
+  offline site still starts. `./start.sh time-sync-wait status|enable|disable`;
+  `TIME_SYNC_WAIT=off` in `.env` opts out; `uninstall` removes it.
 - **A first `./start.sh` on a fresh Linux host no longer stops twice
   after installing Docker** (#1002). A checkout that belongs to root (cloned with
   `sudo git clone`) is now named before Docker is offered, not after it is
