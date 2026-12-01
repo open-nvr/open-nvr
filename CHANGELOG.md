@@ -8,6 +8,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
+  - *Start a N-day trial*, with the app's own terms;
+  - the days left while a trial runs;
+  - *Request an extended trial*, linking to the page named in the app's catalog entry (`trial_request_url`), with this server's ID.
+
+  An app that is running when an upgrade makes it licensed starts its trial by itself (once, audited `app.license.trial_auto`), instead of stopping on the upgrade. Attendly's catalog entry is marked paid, with a built-in trial.
 - **App SDK 0.14.0: licences and trials for paid apps.** The new
   `[licensing]` extra (`opennvr_app_sdk.licensing`) is a ready-made licence
   check any publisher can use with its own keys:
@@ -55,6 +61,9 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without sending anything. The alert-notifier app's Telegram channel
   (pictures, severity routing) is unchanged; use one or the other for
   alerts, or a chat gets them twice.
+
+- Live View now switches to an enabled layout when its saved default is
+  disabled, and the settings page updates the default when disabling it.
 
 - **ROS 2 bridge, phase 1** (`examples/ros2-bridge/`, discussion #985).
   Publishes the contracted events (detections, plates, visits, occupancy)
@@ -140,6 +149,9 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Media Server snapshot's Refresh button now reloads only that snapshot;
+  it no longer reruns and clears the separate quick diagnostics.
+
 - **The yard Look step ignores a guard only on a sign it can see.** It
   now reports `guard_sign` beside `who`, and a guard with no sign alerts
   like a stranger. On the public night-yard cases, strangers let through
@@ -147,6 +159,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first run that meets the step's bar
   (`examples/camera-agent/MODELS_AND_LATENCY.md`). No public set has a
   real guard: check on the site's recording before relying on it.
+
+- **Manual camera setup validates the name and IP before enabling Add Camera** (#118). Invalid values now show a field-level message and cannot be submitted.
 
 - **Browser webcam that can't reach the server now says why, on the right side** (#1025).
   The publish page used to blame the viewer's network for a missing port 8189.

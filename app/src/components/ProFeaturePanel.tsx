@@ -10,7 +10,7 @@
 
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Boxes, ExternalLink, KeyRound, Sparkles } from 'lucide-react'
+import { Boxes, KeyRound, Sparkles } from 'lucide-react'
 import { Badge, Button } from './ui'
 import { Field, Input } from './ui/form'
 import { useSnackbar } from './Snackbar'
@@ -18,6 +18,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { extractApiError } from '../lib/apiError'
 import { featureService, type FeatureView } from '../services/featureService'
 import { trialRequestHref } from '../lib/featureLinks'
+import { ExtendedTrialLink, StartTrialButton } from './TrialControls'
 import { ServerIdLine } from './ServerIdLine'
 
 const STATE_TEXT: Record<FeatureView['state'], string> = {
@@ -77,11 +78,9 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
         </Button>
       ) : (
         <div className="space-y-3">
-          {canTrial && (
-            <Button variant="primary" disabled={busy}
-              onClick={() => run(() => featureService.startTrial(view.app_id), 'Trial started')}>
-              <Sparkles size={14} /> Start a {trialDays}-day trial
-            </Button>
+          {canTrial && trialDays && (
+            <StartTrialButton days={trialDays} busy={busy}
+              onStart={() => run(() => featureService.startTrial(view.app_id), 'Trial started')} />
           )}
           <Field label="Licence key">
             <div className="flex gap-2">
@@ -95,10 +94,7 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
           </Field>
           {requestHref && (
             <p className="text-sm">
-              <a href={requestHref} target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
-                Need longer, or more cameras? Request an extended trial <ExternalLink size={12} />
-              </a>
+              <ExtendedTrialLink href={requestHref}>Need longer, or more cameras? Request an extended trial</ExtendedTrialLink>
             </p>
           )}
           {view.licence?.server_id && <ServerIdLine id={view.licence.server_id} />}
