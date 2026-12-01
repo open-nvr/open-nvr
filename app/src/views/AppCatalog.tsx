@@ -23,10 +23,10 @@
 // manifest param schema — no app-specific UI code.
 
 import { HardwareBadge, type HardwareBar } from '../components/HardwareBadge'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes, Check, Copy, Download, ExternalLink, KeyRound, RefreshCw, Search, Settings2, Trash2 } from 'lucide-react'
+import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes, Check, Copy, Download, ExternalLink, Info, KeyRound, RefreshCw, Search, Settings2, Trash2 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { appsService } from '../services/appsService'
 import { trialRequestHref } from '../lib/featureLinks'
@@ -1731,11 +1731,30 @@ function skillStatusVariant(status: SkillEntry['status']): BadgeVariant {
   }
 }
 
+/** A text box with buttons after it, inside a card: the box may shrink
+ *  (min-w-0) and the buttons wrap below it rather than squeeze. */
+const KEY_ROW = 'flex flex-wrap items-center gap-2'
+const KEY_INPUT = 'min-w-0 flex-[1_1_12rem] px-2 py-1.5 text-sm font-mono border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)] rounded-[var(--radius-button)]'
+
+/** A panel's explanation, folded: the same paragraph repeated on every
+ *  installed card used to be most of each card's height. One line says
+ *  where it is; the text is a click away and still read by screen readers. */
+function PanelHelp({ children }: { children: ReactNode }) {
+  return (
+    <details className="group text-[var(--text-dim)]">
+      <summary className="cursor-pointer list-none inline-flex items-center gap-1 hover:text-[var(--text)] [&::-webkit-details-marker]:hidden">
+        <Info size={12} aria-hidden /> <span className="group-open:hidden">What this means</span><span className="hidden group-open:inline">Hide</span>
+      </summary>
+      <p className="mt-1 leading-relaxed">{children}</p>
+    </details>
+  )
+}
+
 /** The licence line on a licensed app's card: status, plan, expiry, the
  * app's own message; and, for administrators, the key entry itself. The
  * key is sent once and never read back. Also on the app's own page
  * (AppView), which is where an app's "Licence needed" notice sends people. */
-export function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
+export function LicensePanel({ app, isAdmin, compact = false }: { app: RegisteredApp; isAdmin: boolean; compact?: boolean }) {
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
   const { t } = useTranslation()
@@ -1790,33 +1809,17 @@ export function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: bo
   const canStartTrial = isAdmin && !!trialDays && !app.trial_used && status !== 'valid'
   // Offered while the app has no licence, or runs on a trial.
   const requestHref = isAdmin && (status !== 'valid' || onTrial) ? trialRequestHref(app) : null
-  return (
-    <div className="border border-[var(--border)] p-2 space-y-2">
-      {(canStartTrial || onTrial || requestHref) && (
-        <div className="flex items-center gap-3 flex-wrap text-sm">
-          {canStartTrial && trialDays && (
-            <StartTrialButton days={trialDays} busy={startTrial.isPending} onStart={() => startTrial.mutate()} />
-          )}
-          {onTrial && <TrialDaysLeft expiresAt={ent?.expires_at} />}
-          <ExtendedTrialLink href={requestHref} />
-        </div>
-      )}
-      <div className="flex items-center gap-2 flex-wrap text-xs">
-        <Badge variant={variant}>{label}</Badge>
-        {ent?.message && status !== 'valid' && (
-          <span className="text-[var(--text-dim)]">{ent.message}</span>
-        )}
-        {ent?.limits && Object.keys(ent.limits).length > 0 && (
-          <span className="text-[var(--text-dim)]">
-            {Object.entries(ent.limits).map(([k, v]) => `${k}: ${String(v)}`).join(' · ')}
-          </span>
-        )}
-      </div>
+  // The server ID and the key box: what an admin needs to change a licence.
+  const manage = (
+    <>
       {isAdmin && ent?.server_id && <ServerIdLine id={ent.server_id} />}
       {isAdmin && (
-        <div className="flex items-center gap-2">
+        // The box shrinks and the buttons wrap under it: before, the box
+        // kept its natural width, the buttons' words stacked and "Forget"
+        // was pushed out of the card in a narrow grid column.
+        <div className={`${KEY_ROW} [&_button]:whitespace-nowrap`}>
           <input
-            className="flex-1 px-2 py-1 text-sm font-mono border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
+            className={KEY_INPUT}
             placeholder={ent?.has_license_key ? 'replace licence key…' : 'licence key'}
             value={key}
             onChange={(e) => setKey(e.target.value)}
@@ -1848,6 +1851,44 @@ export function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: bo
           )}
         </div>
       )}
+    </>
+  )
+  // On a card (compact) a licence that works folds its management away, so
+  // a licensed app's card is about as tall as any other; one that needs
+  // something (none, rejected, not yet verified) keeps it open.
+  const fold = compact && isAdmin && status === 'valid'
+  return (
+    <div className="border border-[var(--border)] p-2 space-y-2">
+      {(canStartTrial || onTrial || requestHref) && (
+        <div className="flex items-center gap-3 flex-wrap text-sm">
+          {canStartTrial && trialDays && (
+            <StartTrialButton days={trialDays} busy={startTrial.isPending} onStart={() => startTrial.mutate()} />
+          )}
+          {onTrial && <TrialDaysLeft expiresAt={ent?.expires_at} />}
+          <ExtendedTrialLink href={requestHref} />
+        </div>
+      )}
+      <div className="flex items-center gap-2 flex-wrap text-xs">
+        <Badge variant={variant}>{label}</Badge>
+        {ent?.message && status !== 'valid' && (
+          <span className="text-[var(--text-dim)]">{ent.message}</span>
+        )}
+        {ent?.limits && Object.keys(ent.limits).length > 0 && (
+          <span className="text-[var(--text-dim)]">
+            {Object.entries(ent.limits).map(([k, v]) => `${k}: ${String(v)}`).join(' · ')}
+          </span>
+        )}
+      </div>
+      {fold ? (
+        <details className="group text-xs">
+          <summary className="cursor-pointer list-none inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text)] [&::-webkit-details-marker]:hidden">
+            <KeyRound size={12} aria-hidden />
+            <span className="group-open:hidden">Manage licence</span>
+            <span className="hidden group-open:inline">Hide</span>
+          </summary>
+          <div className="mt-2 space-y-2">{manage}</div>
+        </details>
+      ) : manage}
     </div>
   )
 }
@@ -1886,11 +1927,11 @@ function OverlayPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           </Button>
         )}
       </div>
-      <p className="text-[var(--text-dim)] leading-relaxed">
+      <PanelHelp>
         This app publishes boxes it wants shown over the live video — plate
         outlines, zones. They appear only if you allow it here <em>and</em> an
         operator has Boxes on in Live View. The app keeps running either way.
-      </p>
+      </PanelHelp>
     </div>
   )
 }
@@ -1900,6 +1941,7 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
   const fmt = useDateFormat()
   const { showSuccess, showError } = useSnackbar()
   const [draft, setDraft] = useState('')
+  const [open, setOpen] = useState<null | 'help' | 'allow'>(null)
   const eg = app.egress
   const save = useMutation({
     mutationFn: (allow: string[]) => apiService.setAppEgress(app.id, allow),
@@ -1952,18 +1994,32 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           </span>
         )}
       </div>
-      {/* Say what this panel IS. It reads like a bare list of hostnames
-          otherwise, and the guarantee behind it — the reason to care
-          about an app's listed hosts BEFORE installing it — is invisible.
-          Two lines: the rule, then what to do about it. */}
-      <p className="text-[var(--text-dim)] leading-relaxed">
-        Apps run on an isolated network with no route to your camera
-        network or the internet. Everything above is what this app may
-        reach through the OpenNVR egress proxy — anything else is blocked
-        and reported here, so an app cannot quietly send footage or data
-        somewhere you did not approve.
-        {isAdmin && ' Allow a host only if you know why the app needs it.'}
-      </p>
+      {/* Say what this panel IS (it reads like a bare list of hostnames
+          otherwise), and let an admin allow a host: two toggles on one
+          line, folded since both are the same on every card. The status
+          line above ("nothing outside OpenNVR", the hosts) stays in view. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-dim)]">
+        <button type="button" className="inline-flex items-center gap-1 hover:text-[var(--text)]"
+          aria-expanded={open === 'help'} onClick={() => setOpen(open === 'help' ? null : 'help')}>
+          <Info size={12} aria-hidden /> {open === 'help' ? 'Hide' : 'What this means'}
+        </button>
+        {isAdmin && (
+          <button type="button" className="inline-flex items-center gap-1 hover:text-[var(--text)]"
+            aria-expanded={open === 'allow'} onClick={() => setOpen(open === 'allow' ? null : 'allow')}>
+            <Check size={12} aria-hidden /> {open === 'allow' ? 'Hide' : 'Allow a host'}
+          </button>
+        )}
+      </div>
+      {open === 'help' && (
+        <p className="text-[var(--text-dim)] leading-relaxed">
+          Apps run on an isolated network with no route to your camera
+          network or the internet. Everything above is what this app may
+          reach through the OpenNVR egress proxy — anything else is blocked
+          and reported here, so an app cannot quietly send footage or data
+          somewhere you did not approve.
+          {isAdmin && ' Allow a host only if you know why the app needs it.'}
+        </p>
+      )}
       {denied.length > 0 && (
         <div className="space-y-1">
           <div className="text-[var(--text-dim)]">
@@ -1987,10 +2043,11 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           })}
         </div>
       )}
-      {isAdmin && (
-        <div className="flex items-center gap-2">
+      {isAdmin && open === 'allow' && (
+        <div className={`${KEY_ROW} [&_button]:whitespace-nowrap`}>
           <input
-            className="flex-1 px-2 py-1 text-sm font-mono border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
+            className={KEY_INPUT}
+            autoFocus
             placeholder="allow a host: ha.local:8123, *.ntfy.sh, 192.168.1.0/24"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -2125,36 +2182,43 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
   }
 
   return (
-    <Card>
-      {/* flex-wrap locally rather than on the shared CardHeader: a long
-          app name plus category, version, pricing and the two status
-          pills overflows a narrow grid column, and clipping status is
-          how "disabled" ends up half-hidden behind Uninstall. */}
-      <CardHeader className="flex-wrap">
-        <Boxes size={16} className="text-[var(--text-dim)]" />
-        <Link to={`/app-catalog/${app.id}`} className="hover:underline">
-          <CardTitle>{app.name}</CardTitle>
-        </Link>
-        <Badge variant="info">{app.category}</Badge>
-        <span className="text-xs text-[var(--text-dim)]">v{app.version}</span>
-        <AppUpdateBadge appId={app.id} />
-        <PricingBadge pricing={app.manifest?.pricing} note={app.manifest?.price_note} />
-        {/* enabled/disabled is STATE, not an action — it belongs beside the
-            health chip, not pinned with ml-auto to the end of the button
-            row, where a card with several manifest actions pushed it off
-            the edge and clipped it against Uninstall. */}
-        <div className="ml-auto flex items-center gap-2">
-          <Badge variant={app.enabled ? 'success' : 'neutral'}>
-            {app.enabled ? 'enabled' : 'disabled'}
-          </Badge>
-          <AppStatusChip appId={app.id} />
+    <Card className="flex h-full flex-col">
+      {/* Two lines. The name with its state (enabled, health) on the right,
+          then the facts (category, version, update, price) in one quiet
+          line. One wrapping row used to break the state onto a line of its
+          own under an empty gap, at a different height on every card.
+          enabled/disabled is STATE, not an action: it stays beside the
+          health chip, never at the end of the button row. */}
+      <CardHeader className="flex-col items-stretch gap-1.5">
+        <div className="flex items-start gap-2">
+          <Boxes size={16} className="mt-0.5 shrink-0 text-[var(--text-dim)]" />
+          <Link to={`/app-catalog/${app.id}`} className="min-w-0 flex-1 hover:underline" title={app.name}>
+            <CardTitle className="break-words leading-snug">{app.name}</CardTitle>
+          </Link>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <Badge variant={app.enabled ? 'success' : 'neutral'}>
+              {app.enabled ? 'enabled' : 'disabled'}
+            </Badge>
+            <AppStatusChip appId={app.id} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 text-xs text-[var(--text-dim)]">
+          <Badge variant="info">{app.category}</Badge>
+          <span>v{app.version}</span>
+          <AppUpdateBadge appId={app.id} />
+          <PricingBadge pricing={app.manifest?.pricing} note={app.manifest?.price_note} />
         </div>
       </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        <div className="text-[var(--text-dim)]">{app.manifest?.summary || 'No summary provided.'}</div>
+      <CardContent className="flex flex-1 flex-col gap-3 text-sm">
+        {/* Three lines on the card (the whole text on hover and on the
+            app's page): a six-line summary made one card twice as tall as
+            its row. */}
+        <div className="line-clamp-3 text-[var(--text-dim)]" title={app.manifest?.summary || undefined}>
+          {app.manifest?.summary || 'No summary provided.'}
+        </div>
 
         {app.manifest?.entitlement === 'license_key' && (
-          <LicensePanel app={app} isAdmin={isAdmin} />
+          <LicensePanel app={app} isAdmin={isAdmin} compact />
         )}
 
         <NetworkPanel app={app} isAdmin={isAdmin} />
@@ -2213,7 +2277,10 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
             filled the cache and the card sprouted plate tables nobody
             asked for. Card title → AppView is the route to results. */}
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        {/* Pinned to the card's foot (mt-auto) so the buttons line up
+            across a row of cards; Uninstall at the far end, apart from the
+            everyday actions. */}
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1 [&_button]:whitespace-nowrap">
           {isAdmin && (
           <Button
             variant={app.enabled ? 'default' : 'primary'}
@@ -2253,7 +2320,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
               {a.label}
             </Button>
           ))}
-          <Button variant="danger" onClick={confirmUninstall} disabled={uninstallInFlight}>
+          <Button variant="danger" className="ml-auto" onClick={confirmUninstall} disabled={uninstallInFlight}>
             <Trash2 size={14} /> {uninstallInFlight ? 'Uninstalling…' : 'Uninstall'}
           </Button>
         </div>
@@ -2445,26 +2512,29 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
   const requires = asStringList(app.requires_tasks)
 
   return (
-    <Card>
-      {/* Same wrap as the installed card: name + category + version +
-          pricing + licence + "third-party" is six things in a narrow grid
-          column, and without this the last ones are clipped at the edge. */}
-      <CardHeader className="flex-wrap">
-        <Boxes size={16} className="text-[var(--text-dim)]" />
-        {/* An uninstalled listing has a detail page too now, so the title
-            behaves like the installed card's: click it to read more
-            before deciding. */}
-        <Link to={`/app-catalog/${app.id}`} className="hover:underline">
-          <CardTitle>{app.name}</CardTitle>
-        </Link>
-        <Badge variant="info">{app.category}</Badge>
-        <span className="text-xs text-[var(--text-dim)]">v{app.version}</span>
-        <PricingBadge pricing={app.pricing} note={app.price_note} />
-        <LicenceRequiredBadge entitlement={app.entitlement} />
-        <PopularityBadge popularity={app.popularity} />
-        {app.kind === 'external' && <Badge variant="neutral">third-party</Badge>}
+    <Card className="flex h-full flex-col">
+      {/* The same two lines as the installed card: the name, then its
+          facts (category, version, price, licence, popular, third-party).
+          In one wrapping row a long name pushed the version onto a line of
+          its own. An uninstalled listing has a detail page too, so the
+          title links to it like the installed card's. */}
+      <CardHeader className="flex-col items-stretch gap-1.5">
+        <div className="flex items-start gap-2">
+          <Boxes size={16} className="mt-0.5 shrink-0 text-[var(--text-dim)]" />
+          <Link to={`/app-catalog/${app.id}`} className="min-w-0 flex-1 hover:underline" title={app.name}>
+            <CardTitle className="break-words leading-snug">{app.name}</CardTitle>
+          </Link>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 text-xs text-[var(--text-dim)]">
+          <Badge variant="info">{app.category}</Badge>
+          <span>v{app.version}</span>
+          <PricingBadge pricing={app.pricing} note={app.price_note} />
+          <LicenceRequiredBadge entitlement={app.entitlement} />
+          <PopularityBadge popularity={app.popularity} />
+          {app.kind === 'external' && <Badge variant="neutral">third-party</Badge>}
+        </div>
       </CardHeader>
-      <CardContent className="space-y-3 text-sm">
+      <CardContent className="flex flex-1 flex-col gap-3 text-sm">
         <ScreenshotStrip shots={app.screenshots} appName={app.name} />
         <div className="text-[var(--text-dim)]">{app.summary || 'No summary provided.'}</div>
         {(app.author || app.verified) && (
@@ -2488,7 +2558,8 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        {/* At the card's foot, so Install lines up across a row. */}
+        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
           {app.kind === 'external' && app.external_url ? (
             <a href={app.external_url} target="_blank" rel="noreferrer">
               <Button variant="primary">
@@ -2793,7 +2864,13 @@ function CatalogFilters({
           className="w-full pl-7 pr-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
         />
       </div>
-      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by category">
+      {/* On a phone the chips are one row that scrolls sideways; wrapped,
+          they took four rows before the first app. */}
+      <div
+        className="flex items-center gap-1 sm:flex-wrap max-sm:w-full max-sm:overflow-x-auto max-sm:pb-1 [&>button]:shrink-0 [&>button]:max-sm:py-1.5"
+        role="group"
+        aria-label="Filter by category"
+      >
         <button
           type="button"
           onClick={() => onCategory(null)}
@@ -3051,6 +3128,9 @@ export function AppCatalog() {
             No installed app matches this filter.
           </div>
         ) : (
+          // Cards stretch to their row and keep the actions at the foot.
+          // A licensed card folds its key entry ("Manage licence"), so the
+          // cards are of a height and a row has no big empty block.
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
             {shownInstalled.map((app) => (
               <AppCard key={app.id} app={app} caps={capsQuery.data} tier0={tier0Query.data} skill={skillsByApp.get(app.id)} />
