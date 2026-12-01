@@ -175,9 +175,12 @@ def test_the_feature_list_says_how_to_install_the_plugin(env, monkeypatch):
     assert install["command"] == "docker compose up -d sites" and install["one_click"] is False
     assert install["remove_command"] == "docker compose rm -s -f sites"
     assert "opennvr-plugin-sites" in install["signed_by"]
-    # Unpinned in the catalog: the installer checks no signature, and the
-    # view must not let the UI claim it does.
-    assert install["pinned"] is False
+    # The installer checks the signature only of a pinned image, so the
+    # view says "pinned" exactly when the catalog entry carries a digest.
+    from routers.apps import _load_apps_index
+
+    entry = next(e for e in _load_apps_index() if e.id == "sites")
+    assert install["pinned"] is bool(entry.image_digest)
     assert install["version"]
     monkeypatch.setattr(settings, "apps_install_enabled", True)
     assert env.tc.get("/api/v1/features").json()[0]["install"]["one_click"] is True
