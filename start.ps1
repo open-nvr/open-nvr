@@ -504,6 +504,34 @@ function Invoke-Validate {
     return $true
 }
 
+# What the database says about first-time setup (#1092). Core arms a setup
+# token while any user still has no password, so "healthy and no token in
+# the log" alone proves nothing: a core that never set up its database is
+# healthy with no token too. Returns complete, pending, no_admin, no_schema
+# or unknown (same meanings as classify_setup_state in start.sh).
+function Get-SetupStateFromDb {
+    param([array]$ComposeArgs)
+    $query = 'SELECT (SELECT count(*) FROM users WHERE is_superuser AND is_active AND password_set), (SELECT count(*) FROM users WHERE NOT password_set), (SELECT count(*) FROM users)'
+    $sh = 'psql -X -q -tA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "' + $query + '"'
+    try {
+        $out = (& docker compose @ComposeArgs exec -T db sh -c $sh 2>&1 | Out-String)
+        $rc = $LASTEXITCODE
+    } catch {
+        return 'unknown'
+    }
+    if ($rc -ne 0) {
+        if ($out -match 'relation "users" does not exist') { return 'no_schema' }
+        return 'unknown'
+    }
+    $parts = ($out -replace '\s', '') -split '\|'
+    if ($parts.Count -ne 3 -or ($parts | Where-Object { $_ -notmatch '^[0-9]+$' })) { return 'unknown' }
+    $ready = [int]$parts[0]; $pending = [int]$parts[1]; $total = [int]$parts[2]
+    if ($pending -gt 0) { return 'pending' }
+    if ($ready -gt 0) { return 'complete' }
+    if ($total -eq 0) { return 'no_admin' }
+    return 'unknown'
+}
+
 # ── Banner ─────────────────────────────────────────────────
 function Show-FirstTimeSetupToken {
     param([array]$ComposeArgs)
@@ -650,13 +678,40 @@ function Show-FirstTimeSetupToken {
         Write-Color "  .\start.ps1 restart and paste the fresh token it prints." DarkGray
         Write-Color ""
     } else {
-        # Container healthy AND no banner = admin already activated on
-        # a previous boot. Unambiguous now.
+        # Healthy and no banner. That is what an install whose setup is
+        # done looks like, but also one whose core never set up its
+        # database (#1092): ask the database which it is.
         $adminUser = "admin"
         try { $got = Get-EnvVar "DEFAULT_ADMIN_USERNAME"; if (-not [string]::IsNullOrWhiteSpace($got)) { $adminUser = $got } } catch { }
-        Write-Color "  First-time setup is already complete." Green
-        Write-Color ("  Log in at http://localhost:8000 as " + $adminUser + ".") DarkGray
-        Write-Color "  (To re-arm the setup token, wipe the database volume and restart.)" DarkGray
+        $state = Get-SetupStateFromDb -ComposeArgs $ComposeArgs
+        # The web UI is nginx's HTTPS; core's own port is plain HTTP.
+        $url = "https://localhost/"
+        switch ($state) {
+            'complete' {
+                Write-Color "  First-time setup is already complete." Green
+                Write-Color ("  Log in at " + $url + " as " + $adminUser + ".") DarkGray
+                Write-Color "  (To re-arm the setup token, wipe the database volume and restart.)" DarkGray
+            }
+            'pending' {
+                Write-Color "  First-time setup is not done, and core's log no longer shows its token." Yellow
+                Write-Color "  Run .\start.ps1 restart: core prints a fresh one." DarkGray
+            }
+            { $_ -in @('no_schema', 'no_admin') } {
+                if ($state -eq 'no_schema') {
+                    Write-Color "  opennvr-core is running but has not set up its database (it has no tables)," Yellow
+                } else {
+                    Write-Color "  opennvr-core is running but its database has no administrator yet," Yellow
+                }
+                Write-Color "  so there is no setup token and nobody can log in. See why:" Yellow
+                Write-Color "      docker compose logs opennvr-core | Select-String -Pattern 'database|error' | Select-Object -Last 20" DarkGray
+                Write-Color "  Then run .\start.ps1 restart: core sets the database up and prints the token." DarkGray
+            }
+            default {
+                Write-Color "  Could not ask the database whether first-time setup is done." Yellow
+                Write-Color ("  If you have set an admin password, log in at " + $url + " as " + $adminUser + ".") DarkGray
+                Write-Color "  Otherwise run .\start.ps1 restart for a fresh setup token." DarkGray
+            }
+        }
         Write-Color ""
     }
 }
