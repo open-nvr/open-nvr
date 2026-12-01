@@ -268,3 +268,95 @@ async def test_startup_sweep_survives_a_failing_discovery_and_store():
     counts = await sweep_cameras([_Cam(1, HIK_MAIN), _Cam(2, DAHUA_MAIN, ip="192.168.1.2")],
                                  discover=discover, store=store, host_ok=lambda h: True)
     assert counts == {"tried": 2, "found": 0, "skipped": 0}
+
+
+def _sweep_db():
+    """An in-memory database, and a session factory that remembers every
+    session it made (to check none is in a transaction during a probe)."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from core.database import Base
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    make = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    made = []
+
+    def factory():
+        s = make()
+        made.append(s)
+        return s
+    return factory, made
+
+
+@pytest.mark.asyncio
+async def test_startup_sweep_holds_no_transaction_while_probing(monkeypatch):
+    """#1081: probes can take minutes and core's connections end a
+    transaction left idle for 60 s, so no session may be in one while a
+    camera is probed; hits are stored and provisioned after the probe."""
+    from core.config import settings
+    from models import Camera
+    from services.mediamtx_startup_service import MediaMtxStartupService
+    from services.substream_sweep import run_startup_sweep
+
+    factory, made = _sweep_db()
+    with factory() as db:
+        db.add_all([
+            Camera(name="Gate", ip_address="192.168.1.64", port=554, rtsp_url=HIK_MAIN,
+                   owner_id=1, is_active=True, username="admin", password="pw"),
+            Camera(name="Yard", ip_address="192.168.1.2", port=554, rtsp_url=DAHUA_MAIN,
+                   owner_id=1, is_active=True),
+        ])
+        db.commit()
+    monkeypatch.setattr(settings, "mediamtx_admin_api", "http://mediamtx.test/v3")
+    monkeypatch.setattr(settings, "mediamtx_auto_provision", True)
+    monkeypatch.setattr(MediaMtxStartupService, "build_provision_config",
+                        staticmethod(lambda cam, cfg, db: {"source": cam.rtsp_url}))
+    probed, provisioned = [], []
+
+    async def discover(main, ip, user, pw):
+        assert not any(s.in_transaction() for s in made), "a session is open during the probe"
+        probed.append((ip, user, pw))
+        return DiscoveredSubstream(HIK_SUB, "vendor", True, 640, 360) if main == HIK_MAIN else None
+
+    async def provision(cam_id, ip, config, *, transport_security=None):
+        assert not any(s.in_transaction() for s in made), "a session is open while MediaMTX is asked"
+        provisioned.append((cam_id, ip, config))
+
+    counts = await run_startup_sweep(session_factory=factory, discover=discover, provision=provision)
+    assert counts == {"tried": 2, "found": 1, "skipped": 0}
+    assert sorted(probed) == [("192.168.1.2", None, None), ("192.168.1.64", "admin", "pw")]
+    with factory() as db:
+        subs = {c.name: c.substream_url for c in db.query(Camera)}
+    assert subs == {"Gate": HIK_SUB, "Yard": None}
+    assert provisioned == [(1, "192.168.1.64", {"source": HIK_MAIN})]
+
+
+@pytest.mark.asyncio
+async def test_startup_sweep_leaves_a_camera_changed_while_it_was_probed(monkeypatch):
+    """A camera deleted, or given a substream by hand, during its probe
+    keeps what it has now."""
+    from core.config import settings
+    from models import Camera
+    from services.substream_sweep import run_startup_sweep
+
+    factory, _ = _sweep_db()
+    with factory() as db:
+        db.add(Camera(name="Gate", ip_address="192.168.1.64", port=554, rtsp_url=HIK_MAIN,
+                      owner_id=1, is_active=True))
+        db.commit()
+    monkeypatch.setattr(settings, "mediamtx_auto_provision", False)
+
+    async def discover(main, ip, user, pw):
+        with factory() as db:  # an operator types a substream meanwhile
+            db.query(Camera).one().substream_url = "rtsp://typed/by/hand"
+            db.commit()
+        return DiscoveredSubstream(HIK_SUB, "vendor", True, 640, 360)
+
+    await run_startup_sweep(session_factory=factory, discover=discover,
+                            provision=lambda *a, **k: None)
+    with factory() as db:
+        assert db.query(Camera).one().substream_url == "rtsp://typed/by/hand"
