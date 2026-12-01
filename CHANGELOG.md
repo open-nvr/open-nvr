@@ -154,6 +154,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Catalog card: the trial's days left, Start a trial, the extended-trial link,
   the server ID and the key box. It was only on the App Catalog card, while
   the app's own "Licence needed" notice sends people to its page.
+- **The startup substream search no longer loses its database connection**
+  (#1081). It held a transaction open while it probed the cameras, and core
+  ends a transaction left idle for 60 s, so a slow sweep (cameras that don't
+  answer) failed and a substream found late was never stored. The cameras
+  are now read first, nothing is held during the probes, and each find is
+  stored on its own.
 
 - The Media Server snapshot's Refresh button now reloads only that snapshot;
   it no longer reruns and clears the separate quick diagnostics.
