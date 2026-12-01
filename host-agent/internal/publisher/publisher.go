@@ -10,16 +10,14 @@ package publisher
 import (
 	"context"
 	"fmt"
-	"os/exec"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/open-nvr/open-nvr/host-agent/internal/core"
-	"github.com/open-nvr/open-nvr/host-agent/internal/proc"
 	"github.com/open-nvr/open-nvr/host-agent/internal/webcams"
+	"github.com/open-nvr/open-nvr/host-agent/pkg/ffmpegproc"
 )
 
 // TokenSource hands out a publish token for a camera (core.Client does).
@@ -42,12 +40,8 @@ type Config struct {
 	Run func(ctx context.Context, name string, args []string) Process
 }
 
-// Process is a started ffmpeg, as the supervisor needs it.
-type Process interface {
-	Wait() error
-	Kill()
-	LastLines() []string
-}
+// Process is a started ffmpeg, as the supervisor needs it (pkg/ffmpegproc).
+type Process = ffmpegproc.Process
 
 func (c *Config) defaults() {
 	if c.Logf == nil {
@@ -367,83 +361,10 @@ func Args(dev webcams.Device, d core.Desired, rtsps, path, token string) []strin
 	return args
 }
 
-var jwtRe = regexp.MustCompile(`jwt=[^&\s"']+`)
-
 // Redact removes publish tokens from anything that is logged or reported:
-// ffmpeg echoes the URL it failed to open.
-func Redact(s string) string { return jwtRe.ReplaceAllString(s, "jwt=***") }
-
-// ── The real process ───────────────────────────────────────────────────
-
-type ffmpegProcess struct {
-	cmd  *exec.Cmd
-	tail *tailBuffer
-	err  error
-}
+// ffmpeg echoes the URL it failed to open (pkg/ffmpegproc).
+func Redact(s string) string { return ffmpegproc.Redact(s) }
 
 func runFFmpeg(_ context.Context, name string, args []string) Process {
-	// Not CommandContext: the supervisor stops ffmpeg itself, by its PID.
-	cmd := exec.Command(name, args...)
-	proc.Prepare(cmd)
-	tail := &tailBuffer{max: 5}
-	cmd.Stderr = tail
-	cmd.Stdout = tail
-	p := &ffmpegProcess{cmd: cmd, tail: tail}
-	if err := cmd.Start(); err != nil {
-		p.err = err
-		return p
-	}
-	proc.Adopt(cmd.Process)
-	return p
-}
-
-func (p *ffmpegProcess) Wait() error {
-	if p.err != nil {
-		return p.err
-	}
-	return p.cmd.Wait()
-}
-
-func (p *ffmpegProcess) Kill() {
-	if p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-	}
-}
-
-func (p *ffmpegProcess) LastLines() []string {
-	if p.err != nil {
-		return []string{p.err.Error()}
-	}
-	return p.tail.lines()
-}
-
-// tailBuffer keeps ffmpeg's last few output lines for the error report.
-type tailBuffer struct {
-	mu   sync.Mutex
-	max  int
-	buf  []string
-	part string
-}
-
-func (t *tailBuffer) Write(b []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	text := t.part + strings.ReplaceAll(string(b), "\r", "\n")
-	parts := strings.Split(text, "\n")
-	t.part = parts[len(parts)-1]
-	for _, l := range parts[:len(parts)-1] {
-		if l = strings.TrimSpace(l); l != "" {
-			t.buf = append(t.buf, Redact(l))
-			if len(t.buf) > t.max {
-				t.buf = t.buf[len(t.buf)-t.max:]
-			}
-		}
-	}
-	return len(b), nil
-}
-
-func (t *tailBuffer) lines() []string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return append([]string(nil), t.buf...)
+	return ffmpegproc.Start(name, args)
 }

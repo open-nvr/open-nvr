@@ -291,6 +291,26 @@ class Entity:
         return d
 
 
+def _check_trial(trial: Any, entitlement: str) -> dict[str, Any]:
+    """``trial`` as stored: ``{"days": int > 0, "limits": {name: int >= 0}}``."""
+    if entitlement != "license_key":
+        raise ValueError('trial needs entitlement="license_key" (a trial is a licence the app grants)')
+    if not isinstance(trial, dict):
+        raise ValueError('trial must be a dict like {"days": 14, "limits": {"cameras": 4}}')
+    days = trial.get("days")
+    if not isinstance(days, int) or isinstance(days, bool) or days <= 0:
+        raise ValueError(f"trial days must be a whole number above 0, got {days!r}")
+    limits = trial.get("limits") or {}
+    if not isinstance(limits, dict) or not all(
+            isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
+            for k, v in limits.items()):
+        raise ValueError(f"trial limits must map names to whole numbers, got {limits!r}")
+    unknown = set(trial) - {"days", "limits"}
+    if unknown:
+        raise ValueError(f"trial has unknown keys {sorted(unknown)}")
+    return {"days": days, "limits": dict(limits)}
+
+
 @dataclass
 class AppManifest:
     """The static identity + schema of one app.
@@ -428,6 +448,13 @@ class AppManifest:
     pricing: str = "free"
     price_note: str = ""
     entitlement: str = "none"
+    # ``trial``: the built-in trial a licensed app offers, e.g.
+    # ``{"days": 14, "limits": {"cameras": 4}}``. The catalog shows "Start a
+    # 14-day trial"; the administrator's click sends the licence key
+    # ``trial`` to ``verify_license``, and the app applies these terms
+    # (``opennvr_app_sdk.licensing.make_verifier(trial_terms=...)``). None =
+    # no built-in trial.
+    trial: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.pricing not in PRICING_MODELS:
@@ -437,6 +464,8 @@ class AppManifest:
             raise ValueError(
                 f"entitlement must be one of {sorted(ENTITLEMENT_MODES)}, "
                 f"got {self.entitlement!r}")
+        if self.trial is not None:
+            self.trial = _check_trial(self.trial, self.entitlement)
         if self.ui_mode not in ("internal", "external"):
             raise ValueError(
                 f"ui_mode must be 'internal' or 'external', got {self.ui_mode!r}"
@@ -483,4 +512,5 @@ class AppManifest:
             "pricing": self.pricing,
             "price_note": self.price_note,
             "entitlement": self.entitlement,
+            "trial": dict(self.trial, limits=dict(self.trial["limits"])) if self.trial else None,
         }

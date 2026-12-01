@@ -28,7 +28,12 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes, Check, Copy, Download, ExternalLink, KeyRound, RefreshCw, Search, Settings2, Trash2 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
+import { appsService } from '../services/appsService'
+import { trialRequestHref } from '../lib/featureLinks'
+import { ExtendedTrialLink, StartTrialButton, TrialDaysLeft } from '../components/TrialControls'
 import { useAuth } from '../auth/AuthContext'
+import { copyText } from '../lib/copyText'
+import { ServerIdLine } from '../components/ServerIdLine'
 import { extractApiError } from '../lib/apiError'
 import { Modal } from '../components/Modal'
 import { useSnackbar } from '../components/Snackbar'
@@ -150,6 +155,8 @@ export type Entitlement = {
   limits?: Record<string, any>
   checked_at?: string | null
   has_license_key: boolean
+  /** This server's ID, for a licence sold for one server. */
+  server_id?: string
 }
 
 /** A small pricing badge for cards and listings; nothing for free apps. */
@@ -269,6 +276,11 @@ export type RegisteredApp = {
   hardware?: HardwareBar | null
   config?: Record<string, any> | null
   entitlement?: Entitlement | null
+  /** The app's built-in trial (its manifest's terms), whether this server
+   *  used it, and where to ask for a longer one (the catalog's page). */
+  trial?: { days?: number; limits?: Record<string, number> } | null
+  trial_used?: boolean
+  trial_request_url?: string | null
   egress?: AppEgress | null
   /** Operator allowed this app's overlay.boxes.v1 to draw over live video. */
   overlay_enabled?: boolean
@@ -396,26 +408,6 @@ export function isForbidden(e: any): boolean {
 // than the curated catalog (its own overlay, a developer's compose file).
 export function isNotFound(e: any): boolean {
   return e?.status === 404 || e?.response?.status === 404
-}
-
-// Copies text to the clipboard, or falls back to execCommand: the
-// clipboard API is unavailable in non-secure (plain-HTTP) or sandboxed
-// contexts, and an operator on a LAN http:// deployment still needs to
-// copy the command.
-async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  const ok = document.execCommand('copy')
-  document.body.removeChild(ta)
-  if (!ok) throw new Error('copy command rejected')
 }
 
 // A command or file to copy, with its Copy button: the install modal's
@@ -1781,8 +1773,33 @@ function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['apps'] }),
     onError: (e) => showError(extractApiError(e, 'Could not clear the licence key.')),
   })
+  const startTrial = useMutation({
+    mutationFn: () => appsService.startTrial(app.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['apps'] })
+      showSuccess(`${app.name}: trial started`)
+    },
+    onError: (e) => {
+      queryClient.invalidateQueries({ queryKey: ['apps'] })
+      showError(extractApiError(e, 'The trial could not be started.'))
+    },
+  })
+  const onTrial = status === 'valid' && ent?.plan === 'trial'
+  const trialDays = app.trial?.days
+  const canStartTrial = isAdmin && !!trialDays && !app.trial_used && status !== 'valid'
+  // Offered while the app has no licence, or runs on a trial.
+  const requestHref = isAdmin && (status !== 'valid' || onTrial) ? trialRequestHref(app) : null
   return (
     <div className="border border-[var(--border)] p-2 space-y-2">
+      {(canStartTrial || onTrial || requestHref) && (
+        <div className="flex items-center gap-3 flex-wrap text-sm">
+          {canStartTrial && trialDays && (
+            <StartTrialButton days={trialDays} busy={startTrial.isPending} onStart={() => startTrial.mutate()} />
+          )}
+          {onTrial && <TrialDaysLeft expiresAt={ent?.expires_at} />}
+          <ExtendedTrialLink href={requestHref} />
+        </div>
+      )}
       <div className="flex items-center gap-2 flex-wrap text-xs">
         <Badge variant={variant}>{label}</Badge>
         {ent?.message && status !== 'valid' && (
@@ -1794,6 +1811,7 @@ function LicensePanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           </span>
         )}
       </div>
+      {isAdmin && ent?.server_id && <ServerIdLine id={ent.server_id} />}
       {isAdmin && (
         <div className="flex items-center gap-2">
           <input
