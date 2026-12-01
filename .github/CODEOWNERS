@@ -1,0 +1,5 @@
+# OpenNVR's public licence keys decide which licences every OpenNVR paid
+# app accepts. A change needs an owner's review (with "Require review from
+# Code Owners" on in main's branch protection), and each OpenNVR product
+# also pins these keys' fingerprints in its own tests.
+/sdk/opennvr-app-sdk/opennvr_app_sdk/licensing/keys.py @xpertvoip @surajrb
