@@ -320,10 +320,16 @@ def ensure_bootstrap_tokens() -> None:
                     fh.write(secrets.token_urlsafe(32))
                 os.chmod(tmp, 0o644)  # the folder is mounted into one container only
                 os.replace(tmp, path)
-        except OSError:
-            # No folder mounted (an install without the plugin keys
-            # volume): plugins register with the site key or a user, as
-            # apps do.
+        except OSError as e:
+            # Without its token a plugin can never register the first
+            # time, and its page says "Not installed" while it runs: say
+            # why where an operator looks (docker-entrypoint.sh chowns the
+            # folder; a mount it cannot fix shows up here).
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "plugin %s: cannot write its bootstrap token %s (%s); it cannot "
+                "register until core can write to %s", f.app_id, path, e, _keys_dir())
             continue
 
 
