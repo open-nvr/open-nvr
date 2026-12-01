@@ -13,6 +13,7 @@ import {
   hostCandidates,
   initialTransport,
   insertCandidates,
+  isCodecRefusal,
   makeStallTracker,
   pagePortOf,
   parseExtras,
@@ -340,4 +341,17 @@ test('no STUN or TURN host is hardcoded in app/src (ICE servers come from Settin
   }
   walk(root)
   assert.deepEqual(offenders, [])
+})
+
+test('a WHEP refusal for codecs is told apart from an expired token (#1084)', () => {
+  // What MediaMTX answers a browser without the camera's codec for WebRTC.
+  assert.equal(isCodecRefusal(400, '{"error":"codecs not supported by client"}'), true)
+  assert.equal(isCodecRefusal(400, 'Codec not supported'), true)
+  // An expired stream token is also a 400: that one still means "new token".
+  assert.equal(isCodecRefusal(400, '{"error":"token is expired"}'), false)
+  assert.equal(isCodecRefusal(400, ''), false)
+  assert.equal(isCodecRefusal(400, null), false)
+  // Only a 400 is a codec refusal.
+  assert.equal(isCodecRefusal(401, '{"error":"codecs not supported by client"}'), false)
+  assert.equal(isCodecRefusal(500, 'codecs not supported'), false)
 })

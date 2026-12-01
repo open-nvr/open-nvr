@@ -86,6 +86,20 @@ export const WEBRTC_BACK_EVENT = 'opennvr:webrtc-back'
 
 export const MEMORY_KEY = 'opennvr.live.transport'
 
+/** The error a WHEP attempt throws when MediaMTX refused it because this
+ *  browser can't receive the camera's codec over WebRTC (issue #1084). */
+export const CODEC_REFUSED = 'codec-unsupported'
+
+/** Did MediaMTX refuse the WHEP offer for its codecs? It answers 400
+ *  `{"error":"codecs not supported by client"}`: a browser without H.264
+ *  for WebRTC (Firefox without OpenH264, as at an air-gapped site), or an
+ *  H.265 camera. No retry or fresh token can change that answer, so the
+ *  tile takes the HLS rung. Every other 400 (an expired stream token) is
+ *  not this. */
+export function isCodecRefusal(status: number, body: string | null | undefined): boolean {
+  return status === 400 && /codecs? not supported/i.test(body || '')
+}
+
 export type Proto = 'udp' | 'tcp'
 
 export type HostCandidate = { ip: string; port: number; proto: Proto }
