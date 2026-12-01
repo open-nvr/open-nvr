@@ -623,6 +623,7 @@
   category: attendance
   version: "1.2.0"
   image: ghcr.io/open-nvr/attendly:1.2.0
+  image_digest: sha256:467d362228da0d57adda7a032b7a0f85edb0925e48352b934902737eea1ff7cf
   # First-party, closed source (docs/APP_LISTING_TERMS.md §1): no
   # build_context and no source — the image is built and signed by
   # OpenNVR's CI in a private open-nvr repository.
@@ -685,6 +686,7 @@
   category: infrastructure
   version: "0.1.0"
   image: ghcr.io/open-nvr/sites:0.1.0
+  image_digest: sha256:80cf5f4167dbb9709aafce943c6404770995d157bbc0e98df4f48a8081d4e801
   # First-party, closed source (docs/APP_LISTING_TERMS.md §1), like
   # attendly: built and signed by OpenNVR's CI in a private open-nvr
   # repository. It provides the "sites" feature in core's own table
