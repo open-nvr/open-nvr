@@ -346,7 +346,10 @@ export function AppShell() {
           size with tooltips — labelled buttons of five different widths
           read as a toolbar spilled across the bar. No `uppercase` here:
           it was leaking into every menu opened from the bar. */}
-      <header className="sticky top-0 z-40 grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-[var(--border)] bg-[var(--bg-2)] px-4 text-sm text-[var(--text)]">
+      {/* On a phone the right-hand actions are wider than a 1fr column of
+          a 390 px screen, and the page scrolled sideways: tighter padding,
+          gaps and language box there; desktop is unchanged. */}
+      <header className="sticky top-0 z-40 grid h-12 grid-cols-[1fr_auto_1fr] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 max-sm:gap-1 border-b border-[var(--border)] bg-[var(--bg-2)] px-4 max-sm:px-2 text-sm text-[var(--text)]">
         <div className="flex items-center gap-1 justify-self-start">
           {isNarrow && (
             <button
@@ -366,7 +369,7 @@ export function AppShell() {
 
         <LiveClock />
 
-        <div className="flex items-center justify-self-end gap-1">
+        <div className="flex items-center justify-self-end gap-1 max-sm:gap-0">
           <WebcamPublishingIndicator />
           <AlertBell />
           {canView('/live') && (
@@ -399,14 +402,14 @@ export function AppShell() {
               value={language}
               onChange={(event) => setLanguage(event.target.value as typeof language)}
               aria-label={t('language.label')}
-              className="h-8 max-w-[3.75rem] sm:max-w-none cursor-pointer bg-transparent text-xs font-medium uppercase text-inherit outline-none"
+              className="h-8 max-w-[2.6rem] sm:max-w-none cursor-pointer bg-transparent text-xs font-medium uppercase text-inherit outline-none"
             >
               <option value="en">EN — {t('language.english')}</option>
               <option value="fr">FR — {t('language.french')}</option>
             </select>
           </label>
 
-          <span aria-hidden className="mx-2 h-6 w-px bg-[var(--border)]" />
+          <span aria-hidden className="mx-2 h-6 w-px bg-[var(--border)] max-sm:hidden" />
 
           <div className="relative" ref={accountMenuRef}>
             <button
