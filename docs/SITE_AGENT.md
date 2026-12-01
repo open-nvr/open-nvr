@@ -1,6 +1,6 @@
 # Sites: cameras at other locations
 
-> **Remote sites is provided by the Sites plugin** (docs/PLUGIN_FEATURES.md). Until it is installed and licensed (a licence key, or its trial), Administration → Sites shows what it takes: install it from the App Catalog, then start the trial or enter a key.
+> **Remote sites is provided by the Sites plugin** (docs/PLUGIN_FEATURES.md). Until it is installed and licensed (a licence key, or its trial), Administration → Sites shows what it takes: install it there (or from Settings → Plugins), then start the trial or enter a key.
 
 An OpenNVR in the cloud, or at head office, can record and show the cameras of other places: a shop, a branch, a warehouse, each behind its own router. At each place, a small program on a computer there, the **site agent**, sends that place's cameras to the server.
 

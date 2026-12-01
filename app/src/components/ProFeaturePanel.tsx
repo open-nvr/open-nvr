@@ -5,12 +5,12 @@
  * A feature a separately installed plugin provides, shown where the
  * feature's page would be while it cannot run here: what it does, and what
  * it takes (install it, switch it on, a licence, or a trial). The same for
- * every such feature (server: services/pro_features.py).
+ * every such feature (server: services/pro_features.py). A plugin installs
+ * here, not from the App Catalog: it is part of OpenNVR, not an app.
  */
 
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Boxes, KeyRound, Sparkles } from 'lucide-react'
+import { KeyRound, Sparkles } from 'lucide-react'
 import { Badge, Button } from './ui'
 import { Field, Input } from './ui/form'
 import { useSnackbar } from './Snackbar'
@@ -20,6 +20,7 @@ import { featureService, type FeatureView } from '../services/featureService'
 import { trialRequestHref } from '../lib/featureLinks'
 import { ExtendedTrialLink, StartTrialButton } from './TrialControls'
 import { ServerIdLine } from './ServerIdLine'
+import { PluginInstall } from './PluginInstall'
 
 const STATE_TEXT: Record<FeatureView['state'], string> = {
   not_installed: 'Not installed on this server.',
@@ -30,7 +31,6 @@ const STATE_TEXT: Record<FeatureView['state'], string> = {
 }
 
 export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
-  const navigate = useNavigate()
   const { isSuperuser } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [key, setKey] = useState('')
@@ -68,9 +68,7 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
       {!isSuperuser ? (
         <p className="text-sm text-[var(--text-dim)]">Ask an administrator of this server to set it up.</p>
       ) : view.state === 'not_installed' ? (
-        <Button variant="primary" onClick={() => navigate(`/app-catalog/${view.app_id}`)}>
-          <Boxes size={14} /> Install from the App Catalog
-        </Button>
+        <PluginInstall view={view} onChanged={onChanged} />
       ) : view.state === 'disabled' && !view.licence_required ? (
         <Button variant="primary" disabled={busy}
           onClick={() => run(() => featureService.enable(view.app_id), 'Switched on')}>

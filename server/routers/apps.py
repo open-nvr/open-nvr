@@ -870,7 +870,11 @@ async def list_apps(
     from models import Camera, SkillAssignment
     from services.skill_assignments import APP_CONSUMER_PREFIX
 
-    rows = db.query(InstalledApp).order_by(InstalledApp.id).all()
+    # A plugin registers like an app (its own key, its licence) but is a
+    # feature of OpenNVR, not an app: GET /api/v1/features shows it.
+    from services.pro_features import plugin_app_ids
+    plugins = plugin_app_ids()
+    rows = [r for r in db.query(InstalledApp).order_by(InstalledApp.id).all() if r.id not in plugins]
     # How many live cameras each app picked, in one query — so a card
     # can say "No cameras picked" without a request per app.
     picked_counts = dict(
@@ -947,8 +951,16 @@ async def get_apps_index(
     # (scripts/update-host.*, docs/design/app-updates-from-registry.md).
     reports = app_reports()
 
+    # Plugins (services/pro_features.py) are part of OpenNVR, not apps:
+    # they install from their feature's page and Settings → Plugins. Their
+    # entries stay in the index for the installer and the update runner.
+    from services.pro_features import plugin_app_ids
+    plugins = plugin_app_ids()
+
     apps: list[dict[str, Any]] = []
     for entry in entries:
+        if entry.id in plugins:
+            continue
         row = installed.get(entry.id)
         apps.append(
             {

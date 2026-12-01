@@ -162,6 +162,30 @@ def test_the_feature_list_says_what_it_takes(env):
     assert "license_key_encrypted" not in json.dumps(views) and views[0]["licence"]["has_license_key"] is False
 
 
+def test_the_feature_list_says_how_to_install_the_plugin(env, monkeypatch):
+    """A plugin installs from its feature's page, not the App Catalog: the
+    view carries that page and what installing takes here (its catalog
+    entry's version and signer, the host command, whether one-click is on)."""
+    from core.config import settings
+
+    monkeypatch.setattr(settings, "apps_install_enabled", False)
+    view = env.tc.get("/api/v1/features").json()[0]
+    assert view["page"] == "/sites"
+    install = view["install"]
+    assert install["command"] == "docker compose up -d sites" and install["one_click"] is False
+    assert install["remove_command"] == "docker compose rm -s -f sites"
+    assert "opennvr-plugin-sites" in install["signed_by"]
+    # The installer checks the signature only of a pinned image, so the
+    # view says "pinned" exactly when the catalog entry carries a digest.
+    from routers.apps import _load_apps_index
+
+    entry = next(e for e in _load_apps_index() if e.id == "sites")
+    assert install["pinned"] is bool(entry.image_digest)
+    assert install["version"]
+    monkeypatch.setattr(settings, "apps_install_enabled", True)
+    assert env.tc.get("/api/v1/features").json()[0]["install"]["one_click"] is True
+
+
 # ── what reaches the plugin ──────────────────────────────────────────────
 
 

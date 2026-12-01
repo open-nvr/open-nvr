@@ -130,7 +130,9 @@ A feature's app registers only as itself: with its own key, or with its bootstra
 
 ## Where the plugin's image comes from
 
-A plugin is listed in core's App Catalog (`server/config/apps_index.yml`) like any first-party app, with `license: proprietary`, `updates: registry` and a `signing.identity`:
+A plugin is part of OpenNVR, not an app, so the App Catalog does not show it. An administrator installs it from the feature's own page (for Remote sites, Administration → Sites) or from **Settings → Plugins**, which lists every plugin with its state and version and removes one. Both use the one-click installer when this server runs it (`APP_INSTALLER=on` and `APPS_INSTALL_ENABLED=true`, [APPS_INSTALL.md](APPS_INSTALL.md)), and otherwise show the command to run on the host. The App Catalog's lists (`GET /api/v1/apps/index`, `GET /api/v1/apps`) leave out every app id in core's feature table; `GET /api/v1/features` carries the feature's `page` and its `install` facts instead.
+
+Underneath, a plugin keeps an entry in the catalog's index (`server/config/apps_index.yml`), so the same installer and update runner handle it. The entry has `license: proprietary`, `updates: registry` and a `signing.identity`:
 
 - The catalog installer and the update runner check every image with cosign against that identity before compose starts it. An image that is not signed by it is not installed.
 - The identity is the plugin repository's **own** release workflow, run for a `v*` tag. A keyless signature carries the identity of the workflow file that runs `cosign sign`, so a build workflow shared between plugins must not sign. If it did, every plugin would have the same signer, and an image signed for one would pass as another.
