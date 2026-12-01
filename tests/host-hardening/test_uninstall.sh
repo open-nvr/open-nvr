@@ -20,6 +20,9 @@ set -o pipefail   # run_ps1 pipes through tr; the script's exit code must surviv
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
+# A full /tmp makes mktemp print nothing; every path below would then be
+# relative to /. Stop instead of running anywhere unexpected.
+[ -n "$WORK" ] && [ -d "$WORK" ] || { echo "mktemp -d failed (is TMPDIR full?)" >&2; exit 2; }
 trap 'rm -rf "$WORK"' EXIT
 
 TESTS_RUN=0
@@ -126,10 +129,12 @@ fixture() {
     printf 'keep me\n' > "$SITE/.env.bak.mine"
     mkdir -p "$SITE/nginx-certs" "$SITE/mediamtx-certs" "$SITE/data/updates" "$SITE/data/update-requests" \
              "$SITE/data/net-hints" "$SITE/data/host-agent" "$SITE/data/host-agent-key" "$SITE/data/fake-cameras" \
+             "$SITE/data/plugin-keys/sites" "$SITE/data/acme" "$SITE/data/acme-webroot/.well-known" \
              "$SITE/bin" "$SITE/backups/20260101-0.1.0" "$SITE/server" \
              "$REC/cam-1/2026-11-01" "$REC/cam-12" "$REC/orphaned/old" "$REC/.evidence" "$REC/holiday-photos"
     touch "$SITE/nginx-certs/a.pem" "$SITE/data/fake-cameras/demo1.mp4" "$SITE/backups/20260101-0.1.0/db.dump" \
           "$SITE/data/host-agent/agent.key.sha256" "$SITE/data/host-agent-key/agent.key" \
+          "$SITE/data/plugin-keys/sites/token" "$SITE/data/acme/account.key" "$SITE/data/acme-webroot/.well-known/t" \
           "$SITE/bin/opennvr-host" "$SITE/bin/opennvr-host.exe" "$SITE/bin/opennvr-host.build" "$SITE/bin/my-tool" \
           "$REC/cam-1/2026-11-01/a.mp4" "$REC/holiday-photos/beach.jpg" "$REC/notes.txt"
     local wd="${1:-$SITE}"
@@ -227,7 +232,9 @@ install_left() {
         has volumes "$item" && left="$left volume:$item"
     done
     for item in mysite_opennvr_internal mysite_opennvr_apps mysite_default; do has networks "$item" && left="$left network:$item"; done
-    for item in .env nginx-certs data/updates data/host-agent data/host-agent-key bin/opennvr-host bin/opennvr-host.exe bin/opennvr-host.build; do
+    for item in .env nginx-certs data/updates data/host-agent data/host-agent-key \
+                data/plugin-keys data/acme data/acme-webroot \
+                bin/opennvr-host bin/opennvr-host.exe bin/opennvr-host.build; do
         [ -e "$SITE/$item" ] && left="$left file:$item"
     done
     printf '%s' "$left"
