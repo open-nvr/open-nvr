@@ -535,6 +535,9 @@ function Prepare-Environment {
         Ok 'Using existing .env; secrets are preserved, and you can update values below'
         $script:FreshEnv = $false
     }
+    # Until the last question is answered (just before start up): if this
+    # run stops part-way, .\start.ps1 knows and offers to finish it (#1098).
+    Set-EnvValue SETUP_STATE 'in_progress'
 
     # Secrets — generated automatically; prompted only if still a placeholder.
     Ensure-SecretValue POSTGRES_PASSWORD 'PostgreSQL password' (New-Password)
@@ -1269,6 +1272,8 @@ if ((Get-EnvValue 'UPDATE_RUNNER') -eq 'off') {
         Ok 'Update runner: installed when OpenNVR starts; releases install by themselves at night (change this in Configuration > OpenNVR Updates)'
     }
 }
+# Every question is answered (#1098): from here on the setup is complete.
+Set-EnvValue SETUP_STATE 'done'
 Write-Host ''; Info 'Configuration and images are ready. Starting OpenNVR...'; Write-Host ''
 if ($script:Platform -eq 'Windows') { & (Join-Path $ProjectRoot 'start.ps1') up; exit $LASTEXITCODE }
 & bash (Join-Path $ProjectRoot 'start.sh') up

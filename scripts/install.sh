@@ -730,6 +730,10 @@ prepare_environment() {
         ok "Using existing .env; existing values will be preserved"
         FRESH_ENV=false
     fi
+    # Until the last question is answered (main, just before start.sh up):
+    # if this run stops part-way, ./start.sh knows and offers to finish it
+    # instead of starting a half-configured install (#1098).
+    env_set SETUP_STATE in_progress
 
     # Secrets — generated automatically. Never prompted unless the value is
     # still a placeholder from .env.example (or empty).
@@ -2026,6 +2030,13 @@ pull_and_build() {
 main() {
     banner
     printf '  OpenNVR interactive installer\n\n'
+    # Over SSH, a dropped connection kills this run part-way (#1098).
+    if [[ -n "${SSH_CONNECTION:-}${SSH_TTY:-}" && -z "${TMUX:-}" && -z "${STY:-}" ]]; then
+        warn "You are installing over SSH. If the connection drops, the installer stops."
+        info "Running it inside tmux or screen avoids that; if it does stop, run ./start.sh"
+        info "again and it offers to finish the setup where it stopped."
+        printf '\n'
+    fi
     detect_platform
     check_prerequisites
     prepare_environment
@@ -2078,6 +2089,9 @@ main() {
             ok "No working hardware clock: Docker will wait for NTP at boot, at most ${TS_WAIT_SECONDS} s (set up when OpenNVR starts; opt out: ./start.sh time-sync-wait disable)"
         fi
     fi
+    # Every question is answered: an install that stops from here on is
+    # complete as configured, and start.sh up can simply be run again.
+    env_set SETUP_STATE done
     printf '\n  Configuration and images are ready. Starting OpenNVR...\n\n'
     # Last word before exec — after this, compose owns the terminal and a
     # notice printed 200 lines ago is gone.
