@@ -399,6 +399,12 @@ function Invoke-UpdSwitch {
 # auto mode the install when updater/policy.py says it is due.
 
 function Invoke-UpdateQueue {
+    # Nothing until this folder's setup is finished (installation review,
+    # P0-7): a task left behind by an uninstall must not act on the next
+    # install in the same folder, nor update one still being set up. An
+    # older .env with no SETUP_STATE counts as finished.
+    if (-not (Test-Path .env)) { return }
+    if ((Get-EnvVar "SETUP_STATE") -eq "in_progress") { return }
     $here = (Get-Location).Path
     New-Item -ItemType Directory -Force (Join-Path $here $UpdDir), (Join-Path $here "data\update-requests") | Out-Null
     $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
