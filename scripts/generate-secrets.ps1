@@ -1,12 +1,20 @@
 ﻿# ============================================================
 # OpenNVR - Secrets Generator (Windows PowerShell)
 # ============================================================
-# Generates cryptographically secure secrets and writes them
-# directly into the .env file (in the project root).
+# Fills in the secrets .env still lacks: a missing or empty value, or the
+# public placeholder from .env.example. A secret that is already set is
+# never changed, because the install depends on it: the database keeps
+# its password, and camera passwords stay encrypted with the credential
+# key. Values are never printed.
 #
 # Usage:
-#   .\scripts\generate-secrets.ps1         # dry-run: print only
-#   .\scripts\generate-secrets.ps1 -Write  # generate and write to .env
+#   .\scripts\generate-secrets.ps1         # show which would be filled
+#   .\scripts\generate-secrets.ps1 -Write  # fill them in .env
+#
+# Installation review (2026-12-02), P0-9: this used to print every
+# generated value, -Write replaced all five (breaking a running install),
+# and without Python's cryptography package it left the public example
+# credential key in place, which core refuses.
 # ============================================================
 
 param(
@@ -15,130 +23,94 @@ param(
 
 $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Split-Path -Parent $ScriptDir
-$EnvFile     = Join-Path $ProjectRoot ".env"
+$EnvFile     = if ($env:OPENNVR_ENV_FILE) { $env:OPENNVR_ENV_FILE } else { Join-Path $ProjectRoot ".env" }
 $EnvExample  = Join-Path $ProjectRoot ".env.example"
+$Utf8NoBom   = New-Object System.Text.UTF8Encoding $false
 
 function Write-Color($Text, $Color = "White") {
     Write-Host $Text -ForegroundColor $Color
 }
 
-Write-Color ""
-Write-Color "╔══════════════════════════════════════════════╗" Cyan
-Write-Color "║       OpenNVR - Secrets Generator            ║" Cyan
-Write-Color "╚══════════════════════════════════════════════╝" Cyan
-Write-Color ""
-
-# ── Helper: generate random string ────────────────────────
-function New-RandomString {
-    param(
-        [int]$Length = 32,
-        [switch]$Hex,
-        [switch]$Base64
-    )
-    $bytes = New-Object byte[] $(if ($Hex) { [int]($Length / 2) } else { $Length })
+function New-RandomBytes([int]$Count) {
+    $bytes = New-Object byte[] $Count
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-    if ($Hex)    { return ($bytes | ForEach-Object { $_.ToString('x2') }) -join '' }
-    if ($Base64) { return [Convert]::ToBase64String($bytes) }
-    return [Convert]::ToBase64String($bytes).Substring(0, $Length)
+    return ,$bytes
 }
+function New-Hex([int]$Bytes) { return ((New-RandomBytes $Bytes) | ForEach-Object { $_.ToString('x2') }) -join '' }
 
-# ── Dependency check: Python for Fernet key ───────────────
-$PythonCmd = $null
-foreach ($cmd in @('python', 'python3')) {
-    if (Get-Command $cmd -ErrorAction SilentlyContinue) {
-        $PythonCmd = $cmd
-        break
+function New-Secret([string]$Key) {
+    switch ($Key) {
+        'POSTGRES_PASSWORD'         { return New-Hex 16 }
+        'SECRET_KEY'                { return New-Hex 32 }
+        # A Fernet key: 32 random bytes, urlsafe base64 with padding.
+        'CREDENTIAL_ENCRYPTION_KEY' { return [Convert]::ToBase64String((New-RandomBytes 32)).Replace('+', '-').Replace('/', '_') }
+        'INTERNAL_API_KEY'          { return New-Hex 16 }
+        'MEDIAMTX_SECRET'           { return New-Hex 32 }
     }
 }
-if (-not $PythonCmd) {
-    Write-Color "WARNING: Python not found — CREDENTIAL_ENCRYPTION_KEY will not be updated." Yellow
-    Write-Color "         Install Python 3 and run: pip install cryptography" Yellow
-    Write-Color ""
+
+# The same rule as the installer (scripts\install.sh is_missing_or_placeholder).
+function Test-MissingOrPlaceholder([string]$Value) {
+    return ([string]::IsNullOrEmpty($Value) -or
+        $Value -match '^(dev_|insecure_|change_me|your_|changeme|placeholder|dummy|CKLghtP4rWz8J9vN2xQ5mT7yU8kF6bD3eH1aG4cS0wE=)')
 }
 
-# ── Generate secrets ───────────────────────────────────────
-Write-Color "Generating secrets..." Green
-Write-Color ""
-
-$PostgresPassword = New-RandomString -Length 32
-$SecretKey        = New-RandomString -Length 64 -Hex
-$InternalApiKey   = New-RandomString -Length 32 -Base64
-$MediamtxSecret   = New-RandomString -Length 64 -Hex
-
-$CredentialKey = $null
-if ($PythonCmd) {
-    try {
-        $CredentialKey = & $PythonCmd -c `
-            "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" `
-            2>$null
-        if ($LASTEXITCODE -ne 0 -or -not $CredentialKey) { $CredentialKey = $null }
-    } catch { $CredentialKey = $null }
+# The value as compose reads it: no inline comment, no surrounding blanks.
+function Get-EnvValue([string]$Key) {
+    if (-not (Test-Path $EnvFile)) { return '' }
+    $line = Get-Content $EnvFile | Where-Object { $_ -match "^$Key=" } | Select-Object -Last 1
+    if (-not $line) { return '' }
+    $v = $line.Substring($Key.Length + 1) -replace '\s+#.*$', ''
+    return $v.Trim().Trim('"').Trim("'")
 }
 
-if (-not $CredentialKey) {
-    Write-Color "WARNING: Could not generate Fernet key. Install: pip install cryptography" Yellow
-    Write-Color "         CREDENTIAL_ENCRYPTION_KEY will not be updated." Yellow
-    Write-Color ""
-}
-
-# ── Display generated values ───────────────────────────────
-Write-Color "  POSTGRES_PASSWORD        = $PostgresPassword"        Gray
-Write-Color "  SECRET_KEY                = $SecretKey"               Gray
-Write-Color "  CREDENTIAL_ENCRYPTION_KEY = $(if ($CredentialKey) { $CredentialKey } else { '<skipped>' })" Gray
-Write-Color "  INTERNAL_API_KEY          = $InternalApiKey"          Gray
-Write-Color "  MEDIAMTX_SECRET           = $MediamtxSecret"          Gray
-Write-Color ""
-
-# ── Write to .env ──────────────────────────────────────────
-if (-not $Write) {
-    Write-Color "Dry-run mode — nothing written." Yellow
-    Write-Color "Run with -Write to apply:  .\scripts\generate-secrets.ps1 -Write" Cyan
-    Write-Color ""
-    exit 0
-}
-
-# Ensure .env exists
-if (-not (Test-Path $EnvFile)) {
-    Write-Color ".env not found — copying from .env.example ..." Yellow
-    Copy-Item $EnvExample $EnvFile
-    Write-Color "✓ .env created from template." Green
-}
-
-# Helper: replace key=value in .env file
-function Set-EnvVar {
-    param([string]$Key, [string]$Value, [string]$File)
-    $lines   = Get-Content $File
-    $pattern = "^${Key}="
-    $newLine = "${Key}=${Value}"
+function Set-EnvVar([string]$Key, [string]$Value) {
+    $lines   = @(Get-Content $EnvFile)
     $found   = $false
-    $updated = $lines | ForEach-Object {
-        if ($_ -match $pattern) { $found = $true; $newLine }
-        else                    { $_ }
+    $updated = foreach ($l in $lines) {
+        if ($l -match "^$Key=") {
+            if (-not $found) { $found = $true; "$Key=$Value" }
+        } else { $l }
     }
-    if (-not $found) { $updated += $newLine }
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllLines($File, [string[]]$updated, $utf8NoBom)
-}
-
-Write-Color "Writing secrets to .env ..." Green
-
-Set-EnvVar "POSTGRES_PASSWORD" $PostgresPassword $EnvFile
-Set-EnvVar "SECRET_KEY"        $SecretKey        $EnvFile
-Set-EnvVar "INTERNAL_API_KEY"  $InternalApiKey   $EnvFile
-Set-EnvVar "MEDIAMTX_SECRET"   $MediamtxSecret   $EnvFile
-
-if ($CredentialKey) {
-    Set-EnvVar "CREDENTIAL_ENCRYPTION_KEY" $CredentialKey $EnvFile
+    if (-not $found) { $updated = @($updated) + "$Key=$Value" }
+    [System.IO.File]::WriteAllLines($EnvFile, [string[]]$updated, $Utf8NoBom)
 }
 
 Write-Color ""
-Write-Color "✓ Secrets written to .env" Green
+Write-Color "OpenNVR - secrets" Cyan
 Write-Color ""
-Write-Color "IMPORTANT:" Yellow
-Write-Color "  1. Never commit .env to version control"
-Write-Color "  2. Store a secure backup of these secrets"
-Write-Color "  3. CREDENTIAL_ENCRYPTION_KEY cannot be changed after first run"
+
+if ($Write -and -not (Test-Path $EnvFile)) {
+    Copy-Item $EnvExample $EnvFile
+    Write-Color "✓ .env created from .env.example" Green
+}
+
+$missing = 0
+foreach ($key in 'POSTGRES_PASSWORD', 'SECRET_KEY', 'CREDENTIAL_ENCRYPTION_KEY', 'INTERNAL_API_KEY', 'MEDIAMTX_SECRET') {
+    $label = "  {0,-27} " -f $key
+    if (-not (Test-MissingOrPlaceholder (Get-EnvValue $key))) {
+        Write-Host $label -NoNewline; Write-Host 'already set, kept' -ForegroundColor Gray
+        continue
+    }
+    $missing++
+    if ($Write) {
+        Set-EnvVar $key (New-Secret $key)
+        Write-Host $label -NoNewline; Write-Host 'generated' -ForegroundColor Green
+    } else {
+        Write-Host $label -NoNewline; Write-Host 'missing or a placeholder' -ForegroundColor Yellow
+    }
+}
 Write-Color ""
-Write-Color "Ready to start:  .\start.ps1 build" Green
+
+if ($missing -eq 0) {
+    Write-Color "✓ Every secret is set. Nothing to do." Green
+} elseif (-not $Write) {
+    Write-Color "Fill them in .env:  .\scripts\generate-secrets.ps1 -Write" Cyan
+    Write-Color "(Values are never printed; secrets already set are never changed.)" Gray
+} else {
+    Write-Color "✓ $missing secret(s) written to .env. They are not shown." Green
+    Write-Color "Keep a backup of .env and never commit it." Yellow
+    Write-Color "Start OpenNVR:  .\start.ps1 up" Cyan
+}
 Write-Color ""

@@ -2,19 +2,26 @@
 # ============================================================
 # OpenNVR - Secrets Generator (Linux / macOS)
 # ============================================================
-# Generates cryptographically secure secrets and writes them
-# directly into the .env file (in the project root).
+# Fills in the secrets .env still lacks: a missing or empty value, or the
+# public placeholder from .env.example. A secret that is already set is
+# never changed, because the install depends on it: the database keeps
+# its password, and camera passwords stay encrypted with the credential
+# key. Values are never printed; they are only in .env (mode 600).
 #
 # Usage:
-#   ./scripts/generate-secrets.sh          # dry-run: print only
-#   ./scripts/generate-secrets.sh --write  # generate and write to .env
+#   ./scripts/generate-secrets.sh          # show which would be filled
+#   ./scripts/generate-secrets.sh --write  # fill them in .env
+#
+# Installation review (2026-12-02), P0-9: this used to print every
+# generated value to the terminal (and so to scrollback and logs), and
+# --write replaced all five, breaking a running install.
 # ============================================================
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ENV_FILE="$PROJECT_ROOT/.env"
+ENV_FILE="${OPENNVR_ENV_FILE:-$PROJECT_ROOT/.env}"
 ENV_EXAMPLE="$PROJECT_ROOT/.env.example"
 
 GREEN='\033[0;32m'
@@ -25,17 +32,16 @@ GRAY='\033[0;37m'
 NC='\033[0m'
 
 WRITE_MODE=false
-if [ "${1}" = "--write" ]; then
-    WRITE_MODE=true
-fi
+case "${1:-}" in
+    --write) WRITE_MODE=true ;;
+    "") ;;
+    *) echo "usage: $0 [--write]" >&2; exit 2 ;;
+esac
 
 echo ""
-echo -e "${CYAN}╔══════════════════════════════════════════════╗${NC}"
-echo -e "${CYAN}║       OpenNVR - Secrets Generator            ║${NC}"
-echo -e "${CYAN}╚══════════════════════════════════════════════╝${NC}"
+echo -e "${CYAN}OpenNVR - secrets${NC}"
 echo ""
 
-# ── Dependency checks ──────────────────────────────────────
 if ! command -v openssl &>/dev/null; then
     echo -e "${RED}ERROR: openssl not found.${NC}"
     echo "  Ubuntu/Debian: sudo apt-get install openssl"
@@ -43,104 +49,83 @@ if ! command -v openssl &>/dev/null; then
     exit 1
 fi
 
-PYTHON_CMD=""
-if command -v python3 &>/dev/null; then
-    PYTHON_CMD="python3"
-elif command -v python &>/dev/null; then
-    PYTHON_CMD="python"
-else
-    echo -e "${YELLOW}WARNING: Python not found — cannot generate CREDENTIAL_ENCRYPTION_KEY.${NC}"
-    echo "  Install Python 3 and run: pip install cryptography"
-fi
+# The same rule as the installer (scripts/install.sh is_missing_or_placeholder).
+is_missing_or_placeholder() {
+    [[ -z "$1" || "$1" =~ ^(dev_|insecure_|change_me|your_|changeme|placeholder|dummy|CKLghtP4rWz8J9vN2xQ5mT7yU8kF6bD3eH1aG4cS0wE=) ]]
+}
 
-# ── Generate secrets ───────────────────────────────────────
-echo -e "${GREEN}Generating secrets...${NC}"
-echo ""
+# The value as compose reads it: no inline comment, no surrounding blanks.
+env_value() {
+    [ -f "$ENV_FILE" ] || return 0
+    grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- \
+        | sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' | tr -d "\"'"
+}
 
-POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '=+/' | cut -c1-32)
-SECRET_KEY=$(openssl rand -hex 32)
-INTERNAL_API_KEY=$(openssl rand -base64 32 | tr -d '\n')
-MEDIAMTX_SECRET=$(openssl rand -hex 32)
+generate() {
+    case "$1" in
+        POSTGRES_PASSWORD)  openssl rand -hex 16 ;;
+        SECRET_KEY)         openssl rand -hex 32 ;;
+        # A Fernet key: 32 random bytes, urlsafe base64 with padding.
+        CREDENTIAL_ENCRYPTION_KEY) openssl rand 32 | openssl base64 -A | tr '+/' '-_' ;;
+        INTERNAL_API_KEY)   openssl rand -hex 16 ;;
+        MEDIAMTX_SECRET)    openssl rand -hex 32 ;;
+    esac
+}
 
-CREDENTIAL_ENCRYPTION_KEY=""
-if [ -n "$PYTHON_CMD" ]; then
-    CREDENTIAL_ENCRYPTION_KEY=$($PYTHON_CMD -c \
-        "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" 2>/dev/null || true)
-fi
-
-if [ -z "$CREDENTIAL_ENCRYPTION_KEY" ]; then
-    # A Fernet key is 32 random bytes, urlsafe-base64 encoded (44 chars,
-    # padding included): openssl makes one without the cryptography
-    # package. The example file's key is public, and the core refuses it,
-    # so the key must be generated here, not skipped.
-    CREDENTIAL_ENCRYPTION_KEY=$(openssl rand 32 | openssl base64 -A | tr '+/' '-_')
-fi
-
-# ── Display generated values ───────────────────────────────
-echo -e "${GRAY}  POSTGRES_PASSWORD        = ${POSTGRES_PASSWORD}${NC}"
-echo -e "${GRAY}  SECRET_KEY                = ${SECRET_KEY}${NC}"
-echo -e "${GRAY}  CREDENTIAL_ENCRYPTION_KEY = ${CREDENTIAL_ENCRYPTION_KEY:-<skipped>}${NC}"
-echo -e "${GRAY}  INTERNAL_API_KEY          = ${INTERNAL_API_KEY}${NC}"
-echo -e "${GRAY}  MEDIAMTX_SECRET           = ${MEDIAMTX_SECRET}${NC}"
-echo ""
-
-# ── Write to .env ──────────────────────────────────────────
-if [ "$WRITE_MODE" = false ]; then
-    echo -e "${YELLOW}Dry-run mode — nothing written.${NC}"
-    echo -e "Run with ${CYAN}--write${NC} to apply: ./scripts/generate-secrets.sh --write"
-    echo ""
-    exit 0
-fi
-
-# Ensure .env exists
-if [ ! -f "$ENV_FILE" ]; then
-    echo -e "${YELLOW}.env not found — copying from .env.example ...${NC}"
-    cp "$ENV_EXAMPLE" "$ENV_FILE"
-    echo -e "${GREEN}✓ .env created from template.${NC}"
-fi
-
-# Helper: replace a key=value line in .env. Pure shell, line by line: GNU
-# and BSD sed disagree on `-i` (macOS reads the expression as the backup
-# suffix and writes nothing), and a generated value may hold any character.
+# Replace a key=value line, or append it. Pure shell, line by line: GNU and
+# BSD sed disagree on `-i`, and a value may hold any character.
 replace_env_var() {
-    local key="$1"
-    local value="$2"
-    local file="$3"
-    local tmp found=false line
-    tmp=$(mktemp "${file}.tmp.XXXXXX")
+    local key="$1" value="$2" file="$3" tmp found=false line
+    tmp=$(umask 077; mktemp "${file}.tmp.XXXXXX")
+    # The file is opened once, not per line: .env is a thousand lines, and
+    # on a slow filesystem (WSL's /mnt) one open per line takes minutes.
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
             "${key}="*)
                 if [ "$found" = false ]; then
-                    printf '%s=%s\n' "$key" "$value" >> "$tmp"
+                    printf '%s=%s\n' "$key" "$value"
                     found=true
                 fi
                 ;;
-            *) printf '%s\n' "$line" >> "$tmp" ;;
+            *) printf '%s\n' "$line" ;;
         esac
-    done < "$file"
+    done < "$file" > "$tmp"
     [ "$found" = true ] || printf '%s=%s\n' "$key" "$value" >> "$tmp"
     mv "$tmp" "$file"
 }
 
-echo -e "${GREEN}Writing secrets to .env ...${NC}"
+KEYS="POSTGRES_PASSWORD SECRET_KEY CREDENTIAL_ENCRYPTION_KEY INTERNAL_API_KEY MEDIAMTX_SECRET"
 
-replace_env_var "POSTGRES_PASSWORD"  "$POSTGRES_PASSWORD"  "$ENV_FILE"
-replace_env_var "SECRET_KEY"         "$SECRET_KEY"         "$ENV_FILE"
-replace_env_var "INTERNAL_API_KEY"   "$INTERNAL_API_KEY"   "$ENV_FILE"
-replace_env_var "MEDIAMTX_SECRET"    "$MEDIAMTX_SECRET"    "$ENV_FILE"
-
-if [ -n "$CREDENTIAL_ENCRYPTION_KEY" ]; then
-    replace_env_var "CREDENTIAL_ENCRYPTION_KEY" "$CREDENTIAL_ENCRYPTION_KEY" "$ENV_FILE"
+if [ "$WRITE_MODE" = true ] && [ ! -f "$ENV_FILE" ]; then
+    ( umask 077; cp "$ENV_EXAMPLE" "$ENV_FILE" )
+    echo -e "${GREEN}✓ .env created from .env.example${NC}"
 fi
 
+missing=0
+for key in $KEYS; do
+    if ! is_missing_or_placeholder "$(env_value "$key")"; then
+        printf '  %-27s %b\n' "$key" "${GRAY}already set, kept${NC}"
+        continue
+    fi
+    missing=$((missing + 1))
+    if [ "$WRITE_MODE" = true ]; then
+        replace_env_var "$key" "$(generate "$key")" "$ENV_FILE"
+        printf '  %-27s %b\n' "$key" "${GREEN}generated${NC}"
+    else
+        printf '  %-27s %b\n' "$key" "${YELLOW}missing or a placeholder${NC}"
+    fi
+done
+[ -f "$ENV_FILE" ] && chmod 600 "$ENV_FILE" 2>/dev/null || true
 echo ""
-echo -e "${GREEN}✓ Secrets written to .env${NC}"
-echo ""
-echo -e "${YELLOW}IMPORTANT:${NC}"
-echo "  1. Never commit .env to version control"
-echo "  2. Store a secure backup of these secrets"
-echo "  3. CREDENTIAL_ENCRYPTION_KEY cannot be changed after first run"
-echo ""
-echo -e "${GREEN}Ready to start:${NC}  ./start.sh build"
+
+if [ "$missing" -eq 0 ]; then
+    echo -e "${GREEN}✓ Every secret is set. Nothing to do.${NC}"
+elif [ "$WRITE_MODE" = false ]; then
+    echo -e "Fill them in .env: ${CYAN}./scripts/generate-secrets.sh --write${NC}"
+    echo -e "${GRAY}(Values are never printed; secrets already set are never changed.)${NC}"
+else
+    echo -e "${GREEN}✓ $missing secret(s) written to .env.${NC} ${GRAY}They are not shown; .env is readable by you only.${NC}"
+    echo -e "${YELLOW}Keep a backup of .env and never commit it.${NC}"
+    echo -e "Start OpenNVR: ${CYAN}./start.sh up${NC}"
+fi
 echo ""
