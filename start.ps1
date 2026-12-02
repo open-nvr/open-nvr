@@ -1110,8 +1110,33 @@ function Show-FailureReport([string]$Step, [int]$Code) {
 function Invoke-PullMissingImages([array]$ComposeArgs) {
     $help = (& docker compose pull --help 2>$null) -join "`n"
     if ($help -notmatch '--policy') { return }
-    docker compose @ComposeArgs pull --ignore-buildable --policy missing
+    Invoke-WithRetry 'Downloading the images' { docker compose @ComposeArgs pull --ignore-buildable --policy missing }
     if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Downloading the images' $rc; exit $rc }
+}
+
+# Network steps (image pulls, builds that fetch base images, `compose up`)
+# are tried again: one DNS blip or one dropped connection used to end the
+# whole install with Docker's raw error. Docker keeps what was already
+# downloaded, so another attempt continues where the last one stopped.
+# OPENNVR_RETRY_DELAYS: seconds before each further attempt. Leaves
+# $LASTEXITCODE as the last attempt's, so callers check it as before.
+function Invoke-WithRetry([string]$What, [scriptblock]$Command) {
+    $delaysText = if ($env:OPENNVR_RETRY_DELAYS) { $env:OPENNVR_RETRY_DELAYS } else { '10 30' }
+    $delays = @($delaysText -split '\s+' | Where-Object { $_ } | ForEach-Object { [int]$_ })
+    $total = $delays.Count + 1
+    for ($attempt = 1; ; $attempt++) {
+        & $Command
+        $rc = $LASTEXITCODE
+        if ($rc -eq 0) { return }
+        if ($attempt -ge $total) {
+            Write-Host "  ✗ $What failed $total times (exit $rc)." -ForegroundColor Red
+            $global:LASTEXITCODE = $rc
+            return
+        }
+        $wait = $delays[$attempt - 1]
+        Write-Host "  ⚠ $What failed (attempt $attempt of $total). Trying again in ${wait}s; what was already downloaded is kept." -ForegroundColor Yellow
+        Start-Sleep -Seconds $wait
+    }
 }
 
 function Invoke-Up {
@@ -1140,7 +1165,7 @@ function Invoke-Up {
     $upFlags = @()
     if ($env:KEEP_ORPHANS -ne "1") { $upFlags += "--remove-orphans" }
     if ($env:UP_BUILD -eq "1") { $upFlags += "--build" }
-    docker compose @ca up -d @upFlags
+    Invoke-WithRetry 'Starting OpenNVR' { docker compose @ca up -d @upFlags }
     if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Starting OpenNVR' $rc; exit $rc }
     $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
@@ -1171,8 +1196,8 @@ function Invoke-Build {
     if (-not (Invoke-PreflightPublishedPorts -ComposeArgs $ca)) { exit 1 }
     Write-Color "  Building images and starting all services ..." Green
     Invoke-PullMissingImages -ComposeArgs $ca
-    docker compose @ca build
-    docker compose @ca up -d --remove-orphans
+    Invoke-WithRetry 'Building images' { docker compose @ca build }
+    Invoke-WithRetry 'Starting OpenNVR' { docker compose @ca up -d --remove-orphans }
     $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
     if ($script:CoreReady) { Test-EdgeReachable }

@@ -1922,6 +1922,30 @@ configure_embeddings_flag() {
     fi
 }
 
+# Network steps (image pulls, builds that fetch base images, `compose up`)
+# are tried again: one DNS blip or one dropped connection used to end the
+# whole install with Docker's raw error (installation review, 2026-12-02:
+# three of six fresh installs on a Wi-Fi board died that way). Docker keeps
+# what was already downloaded, so another attempt continues where the last
+# one stopped. OPENNVR_RETRY_DELAYS: seconds before each further attempt.
+with_retry() {
+    local what="$1"; shift
+    local delays attempt=1 rc total wait
+    read -r -a delays <<<"${OPENNVR_RETRY_DELAYS:-10 30}"
+    total=$(( ${#delays[@]} + 1 ))
+    while :; do
+        if "$@"; then return 0; else rc=$?; fi
+        if (( attempt >= total )); then
+            echo "  ✗ $what failed $total times (exit $rc)." >&2
+            return "$rc"
+        fi
+        wait=${delays[$((attempt - 1))]}
+        echo "  ⚠ $what failed (attempt $attempt of $total). Trying again in ${wait}s; what was already downloaded is kept." >&2
+        sleep "$wait"
+        attempt=$((attempt + 1))
+    done
+}
+
 pull_and_build() {
     printf '\n'
     info "First-time setup downloads several container images (and, for the"
@@ -1932,7 +1956,7 @@ pull_and_build() {
     printf '\n'
     info "Pulling the OpenNVR core stack..."
     run_step "Downloading the OpenNVR images"
-    docker compose -f "$BASE_COMPOSE" pull --ignore-buildable
+    with_retry "Downloading the OpenNVR images" docker compose -f "$BASE_COMPOSE" pull --ignore-buildable
 
     choose_example
     configure_descriptions_and_search
@@ -1957,7 +1981,7 @@ pull_and_build() {
         for p in ${EXAMPLE_PROFILE//,/ }; do COMPOSE_ARGS+=(--profile "$p"); done
         info "Pulling images for $EXAMPLE_NAME..."
         run_step "Downloading the images for $EXAMPLE_NAME"
-        docker compose "${COMPOSE_ARGS[@]}" pull --ignore-buildable
+        with_retry "Downloading the images for $EXAMPLE_NAME" docker compose "${COMPOSE_ARGS[@]}" pull --ignore-buildable
     fi
     # The app-installer has no published image; build it here with the
     # rest rather than at the first ``start.sh up``.
@@ -1966,7 +1990,7 @@ pull_and_build() {
     fi
     info "Building services that do not publish a pre-built image..."
     run_step "Building the services that have no published image"
-    docker compose "${COMPOSE_ARGS[@]}" build
+    with_retry "Building the services that have no published image" docker compose "${COMPOSE_ARGS[@]}" build
     run_step ""
 }
 
