@@ -512,9 +512,15 @@ function Invoke-Validate {
 function Get-SetupStateFromDb {
     param([array]$ComposeArgs)
     $query = 'SELECT (SELECT count(*) FROM users WHERE is_superuser AND is_active AND password_set), (SELECT count(*) FROM users WHERE NOT password_set), (SELECT count(*) FROM users)'
-    $sh = 'psql -X -q -tA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "' + $query + '"'
+    # The query goes in on stdin, and the sh -c argument holds no double
+    # quotes: Windows PowerShell 5.1 mangles double quotes inside an argument
+    # to a native program, so psql ran with a broken command line, printed
+    # nothing, and every install read "Could not ask the database whether
+    # first-time setup is done" (seen 2026-12-02 on a stack whose setup was
+    # complete). The two variables never hold spaces.
+    $sh = 'psql -X -q -tA -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB'
     try {
-        $out = (& docker compose @ComposeArgs exec -T db sh -c $sh 2>&1 | Out-String)
+        $out = ($query | & docker compose @ComposeArgs exec -T db sh -c $sh 2>&1 | Out-String)
         $rc = $LASTEXITCODE
     } catch {
         return 'unknown'
