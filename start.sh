@@ -2205,7 +2205,6 @@ print_access_urls() {
     local lan_ip
     lan_ip=$(detect_lan_ip)
 
-    echo -e "  ${GREEN}✓ OpenNVR is running!${NC}"
     if [ -n "$lan_ip" ]; then
         echo -e "  Web UI (LAN)    → ${CYAN}https://${lan_ip}/${NC}  ${GRAY}(login: ${admin_user})${NC}"
     else
@@ -2231,7 +2230,82 @@ print_access_urls() {
         echo -e "  ${GRAY}Tip: set ${WHITE}OPENNVR_HOST_IP=${lan_ip:-<server-ip>}${GRAY} in .env to silence${NC}"
         echo -e "  ${GRAY}     the CN/IP-mismatch part of the warning on next regenerate.${NC}"
     fi
-    echo -e "  ${GRAY}First-time setup page opens automatically on first visit.${NC}"
+    if [ "${SETUP_TOKEN_SHOWN:-}" = 1 ]; then
+        echo -e "  ${GRAY}First visit opens the setup page: paste the setup token shown above.${NC}"
+    else
+        echo -e "  ${GRAY}First-time setup page opens automatically on first visit.${NC}"
+    fi
+}
+
+# ── The verdict: one honest line at the end of up/build ───
+# Installation review (2026-12-02), P0-6: "✓ OpenNVR is running!" was printed
+# the moment `compose up -d` returned, before core was healthy; a core that
+# then timed out or went unhealthy aborted the run under `set -e`, silently
+# skipping the update-runner and time-sync steps; and a container stuck in
+# a crash loop (the LAN probe, #960) was never mentioned. Now the steps all
+# run, and the last thing said is the verdict: running only when core is
+# healthy, with every container that is not well named.
+#
+# Containers that are not well, one line each. Reads lines of
+# "name|status|health|exit code|restart count" (docker inspect).
+stack_problems_from() {
+    local name status health code restarts
+    while IFS='|' read -r name status health code restarts; do
+        name=${name#/}
+        [ -n "$name" ] || continue
+        case "$status" in
+            restarting) echo "$name: keeps crashing and restarting (${restarts:-?} restarts so far)" ;;
+            dead)       echo "$name: dead" ;;
+            created)    echo "$name: created but never started" ;;
+            exited)     [ "${code:-0}" = 0 ] || echo "$name: stopped with an error (exit $code)" ;;
+            running)
+                if [ "$health" = unhealthy ]; then
+                    echo "$name: running but unhealthy"
+                elif [ "${restarts:-0}" -ge 3 ] 2>/dev/null; then
+                    echo "$name: running, but has restarted $restarts times"
+                fi ;;
+        esac
+    done
+    return 0
+}
+
+stack_problems() {   # $1: compose args
+    local ids
+    ids=$(docker compose $1 ps -aq 2>/dev/null) || return 0
+    [ -n "$ids" ] || return 0
+    # shellcheck disable=SC2086
+    docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}|{{.RestartCount}}' \
+        $ids 2>/dev/null | stack_problems_from
+}
+
+# $1: compose args, $2: ok when opennvr-core became healthy. Returns 1 when
+# it did not, so the command ends with an error, as it did before.
+print_verdict() {
+    local args="$1" core="$2" admin problems
+    admin=$(get_env_var "DEFAULT_ADMIN_USERNAME" 2>/dev/null || true)
+    admin=${admin:-admin}
+    problems=$(stack_problems "$args")
+    echo ""
+    if [ "$core" = ok ] && [ -z "$problems" ]; then
+        echo -e "  ${GREEN}✓ OpenNVR is running.${NC}"
+        print_access_urls "$admin"
+        return 0
+    fi
+    if [ "$core" = ok ]; then
+        echo -e "  ${YELLOW}⚠ OpenNVR is running, but not everything is well:${NC}"
+    else
+        echo -e "  ${RED}✗ OpenNVR is not ready: opennvr-core did not become healthy.${NC}"
+    fi
+    if [ -n "$problems" ]; then
+        printf '%s\n' "$problems" | sed 's/^/      /'
+        echo -e "  ${GRAY}See why: ${CYAN}docker logs --tail 50 <name>${NC}"
+    fi
+    if [ "$core" = ok ]; then
+        print_access_urls "$admin"
+        return 0
+    fi
+    echo -e "  ${GRAY}Fix what the lines above point to, then run ${CYAN}./start.sh up${GRAY} again.${NC}"
+    return 1
 }
 
 # Where to find other OpenNVR users. Printed last by `up` and `build` so it is
@@ -2411,6 +2485,7 @@ print_first_time_setup_token() {
         || true)
 
     if [ -n "$banner" ]; then
+        SETUP_TOKEN_SHOWN=1
         echo ""
         echo -e "  ${YELLOW}🔑 First-time setup token (one-time use — copy into the UI):${NC}"
         echo ""
@@ -2429,7 +2504,7 @@ print_first_time_setup_token() {
         state=$(setup_state_from_db "$compose_args")
         lan_ip=$(detect_lan_ip 2>/dev/null || true)
         # Core's own port is bound to 127.0.0.1 over plain HTTP; the web UI
-        # is nginx's HTTPS, the address print_access_urls showed above.
+        # is nginx's HTTPS, the address the verdict (print_access_urls) shows.
         url="https://${lan_ip:-localhost}/"
         echo ""
         case "$state" in
@@ -2578,14 +2653,11 @@ run_up() {
     ensure_compose_networks "$ARGS"
     run_step ""
     echo ""
-    ADMIN_USER=$(get_env_var "DEFAULT_ADMIN_USERNAME")
-    ADMIN_USER=${ADMIN_USER:-admin}
-    print_access_urls "$ADMIN_USER"
     print_security_posture
-    run_step "Waiting for OpenNVR to be ready"
-    print_first_time_setup_token "$ARGS"
-    run_step ""
-    check_edge_reachable
+    # Not healthy in time: still do the host steps below, then say so.
+    local core=ok
+    print_first_time_setup_token "$ARGS" || core=failed
+    [ "$core" = ok ] && check_edge_reachable
     # An installed host agent follows the core it talks to (scripts/host-agent.sh).
     # shellcheck source=scripts/host-agent.sh
     . "$(dirname "$0")/scripts/host-agent.sh"
@@ -2598,7 +2670,10 @@ run_up() {
     # shellcheck source=scripts/time-sync.sh
     . "$(dirname "$0")/scripts/time-sync.sh"
     run_time_sync_wait_refresh || true
+    local verdict=0
+    print_verdict "$ARGS" "$core" || verdict=1
     print_community_links
+    return "$verdict"
 }
 
 # Image tags from earlier releases, and dangling layers. An upgrade pulls the
@@ -2657,13 +2732,13 @@ run_build() {
     ensure_compose_networks "$ARGS"
     run_step ""
     echo ""
-    ADMIN_USER=$(get_env_var "DEFAULT_ADMIN_USERNAME")
-    ADMIN_USER=${ADMIN_USER:-admin}
-    print_access_urls "$ADMIN_USER"
     print_security_posture
-    print_first_time_setup_token "$ARGS"
-    check_edge_reachable
+    local core=ok verdict=0
+    print_first_time_setup_token "$ARGS" || core=failed
+    [ "$core" = ok ] && check_edge_reachable
+    print_verdict "$ARGS" "$core" || verdict=1
     print_community_links
+    return "$verdict"
 }
 
 # ── Smart front door (bare `./start.sh`) ───────────────────

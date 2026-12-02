@@ -596,6 +596,7 @@ function Show-FirstTimeSetupToken {
                 Write-Color "  opennvr-core reported unhealthy. Inspect:" Yellow
                 Write-Color ("      docker compose " + ($ComposeArgs -join ' ') + " logs --tail 100 opennvr-core") DarkGray
                 Write-Color ""
+                $script:CoreReady = $false
                 return
             }
             "none" {
@@ -635,6 +636,7 @@ function Show-FirstTimeSetupToken {
         Write-Color "  Once healthy, retrieve the token manually:" DarkGray
         Write-Color ("      docker compose " + ($ComposeArgs -join ' ') + " logs opennvr-core | Select-String 'first-time setup token' -Context 0,6") DarkGray
         Write-Color ""
+        $script:CoreReady = $false
         return
     }
 
@@ -669,6 +671,7 @@ function Show-FirstTimeSetupToken {
 
     Write-Color ""
     if ($banner) {
+        $script:SetupTokenShown = $true
         Write-Color "  🔑 First-time setup token (one-time use — copy into the UI):" Yellow
         Write-Color ""
         foreach ($line in ($banner -split "
@@ -731,8 +734,6 @@ function Show-Banner {
 function Show-RunningInfo {
     $u = Get-EnvVar "DEFAULT_ADMIN_USERNAME"
     if ([string]::IsNullOrWhiteSpace($u)) { $u = 'admin' }
-    Write-Color ""
-    Write-Color "  ✓ OpenNVR is running!" Green
     Write-Color "  Web UI (local) → http://localhost:8000  (login: $u)" Cyan
     Write-Color "  Web UI (HTTPS) → https://localhost/" Cyan
     Write-Color "  Web UI (LAN)   → https://<this-host-ip>/" Cyan
@@ -745,7 +746,69 @@ function Show-RunningInfo {
         Write-Color "  Camera Agent   → https://localhost:9100/demo  (ask your cameras - voice or chat)" Cyan
         Write-Color "  Camera Agent (LAN) → https://<this-host-ip>:9100/demo  (OpenNVR login)" Cyan
     }
-    Write-Color "  First-time setup page opens automatically on first visit." DarkGray
+    if ($script:SetupTokenShown) {
+        Write-Color "  First visit opens the setup page: paste the setup token shown above." DarkGray
+    } else {
+        Write-Color "  First-time setup page opens automatically on first visit." DarkGray
+    }
+}
+
+# -- The verdict: one honest line at the end of up/build -----------------
+# Installation review (2026-12-02), P0-6: "OpenNVR is running!" was printed
+# before core was healthy, and a container stuck in a crash loop was never
+# mentioned. The last thing said is now the verdict: running only when core
+# is healthy, with every container that is not well named.
+# Lines of "name|status|health|exit code|restart count" (docker inspect).
+function Get-StackProblemsFrom([string[]]$Lines) {
+    $out = @()
+    foreach ($line in $Lines) {
+        if (-not $line) { continue }
+        $f = $line.Trim().Split('|')
+        if ($f.Count -lt 5) { continue }
+        $name = $f[0].TrimStart('/'); $status = $f[1]; $health = $f[2]
+        $code = $f[3]; $restarts = 0; [int]::TryParse($f[4], [ref]$restarts) | Out-Null
+        switch ($status) {
+            'restarting' { $out += "${name}: keeps crashing and restarting ($restarts restarts so far)" }
+            'dead'       { $out += "${name}: dead" }
+            'created'    { $out += "${name}: created but never started" }
+            'exited'     { if ($code -ne '0') { $out += "${name}: stopped with an error (exit $code)" } }
+            'running' {
+                if ($health -eq 'unhealthy') { $out += "${name}: running but unhealthy" }
+                elseif ($restarts -ge 3) { $out += "${name}: running, but has restarted $restarts times" }
+            }
+        }
+    }
+    return ,$out
+}
+
+function Get-StackProblems([array]$ComposeArgs) {
+    $ids = @(& docker compose @ComposeArgs ps -aq 2>$null | Where-Object { $_ })
+    if ($ids.Count -eq 0) { return ,@() }
+    $lines = & docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}|{{.RestartCount}}' @ids 2>$null
+    return ,(Get-StackProblemsFrom @($lines))
+}
+
+# Returns $false when opennvr-core did not become healthy.
+function Show-Verdict([array]$ComposeArgs) {
+    $problems = Get-StackProblems -ComposeArgs $ComposeArgs
+    Write-Color ""
+    if ($script:CoreReady -and $problems.Count -eq 0) {
+        Write-Color "  ✓ OpenNVR is running." Green
+        Show-RunningInfo
+        return $true
+    }
+    if ($script:CoreReady) {
+        Write-Color "  ⚠ OpenNVR is running, but not everything is well:" Yellow
+    } else {
+        Write-Color "  X OpenNVR is not ready: opennvr-core did not become healthy." Red
+    }
+    if ($problems.Count -gt 0) {
+        foreach ($p in $problems) { Write-Color "      $p" }
+        Write-Color "  See why: docker logs --tail 50 <name>" DarkGray
+    }
+    if ($script:CoreReady) { Show-RunningInfo; return $true }
+    Write-Color "  Fix what the lines above point to, then run .\start.ps1 up again." DarkGray
+    return $false
 }
 
 # Where to find other OpenNVR users. Printed last by `up` and `build` so it is
@@ -1062,16 +1125,18 @@ function Invoke-Up {
     if ($env:UP_BUILD -eq "1") { $upFlags += "--build" }
     docker compose @ca up -d @upFlags
     if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Starting OpenNVR' $rc; exit $rc }
-    Show-RunningInfo
+    $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
-    Test-EdgeReachable
+    if ($script:CoreReady) { Test-EdgeReachable }
     # An installed host agent follows the core it talks to (scripts\host-agent.ps1).
     . (Join-Path $PSScriptRoot "scripts\host-agent.ps1")
     Update-HostAgent
     # The runner behind OpenNVR Updates in the app (scripts\update-host.ps1).
     . (Join-Path $PSScriptRoot "scripts\update-host.ps1")
     Update-UpdateRunner
+    $ok = Show-Verdict -ComposeArgs $ca
     Show-CommunityLinks
+    if (-not $ok) { exit 1 }
 }
 
 function Invoke-Build {
@@ -1090,10 +1155,12 @@ function Invoke-Build {
     Write-Color "  Building images and starting all services ..." Green
     docker compose @ca build
     docker compose @ca up -d --remove-orphans
-    Show-RunningInfo
+    $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
-    Test-EdgeReachable
+    if ($script:CoreReady) { Test-EdgeReachable }
+    $ok = Show-Verdict -ComposeArgs $ca
     Show-CommunityLinks
+    if (-not $ok) { exit 1 }
 }
 
 # ── Smart front door (bare .\start.ps1) ────────────────────
