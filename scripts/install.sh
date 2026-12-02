@@ -132,7 +132,7 @@ installer_interactive() {
         1) return 0 ;;
         0) return 1 ;;
     esac
-    [[ -t 0 && -t 1 ]]
+    [[ -t 0 ]] && stdout_tty
 }
 # Shape only; whether the address is real is what the confirmation mail is
 # for. The characters allowed are also safe inside the JSON sent below.
@@ -2027,7 +2027,67 @@ pull_and_build() {
     docker compose "${COMPOSE_ARGS[@]}" build
 }
 
+# ── A log of every install and start ─────────────────────
+# Installation review (2026-12-02), P0-4: after a failed install the user
+# had only the terminal's scrollback. Every install and start now writes
+# what the terminal showed to data/logs/<command>-<time>.log (mode 600,
+# colour codes stripped, the newest 20 kept) and says where at the start.
+# What a person types is not in it: input is not captured, so a typed
+# secret never reaches the file. The first script of a run starts the log;
+# the ones it hands over to (start.sh → install.sh → start.sh up) find
+# OPENNVR_LOG_FILE set and append to the same file.
+#
+# Whether output was a terminal is decided BEFORE it is sent through tee;
+# the prompts' terminal checks use stdout_tty, not `[ -t 1 ]`, which is
+# false from then on.
+stdout_tty() { [ "${OPENNVR_STDOUT_TTY:-}" = 1 ] || [ -t 1 ]; }
+start_run_log() {
+    local kind="$1" dir="data/logs" log old
+    if [ -n "${OPENNVR_LOG_FILE:-}" ]; then
+        # Handed over by an earlier script of this run: the log is open; this
+        # script closes it at exit like the one that opened it.
+        trap close_run_log EXIT
+        return 0
+    fi
+    # Cannot log (a missing tool, a read-only folder): carry on without.
+    command -v date >/dev/null 2>&1 && command -v tee >/dev/null 2>&1 \
+        && command -v sed >/dev/null 2>&1 || return 0
+    mkdir -p "$dir" 2>/dev/null || return 0
+    log="$dir/$kind-$(date +%Y%m%d-%H%M%S).log"
+    ( umask 077; : > "$log" ) 2>/dev/null || return 0
+    [ -t 1 ] && export OPENNVR_STDOUT_TTY=1
+    export OPENNVR_LOG_FILE="$PWD/$log"
+    exec > >(tee -a "$log") 2>&1
+    export OPENNVR_LOG_PID=$!
+    trap close_run_log EXIT
+    echo "  Log of this run: $log"
+    ls -1t "$dir"/*.log 2>/dev/null | tail -n +21 | while IFS= read -r old; do rm -f -- "$old"; done
+    return 0
+}
+# At exit: stop writing, let tee take the last lines, then strip the colour
+# codes from the file. Without the wait the terminal saw everything and the
+# file lost the end: the shell exited (and a terminal session closed) before
+# tee had written it. A run handed over with exec keeps the same process but
+# not its children, so this waits by PID, not with `wait`.
+close_run_log() {
+    local i log="${OPENNVR_LOG_FILE:-}"
+    exec 1>&- 2>&-
+    if [ -n "${OPENNVR_LOG_PID:-}" ]; then
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+            kill -0 "$OPENNVR_LOG_PID" 2>/dev/null || break
+            sleep 0.2
+        done
+    fi
+    [ -n "$log" ] && [ -f "$log" ] || return 0
+    ( umask 077
+      sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r$//' "$log" > "$log.tmp" 2>/dev/null && mv -f "$log.tmp" "$log"
+    ) 2>/dev/null
+    return 0
+}
+
 main() {
+    # Run on its own (./scripts/install.sh); from start.sh the log is open.
+    start_run_log install
     banner
     printf '  OpenNVR interactive installer\n\n'
     # Over SSH, a dropped connection kills this run part-way (#1098).
