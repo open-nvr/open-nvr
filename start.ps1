@@ -1102,6 +1102,18 @@ function Show-FailureReport([string]$Step, [int]$Code) {
     Write-Host '    Run the same command again: it continues where it stopped and keeps what was downloaded.'
 }
 
+# -- Missing images, downloaded before up --------------------------------
+# Installation review (2026-12-02), P0-11: the overlays' images were pulled
+# inside `up`, with no step of their own. The resolved set's missing images
+# are downloaded first; `--policy missing` contacts no registry when every
+# image is present. Services built from this folder are left to `up`.
+function Invoke-PullMissingImages([array]$ComposeArgs) {
+    $help = (& docker compose pull --help 2>$null) -join "`n"
+    if ($help -notmatch '--policy') { return }
+    docker compose @ComposeArgs pull --ignore-buildable --policy missing
+    if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Downloading the images' $rc; exit $rc }
+}
+
 function Invoke-Up {
     if (-not (Test-Path ".env")) {
         Write-Color "  No .env found. Run .\start.ps1 (no arguments) to set up." Red
@@ -1124,6 +1136,7 @@ function Invoke-Up {
     # removed) and UP_BUILD=1 (images the release builds are rebuilt).
     # The updater's hand-off folders, bind-mounted into core.
     New-Item -ItemType Directory -Force "data\updates", "data\update-requests" | Out-Null
+    Invoke-PullMissingImages -ComposeArgs $ca
     $upFlags = @()
     if ($env:KEEP_ORPHANS -ne "1") { $upFlags += "--remove-orphans" }
     if ($env:UP_BUILD -eq "1") { $upFlags += "--build" }
@@ -1157,6 +1170,7 @@ function Invoke-Build {
     Save-ComposeSet $ca
     if (-not (Invoke-PreflightPublishedPorts -ComposeArgs $ca)) { exit 1 }
     Write-Color "  Building images and starting all services ..." Green
+    Invoke-PullMissingImages -ComposeArgs $ca
     docker compose @ca build
     docker compose @ca up -d --remove-orphans
     $script:CoreReady = $true
