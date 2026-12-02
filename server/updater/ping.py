@@ -1,9 +1,11 @@
 # Copyright (c) 2026 OpenNVR
 # Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
-"""The install count: one small request a day, and only when the owner said yes.
+"""The install count: one small, anonymous request a day.
 
-Off unless ``INSTALL_COUNT=on`` in ``.env`` (the installer asks, and an
-installation nobody was asked about is not counted). When on, the daily
+On when ``INSTALL_COUNT=on`` in ``.env``. A new installation gets that
+without a question; one installed before that default, which nobody asked,
+stays uncounted; and an air-gapped one (``AIR_GAPPED=on``) is never
+counted, whatever ``INSTALL_COUNT`` says. When on, the daily
 update check also tells the project that this installation is alive. What is
 sent is exactly this, and docs/WHAT_OPENNVR_SENDS.md says the same::
 
@@ -34,8 +36,15 @@ _VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$")
 _PLATFORM = re.compile(r"^[a-z0-9][a-z0-9/_.-]{0,39}$")
 
 
+_ON = ("on", "true", "yes", "1")
+
+
 def enabled(env: dict[str, str]) -> bool:
-    return env.get("INSTALL_COUNT", "").strip().lower() in ("on", "true", "yes", "1")
+    """On when ``.env`` says so, and never on an air-gapped site: there,
+    ``AIR_GAPPED=on`` wins over any ``INSTALL_COUNT``."""
+    if env.get("AIR_GAPPED", "").strip().lower() in _ON:
+        return False
+    return env.get("INSTALL_COUNT", "").strip().lower() in _ON
 
 
 def install_id(work: Path) -> str:

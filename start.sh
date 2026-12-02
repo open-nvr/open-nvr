@@ -2140,6 +2140,7 @@ print_community_links() {
     echo -e "  Discord         → ${CYAN}https://opennvr.org/discord${NC}"
     echo -e "  Discussions     → ${CYAN}https://github.com/open-nvr/open-nvr/discussions${NC}"
     echo -e "  Report a bug    → ${CYAN}https://github.com/open-nvr/open-nvr/issues${NC}"
+    echo -e "  Release notices → ${CYAN}https://opennvr.org/notify/${NC}  ${GRAY}(one short mail per release, if you want it)${NC}"
     echo -e "  ${GRAY}Like OpenNVR? A star on GitHub helps others find it.${NC}"
     echo ""
 }

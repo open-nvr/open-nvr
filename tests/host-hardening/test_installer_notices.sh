@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# The installer's admin login, release-notices and install-count prompts
-# (scripts/install.sh, docs/WHAT_OPENNVR_SENDS.md).
+# The installer's admin login and install count (scripts/install.sh,
+# docs/WHAT_OPENNVR_SENDS.md).
 #
 # The rules these tests defend:
-#   * nothing is sent, and nothing is asked, when no person is present: a
-#     piped or scripted install behaves exactly as it did before;
-#   * an address reaches OpenNVR only when a person typed one (or typed
-#     "same"); Enter alone never subscribes anyone;
-#   * "no" works the first time and is remembered, so nobody is asked twice;
-#   * the count has no default: only y turns it on;
-#   * the admin login typed at the prompt is never sent anywhere by itself.
+#   * every question has a default: Enter at the admin login means "admin";
+#   * the installer never asks for, or sends, an email address (release
+#     notices are a link at the end of every start, opened by the person);
+#   * the install count is on for a NEW installation, without a question,
+#     interactive or scripted, and says so in one line;
+#   * an installation made before that default, which nobody asked, stays
+#     uncounted; an earlier answer is kept;
+#   * an air-gapped installation is never counted, whatever else says so;
+#   * the installer itself sends nothing to the project.
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -21,49 +23,45 @@ start_test() { TESTS_RUN=$((TESTS_RUN + 1)); printf "  [%2d] %s ... " "$TESTS_RU
 pass() { echo "PASS"; }
 fail() { echo "FAIL"; echo "      $1"; TESTS_FAILED=$((TESTS_FAILED + 1)); }
 
-echo "Running installer notices tests"
+echo "Running installer admin login and install count tests"
 echo ""
 
 for fn in info ok warn ask_value explain configure_value env_get env_set installer_interactive looks_like_email \
-          trim_lower configure_admin_account notices_post notices_subscribe configure_release_notices \
-          configure_install_count; do
+          trim_lower configure_admin_account air_gapped configure_install_count; do
     eval "$(awk "/^${fn}\\(\\)/,/^}/" scripts/install.sh)"
     declare -F "$fn" >/dev/null || { echo "✗ could not extract $fn from scripts/install.sh" >&2; exit 1; }
 done
 
 WORK=$(mktemp -d)
+# A full /tmp makes mktemp print nothing, and every path below would then be
+# relative to /. Stop instead of running anywhere unexpected.
+[ -n "$WORK" ] && [ -d "$WORK" ] || { echo "mktemp -d failed (is TMPDIR full?)" >&2; exit 2; }
 trap 'rm -rf "$WORK"' EXIT
 PROJECT_ROOT="$WORK"
 cd "$WORK" || exit 1
 
-# curl is replaced by a recorder: what would have been sent lands in sent.log,
-# and CURL_CODE is the HTTP status the service "answers" (000 = unreachable).
+# curl is replaced by a recorder: anything the installer tried to send would
+# land in sent.log. Nothing should.
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/curl" <<'SH'
 #!/usr/bin/env bash
-data=""; url=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --data) data="$2"; shift 2 ;;
-        -o|-w|--max-time|-X|-H) shift 2 ;;
-        -*) shift ;;
-        *) url="$1"; shift ;;
-    esac
-done
-echo "$url $data" >> "$SENT_LOG"
-[ "${CURL_CODE:-200}" = "000" ] && exit 7
-printf '%s' "${CURL_CODE:-200}"
+echo "$*" >> "$SENT_LOG"
+printf '200'
 SH
 chmod +x "$WORK/bin/curl"
 export SENT_LOG="$WORK/sent.log"
 PATH="$WORK/bin:$PATH"
 
-reset() {  # $1: fresh|existing, then .env lines
+reset() {  # $1: fresh|existing|resumed, then .env lines
     local kind="$1"; shift
     : > .env; : > "$SENT_LOG"
     local line; for line in "$@"; do echo "$line" >> .env; done
-    [ "$kind" = fresh ] && FRESH_ENV=true || FRESH_ENV=false
-    unset OPENNVR_NOTIFY_EMAIL OPENNVR_INSTALL_COUNT OPENNVR_NOTIFY_URL CURL_CODE
+    FRESH_ENV=false; PRIOR_SETUP_STATE=""
+    case "$kind" in
+        fresh) FRESH_ENV=true ;;
+        resumed) PRIOR_SETUP_STATE=in_progress ;;
+    esac
+    unset OPENNVR_INSTALL_COUNT OPENNVR_AIR_GAPPED
     export OPENNVR_INSTALLER_INTERACTIVE=1
 }
 sent() { cat "$SENT_LOG"; }
@@ -85,16 +83,25 @@ done
 [ -z "$bad" ] && pass || fail "$bad"
 
 # ── the admin login ──
+start_test "fresh install: Enter at the admin login is \"admin\""
+reset fresh
+out=$(configure_admin_account 2>&1 <<<"")
+if expect username "$(env_get DEFAULT_ADMIN_USERNAME)" "admin" \
+   && expect email "$(env_get DEFAULT_ADMIN_EMAIL)" "admin@opennvr.local" \
+   && grep -q 'Administrator login \[admin\]' "$REPO_ROOT/scripts/install.sh" \
+   && ! echo "$out" | grep -q "not an email address"; then pass
+else fail "prompt output: $out"; fi
+
 start_test "fresh install: the email typed is the login, lower-cased, and is not sent"
 reset fresh
 configure_admin_account >/dev/null 2>&1 <<<"  Asha@Example.COM "
 if expect username "$(env_get DEFAULT_ADMIN_USERNAME)" "asha@example.com" \
    && expect email "$(env_get DEFAULT_ADMIN_EMAIL)" "asha@example.com" && expect sent "$(sent)" ""; then pass; fi
 
-start_test "fresh install: junk and Enter are asked again; \"admin\" gives the plain login"
+start_test "fresh install: junk is asked again, then Enter gives the plain login"
 reset fresh
 long="$(printf 'x%.0s' $(seq 1 60))@example.com"
-out=$(printf '\nnot-an-email\n%s\nadmin\n' "$long" | configure_admin_account 2>&1)
+out=$(printf 'not-an-email\n%s\n\n' "$long" | configure_admin_account 2>&1)
 if expect username "$(env_get DEFAULT_ADMIN_USERNAME)" "admin" \
    && expect email "$(env_get DEFAULT_ADMIN_EMAIL)" "admin@opennvr.local" \
    && echo "$out" | grep -q "not an email address" && echo "$out" | grep -q "at most 50"; then pass
@@ -117,111 +124,76 @@ configure_admin_account >/dev/null 2>&1 <<<""
 if expect username "$(env_get DEFAULT_ADMIN_USERNAME)" "operator" \
    && expect email "$(env_get DEFAULT_ADMIN_EMAIL)" "op@site.example"; then pass; fi
 
-# ── release notices ──
-start_test "a typed address is sent once, as the installer, and recorded"
+# ── the install count ──
+start_test "a new installation is counted, without a question, and is told so"
 reset fresh
-out=$(configure_release_notices 2>&1 <<<"Asha@Example.com")
-if expect sent "$(sent)" 'https://updates.opennvr.org/v1/subscribe {"email":"asha@example.com","source":"installer"}' \
-   && expect state "$(env_get RELEASE_NOTICES)" "subscribed" \
-   && echo "$out" | grep -q "confirmation link"; then pass; fi
-
-start_test "Enter alone subscribes nobody: it asks again, and \"no\" ends it"
-reset fresh "DEFAULT_ADMIN_EMAIL=asha@example.com"
-configure_release_notices >/dev/null 2>&1 <<EOF2
-
-
-junk
-no
-EOF2
-if expect sent "$(sent)" "" && expect state "$(env_get RELEASE_NOTICES)" "declined"; then pass; fi
-
-start_test "\"same\" uses the admin email, and only when there is a real one"
-reset fresh "DEFAULT_ADMIN_EMAIL=asha@example.com"
-configure_release_notices >/dev/null 2>&1 <<<"same"
-first=$(sent)
-reset fresh "DEFAULT_ADMIN_EMAIL=admin@opennvr.local"
-out=$(configure_release_notices 2>&1 <<EOF2
-same
-no
-EOF2
-)
-if expect sent "$first" 'https://updates.opennvr.org/v1/subscribe {"email":"asha@example.com","source":"installer"}' \
-   && expect sent-local "$(sent)" "" && ! echo "$out" | grep -q 'opennvr.local'; then pass; fi
-
-start_test "the admin email is never sent without being asked for"
-reset fresh "DEFAULT_ADMIN_EMAIL=asha@example.com"
-configure_release_notices >/dev/null 2>&1 <<<"no"
-if expect sent "$(sent)" ""; then pass; fi
-
-start_test "an answer is remembered: no second question on a later run"
-reset existing "RELEASE_NOTICES=declined"
-out=$(configure_release_notices 2>&1 <<<"asha@example.com")
-if expect sent "$(sent)" "" && expect out "$out" ""; then pass; fi
-
-start_test "no terminal: nothing asked, nothing sent, nothing recorded"
-reset fresh "DEFAULT_ADMIN_EMAIL=asha@example.com"; export OPENNVR_INSTALLER_INTERACTIVE=0
-out=$(configure_release_notices 2>&1 <<<"asha@example.com"; configure_install_count 2>&1 <<<"y")
-if expect sent "$(sent)" "" && expect out "$out" "" && expect state "$(env_get RELEASE_NOTICES)" "" \
-   && expect count "$(env_get INSTALL_COUNT)" ""; then pass; fi
-
-start_test "input ending mid-prompt counts as no for both questions"
-reset fresh
-configure_release_notices >/dev/null 2>&1 </dev/null
-configure_install_count >/dev/null 2>&1 </dev/null
-if expect sent "$(sent)" "" && expect state "$(env_get RELEASE_NOTICES)" "declined" \
-   && expect count "$(env_get INSTALL_COUNT)" "off"; then pass; fi
-
-start_test "an unreachable service is said plainly and the install carries on"
-reset fresh; export CURL_CODE=000
-out=$(configure_release_notices 2>&1 <<<"asha@example.com"); rc=$?
-if expect rc "$rc" "0" && expect state "$(env_get RELEASE_NOTICES)" "" \
-   && echo "$out" | grep -q "nothing was sent" && echo "$out" | grep -q "opennvr.org/notify"; then pass
+out=$(configure_install_count 2>&1 </dev/null)
+if expect count "$(env_get INSTALL_COUNT)" "on" && expect sent "$(sent)" "" \
+   && echo "$out" | grep -q "install count: on" && echo "$out" | grep -q "INSTALL_COUNT=off" \
+   && ! echo "$out" | grep -qiE "y/n|\?"; then pass
 else fail "output: $out"; fi
 
-start_test "a script can ask for notices, or refuse them, in the environment"
-reset fresh; export OPENNVR_INSTALLER_INTERACTIVE=0 OPENNVR_NOTIFY_EMAIL="Ops@Example.org" OPENNVR_NOTIFY_URL="https://mirror.example/"
-configure_release_notices >/dev/null 2>&1 </dev/null
-first=$(sent); state1=$(env_get RELEASE_NOTICES)
-reset fresh; export OPENNVR_INSTALLER_INTERACTIVE=0 OPENNVR_NOTIFY_EMAIL=no
-configure_release_notices >/dev/null 2>&1 </dev/null
-if expect sent "$first" 'https://mirror.example/v1/subscribe {"email":"ops@example.org","source":"installer"}' \
-   && expect state "$state1" "subscribed" && expect sent-no "$(sent)" "" \
-   && expect state-no "$(env_get RELEASE_NOTICES)" "declined"; then pass; fi
-
-# ── the install count ──
-start_test "the count has no default: Enter and junk are asked again, y turns it on"
-reset fresh
-configure_install_count >/dev/null 2>&1 <<EOF2
-
-maybe
-Y
-EOF2
-on=$(env_get INSTALL_COUNT)
-reset fresh
-configure_install_count >/dev/null 2>&1 <<<"n"
-if expect on "$on" "on" && expect off "$(env_get INSTALL_COUNT)" "off" && expect sent "$(sent)" ""; then pass; fi
-
-start_test "the count's answer is remembered, and a script can set it"
-reset existing "INSTALL_COUNT=off"
-out=$(configure_install_count 2>&1 <<<"y")
-kept=$(env_get INSTALL_COUNT)
-reset fresh; export OPENNVR_INSTALLER_INTERACTIVE=0 OPENNVR_INSTALL_COUNT=on
+start_test "a scripted new installation is counted too"
+reset fresh; export OPENNVR_INSTALLER_INTERACTIVE=0
 configure_install_count >/dev/null 2>&1 </dev/null
-if expect kept "$kept" "off" && expect out "$out" "" && expect scripted "$(env_get INSTALL_COUNT)" "on"; then pass; fi
+if expect count "$(env_get INSTALL_COUNT)" "on"; then pass; fi
+
+start_test "an install whose first run stopped part-way is still new, and counted"
+reset resumed
+configure_install_count >/dev/null 2>&1 </dev/null
+if expect count "$(env_get INSTALL_COUNT)" "on"; then pass; fi
+
+start_test "an installation from before this default, never asked, stays uncounted"
+reset existing "SETUP_STATE=done"
+out=$(configure_install_count 2>&1 </dev/null)
+if expect count "$(env_get INSTALL_COUNT)" "" && expect out "$out" ""; then pass; fi
+
+start_test "an earlier answer is kept: off stays off"
+reset fresh "INSTALL_COUNT=off"
+out=$(configure_install_count 2>&1 </dev/null)
+if expect count "$(env_get INSTALL_COUNT)" "off" && expect out "$out" ""; then pass; fi
+
+start_test "a script can say off, or on, in the environment"
+reset fresh; export OPENNVR_INSTALL_COUNT=off
+configure_install_count >/dev/null 2>&1 </dev/null
+off=$(env_get INSTALL_COUNT)
+reset existing; export OPENNVR_INSTALL_COUNT=on
+configure_install_count >/dev/null 2>&1 </dev/null
+if expect off "$off" "off" && expect on "$(env_get INSTALL_COUNT)" "on"; then pass; fi
+
+start_test "air-gapped in .env: never counted, even if the count was on"
+reset fresh "AIR_GAPPED=on" "INSTALL_COUNT=on"
+out=$(configure_install_count 2>&1 </dev/null)
+if expect count "$(env_get INSTALL_COUNT)" "off" && expect sent "$(sent)" "" \
+   && echo "$out" | grep -q "Air-gapped"; then pass
+else fail "output: $out"; fi
+
+start_test "OPENNVR_AIR_GAPPED=on is kept in .env and wins over OPENNVR_INSTALL_COUNT=on"
+reset fresh; export OPENNVR_AIR_GAPPED=on OPENNVR_INSTALL_COUNT=on
+configure_install_count >/dev/null 2>&1 </dev/null
+if expect air "$(env_get AIR_GAPPED)" "on" && expect count "$(env_get INSTALL_COUNT)" "off"; then pass; fi
 
 # ── the wiring ──
 cd "$REPO_ROOT" || exit 1
-start_test "prepare_environment asks all three, and .env.example presets neither answer"
+start_test "prepare_environment asks the admin login and sets the count, and asks no email"
 body=$(awk '/^prepare_environment\(\)/,/^}/' scripts/install.sh)
-if echo "$body" | grep -q '^    configure_admin_account$' && echo "$body" | grep -q '^    configure_release_notices$' \
-   && echo "$body" | grep -q '^    configure_install_count$' \
-   && ! grep -qE '^(INSTALL_COUNT|RELEASE_NOTICES)=' .env.example; then pass
-else fail "wiring or .env.example preset"; fi
+if echo "$body" | grep -q '^    configure_admin_account$' && echo "$body" | grep -q '^    configure_install_count$' \
+   && ! grep -qE 'configure_release_notices|notices_post|/v1/subscribe|OPENNVR_NOTIFY_EMAIL' scripts/install.sh; then pass
+else fail "wiring, or an email path left in scripts/install.sh"; fi
 
-start_test "the prompt and the doc name the same three fields and the same switch"
+start_test ".env.example presets neither the count nor air-gapped, and documents both"
+if tr -d '\r' < .env.example | grep -qx 'INSTALL_COUNT=' && tr -d '\r' < .env.example | grep -qx 'AIR_GAPPED='; then pass
+else fail ".env.example must carry INSTALL_COUNT= and AIR_GAPPED= empty"; fi
+
+start_test "the installer, the doc and updater/ping.py name the same fields and switches"
 if grep -q 'INSTALL_COUNT=off' docs/WHAT_OPENNVR_SENDS.md && grep -q 'INSTALL_COUNT=off' scripts/install.sh \
+   && grep -q 'AIR_GAPPED=on' docs/WHAT_OPENNVR_SENDS.md && grep -q 'AIR_GAPPED' server/updater/ping.py \
    && grep -q 'random' docs/WHAT_OPENNVR_SENDS.md && grep -q '"id", "version", "platform"\|{"id": ' server/updater/ping.py; then pass
 else fail "docs/WHAT_OPENNVR_SENDS.md, install.sh and updater/ping.py disagree"; fi
+
+start_test "the release-notice link is printed at the end of every start (bash and PowerShell)"
+if grep -q 'opennvr.org/notify' start.sh && grep -q 'opennvr.org/notify' start.ps1; then pass
+else fail "start.sh / start.ps1 Community & help lines lack the notices link"; fi
 
 echo ""
 echo "Ran $TESTS_RUN tests, $TESTS_FAILED failed"

@@ -757,6 +757,7 @@ function Show-CommunityLinks {
     Write-Color "  Discord        → https://opennvr.org/discord" Cyan
     Write-Color "  Discussions    → https://github.com/open-nvr/open-nvr/discussions" Cyan
     Write-Color "  Report a bug   → https://github.com/open-nvr/open-nvr/issues" Cyan
+    Write-Color "  Release notices → https://opennvr.org/notify/  (one short mail per release, if you want it)" Cyan
     Write-Color "  Like OpenNVR? A star on GitHub helps others find it." DarkGray
     Write-Color ""
 }
