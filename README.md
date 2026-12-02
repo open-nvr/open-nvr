@@ -2,7 +2,7 @@
 
 <img src=".github/opennvr-logo.svg" alt="OpenNVR" width="300" />
 
-### Your cameras. Your hardware. Your AI. Your audit.
+### Put intelligence where your cameras are: on walls, robots, drones and vehicles. On hardware you own.
 
 **The open vision AI platform for the cameras you already have — new capabilities arrive as software, not new boxes.**
 
