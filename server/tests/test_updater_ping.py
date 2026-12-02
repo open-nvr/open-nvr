@@ -46,6 +46,22 @@ def test_nothing_is_sent_unless_the_owner_said_yes(tmp_path: Path, env):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("air", ["on", "true", "yes", "1", " ON "])
+def test_an_air_gapped_site_is_never_counted(tmp_path: Path, air):
+    """AIR_GAPPED=on wins over INSTALL_COUNT=on: an air-gapped site sends the
+    project nothing (docs/WHAT_OPENNVR_SENDS.md)."""
+    post = Recorder()
+    env = {"INSTALL_COUNT": "on", "AIR_GAPPED": air}
+    assert ping.send(tmp_path, env, "0.1.12", "linux/arm64", post=post) == "off"
+    assert post.calls == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_air_gapped_off_does_not_stop_a_count_that_is_on(tmp_path: Path):
+    assert ping.enabled({"INSTALL_COUNT": "on", "AIR_GAPPED": "off"})
+    assert ping.enabled({"INSTALL_COUNT": "on", "AIR_GAPPED": ""})
+
+
 def test_what_is_sent_is_exactly_an_id_the_version_and_the_platform(tmp_path: Path):
     post = Recorder()
     assert ping.send(tmp_path, {"INSTALL_COUNT": "on"}, "0.1.12", "linux/arm64", now=DAY1, post=post) == "sent"

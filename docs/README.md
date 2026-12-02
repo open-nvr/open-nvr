@@ -43,7 +43,7 @@ Start here. Pick the row that matches what you're doing.
 
 ## Security, compliance & deployment
 - **[SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md)** — threat model + the `V-###` control matrix (code refs `See V-###` point here).
-- **[WHAT_OPENNVR_SENDS.md](WHAT_OPENNVR_SENDS.md)** — the two things an installation can send to the project (release-notice sign-up, install count), both asked for, and how to turn them off.
+- **[WHAT_OPENNVR_SENDS.md](WHAT_OPENNVR_SENDS.md)** — what an installation sends the project: an anonymous install count, on for a new installation, never on an air-gapped one, and how to turn it off.
 - **[COMPLIANCE.md](COMPLIANCE.md)** — control-to-framework mapping (procurement evidence).
 - **[ENTERPRISE.md](ENTERPRISE.md)** — the enterprise offer: reference appliance deployment, the compliance evidence pack, §889, support with response times, custom AI.
 - **[REFERENCE_APPLIANCE.md](REFERENCE_APPLIANCE.md)** — the known-good site: three sizes, storage arithmetic, three network segments, host hardening, the checklist the evidence pack scores.
