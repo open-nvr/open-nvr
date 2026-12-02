@@ -24,8 +24,13 @@ Five minutes from `git clone` to YOLOv8 detection running on your camera feed, u
   (≥8 GB if you run the camera-agent with the bundled LLM container).
   The installer measures the allowance and warns when it's undersized —
   it cannot raise it for you.
-- **20 GB free disk** — most of it is the AI adapter images and YOLO
-  weights; the database and the app itself are small.
+- **Disk: about 10 GB free for OpenNVR itself**, plus room for recordings.
+  A default install downloads about 7 GB of images (more with apps or the
+  camera agent's local LLM); the database and the app are small. The
+  launcher stops with less than 2 GB free and warns below 8 GB, because a
+  release upgrade or a new model may then not fit. Recordings grow with
+  cameras and retention: 1080p H.264 recorded 24×7 is roughly 25 GB per
+  camera per week.
 - A camera with **ONVIF or RTSP** support. Most modern IP cameras
   qualify. Phone webcams via apps like IP Webcam also work for testing.
 
@@ -51,7 +56,7 @@ starts the stack and prints the first-time setup token. Run it again later to
 ```bash
 cp .env.example .env
 ./scripts/generate-secrets.sh --write          # Windows: .\scripts\generate-secrets.ps1 -Write
-docker compose -f docker-compose.yml up -d
+docker compose up -d
 ```
 
 The launcher also picks a bindable WebRTC ICE port and pre-flights every
@@ -75,7 +80,7 @@ than the minimum length.
 On first start the core prints a **setup token** to its log. Grab it:
 
 ```bash
-docker compose -f docker-compose.yml logs opennvr-core | grep -i 'setup token'
+docker compose logs opennvr-core | grep -i 'setup token'
 ```
 
 Open <http://localhost:8000>, paste the token on the setup screen, choose
@@ -85,7 +90,7 @@ subsequent restarts skip the setup flow because an admin already exists.
 ### What you should see
 
 ```bash
-docker compose -f docker-compose.yml ps
+docker compose ps
 ```
 
 ```
@@ -124,18 +129,19 @@ exchange transparently when you open a stream from the web UI.
 
 Once standard stack is running, the camera-agent overlay layers Whisper STT,
 Piper TTS, and an Ollama-hosted LLM on top so you can talk to your
-cameras.
+cameras. The simplest way is `./start.sh reconfigure` and picking
+**Camera Agent**. By hand, add it in `.env` and let the launcher start it
+(it adds the hardware flavour and the apps overlay the agent needs):
 
 ```bash
-# Pull the LLM model the agent uses (~2 GB, one-time)
-docker compose -f docker-compose.yml \
-               -f docker-compose.camera-agent.yml \
-               --profile camera-agent run --rm ollama-model-pull
+# in .env
+OPENNVR_EXAMPLE_COMPOSE=docker-compose.camera-agent.yml
+OPENNVR_EXAMPLE_PROFILE=camera-agent
 
-# Bring up the overlay
-docker compose -f docker-compose.yml \
-               -f docker-compose.camera-agent.yml \
-               --profile camera-agent up -d
+./start.sh up
+
+# Pull the LLM model the agent uses (~2 GB, one-time)
+docker compose --profile camera-agent run --rm ollama-model-pull
 ```
 
 Open <http://localhost:9100/demo>, click "Start", and ask
@@ -144,31 +150,39 @@ frame, runs YOLOv8 + BLIP via tool calls, and speaks the answer back.
 
 ## Compose file reference
 
-The repo ships one base stack plus optional overlays. Combine the base with an
-overlay using repeated `-f` flags and the overlay's `--profile`.
+The repo ships one base stack plus optional overlays. Name the overlays and
+profiles you want in `.env` (`OPENNVR_EXAMPLE_COMPOSE`,
+`OPENNVR_EXAMPLE_PROFILE`) and run `./start.sh up`: the launcher adds the
+hardware flavour (Intel, NVIDIA, Qualcomm, ...) and the default apps, and
+writes the resolved set to `.env` as `COMPOSE_FILE`. After that, a plain
+`docker compose ...` in this folder uses the same set. Passing `-f` by
+hand replaces it, dropping the flavour and the apps.
 
 | File | What it is | How to use |
 |---|---|---|
-| `docker-compose.yml` | **Core stack** — Postgres, MediaMTX, NATS, the YOLOv8 adapter, `opennvr-core` (backend + frontend + KAI-C), and nginx. | `docker compose -f docker-compose.yml up -d` |
+| `docker-compose.yml` | **Core stack** — Postgres, MediaMTX, NATS, the YOLOv8 adapter, `opennvr-core` (backend + frontend + KAI-C), and nginx. | always included: `./start.sh up` |
 | `docker-compose.apps.yml` | **Detector apps overlay** — every App Catalog app (intrusion, loitering, LPR, …), each also under its own profile, plus the enrichment adapters: the captioner (profile `descriptions`, enabled by `start.sh` when the description flags are on), the embedders (`embeddings`) and the speech adapter for voice search (`voice`, `VOICE_SEARCH=on`) (`--profile license-plate-recognition` starts that app and its adapters alone — what the installer's app picker persists). Two of them — occupancy-counting and footage-search — are ON BY DEFAULT via `start.sh`/`start.ps1` (profile `default-apps`; neither needs an extra adapter, model or GPU — occupancy-counting rides the always-on Tier-0 stream, footage-search consumes nothing at all and just queries the event store; opt out with `OPENNVR_DEFAULT_APPS=off` in `.env`). | everything else: `docker compose up -d <id>` from the App Catalog, or the id in `OPENNVR_EXAMPLE_PROFILE` |
-| `docker-compose.camera-agent.yml` | **Camera-agent overlay** — the voice/chat agent plus its Piper and Ollama adapters (the captioner and the speech adapter it depends on are in the apps overlay, which `start.sh` adds with this file). | add `-f docker-compose.camera-agent.yml --profile camera-agent` (or `camera-agent-chat`) |
-| `docker-compose.installer.yml` | **App-installer** — the single privileged reconciler for one-click installs (holds the Docker socket). Opt-in only. | add `-f docker-compose.installer.yml --profile app-installer` |
+| `docker-compose.camera-agent.yml` | **Camera-agent overlay** — the voice/chat agent plus its Piper and Ollama adapters (the captioner and the speech adapter it depends on are in the apps overlay, which `start.sh` adds with this file). | `OPENNVR_EXAMPLE_COMPOSE=docker-compose.camera-agent.yml` and `OPENNVR_EXAMPLE_PROFILE=camera-agent` (or `camera-agent-chat`) in `.env`, then `./start.sh up` |
+| `docker-compose.installer.yml` | **App-installer** — the single privileged reconciler for one-click installs (holds the Docker socket). Opt-in only. | `APP_INSTALLER=on` and `APPS_INSTALL_ENABLED=true` in `.env`, then `./start.sh up` |
 
 MediaMTX config lives in `mediamtx.docker.yml` (mounted into the container);
 `mediamtx.yml` / `mediamtx.local.yml` are for running MediaMTX outside Docker.
 
 ## Common operations
 
+Run these in the OpenNVR folder after `./start.sh` has started the stack
+once: plain `docker compose` then uses the same files the launcher chose.
+
 ```bash
 # Stop everything
-docker compose -f docker-compose.yml down
+docker compose down
 
 # Tail logs (all services, or a specific one)
-docker compose -f docker-compose.yml logs -f
-docker compose -f docker-compose.yml logs -f opennvr-core
+docker compose logs -f
+docker compose logs -f opennvr-core
 
 # Restart a single service after editing .env
-docker compose -f docker-compose.yml restart opennvr-core
+docker compose restart opennvr-core
 ```
 
 ### Upgrading to a new release
@@ -250,7 +264,7 @@ RECORDINGS_PATH=/Users/Shared/opennvr-recordings
 RECORDINGS_PATH=D:/opennvr-recordings
 ```
 
-Then `docker compose -f docker-compose.yml up -d` to remount.
+Then `docker compose up -d` to remount.
 
 ### Use a different YOLOv8 model
 
@@ -267,9 +281,9 @@ To pin a different upstream checkpoint instead, override `YOLOV8_PT_URL` (any `y
 Wipe the cached weights volume to force a re-download/re-export after changing either:
 
 ```bash
-docker compose -f docker-compose.yml down
+docker compose down
 docker volume rm open-nvr_opennvr_yolov8_weights
-docker compose -f docker-compose.yml up -d
+docker compose up -d
 ```
 
 ### Change the admin password
@@ -354,7 +368,7 @@ You skipped the `generate-secrets.sh` step or `.env` still has the
 
 ```bash
 ./scripts/generate-secrets.sh --write
-docker compose -f docker-compose.yml up -d
+docker compose up -d
 ```
 
 ### Port already in use
@@ -369,7 +383,7 @@ stop it, or override the host-side port in
 Check the init container's logs:
 
 ```bash
-docker compose -f docker-compose.yml logs yolov8-weights-init
+docker compose logs yolov8-weights-init
 ```
 
 The init container downloads `yolov8n.pt` (with retries) and exports it to ONNX via `ultralytics`. Failure modes worth checking: a network blocked from reaching `github.com/ultralytics/assets/releases/...` (set `YOLOV8_PT_URL` to your own mirror); pip can't install `ultralytics` (offline or proxied environment — same fix, host the wheels on a private index, or set `YOLOV8_WEIGHTS_URL` to a pre-built ONNX you already have). The container retries transient errors five times with backoff before failing.
@@ -379,8 +393,8 @@ The init container downloads `yolov8n.pt` (with retries) and exports it to ONNX 
 Check the inference event bus:
 
 ```bash
-docker compose -f docker-compose.yml logs nats
-docker compose -f docker-compose.yml logs opennvr-core | grep -i kai_c
+docker compose logs nats
+docker compose logs opennvr-core | grep -i kai_c
 ```
 
 KAI-C polls the YOLOv8 adapter on a per-camera schedule; if the schedule
