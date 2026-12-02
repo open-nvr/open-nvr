@@ -2643,6 +2643,38 @@ warn_setup_unfinished() {
     echo -e "  ${YELLOW}  webcams, the update runner, ...). Finish it: ${CYAN}./start.sh${YELLOW} and choose 1.${NC}"
 }
 
+# ── Bind-mount folders, made as this user ─────────────────
+# Installation review (2026-12-02), P0-10: a bind mount whose source is
+# missing is created by the Docker daemon, as root. Only three folders were
+# made here beforehand; the rest of ./data (net-hints, plugin-keys, acme,
+# ...) came out root-owned on Linux, and the next thing this user wrote
+# there failed with "Permission denied". The list is read from the resolved
+# compose set rather than kept by hand, so a new mount is covered too.
+# Only sources inside this folder are made; others belong to the operator.
+compose_bind_sources() {   # $1: compose args. One absolute path per line.
+    # shellcheck disable=SC2086
+    docker compose $1 config 2>/dev/null | awk '
+        /^[[:space:]]*- type: bind[[:space:]]*$/ { want = 1; next }
+        want && /^[[:space:]]*source:/ {
+            sub(/^[[:space:]]*source:[[:space:]]*/, "")
+            gsub(/^["\047]|["\047][[:space:]]*$/, "")
+            print; want = 0; next
+        }
+        /^[[:space:]]*- / { want = 0 }'
+}
+
+ensure_bind_folders() {    # $1: compose args
+    local src
+    while IFS= read -r src; do
+        case "$src" in "$PWD"/*) ;; *) continue ;; esac
+        { [ -e "$src" ] || [ -L "$src" ]; } && continue
+        mkdir -p -- "$src" 2>/dev/null || true
+    done <<EOF
+$(compose_bind_sources "$1")
+EOF
+    return 0
+}
+
 run_up() {
     if [ ! -f ".env" ]; then
         echo -e "${RED}  No .env found. Run ./start.sh (no arguments) to set up.${NC}"
@@ -2669,6 +2701,7 @@ run_up() {
     # bind-mounted into core: made here as this user, or Docker would create
     # them root-owned on Linux and the agent's key hash could never be written.
     mkdir -p data/updates data/update-requests data/host-agent
+    ensure_bind_folders "$ARGS"
     # The LAN prober (docker-compose.lan-discovery.yml) is the host agent's
     # code in a container: it needs the agent key, and core its hash.
     if [[ "$(get_env_var LAN_DISCOVERY)" == "on" && "$(uname -s)" == "Linux" ]]; then
@@ -2756,6 +2789,7 @@ run_build() {
     export_camera_lan_ips
     write_net_hints
     echo -e "  ${GREEN}Building images and starting all services ...${NC}"
+    ensure_bind_folders "$ARGS"
     run_step "Building images"
     docker compose $ARGS build
     run_step "Starting OpenNVR"
