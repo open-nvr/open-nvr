@@ -1023,6 +1023,19 @@ function Show-SetupUnfinishedWarning {
     Write-Color "    the host agent, the update runner, ...). Finish it: .\start.ps1 and choose 1." Yellow
 }
 
+# -- When a step fails: what failed and what to do -----------------------
+# Installation review (2026-12-02), P0-5: a failed pull or build ended with
+# Docker's raw error and nothing else. Windows PowerShell 5.1 transcripts do
+# not hold docker's own output, so the cause is not guessed here; the report
+# says which step, where the log is, and that running it again continues.
+function Show-FailureReport([string]$Step, [int]$Code) {
+    Write-Host ''
+    Write-Host "  X OpenNVR did not finish: `"$Step`" failed (exit $Code)." -ForegroundColor Red
+    Write-Host '    Check the network and free disk space; the lines above show what Docker said.'
+    if ($env:OPENNVR_LOG_FILE) { Write-Host "    This run's log: $env:OPENNVR_LOG_FILE" }
+    Write-Host '    Run the same command again: it continues where it stopped and keeps what was downloaded.'
+}
+
 function Invoke-Up {
     if (-not (Test-Path ".env")) {
         Write-Color "  No .env found. Run .\start.ps1 (no arguments) to set up." Red
@@ -1049,7 +1062,7 @@ function Invoke-Up {
     if ($env:KEEP_ORPHANS -ne "1") { $upFlags += "--remove-orphans" }
     if ($env:UP_BUILD -eq "1") { $upFlags += "--build" }
     docker compose @ca up -d @upFlags
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Starting OpenNVR' $rc; exit $rc }
     Show-RunningInfo
     Show-FirstTimeSetupToken -ComposeArgs $ca
     Test-EdgeReachable

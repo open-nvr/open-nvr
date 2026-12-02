@@ -1137,6 +1137,19 @@ function Configure-DescriptionsAndSearch {
     }
 }
 
+# -- When a step fails: what failed and what to do -----------------------
+# Installation review (2026-12-02), P0-5: a failed pull or build ended with
+# Docker's raw error and nothing else. Windows PowerShell 5.1 transcripts do
+# not hold docker's own output, so the cause is not guessed here; the report
+# says which step, where the log is, and that running it again continues.
+function Show-FailureReport([string]$Step, [int]$Code) {
+    Write-Host ''
+    Write-Host "  X OpenNVR did not finish: `"$Step`" failed (exit $Code)." -ForegroundColor Red
+    Write-Host '    Check the network and free disk space; the lines above show what Docker said.'
+    if ($env:OPENNVR_LOG_FILE) { Write-Host "    This run's log: $env:OPENNVR_LOG_FILE" }
+    Write-Host '    Run the same command again: it continues where it stopped and keeps what was downloaded.'
+}
+
 function Pull-AndBuild {
     Write-Host ''
     Info 'First-time setup downloads several container images (and, for the'
@@ -1147,7 +1160,7 @@ function Pull-AndBuild {
     Write-Host ''
     Info 'Pulling the OpenNVR core stack...'
     docker compose -f $BaseCompose pull --ignore-buildable
-    if ($LASTEXITCODE -ne 0) { Fail 'Failed to pull the core stack' }
+    if ($LASTEXITCODE -ne 0) { Show-FailureReport 'Downloading the OpenNVR images' $LASTEXITCODE; exit 1 }
     Choose-Example
     Configure-DescriptionsAndSearch
     Check-DockerVmAllowance
@@ -1169,11 +1182,11 @@ function Pull-AndBuild {
         foreach ($p in @($script:ExampleProfile -split ',' | Where-Object { $_ })) { $script:ComposeArgs += @('--profile', $p) }
         Info "Pulling images for $script:ExampleName..."
         docker compose @script:ComposeArgs pull --ignore-buildable
-        if ($LASTEXITCODE -ne 0) { Fail "Failed to pull $script:ExampleName" }
+        if ($LASTEXITCODE -ne 0) { Show-FailureReport "Downloading the images for $script:ExampleName" $LASTEXITCODE; exit 1 }
     }
     Info 'Building services that do not publish a pre-built image...'
     docker compose @script:ComposeArgs build
-    if ($LASTEXITCODE -ne 0) { Fail 'Docker build failed' }
+    if ($LASTEXITCODE -ne 0) { Show-FailureReport 'Building the services that have no published image' $LASTEXITCODE; exit 1 }
 }
 
 # -- A log of every install and start -----------------------------------
