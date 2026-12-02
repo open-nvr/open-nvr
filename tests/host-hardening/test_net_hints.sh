@@ -33,7 +33,7 @@ echo ""
 # ── The REAL start.sh functions ──
 extract() { awk "/^$1\\(\\) \\{/,/^\\}/" "$REPO_ROOT/start.sh"; }
 FUNCS=""
-for fn in get_env_var is_vpn_tunnel_source detect_routable_nics detect_advertise_nics write_net_hints write_advertise_hints detect_lan_ip; do
+for fn in get_env_var is_vpn_tunnel_source detect_all_nics detect_routable_nics detect_advertise_nics write_net_hints write_advertise_hints detect_lan_ip; do
     body=$(extract "$fn")
     if [[ -z "$body" ]]; then
         echo "✗ could not extract $fn from start.sh" >&2
