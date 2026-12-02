@@ -2270,8 +2270,15 @@ stack_problems_from() {
 }
 
 stack_problems() {   # $1: compose args
-    local ids
-    ids=$(docker compose $1 ps -aq 2>/dev/null) || return 0
+    local ids services
+    # This run's services only. `ps -a` alone also lists containers of the
+    # project that this compose set no longer has (left by KEEP_ORPHANS, or
+    # stopped weeks ago when Docker shut down), and their old exit codes
+    # read as failures of this start (seen on a Windows stack, 2026-12-02).
+    # shellcheck disable=SC2086
+    services=$(docker compose $1 config --services 2>/dev/null)
+    # shellcheck disable=SC2086
+    ids=$(docker compose $1 ps -aq $services 2>/dev/null) || return 0
     [ -n "$ids" ] || return 0
     # shellcheck disable=SC2086
     docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}|{{.RestartCount}}' \

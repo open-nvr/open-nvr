@@ -119,3 +119,28 @@ def test_powershell_says_the_same():
         assert body.index("Show-FirstTimeSetupToken") < body.index("Show-Verdict")
         assert "if (-not $ok) { exit 1 }" in body
     assert START_PS1.count("$script:CoreReady = $false") == 2      # unhealthy and timed out
+
+
+def test_only_this_runs_services_are_looked_at(tmp_path):
+    """`ps -a` alone also lists the project's containers this compose set no
+    longer has (kept by KEEP_ORPHANS, or stopped weeks ago), and their old
+    exit codes read as failures of this start (Windows stack, 2026-12-02)."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash")
+    calls = tmp_path / "calls"
+    script = (
+        f"CALLS='{calls.as_posix()}'\n"
+        "docker() {\n"
+        '  case "$*" in\n'
+        "    *'config --services'*) printf '%s\\n' core db ;;\n"
+        "    *' ps -aq'*) echo \"$*\" >> \"$CALLS\"; echo c1 ;;\n"
+        "    inspect*) echo '/opennvr_core|running|healthy|0|0' ;;\n"
+        "  esac\n}\n"
+        + _func(START_SH, "stack_problems_from") + _func(START_SH, "stack_problems")
+        + 'stack_problems "-f docker-compose.yml"\n'
+    )
+    r = subprocess.run([bash, "-c", script], capture_output=True, timeout=30)
+    assert r.stdout.decode().strip() == ""
+    assert "ps -aq core db" in calls.read_text()
+    assert "config --services" in START_PS1 and "ps -aq @services" in START_PS1

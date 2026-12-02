@@ -782,7 +782,10 @@ function Get-StackProblemsFrom([string[]]$Lines) {
 }
 
 function Get-StackProblems([array]$ComposeArgs) {
-    $ids = @(& docker compose @ComposeArgs ps -aq 2>$null | Where-Object { $_ })
+    # This run's services only: `ps -a` alone also lists the project's
+    # containers this compose set no longer has, with their old exit codes.
+    $services = @(& docker compose @ComposeArgs config --services 2>$null | Where-Object { $_ })
+    $ids = @(& docker compose @ComposeArgs ps -aq @services 2>$null | Where-Object { $_ })
     if ($ids.Count -eq 0) { return ,@() }
     $lines = & docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}|{{.RestartCount}}' @ids 2>$null
     return ,(Get-StackProblemsFrom @($lines))
