@@ -518,12 +518,24 @@ function Ensure-PlainValue([string]$Key, [string]$Label, [string]$Default) {
     }
     Set-EnvValue $Key (Ask-Value $Label $Default)
 }
+# A secret nobody types or reads (database password, signing keys): a
+# missing or placeholder value is generated, without a question, on every
+# install. Only `reconfigure` still offers to type one.
+$script:SecretsGenerated = 0
+$script:SecretsKept = 0
 function Ensure-SecretValue([string]$Key, [string]$Label, [string]$Generated) {
     $current = Get-EnvValue $Key
-    if (-not (Test-MissingOrPlaceholder $current)) { Ok "$Label already configured"; return }
-    if (Ask-YesNo "$Label is missing or insecure. Use a newly generated value?" $true) { $value = $Generated }
-    else { $value = Ask-Secret "Enter $Label"; if ([string]::IsNullOrWhiteSpace($value)) { Fail "$Label cannot be empty" } }
-    Set-EnvValue $Key $value; Ok "$Label configured"
+    if (-not (Test-MissingOrPlaceholder $current)) { $script:SecretsKept++; return }
+    if ($Mode -eq 'reconfigure' -and -not (Ask-YesNo "$Label is missing or insecure. Use a newly generated value?" $true)) {
+        $value = Ask-Secret "Enter $Label"; if ([string]::IsNullOrWhiteSpace($value)) { Fail "$Label cannot be empty" }
+        Set-EnvValue $Key $value; Ok "$Label configured"; return
+    }
+    Set-EnvValue $Key $Generated
+    $script:SecretsGenerated++
+}
+function Show-SecretsReport {
+    if ($script:SecretsGenerated -gt 0) { Ok "Generated $($script:SecretsGenerated) secret(s) for this installation (kept in .env, never shown)" }
+    if ($script:SecretsKept -gt 0) { Ok "Kept $($script:SecretsKept) existing secret(s)" }
 }
 function Prepare-Environment {
     if (-not (Test-Path '.env')) {
@@ -545,6 +557,7 @@ function Prepare-Environment {
     Ensure-SecretValue CREDENTIAL_ENCRYPTION_KEY 'credential encryption key' (New-FernetKey)
     Ensure-SecretValue INTERNAL_API_KEY 'internal API key' (New-Password)
     Ensure-SecretValue MEDIAMTX_SECRET 'MediaMTX webhook secret' (New-Hex 32)
+    Show-SecretsReport
 
     # Rarely-changed identifiers — filled only if missing.
     Ensure-PlainValue POSTGRES_USER 'PostgreSQL user' 'opennvr_user'

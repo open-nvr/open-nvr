@@ -700,21 +700,37 @@ ensure_plain_value() {
     ask_value "$label" "$default"
     env_set "$key" "$REPLY"
 }
+# A secret nobody types or reads (database password, signing keys): a
+# missing or placeholder value is generated, without a question, on every
+# install. Five "missing or insecure… use a newly generated value?" prompts
+# on a fresh install read like errors and protected nothing (the answer was
+# always yes). Only `reconfigure` still offers to type one.
+SECRETS_GENERATED=0
+SECRETS_KEPT=0
 ensure_secret_value() {
     local key="$1" label="$2" generated="$3" current
     current=$(env_get "$key")
     if ! is_missing_or_placeholder "$current"; then
-        ok "$label already configured"
+        SECRETS_KEPT=$((SECRETS_KEPT + 1))
         return 0
     fi
-    if ask_yes_no "$label is missing or insecure. Use a newly generated value?" y; then
-        env_set "$key" "$generated"
-    else
+    if [[ "$MODE" == "reconfigure" ]] && ! ask_yes_no "$label is missing or insecure. Use a newly generated value?" y; then
         ask_secret "Enter $label"
         [[ -n "$REPLY" ]] || die "$label cannot be empty"
         env_set "$key" "$REPLY"
+        ok "$label configured"
+        return 0
     fi
-    ok "$label configured"
+    env_set "$key" "$generated"
+    SECRETS_GENERATED=$((SECRETS_GENERATED + 1))
+}
+report_secrets() {
+    if (( SECRETS_GENERATED > 0 )); then
+        ok "Generated $SECRETS_GENERATED secret(s) for this installation (kept in .env, never shown)"
+    fi
+    if (( SECRETS_KEPT > 0 )); then
+        ok "Kept $SECRETS_KEPT existing secret(s)"
+    fi
 }
 
 prepare_environment() {
@@ -742,6 +758,7 @@ prepare_environment() {
     ensure_secret_value CREDENTIAL_ENCRYPTION_KEY "credential encryption key" "$(random_fernet)"
     ensure_secret_value INTERNAL_API_KEY "internal API key" "$(random_password)"
     ensure_secret_value MEDIAMTX_SECRET "MediaMTX webhook secret" "$(random_hex 32)"
+    report_secrets
 
     # Rarely-changed database identifiers — filled only if missing (no nagging
     # on a fresh install, editable in reconfigure mode).
