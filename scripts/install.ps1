@@ -1204,6 +1204,31 @@ function Show-FailureReport([string]$Step, [int]$Code) {
     Write-Host '    Run the same command again: it continues where it stopped and keeps what was downloaded.'
 }
 
+# Network steps (image pulls, builds that fetch base images, `compose up`)
+# are tried again: one DNS blip or one dropped connection used to end the
+# whole install with Docker's raw error. Docker keeps what was already
+# downloaded, so another attempt continues where the last one stopped.
+# OPENNVR_RETRY_DELAYS: seconds before each further attempt. Leaves
+# $LASTEXITCODE as the last attempt's, so callers check it as before.
+function Invoke-WithRetry([string]$What, [scriptblock]$Command) {
+    $delaysText = if ($env:OPENNVR_RETRY_DELAYS) { $env:OPENNVR_RETRY_DELAYS } else { '10 30' }
+    $delays = @($delaysText -split '\s+' | Where-Object { $_ } | ForEach-Object { [int]$_ })
+    $total = $delays.Count + 1
+    for ($attempt = 1; ; $attempt++) {
+        & $Command
+        $rc = $LASTEXITCODE
+        if ($rc -eq 0) { return }
+        if ($attempt -ge $total) {
+            Write-Host "  ✗ $What failed $total times (exit $rc)." -ForegroundColor Red
+            $global:LASTEXITCODE = $rc
+            return
+        }
+        $wait = $delays[$attempt - 1]
+        Write-Host "  ⚠ $What failed (attempt $attempt of $total). Trying again in ${wait}s; what was already downloaded is kept." -ForegroundColor Yellow
+        Start-Sleep -Seconds $wait
+    }
+}
+
 function Pull-AndBuild {
     Write-Host ''
     Info 'First-time setup downloads several container images (and, for the'
@@ -1213,7 +1238,7 @@ function Pull-AndBuild {
     Check-ImageArchitectures
     Write-Host ''
     Info 'Pulling the OpenNVR core stack...'
-    docker compose -f $BaseCompose pull --ignore-buildable
+    Invoke-WithRetry 'Downloading the OpenNVR images' { docker compose -f $BaseCompose pull --ignore-buildable }
     if ($LASTEXITCODE -ne 0) { Show-FailureReport 'Downloading the OpenNVR images' $LASTEXITCODE; exit 1 }
     Choose-Example
     Configure-DescriptionsAndSearch
@@ -1235,11 +1260,11 @@ function Pull-AndBuild {
         }
         foreach ($p in @($script:ExampleProfile -split ',' | Where-Object { $_ })) { $script:ComposeArgs += @('--profile', $p) }
         Info "Pulling images for $script:ExampleName..."
-        docker compose @script:ComposeArgs pull --ignore-buildable
+        Invoke-WithRetry "Downloading the images for $script:ExampleName" { docker compose @script:ComposeArgs pull --ignore-buildable }
         if ($LASTEXITCODE -ne 0) { Show-FailureReport "Downloading the images for $script:ExampleName" $LASTEXITCODE; exit 1 }
     }
     Info 'Building services that do not publish a pre-built image...'
-    docker compose @script:ComposeArgs build
+    Invoke-WithRetry 'Building the services that have no published image' { docker compose @script:ComposeArgs build }
     if ($LASTEXITCODE -ne 0) { Show-FailureReport 'Building the services that have no published image' $LASTEXITCODE; exit 1 }
 }
 

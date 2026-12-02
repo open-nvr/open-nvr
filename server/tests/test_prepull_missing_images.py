@@ -37,6 +37,7 @@ def _calls(help_text: str) -> list[str]:
         "docker() {\n"
         '  if [ "$*" = "compose pull --help" ]; then printf "%s\\n" "' + help_text + '"; return 0; fi\n'
         '  echo "DOCKER:$*"\n}\n'
+        + _func(START_SH, "with_retry")
         + _func(START_SH, "pull_missing_images")
         + 'pull_missing_images "-f docker-compose.yml -f docker-compose.apps.yml"\n'
     )
