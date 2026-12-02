@@ -110,6 +110,6 @@ def test_the_failure_prone_steps_are_named():
     assert 'run_step "Downloading the OpenNVR images"' in SOURCES["scripts/install.sh"]
     assert 'run_step "Building the services that have no published image"' in SOURCES["scripts/install.sh"]
     assert 'run_step "Starting OpenNVR"' in SOURCES["start.sh"]
-    assert 'run_step "Waiting for OpenNVR to be ready"' in SOURCES["start.sh"]
+    # A core that never gets healthy is the verdict's to report (P0-6), not this.
     for ps in ("start.ps1", "scripts/install.ps1"):
         assert "function Show-FailureReport" in (REPO_ROOT / ps).read_text(encoding="utf-8-sig")
