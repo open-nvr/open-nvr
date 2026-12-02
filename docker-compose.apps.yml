@@ -1661,7 +1661,7 @@ services:
     # (`updates: registry` in apps_index.yml), and the update runner moves
     # a site on by writing ATTENDLY_IMAGE=<image>@<digest> into .env.
     # Raising this default is not needed for a new Attendly release.
-    image: ${ATTENDLY_IMAGE:-ghcr.io/open-nvr/attendly:1.2.0}
+    image: ${ATTENDLY_IMAGE:-ghcr.io/open-nvr/attendly:1.5.0}
     # Not ${APPS_PULL_POLICY:-build}: `build` with no build section is a
     # compose error. `missing` pulls once, then keeps the local image.
     pull_policy: missing
@@ -1747,7 +1747,7 @@ services:
   # agents' pin, never the key), its own volume, no internet.
   sites:
     profiles: [apps, sites]
-    image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.0}
+    image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.4}
     pull_policy: missing
     container_name: opennvr_sites
     hostname: sites

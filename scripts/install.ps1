@@ -55,10 +55,11 @@ function Configure-Value([string]$Key, [string]$Label, [string]$Default, [string
     Set-EnvValue $Key (Ask-Value $Label $Default)
 }
 
-# -- The admin login, release notices and the install count ---------------
-# docs/WHAT_OPENNVR_SENDS.md is the promise these functions keep: nothing
-# leaves this machine unless a person typed an address or answered y, and a
-# script is never asked.
+# -- The admin login and the install count --------------------------------
+# docs/WHAT_OPENNVR_SENDS.md is the promise these functions keep: every
+# question has a default (Enter at the login is "admin"), no email address is
+# asked for or sent, and the only thing sent to the project is the anonymous
+# install count: on for a new installation, never on an air-gapped one.
 
 # A person is at the keyboard. OPENNVR_INSTALLER_INTERACTIVE=1/0 overrides
 # the console test (the tests drive the prompts through a pipe).
@@ -103,20 +104,21 @@ function Configure-AdminAccount {
         return
     }
     Write-Host ''
-    Write-Host '  Your email address is the login name of the first OpenNVR admin account.'
-    Write-Host '    It stays on this machine. Type "admin" for a plain admin login instead.'
+    Write-Host '  The first OpenNVR admin logs in as "admin", or with an email address you type.'
+    Write-Host '    It stays on this machine. Press Enter for "admin".'
     while ($true) {
-        $answer = Read-PromptLine 'Administrator email (your login)'
+        $answer = Read-PromptLine 'Administrator login [admin]'
         if ($null -eq $answer) { $answer = 'admin' }
         $answer = $answer.Trim().ToLowerInvariant()
-        if ($answer -eq 'admin') {
+        # Enter is "admin": an installer that loops on Enter strands people.
+        if ($answer -eq '' -or $answer -eq 'admin') {
             Set-EnvValue DEFAULT_ADMIN_USERNAME 'admin'
             Set-EnvValue DEFAULT_ADMIN_EMAIL 'admin@opennvr.local'
             Ok 'Admin login: admin'
             return
         }
         if (-not (Test-LooksLikeEmail $answer)) {
-            Warn 'That is not an email address. Type one, or "admin".'
+            Warn 'That is not an email address. Type one, or press Enter for "admin".'
         } elseif ($answer.Length -gt 50) {
             Warn 'A login name can be at most 50 characters. Type a shorter address, or "admin".'
         } else {
@@ -128,114 +130,41 @@ function Configure-AdminAccount {
     }
 }
 
-# POST one address to the notices service. 0 = accepted (a confirmation
-# mail is on its way), 1 = refused as not an address, 2 = not reachable.
-function Send-NoticesAddress([string]$Email) {
-    $base = if ($env:OPENNVR_NOTIFY_URL) { $env:OPENNVR_NOTIFY_URL } else { 'https://updates.opennvr.org' }
-    $body = @{ email = $Email; source = 'installer' } | ConvertTo-Json -Compress
-    try {
-        Invoke-WebRequest -Uri "$($base.TrimEnd('/'))/v1/subscribe" -Method Post -Body $body `
-            -ContentType 'application/json' -TimeoutSec 10 -UseBasicParsing | Out-Null
-        return 0
-    } catch {
-        $status = 0
-        try { $status = [int]$_.Exception.Response.StatusCode } catch { $status = 0 }
-        if ($status -eq 400) { return 1 }
-        return 2
-    }
-}
-function Request-ReleaseNotices([string]$Email) {
-    switch (Send-NoticesAddress $Email) {
-        0 { Set-EnvValue RELEASE_NOTICES 'subscribed'
-            Ok "Check $Email for a confirmation link from OpenNVR. Nothing is sent until you use it." }
-        1 { Warn "OpenNVR did not accept $Email as an email address. Nothing was stored. Sign up any time at https://opennvr.org/notify/" }
-        default { Warn 'Could not reach OpenNVR from here, so nothing was sent. Sign up any time at https://opennvr.org/notify/' }
-    }
-}
-
-# Release notices by email. Asked once; typing an address is the consent.
-# The admin login is offered but never used unless the person says so.
-function Configure-ReleaseNotices {
-    # A script says what it wants in the environment and is never asked.
-    if (-not [string]::IsNullOrWhiteSpace($env:OPENNVR_NOTIFY_EMAIL)) {
-        $wanted = $env:OPENNVR_NOTIFY_EMAIL.Trim().ToLowerInvariant()
-        if ($wanted -in @('no', 'off', 'false', '0')) { Set-EnvValue RELEASE_NOTICES 'declined' }
-        elseif (Test-LooksLikeEmail $wanted) { Request-ReleaseNotices $wanted }
-        else { Warn 'OPENNVR_NOTIFY_EMAIL is not an email address; no release notices were requested.' }
-        return
-    }
-    if (-not [string]::IsNullOrWhiteSpace((Get-EnvValue RELEASE_NOTICES))) { return }   # answered on an earlier run
-    if (-not (Test-InstallerInteractive)) { return }
-
-    $adminEmail = Get-EnvValue DEFAULT_ADMIN_EMAIL
-    $sameHint = ''
-    if ((Test-LooksLikeEmail $adminEmail) -and -not $adminEmail.EndsWith('.local')) {
-        $sameHint = ", `"same`" for $adminEmail"
-    } else {
-        $adminEmail = ''
-    }
-    Write-Host ''
-    Write-Host '  ----------------------------------------------------------------'
-    Write-Host '   Get more out of this box'
-    Write-Host ''
-    Write-Host '   OpenNVR is moving fast. One short mail per release tells you'
-    Write-Host '   what your installation can do next.'
-    Write-Host ''
-    Write-Host '     + Security fixes, the day they ship'
-    Write-Host '     + New releases and what they add'
-    Write-Host '     + New apps, new camera and hardware support'
-    Write-Host '     + Performance gains you get by updating'
-    Write-Host ''
-    Write-Host '   About 2 mails a month. Unsubscribe in one click.'
-    Write-Host '   Your email goes to OpenNVR only and is never shared or sold.'
-    Write-Host '  ----------------------------------------------------------------'
-    while ($true) {
-        $answer = Read-PromptLine "Email (or type `"no`" to skip$sameHint)"
-        if ($null -eq $answer) { $answer = 'no' }
-        $answer = $answer.Trim().ToLowerInvariant()
-        if ($answer -in @('no', 'n', 'skip')) {
-            Set-EnvValue RELEASE_NOTICES 'declined'
-            Info 'Skipped. You can sign up any time at https://opennvr.org/notify/'
-            return
-        }
-        if ($answer -in @('same', 'y', 'yes')) {
-            if ($adminEmail) { $answer = $adminEmail }
-            else { Warn 'Type the address itself, or "no" to skip.'; continue }
-        }
-        if (Test-LooksLikeEmail $answer) { Request-ReleaseNotices $answer; return }
-        Warn 'That is not an email address. Type one, or "no" to skip.'
-    }
+# An air-gapped site: nothing is sent to the project, and the install count
+# is never on (docs/WHAT_OPENNVR_SENDS.md). OPENNVR_AIR_GAPPED=on in the
+# environment says so for a scripted install and is kept in .env.
+function Test-AirGapped {
+    $v = $env:OPENNVR_AIR_GAPPED
+    if ([string]::IsNullOrWhiteSpace($v)) { $v = Get-EnvValue AIR_GAPPED }
+    if ($null -eq $v) { return $false }
+    return ($v.Trim().ToLowerInvariant() -in @('on', 'yes', 'true', '1'))
 }
 
 # The install count: a random ID, the version and the platform, once a day
-# with the update check (server/updater/ping.py). Asked once, no default.
+# with the update check (server/updater/ping.py). On for a new install,
+# without a question, and never on an air-gapped one. An install made
+# before this default keeps what it has: one that was never asked stays
+# uncounted, as docs/WHAT_OPENNVR_SENDS.md promised it.
 function Configure-InstallCount {
-    $wanted = if ($env:OPENNVR_INSTALL_COUNT) { $env:OPENNVR_INSTALL_COUNT.Trim().ToLowerInvariant() } else { '' }
-    if ($wanted -in @('on', 'yes', 'true', '1')) { Set-EnvValue INSTALL_COUNT 'on'; Ok 'Install count: on (OPENNVR_INSTALL_COUNT)'; return }
-    if ($wanted -in @('off', 'no', 'false', '0')) { Set-EnvValue INSTALL_COUNT 'off'; return }
-    if (-not [string]::IsNullOrWhiteSpace((Get-EnvValue INSTALL_COUNT))) { return }     # answered on an earlier run
-    if (-not (Test-InstallerInteractive)) { return }
-    Write-Host ''
-    Write-Host '  May we count this installation?'
-    Write-Host '    It tells us how many OpenNVR boxes are running, on which versions and'
-    Write-Host '    hardware, which decides where the work goes.'
-    Write-Host '    Sends once a day: a random install ID, the version, the platform'
-    Write-Host '    (for example linux/arm64). No email, no camera data, and the IP'
-    Write-Host '    address is not stored.'
-    while ($true) {
-        $answer = Read-PromptLine 'Count this installation? (y/n)'
-        if ($null -eq $answer) { $answer = 'n' }
-        $answer = $answer.Trim().ToLowerInvariant()
-        if ($answer -in @('y', 'yes')) {
-            Set-EnvValue INSTALL_COUNT 'on'
-            Ok 'Counted from the next update check. Turn it off any time: INSTALL_COUNT=off in .env'
-            return
-        }
-        if ($answer -in @('n', 'no')) { Set-EnvValue INSTALL_COUNT 'off'; Info 'Not counted.'; return }
-        Info 'Please type y or n.'
+    $air = if ($env:OPENNVR_AIR_GAPPED) { $env:OPENNVR_AIR_GAPPED.Trim().ToLowerInvariant() } else { '' }
+    if ($air -in @('on', 'yes', 'true', '1')) { Set-EnvValue AIR_GAPPED 'on' }
+    if (Test-AirGapped) {
+        if ((Get-EnvValue INSTALL_COUNT) -ne 'off') { Set-EnvValue INSTALL_COUNT 'off' }
+        Info 'Air-gapped: nothing is sent to the OpenNVR project, and the install count is off.'
+        return
     }
+    $wanted = if ($env:OPENNVR_INSTALL_COUNT) { $env:OPENNVR_INSTALL_COUNT.Trim().ToLowerInvariant() } else { '' }
+    if ($wanted -in @('on', 'yes', 'true', '1')) { Set-EnvValue INSTALL_COUNT 'on'; return }
+    if ($wanted -in @('off', 'no', 'false', '0')) { Set-EnvValue INSTALL_COUNT 'off'; return }
+    if (-not [string]::IsNullOrWhiteSpace((Get-EnvValue INSTALL_COUNT))) { return }     # an earlier answer stands
+    # Only a new installation: a fresh .env, or one whose first run stopped
+    # before the end (SETUP_STATE). An existing install is left as it is.
+    if (-not $script:FreshEnv -and $script:PriorSetupState -ne 'in_progress') { return }
+    Set-EnvValue INSTALL_COUNT 'on'
+    Info 'Anonymous install count: on (once a day: a random ID, the version, the platform; nothing else).'
+    Info '  Off any time: INSTALL_COUNT=off in .env. What is sent: docs\WHAT_OPENNVR_SENDS.md'
 }
-# -- end of the admin login, release notices and the install count --
+# -- end of the admin login and the install count --
 
 # Docker's platform vocabulary ('amd64'/'arm64'), not .NET's. Returns an
 # empty string for anything unrecognised, which disables the preflight
@@ -518,12 +447,24 @@ function Ensure-PlainValue([string]$Key, [string]$Label, [string]$Default) {
     }
     Set-EnvValue $Key (Ask-Value $Label $Default)
 }
+# A secret nobody types or reads (database password, signing keys): a
+# missing or placeholder value is generated, without a question, on every
+# install. Only `reconfigure` still offers to type one.
+$script:SecretsGenerated = 0
+$script:SecretsKept = 0
 function Ensure-SecretValue([string]$Key, [string]$Label, [string]$Generated) {
     $current = Get-EnvValue $Key
-    if (-not (Test-MissingOrPlaceholder $current)) { Ok "$Label already configured"; return }
-    if (Ask-YesNo "$Label is missing or insecure. Use a newly generated value?" $true) { $value = $Generated }
-    else { $value = Ask-Secret "Enter $Label"; if ([string]::IsNullOrWhiteSpace($value)) { Fail "$Label cannot be empty" } }
-    Set-EnvValue $Key $value; Ok "$Label configured"
+    if (-not (Test-MissingOrPlaceholder $current)) { $script:SecretsKept++; return }
+    if ($Mode -eq 'reconfigure' -and -not (Ask-YesNo "$Label is missing or insecure. Use a newly generated value?" $true)) {
+        $value = Ask-Secret "Enter $Label"; if ([string]::IsNullOrWhiteSpace($value)) { Fail "$Label cannot be empty" }
+        Set-EnvValue $Key $value; Ok "$Label configured"; return
+    }
+    Set-EnvValue $Key $Generated
+    $script:SecretsGenerated++
+}
+function Show-SecretsReport {
+    if ($script:SecretsGenerated -gt 0) { Ok "Generated $($script:SecretsGenerated) secret(s) for this installation (kept in .env, never shown)" }
+    if ($script:SecretsKept -gt 0) { Ok "Kept $($script:SecretsKept) existing secret(s)" }
 }
 function Prepare-Environment {
     if (-not (Test-Path '.env')) {
@@ -535,6 +476,9 @@ function Prepare-Environment {
         Ok 'Using existing .env; secrets are preserved, and you can update values below'
         $script:FreshEnv = $false
     }
+    # Whether an earlier run of this installer stopped part-way: such an
+    # install is still new (Configure-InstallCount).
+    $script:PriorSetupState = Get-EnvValue SETUP_STATE
     # Until the last question is answered (just before start up): if this
     # run stops part-way, .\start.ps1 knows and offers to finish it (#1098).
     Set-EnvValue SETUP_STATE 'in_progress'
@@ -545,6 +489,7 @@ function Prepare-Environment {
     Ensure-SecretValue CREDENTIAL_ENCRYPTION_KEY 'credential encryption key' (New-FernetKey)
     Ensure-SecretValue INTERNAL_API_KEY 'internal API key' (New-Password)
     Ensure-SecretValue MEDIAMTX_SECRET 'MediaMTX webhook secret' (New-Hex 32)
+    Show-SecretsReport
 
     # Rarely-changed identifiers — filled only if missing.
     Ensure-PlainValue POSTGRES_USER 'PostgreSQL user' 'opennvr_user'
@@ -568,9 +513,10 @@ function Prepare-Environment {
     $recordings = Get-EnvValue RECORDINGS_PATH
     if (-not (Test-Path $recordings)) { try { New-Item -ItemType Directory -Force -Path $recordings | Out-Null } catch { Warn 'Could not create recordings directory; Docker will try' } }
 
-    # The only two things that can leave this machine for the project, each
-    # asked once and each skipped for a script (docs/WHAT_OPENNVR_SENDS.md).
-    Configure-ReleaseNotices
+    # What this installation sends the project: the anonymous install count,
+    # on without a question unless air-gapped (docs/WHAT_OPENNVR_SENDS.md).
+    # Release notices are not asked here: the "Community & help" lines at
+    # the end of every start carry the sign-up link.
     Configure-InstallCount
 }
 

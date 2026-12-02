@@ -621,9 +621,9 @@
   name: Attendly
   summary: Attendance by face on your cameras — classroom rosters from a weekly timetable, hostel and mess flap barriers (or in/out alerts without one), meal bookings, and staff check-in/out per department. A full application with its own web UI (opens in a new tab) and OpenNVR login.
   category: attendance
-  version: "1.2.0"
-  image: ghcr.io/open-nvr/attendly:1.2.0
-  image_digest: sha256:467d362228da0d57adda7a032b7a0f85edb0925e48352b934902737eea1ff7cf
+  version: "1.5.0"
+  image: ghcr.io/open-nvr/attendly:1.5.0
+  image_digest: sha256:9d6177fccca156e17ac149ecf05af072a178ba349e448acbcfa533162fb835d2
   # First-party, closed source (docs/APP_LISTING_TERMS.md §1): no
   # build_context and no source — the image is built and signed by
   # OpenNVR's CI in a private open-nvr repository.
@@ -664,7 +664,7 @@
       services:
         attendly:
           profiles: [apps]
-          image: ${ATTENDLY_IMAGE:-ghcr.io/open-nvr/attendly:1.2.0}
+          image: ${ATTENDLY_IMAGE:-ghcr.io/open-nvr/attendly:1.5.0}
           restart: unless-stopped
           environment:
             - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
@@ -684,9 +684,9 @@
   name: Remote sites
   summary: Cameras at other places (shops, branches, warehouses), sent here by a small agent at each place over an outgoing connection, so nothing is opened on their router. Each place shows as a site with its own health, cameras and agent. A licensed feature with a free trial; Administration → Sites starts it once installed.
   category: infrastructure
-  version: "0.1.0"
-  image: ghcr.io/open-nvr/sites:0.1.0
-  image_digest: sha256:80cf5f4167dbb9709aafce943c6404770995d157bbc0e98df4f48a8081d4e801
+  version: "0.1.4"
+  image: ghcr.io/open-nvr/sites:0.1.4
+  image_digest: sha256:d8cc532bd0abb717eee07199307dcdba9b9c4f78bb927685c4b2c334e81b3845
   # A plugin, not an app: the App Catalog does not list it (its id is in
   # core's feature table, services/pro_features.py); Administration → Sites
   # and Settings → Plugins install it. This entry is what they and the
@@ -721,7 +721,7 @@
       services:
         sites:
           profiles: [apps, sites]
-          image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.0}
+          image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.4}
           restart: unless-stopped
           environment:
             - OPENNVR_CORE_URL=http://opennvr-core:8000

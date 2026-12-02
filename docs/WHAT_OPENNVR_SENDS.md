@@ -1,44 +1,33 @@
 # What OpenNVR sends to the project
 
-An OpenNVR installation sends the OpenNVR project nothing unless the person
-installing it says yes. There are two things it can send, each asked about
-once by the installer, each off when nobody was asked.
+An OpenNVR installation sends the project one thing: an anonymous install
+count. A new installation has it on, without a question; it can be turned
+off at any time, and an air-gapped installation never sends it.
 
-| | Release notices | Install count |
-|---|---|---|
-| What is sent | The email address you type | A random install ID, the OpenNVR version, the platform |
-| When | Once, when you type it | Once a day, with the update check |
-| Asked how | "Email (or type "no" to skip)" | "Count this installation? (y/n)", no default |
-| Off by | Typing `no`, or the unsubscribe link in any mail | `INSTALL_COUNT=off` in `.env` |
-| A scripted or offline install | Not asked, nothing sent | Not asked, not counted |
+| | Install count |
+|---|---|
+| What is sent | A random install ID, the OpenNVR version, the platform |
+| When | Once a day, with the update check |
+| On for | A new installation (the installer says so in one line) |
+| Off by | `INSTALL_COUNT=off` in `.env` (the ID is deleted) |
+| Never sent | On an air-gapped installation (`AIR_GAPPED=on`), whatever `INSTALL_COUNT` says |
+| Installed before this default | Stays as it was: not counted unless it was turned on |
 
 Your video, images, audio, camera names and addresses, events, users and
-passwords are never part of either.
+passwords are never part of it.
 
 ## Release notices
 
-The installer offers one short mail per release: security fixes, what the
-release adds, new apps and hardware support. About two mails a month.
-
-- Typing an address is the consent. Pressing Enter subscribes nobody; the
-  question is asked again until you type an address or `no`.
-- The admin login you chose a moment earlier is not sent. It is offered
-  (`same`) only when it is a real address, and used only if you type that.
-- The address goes to `https://updates.opennvr.org/v1/subscribe` with the
-  word `installer`, and nothing else: no install ID, version or host name.
-- You get one confirmation mail. Until you use its link no notice is sent,
-  and an unconfirmed address is deleted after 7 days.
-- Every notice has your own unsubscribe link. Using it deletes the address.
-- If the machine has no internet the installer says so and carries on.
-
-The installer records only that you answered (`RELEASE_NOTICES=subscribed`
-or `declined` in `.env`), so you are not asked again. It does not keep the
-address. You can sign up or read the full list of what is stored at
-<https://opennvr.org/notify/>.
+The installer does not ask for an email address and sends none. Release
+notices are one short mail per release (security fixes, what the release
+adds, new apps and hardware support); anyone who wants them signs up in
+their own browser at <https://opennvr.org/notify/>. That link is printed
+under "Community & help" at the end of every start. The full list of what
+the sign-up stores is on that page.
 
 ## Install count
 
-If you answer `y`, the daily update check also sends this to
+When it is on, the daily update check also sends this to
 `https://updates.opennvr.org/v1/ping`:
 
 ```json
@@ -52,10 +41,13 @@ If you answer `y`, the daily update check also sends this to
 - `platform` is what Docker reports, such as `linux/amd64` or `linux/arm64`.
 
 That is the whole request. The service does not store the IP address it
-came from, and the count and the mailing list share no key, so a counted
-installation cannot be matched to a person. The count tells the project how
+came from, and the count and the release-notice list share no key, so a
+counted installation cannot be matched to a person. The count tells the project how
 many installations are alive, on which versions and on which hardware.
 
+- **Air-gapped:** with `AIR_GAPPED=on` in `.env` nothing is sent, even
+  when `INSTALL_COUNT=on`. The offline bundle and the air-gapped install
+  set it.
 - **Turn it off:** set `INSTALL_COUNT=off` in `.env`. The next update check
   deletes the ID from disk; turning it on again later makes a new one.
 - **It rides on the update check.** With the update runner off
@@ -69,17 +61,17 @@ The code is `server/updater/ping.py`, about 90 lines.
 
 ## Scripted installs
 
-Neither question is asked when the installer has no terminal. A script can
-still opt in, or record a refusal, in the environment:
+A scripted install counts like an interactive one. A script can say
+otherwise in the environment:
 
 ```bash
-OPENNVR_NOTIFY_EMAIL=ops@example.org ./start.sh    # or OPENNVR_NOTIFY_EMAIL=no
-OPENNVR_INSTALL_COUNT=on ./start.sh                # or OPENNVR_INSTALL_COUNT=off
+OPENNVR_INSTALL_COUNT=off ./start.sh     # not counted
+OPENNVR_AIR_GAPPED=on ./start.sh         # air-gapped: nothing is sent, ever
 ```
 
-`OPENNVR_NOTIFY_URL` (in the environment for the installer, in `.env` for
-the count) points both at another copy of the service; the service is open
-source, in [`notify-worker/`](https://github.com/open-nvr/opennvr-site/tree/main/notify-worker)
+`OPENNVR_NOTIFY_URL` in `.env` points the count at another copy of the
+service; the service is open source, in
+[`notify-worker/`](https://github.com/open-nvr/opennvr-site/tree/main/notify-worker)
 of the website's repository, along with the list of everything it stores.
 
 ## What this page does not cover

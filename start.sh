@@ -758,7 +758,14 @@ accel_summary() {
 # release pin (CORE_TAG=0.1.10) could not start at all (Ventuno Q,
 # 2026-11-12). A pin that is not a release number (main, latest, edge, a
 # commit) is taken as current.
-LAN_DISCOVERY_MIN_CORE="0.1.11"
+#
+# 0.1.11 and 0.1.12 carry the binary, but a prober that cannot start: it
+# takes the host agent's lock file next to its key, and this overlay mounts
+# the key read-only, so it restarted for ever (#960). The fix (#959, no lock
+# with -discovery-only) is in no release up to 0.1.12, so the first core
+# whose prober runs is the next one. On an older pin the overlay is left out,
+# which leaves Add Camera with the subnet sweep, all those pins ever had.
+LAN_DISCOVERY_MIN_CORE="0.1.13"
 lan_discovery_core_ok() {
     local tag; tag=$(get_env_var CORE_TAG)
     case "$tag" in
@@ -781,7 +788,7 @@ compose_args() {
         elif lan_discovery_core_ok; then
             args="$args -f docker-compose.lan-discovery.yml"
         else
-            echo -e "${YELLOW}Discovery:${NC} LAN_DISCOVERY=on needs core $LAN_DISCOVERY_MIN_CORE or newer (the prober is built from the core image's host-agent binary); CORE_TAG=$(get_env_var CORE_TAG) has none. Multicast discovery is left out until the pin moves." >&2
+            echo -e "${YELLOW}Discovery:${NC} LAN_DISCOVERY=on needs core $LAN_DISCOVERY_MIN_CORE or newer (the prober is built from the core image's host-agent binary); CORE_TAG=$(get_env_var CORE_TAG) has no prober that can start. Multicast discovery is left out until the pin moves; Add Camera's subnet sweep still finds cameras." >&2
         fi
     fi
     # USB webcams: see webcams_usable and apply_host_env (which says why when
@@ -2324,6 +2331,7 @@ print_community_links() {
     echo -e "  Discord         → ${CYAN}https://opennvr.org/discord${NC}"
     echo -e "  Discussions     → ${CYAN}https://github.com/open-nvr/open-nvr/discussions${NC}"
     echo -e "  Report a bug    → ${CYAN}https://github.com/open-nvr/open-nvr/issues${NC}"
+    echo -e "  Release notices → ${CYAN}https://opennvr.org/notify/${NC}  ${GRAY}(one short mail per release, if you want it)${NC}"
     echo -e "  ${GRAY}Like OpenNVR? A star on GitHub helps others find it.${NC}"
     echo ""
 }

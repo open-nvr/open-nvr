@@ -120,10 +120,11 @@ configure_value() {
     env_set "$key" "$REPLY"
 }
 
-# ── The admin login, release notices and the install count ─────────────
-# docs/WHAT_OPENNVR_SENDS.md is the promise these four functions keep:
-# nothing leaves this machine unless a person typed an address or answered
-# y, and a script is never asked.
+# ── The admin login and the install count ──────────────────────────────
+# docs/WHAT_OPENNVR_SENDS.md is the promise these functions keep: every
+# question has a default (Enter at the login is "admin"), no email address is
+# asked for or sent, and the only thing sent to the project is the anonymous
+# install count: on for a new installation, never on an air-gapped one.
 
 # A person is at the keyboard. OPENNVR_INSTALLER_INTERACTIVE=1/0 overrides
 # the terminal test (the tests drive the prompts through a pipe).
@@ -162,19 +163,21 @@ configure_admin_account() {
         return 0
     fi
     printf '\n'
-    printf '  Your email address is the login name of the first OpenNVR admin account.\n'
-    printf '    It stays on this machine. Type "admin" for a plain admin login instead.\n'
+    printf '  The first OpenNVR admin logs in as "admin", or with an email address you type.\n'
+    printf '    It stays on this machine. Press Enter for "admin".\n'
     while :; do
-        read -r -p "  Administrator email (your login): " answer || answer="admin"
+        read -r -p "  Administrator login [admin]: " answer || answer="admin"
         answer=$(trim_lower "$answer")
-        if [[ "$answer" == "admin" ]]; then
+        # Enter is "admin": the README promises every question has a
+        # default, and an installer that loops on Enter strands people.
+        if [[ -z "$answer" || "$answer" == "admin" ]]; then
             env_set DEFAULT_ADMIN_USERNAME admin
             env_set DEFAULT_ADMIN_EMAIL admin@opennvr.local
             ok "Admin login: admin"
             return 0
         fi
         if ! looks_like_email "$answer"; then
-            warn 'That is not an email address. Type one, or "admin".'
+            warn 'That is not an email address. Type one, or press Enter for "admin".'
         elif [[ ${#answer} -gt 50 ]]; then
             warn 'A login name can be at most 50 characters. Type a shorter address, or "admin".'
         else
@@ -186,124 +189,39 @@ configure_admin_account() {
     done
 }
 
-# POST one address to the notices service. 0 = accepted (a confirmation
-# mail is on its way), 1 = refused as not an address, 2 = not reachable.
-notices_post() {
-    local base="${OPENNVR_NOTIFY_URL:-https://updates.opennvr.org}" code
-    command -v curl >/dev/null 2>&1 || return 2
-    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
-        -H 'content-type: application/json' \
-        --data "{\"email\":\"$1\",\"source\":\"installer\"}" \
-        "${base%/}/v1/subscribe" 2>/dev/null) || code=000
-    case "$code" in
-        200) return 0 ;;
-        400) return 1 ;;
-        *)   return 2 ;;
-    esac
-}
-notices_subscribe() {
-    local rc=0
-    notices_post "$1" || rc=$?
-    case "$rc" in
-        0) env_set RELEASE_NOTICES subscribed
-           ok "Check $1 for a confirmation link from OpenNVR. Nothing is sent until you use it." ;;
-        1) warn "OpenNVR did not accept $1 as an email address. Nothing was stored. Sign up any time at https://opennvr.org/notify/" ;;
-        *) warn "Could not reach OpenNVR from here, so nothing was sent. Sign up any time at https://opennvr.org/notify/" ;;
-    esac
-    return 0
-}
-
-# Release notices by email. Asked once; typing an address is the consent.
-# The admin login is offered but never used unless the person says so.
-configure_release_notices() {
-    local answer admin_email same_hint=""
-    # A script says what it wants in the environment and is never asked.
-    if [[ -n "${OPENNVR_NOTIFY_EMAIL:-}" ]]; then
-        answer=$(trim_lower "$OPENNVR_NOTIFY_EMAIL")
-        case "$answer" in
-            no|off|false|0) env_set RELEASE_NOTICES declined ;;
-            *) if looks_like_email "$answer"; then notices_subscribe "$answer"
-               else warn "OPENNVR_NOTIFY_EMAIL is not an email address; no release notices were requested."; fi ;;
-        esac
-        return 0
-    fi
-    [[ -z "$(env_get RELEASE_NOTICES)" ]] || return 0    # answered on an earlier run
-    installer_interactive || return 0
-
-    admin_email=$(env_get DEFAULT_ADMIN_EMAIL)
-    if looks_like_email "$admin_email" && [[ "$admin_email" != *.local ]]; then
-        same_hint=", \"same\" for $admin_email"
-    else
-        admin_email=""
-    fi
-    cat <<'BOX'
-
-  ────────────────────────────────────────────────────────────────
-   Get more out of this box
-
-   OpenNVR is moving fast. One short mail per release tells you
-   what your installation can do next.
-
-     ✓ Security fixes, the day they ship
-     ✓ New releases and what they add
-     ✓ New apps, new camera and hardware support
-     ✓ Performance gains you get by updating
-
-   About 2 mails a month. Unsubscribe in one click.
-   Your email goes to OpenNVR only and is never shared or sold.
-  ────────────────────────────────────────────────────────────────
-BOX
-    while :; do
-        read -r -p "  Email (or type \"no\" to skip${same_hint}): " answer || answer="no"
-        answer=$(trim_lower "$answer")
-        case "$answer" in
-            no|n|skip)
-                env_set RELEASE_NOTICES declined
-                info "Skipped. You can sign up any time at https://opennvr.org/notify/"
-                return 0 ;;
-            same|y|yes)
-                if [[ -n "$admin_email" ]]; then answer="$admin_email"
-                else warn 'Type the address itself, or "no" to skip.'; continue; fi ;;
-        esac
-        if looks_like_email "$answer"; then
-            notices_subscribe "$answer"
-            return 0
-        fi
-        warn 'That is not an email address. Type one, or "no" to skip.'
-    done
+# An air-gapped site: nothing is sent to the project, and the install count
+# is never on (docs/WHAT_OPENNVR_SENDS.md). OPENNVR_AIR_GAPPED=on in the
+# environment says so for a scripted install and is kept in .env.
+air_gapped() {
+    local v="${OPENNVR_AIR_GAPPED:-}"
+    [[ -n "$v" ]] || v=$(env_get AIR_GAPPED)
+    case "$(trim_lower "$v")" in on|yes|true|1) return 0 ;; esac
+    return 1
 }
 
 # The install count: a random ID, the version and the platform, once a day
-# with the update check (server/updater/ping.py). Asked once, no default.
+# with the update check (server/updater/ping.py). On for a new install,
+# without a question, and never on an air-gapped one. An install made
+# before this default keeps what it has: one that was never asked stays
+# uncounted, as docs/WHAT_OPENNVR_SENDS.md promised it.
 configure_install_count() {
-    local answer
+    case "$(trim_lower "${OPENNVR_AIR_GAPPED:-}")" in on|yes|true|1) env_set AIR_GAPPED on ;; esac
+    if air_gapped; then
+        [[ "$(env_get INSTALL_COUNT)" == "off" ]] || env_set INSTALL_COUNT off
+        info "Air-gapped: nothing is sent to the OpenNVR project, and the install count is off."
+        return 0
+    fi
     case "$(trim_lower "${OPENNVR_INSTALL_COUNT:-}")" in
-        on|yes|true|1)  env_set INSTALL_COUNT on;  ok "Install count: on (OPENNVR_INSTALL_COUNT)"; return 0 ;;
+        on|yes|true|1)  env_set INSTALL_COUNT on;  return 0 ;;
         off|no|false|0) env_set INSTALL_COUNT off; return 0 ;;
     esac
-    [[ -z "$(env_get INSTALL_COUNT)" ]] || return 0      # answered on an earlier run
-    installer_interactive || return 0
-    cat <<'BOX'
-
-  May we count this installation?
-    It tells us how many OpenNVR boxes are running, on which versions and
-    hardware, which decides where the work goes.
-    Sends once a day: a random install ID, the version, the platform
-    (for example linux/arm64). No email, no camera data, and the IP
-    address is not stored.
-BOX
-    while :; do
-        read -r -p "  Count this installation? (y/n): " answer || answer="n"
-        case "$(trim_lower "$answer")" in
-            y|yes) env_set INSTALL_COUNT on
-                   ok "Counted from the next update check. Turn it off any time: INSTALL_COUNT=off in .env"
-                   return 0 ;;
-            n|no)  env_set INSTALL_COUNT off
-                   info "Not counted."
-                   return 0 ;;
-            *)     info "Please type y or n." ;;
-        esac
-    done
+    [[ -z "$(env_get INSTALL_COUNT)" ]] || return 0      # an earlier answer stands
+    # Only a new installation: a fresh .env, or one whose first run stopped
+    # before the end (SETUP_STATE). An existing install is left as it is.
+    [[ "${FRESH_ENV:-false}" == "true" || "${PRIOR_SETUP_STATE:-}" == "in_progress" ]] || return 0
+    env_set INSTALL_COUNT on
+    info "Anonymous install count: on (once a day: a random ID, the version, the platform; nothing else)."
+    info "  Off any time: INSTALL_COUNT=off in .env. What is sent: docs/WHAT_OPENNVR_SENDS.md"
 }
 
 banner() {
@@ -700,21 +618,37 @@ ensure_plain_value() {
     ask_value "$label" "$default"
     env_set "$key" "$REPLY"
 }
+# A secret nobody types or reads (database password, signing keys): a
+# missing or placeholder value is generated, without a question, on every
+# install. Five "missing or insecure… use a newly generated value?" prompts
+# on a fresh install read like errors and protected nothing (the answer was
+# always yes). Only `reconfigure` still offers to type one.
+SECRETS_GENERATED=0
+SECRETS_KEPT=0
 ensure_secret_value() {
     local key="$1" label="$2" generated="$3" current
     current=$(env_get "$key")
     if ! is_missing_or_placeholder "$current"; then
-        ok "$label already configured"
+        SECRETS_KEPT=$((SECRETS_KEPT + 1))
         return 0
     fi
-    if ask_yes_no "$label is missing or insecure. Use a newly generated value?" y; then
-        env_set "$key" "$generated"
-    else
+    if [[ "$MODE" == "reconfigure" ]] && ! ask_yes_no "$label is missing or insecure. Use a newly generated value?" y; then
         ask_secret "Enter $label"
         [[ -n "$REPLY" ]] || die "$label cannot be empty"
         env_set "$key" "$REPLY"
+        ok "$label configured"
+        return 0
     fi
-    ok "$label configured"
+    env_set "$key" "$generated"
+    SECRETS_GENERATED=$((SECRETS_GENERATED + 1))
+}
+report_secrets() {
+    if (( SECRETS_GENERATED > 0 )); then
+        ok "Generated $SECRETS_GENERATED secret(s) for this installation (kept in .env, never shown)"
+    fi
+    if (( SECRETS_KEPT > 0 )); then
+        ok "Kept $SECRETS_KEPT existing secret(s)"
+    fi
 }
 
 prepare_environment() {
@@ -730,6 +664,9 @@ prepare_environment() {
         ok "Using existing .env; existing values will be preserved"
         FRESH_ENV=false
     fi
+    # Whether an earlier run of this installer stopped part-way: such an
+    # install is still new (configure_install_count).
+    PRIOR_SETUP_STATE=$(env_get SETUP_STATE)
     # Until the last question is answered (main, just before start.sh up):
     # if this run stops part-way, ./start.sh knows and offers to finish it
     # instead of starting a half-configured install (#1098).
@@ -742,6 +679,7 @@ prepare_environment() {
     ensure_secret_value CREDENTIAL_ENCRYPTION_KEY "credential encryption key" "$(random_fernet)"
     ensure_secret_value INTERNAL_API_KEY "internal API key" "$(random_password)"
     ensure_secret_value MEDIAMTX_SECRET "MediaMTX webhook secret" "$(random_hex 32)"
+    report_secrets
 
     # Rarely-changed database identifiers — filled only if missing (no nagging
     # on a fresh install, editable in reconfigure mode).
@@ -766,9 +704,10 @@ prepare_environment() {
 
     mkdir -p "$(env_get RECORDINGS_PATH)" 2>/dev/null || warn "Could not create the recordings directory; Docker will try"
 
-    # The only two things that can leave this machine for the project, each
-    # asked once and each skipped for a script (docs/WHAT_OPENNVR_SENDS.md).
-    configure_release_notices
+    # What this installation sends the project: the anonymous install count,
+    # on without a question unless air-gapped (docs/WHAT_OPENNVR_SENDS.md).
+    # Release notices are not asked here: the "Community & help" lines at
+    # the end of every start carry the sign-up link.
     configure_install_count
 }
 
