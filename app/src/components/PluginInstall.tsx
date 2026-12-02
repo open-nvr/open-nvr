@@ -15,9 +15,11 @@ import { useSnackbar } from './Snackbar'
 import { extractApiError } from '../lib/apiError'
 import { copyText } from '../lib/copyText'
 import { featureService, type FeatureView, type InstallStatus } from '../services/featureService'
+import { INSTALL_RETRY_NOTE, RETRY_WATCH_ENDED_NOTE, lastAttemptText, nextInstallPoll } from '../lib/installRetry'
 
-/** How long to wait for the installer, then for the plugin to register. */
-const INSTALL_MAX_MS = 5 * 60_000
+/** How long to wait for the plugin to register once its container runs.
+ *  The installer's own budgets (pending, failed and retrying) are
+ *  lib/installRetry's, shared with the App Catalog. */
 const REGISTER_MAX_MS = 90_000
 
 function forbidden(e: unknown): boolean {
@@ -48,34 +50,43 @@ export function HostCommand({ command, note }: { command: string; note: string }
 export function PluginInstall({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
   const { showError } = useSnackbar()
   const info = view.install
-  const [phase, setPhase] = useState<'idle' | 'installing' | 'starting' | 'failed' | 'timeout'>('idle')
+  // installing: waiting for the installer. retrying: its last attempt
+  // failed and it tries again by itself (#1102), so keep following it.
+  // retry_ended: stopped following a request that is still failing.
+  const [phase, setPhase] = useState<'idle' | 'installing' | 'retrying' | 'starting' | 'retry_ended' | 'timeout'>('idle')
   const [status, setStatus] = useState<InstallStatus | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const started = useRef(0)
   const onChangedRef = useRef(onChanged)
   onChangedRef.current = onChanged
 
-  // Follow the installer, then the plugin's own registration.
+  // Follow the installer (through its retries), then the plugin's own
+  // registration.
   useEffect(() => {
-    if (phase !== 'installing' && phase !== 'starting') return
+    if (phase !== 'installing' && phase !== 'retrying' && phase !== 'starting') return
     let stop = false
     const tick = async () => {
       if (stop) return
       const age = Date.now() - started.current
-      if (phase === 'installing') {
-        try {
-          const s = await featureService.installStatus(view.app_id)
-          if (stop) return
-          setStatus(s)
-          if (s.status === 'applied') { started.current = Date.now(); setPhase('starting'); return }
-          if (s.status === 'failed') { setPhase('failed'); return }
-        } catch { /* keep trying until the budget runs out */ }
-        if (age > INSTALL_MAX_MS) { setPhase('timeout'); return }
-      } else {
+      let delay: number | null = 3000
+      if (phase === 'starting') {
         onChangedRef.current?.()
         if (age > REGISTER_MAX_MS) { setPhase('timeout'); return }
+      } else {
+        let s: InstallStatus | null = null
+        try {
+          s = await featureService.installStatus(view.app_id)
+        } catch { /* a missed poll: try again on the same schedule */ }
+        if (stop) return
+        if (s) {
+          setStatus(s)
+          if (s.status === 'applied') { started.current = Date.now(); setPhase('starting'); return }
+          if (s.status === 'failed' && phase !== 'retrying') { setPhase('retrying'); return }
+        }
+        delay = nextInstallPoll(s?.status ?? (phase === 'retrying' ? 'failed' : 'pending'), age)
+        if (delay === null) { setPhase(phase === 'retrying' ? 'retry_ended' : 'timeout'); return }
       }
-      timer = window.setTimeout(tick, phase === 'installing' ? 2000 : 3000)
+      timer = window.setTimeout(tick, delay)
     }
     let timer = window.setTimeout(tick, 1000)
     return () => { stop = true; window.clearTimeout(timer) }
@@ -98,7 +109,8 @@ export function PluginInstall({ view, onChanged }: { view: FeatureView; onChange
     }
   }
 
-  const busy = phase === 'installing' || phase === 'starting'
+  const busy = phase === 'installing' || phase === 'retrying' || phase === 'starting'
+  const failing = phase === 'retrying' || phase === 'retry_ended'
   const name = view.title || view.feature
   return (
     <div className="space-y-3">
@@ -115,8 +127,16 @@ export function PluginInstall({ view, onChanged }: { view: FeatureView; onChange
       )}
       {phase === 'installing' && <p className="text-sm text-[var(--text-dim)]">Downloading and starting it…</p>}
       {phase === 'starting' && <p className="text-sm text-[var(--text-dim)]">Started; waiting for it to connect to OpenNVR…</p>}
-      {phase === 'failed' && (
-        <p className="text-sm text-[var(--danger)]">The install failed{status?.message ? `: ${status.message}` : '.'}</p>
+      {failing && (
+        <div className="space-y-1 text-sm" data-testid="plugin-install-retrying">
+          <p className="text-[var(--danger)]">
+            The last attempt failed{status?.message ? `: ${status.message}` : '.'}
+          </p>
+          <p className="text-[var(--text-dim)]">
+            {phase === 'retrying' ? INSTALL_RETRY_NOTE : RETRY_WATCH_ENDED_NOTE}
+            {lastAttemptText(status?.updated_at) && ` ${lastAttemptText(status?.updated_at)}.`}
+          </p>
+        </div>
       )}
       {phase === 'timeout' && (
         <p className="text-sm text-[var(--warn)]">
@@ -124,7 +144,7 @@ export function PluginInstall({ view, onChanged }: { view: FeatureView; onChange
           service runs on the host (docs/APPS_INSTALL.md), or use the command below.
         </p>
       )}
-      {(!info.one_click || refused || phase === 'failed' || phase === 'timeout') && (
+      {(!info.one_click || refused || failing || phase === 'timeout') && (
         <HostCommand command={info.command}
           note={refused ?? (info.one_click
             ? 'Or run this in the OpenNVR folder on the server:'
