@@ -110,7 +110,7 @@ git clone https://github.com/open-nvr/open-nvr.git && cd open-nvr
 
 | Step | What happens |
 |---|---|
-| **1. Answer the wizard** | Every question has a working default in `[brackets]`, so Enter through all of them gives a running stack. It generates the secrets, pulls the images, and prints your URL and a one-time setup token. |
+| **1. Answer the wizard** | Every question has a working default in `[brackets]`, so Enter through all of them gives a running stack. A few questions come after the first download, and on Linux it may ask once for your `sudo` password (to install Docker, or the update runner). It generates the secrets, pulls the images, and prints your URL and a one-time setup token. If a step fails it says which, and running the same command again continues. |
 | **2. Open the URL** | Accept the self-signed certificate and paste the token. |
 | **3. Add a camera** | Detection overlays appear within about 30 seconds. |
 
