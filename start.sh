@@ -1480,14 +1480,34 @@ print_banner() {
 # the kernel presents them identically.
 
 # Print "<iface>:<ip>" for every routable IPv4 interface, one per
-# line. Excludes loopback, Docker bridges, virtual interfaces.
+# line: the networks this machine is plugged into. Excludes loopback,
+# container and VM bridges, and VPN tunnels.
+#
+# Installation review (2026-12-02), P0-8: tailscale0 counted as a second
+# network, so a one-cable board was asked the camera/operator topology
+# question, which does not apply to a VPN. VPNs are still advertised to
+# viewers (detect_advertise_nics); they are just not a LAN to bind to.
 detect_routable_nics() {
+    local iface ip
+    while IFS=: read -r iface ip; do
+        [ -n "$ip" ] || continue
+        is_vpn_tunnel_source "$ip" "$iface" && continue
+        echo "$iface:$ip"
+    done <<EOF
+$(detect_all_nics)
+EOF
+    return 0
+}
+
+# Every routable IPv4 interface but the container and VM bridges: VPN
+# tunnels included.
+detect_all_nics() {
     if command -v ip >/dev/null 2>&1; then
         # Linux iproute2 path.
         ip -4 -o addr show scope global 2>/dev/null \
             | awk '{print $2":"$4}' \
             | sed 's|/[0-9]*||' \
-            | grep -Ev '^(docker|br-|veth|tun|tap)' \
+            | grep -Ev '^(docker|br-|veth|virbr|lxcbr|lxdbr|cni|flannel|cali|vxlan|podman|cilium|kube)' \
             || true
     elif command -v ifconfig >/dev/null 2>&1; then
         # macOS / BSD fallback. The awk pairs each iface line with
@@ -1506,11 +1526,7 @@ detect_routable_nics() {
 # server on. Only Docker's own interfaces are dropped.
 detect_advertise_nics() {
     if command -v ip >/dev/null 2>&1; then
-        ip -4 -o addr show scope global 2>/dev/null \
-            | awk '{print $2":"$4}' \
-            | sed 's|/[0-9]*||' \
-            | grep -Ev '^(docker|br-|veth)' \
-            || true
+        detect_all_nics
     else
         detect_routable_nics
     fi
@@ -1730,7 +1746,7 @@ prompt_nic_topology() {
         local entry="${nic_array[$((i-1))]}"
         local iface="${entry%%:*}"
         local ip="${entry##*:}"
-        printf "    %s%d)%s %-14s %s%s%s\n" \
+        printf "    %b%d)%b %-14s %b%s%b\n" \
             "$WHITE" "$i" "$NC" "$iface" "$GRAY" "$ip" "$NC" >&2
     done
     echo "" >&2
