@@ -30,6 +30,7 @@ import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes
 import { apiService } from '../lib/apiService'
 import { appsService } from '../services/appsService'
 import { trialRequestHref } from '../lib/featureLinks'
+import { INSTALL_RETRY_NOTE, RETRY_WATCH_ENDED_NOTE, lastAttemptText, nextInstallPoll } from '../lib/installRetry'
 import { ExtendedTrialLink, StartTrialButton, TrialDaysLeft } from '../components/TrialControls'
 import { useAuth } from '../auth/AuthContext'
 import { copyText } from '../lib/copyText'
@@ -388,14 +389,15 @@ type InstallStatusResp = {
   message?: string
   image?: string
   image_digest?: string
+  /** When the installer last wrote this request: moves on each attempt. */
+  updated_at?: string | null
 }
 
-// Stop polling after ~5 minutes of "pending": the reconciler is a
-// separately-deployed OPT-IN component, so an intent can legitimately sit
-// pending forever (installer container not running) — without a cap the UI
-// polls every 2s per app per tab indefinitely with the buttons stuck on
-// "Installing…". After the cap we stop and surface a hint instead.
-const INSTALL_POLL_MAX_MS = 5 * 60 * 1000
+// Poll budgets and intervals: lib/installRetry. "Pending" stops after ~5
+// minutes: the reconciler is a separately-deployed OPT-IN component, so an
+// intent can sit pending forever (installer container not running), and
+// the page then surfaces a hint. "Failed" is followed longer: the installer
+// is running and retries it by itself.
 
 // The install/uninstall endpoints are opt-in + RBAC gated: a 403 is a normal,
 // expected path (operator disabled one-click, or caller lacks apps.install) —
@@ -544,18 +546,22 @@ function useKaiCapabilities() {
 }
 
 // Polls install-status while a reconcile is in flight. Enabled only after an
-// install/uninstall intent is accepted (`active`); refetches on an interval
-// while pending and stops once the reconciler reports applied/failed — or
-// once the poll budget is spent (the installer may simply not be running).
+// install/uninstall intent is accepted (`active`); refetches while pending
+// AND while failed — the installer retries a failed request by itself with
+// backoff, so "failed" is the last attempt, not the end (#1102) — and stops
+// on applied, or once that phase's watch budget is spent (pending: the
+// installer may not be running; failed: it goes on in the background).
 // On applied it invalidates ['apps'] + ['apps-index'] so the app hops groups.
 function useInstallStatusPoll(id: string, active: boolean) {
   const queryClient = useQueryClient()
   const startedAtRef = useRef<number | null>(null)
   const [timedOut, setTimedOut] = useState(false)
+  const [retryWatchEnded, setRetryWatchEnded] = useState(false)
   useEffect(() => {
     // Reset the budget each time a new intent starts polling.
     startedAtRef.current = active ? Date.now() : null
     setTimedOut(false)
+    setRetryWatchEnded(false)
   }, [active, id])
   const query = useQuery({
     queryKey: ['app-install-status', id],
@@ -563,17 +569,16 @@ function useInstallStatusPoll(id: string, active: boolean) {
       const { data } = await apiService.getInstallStatus(id)
       return data as InstallStatusResp
     },
-    enabled: active && !timedOut,
+    enabled: active && !timedOut && !retryWatchEnded,
     retry: 0,
     refetchInterval: (query) => {
       const status = query.state.data?.status
-      if (status !== 'pending') return false
       const started = startedAtRef.current
-      if (started !== null && Date.now() - started > INSTALL_POLL_MAX_MS) {
-        setTimedOut(true)
-        return false
-      }
-      return 2000
+      const delay = nextInstallPoll(status, started === null ? 0 : Date.now() - started)
+      if (delay !== null) return delay
+      if (status === 'pending') setTimedOut(true)
+      if (status === 'failed') setRetryWatchEnded(true)
+      return false
     },
   })
   // Refresh the groups from an EFFECT, not from inside refetchInterval.
@@ -592,7 +597,11 @@ function useInstallStatusPoll(id: string, active: boolean) {
   // applied/failed after this budget ran out — a slow image pull on a small
   // board. Only report a timeout while the status really is still pending,
   // or the dialog shows "applied" and "still pending" side by side.
-  return { ...query, timedOut: timedOut && query.data?.status === 'pending' }
+  return {
+    ...query,
+    timedOut: timedOut && query.data?.status === 'pending',
+    retryWatchEnded: retryWatchEnded && query.data?.status === 'failed',
+  }
 }
 
 /** Headless: keeps an accepted install intent polling at PAGE level, so
@@ -600,28 +609,31 @@ function useInstallStatusPoll(id: string, active: boolean) {
  *  Mounted per pending id by AppCatalog; shares the modal's query key,
  *  so this costs no extra requests while the dialog is still open. */
 function InstallWatcher({ id, onSettled }: { id: string; onSettled: () => void }) {
-  const { data, timedOut } = useInstallStatusPoll(id, true)
+  const { data, timedOut, retryWatchEnded } = useInstallStatusPoll(id, true)
   const status = data?.status
   useEffect(() => {
-    if (timedOut || (status && status !== 'pending')) onSettled()
+    // Not on "failed": the installer retries it, and a later attempt that
+    // succeeds must still move the app to Installed (#1102).
+    if (timedOut || retryWatchEnded || (status && status !== 'pending' && status !== 'failed')) onSettled()
     // onSettled is recreated per render by the parent; depending on it
     // here would retrigger the effect endlessly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, timedOut])
+  }, [status, timedOut, retryWatchEnded])
   return null
 }
 
 /** Longer than this, an install message is folded behind a toggle. */
 const LONG_INSTALL_MESSAGE = 160
 
-function InstallStatusNote({ status }: { status: InstallStatusResp }) {
+function InstallStatusNote({ status, watchEnded = false }: { status: InstallStatusResp; watchEnded?: boolean }) {
+  const fmt = useDateFormat()
   const variant: BadgeVariant =
     status.status === 'applied' ? 'success' : status.status === 'failed' ? 'destructive' : 'warning'
   const label =
     status.status === 'applied'
       ? 'applied'
       : status.status === 'failed'
-        ? 'failed'
+        ? 'failed, retrying'
         : status.status === 'pending'
           ? 'pending'
           : status.status
@@ -646,6 +658,12 @@ function InstallStatusNote({ status }: { status: InstallStatusResp }) {
             {message}
           </pre>
         </details>
+      )}
+      {status.status === 'failed' && (
+        <div className="text-[var(--text-dim)]" data-testid="install-retry-note">
+          {watchEnded ? RETRY_WATCH_ENDED_NOTE : INSTALL_RETRY_NOTE}
+          {lastAttemptText(status.updated_at, fmt) && ` ${lastAttemptText(status.updated_at, fmt)}.`}
+        </div>
       )}
     </div>
   )
@@ -2365,7 +2383,9 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
 
         {uninstallNote && removeByHand && <RemoveByHand app={app} reason={uninstallNote} />}
         {uninstallNote && !removeByHand && <div className="text-sm text-[var(--warn)]">{uninstallNote}</div>}
-        {uninstallPollActive && uninstallStatus.data && <InstallStatusNote status={uninstallStatus.data} />}
+        {uninstallPollActive && uninstallStatus.data && (
+          <InstallStatusNote status={uninstallStatus.data} watchEnded={uninstallStatus.retryWatchEnded} />
+        )}
         {uninstallStatus.timedOut && (
           <RemoveByHand
             app={app}
@@ -2470,7 +2490,9 @@ function InstallModal({
           )}
           {forbidden && <div className="text-sm text-[var(--warn)]">{forbidden}</div>}
           {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
-          {pollActive && statusQuery.data && <InstallStatusNote status={statusQuery.data} />}
+          {pollActive && statusQuery.data && (
+            <InstallStatusNote status={statusQuery.data} watchEnded={statusQuery.retryWatchEnded} />
+          )}
           {statusQuery.timedOut && (
             <div className="text-sm text-[var(--warn)]">
               Still pending after 5 minutes — the app-installer service may not be
