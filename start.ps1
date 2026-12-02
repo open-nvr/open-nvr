@@ -1092,7 +1092,7 @@ function Test-SetupUnfinished {
 function Show-SetupUnfinishedWarning {
     Write-Color "  ⚠ Setup did not finish: the installer stopped before its last question," Yellow
     Write-Color "    so the settings it never asked about kept their defaults (one-click apps," Yellow
-    Write-Color "    the host agent, the update runner, ...). Finish it: .\start.ps1 and choose 1." Yellow
+    Write-Color "    the host agent, the update runner, ...). Finish it: .\start.ps1" Yellow
 }
 
 # -- When a step fails: what failed and what to do -----------------------
@@ -1225,23 +1225,15 @@ function Invoke-Start {
     }
     $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
     if ($interactive -and (Test-SetupUnfinished)) {
-        # The installer stopped part-way (#1098): offer to finish it first.
-        # The installer on an existing .env asks every question again with
-        # the answers so far as defaults, then starts OpenNVR.
+        # The installer stopped part-way (#1098): continue it. On an existing
+        # .env it asks every question again with the answers so far as
+        # defaults, then starts OpenNVR. No menu: every question takes Enter,
+        # and `.\start.ps1 up` (the updater, scripts) still starts as is.
         Write-Color ""
-        Write-Color "  The last setup stopped before it finished. The questions after that point were never asked." Yellow
-        Write-Color "    1) Finish setup: your answers so far are the defaults, then start" Gray
-        Write-Color "    2) Start with the configuration as it is" Gray
-        Write-Color "    3) Quit" Gray
+        Write-Color "  Setup was not finished last time. Continuing it: the questions you" Yellow
+        Write-Color "  already answered show your answers; press Enter to keep each one." Yellow
         Write-Color ""
-        $resume = Read-Host "  Your choice [1]"
-        if ([string]::IsNullOrWhiteSpace($resume)) { $resume = "1" }
-        switch ($resume) {
-            "1" { & $installer; exit $LASTEXITCODE }
-            "2" { Invoke-Up; return }
-            "3" { Write-Color "  Nothing started." Gray; exit 0 }
-            default { Write-Color "  Invalid choice: $resume" Red; exit 1 }
-        }
+        & $installer; exit $LASTEXITCODE
     }
     if ($interactive) {
         Write-Color ""
