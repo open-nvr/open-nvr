@@ -263,6 +263,27 @@ def test_apps_released_from_the_registry_are_pinned():
         assert e.image.rsplit(":", 1)[-1] == e.version, f"{e.id}: the pinned tag is not the listed version"
 
 
+def test_a_registry_release_is_named_alike_everywhere():
+    """An app or plugin released from its own repository names its release
+    in three places: the catalog entry's image, the install block it shows,
+    and the compose default (docker-compose.apps.yml). A fresh install runs
+    the compose default. Sites once moved on to 0.1.4 while all three still
+    said 0.1.0, so new installs started on a 30-day trial that the first
+    update cut to 14 (#1104); this keeps the three in step, so a bump
+    cannot miss one."""
+    import re
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[2] / "docker-compose.apps.yml").read_text(encoding="utf-8")
+    for e in [e for e in _load_apps_index() if e.updates == "registry"]:
+        key = e.id.upper().replace("-", "_") + "_IMAGE"
+        pattern = re.compile(r"\$\{" + key + r":-([^}]+)\}")
+        in_block = pattern.findall(e.install.compose)
+        in_compose = pattern.findall(compose)
+        assert in_block == [e.image], f"{e.id}: the install block names {in_block}, the entry {e.image}"
+        assert in_compose == [e.image], f"{e.id}: docker-compose.apps.yml names {in_compose}, the entry {e.image}"
+
+
 def test_index_yaml_has_no_secrets():
     """No literal secret ever ships in the index — the compose snippets
     reference ${INTERNAL_API_KEY} from the operator's .env, never a
