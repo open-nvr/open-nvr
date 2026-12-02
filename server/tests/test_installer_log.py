@@ -29,8 +29,10 @@ def _funcs(src: str) -> str:
     one = re.search(r"^stdout_tty\(\) \{.*\}$", src, re.M)
     assert one, "stdout_tty not found"
     out += one.group(0) + "\n"
-    for name in ("start_run_log", "close_run_log"):
-        m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", src, re.M | re.S)
+    # The exit trap (P0-5) reports a failed step, then closes the log.
+    out += re.search(r"^RUN_STEP=\"\"\nrun_step\(\) \{.*\}$", src, re.M).group(0) + "\n"
+    for name in ("start_run_log", "close_run_log", "failure_cause", "report_failure", "on_run_exit"):
+        m = re.search(rf"^{name}\(\) \{{.*?\n^\}}\n", src, re.M | re.S)
         assert m, f"{name} not found"
         out += m.group(0)
     return out

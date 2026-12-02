@@ -110,12 +110,10 @@ fi
 stdout_tty() { [ "${OPENNVR_STDOUT_TTY:-}" = 1 ] || [ -t 1 ]; }
 start_run_log() {
     local kind="$1" dir="data/logs" log old
-    if [ -n "${OPENNVR_LOG_FILE:-}" ]; then
-        # Handed over by an earlier script of this run: the log is open; this
-        # script closes it at exit like the one that opened it.
-        trap close_run_log EXIT
-        return 0
-    fi
+    # Whatever happens below, a failure is reported and the log closed.
+    trap on_run_exit EXIT
+    # Handed over by an earlier script of this run: the log is already open.
+    [ -n "${OPENNVR_LOG_FILE:-}" ] && return 0
     # Cannot log (a missing tool, a read-only folder): carry on without.
     command -v date >/dev/null 2>&1 && command -v tee >/dev/null 2>&1 \
         && command -v sed >/dev/null 2>&1 || return 0
@@ -126,7 +124,6 @@ start_run_log() {
     export OPENNVR_LOG_FILE="$PWD/$log"
     exec > >(tee -a "$log") 2>&1
     export OPENNVR_LOG_PID=$!
-    trap close_run_log EXIT
     echo "  Log of this run: $log"
     ls -1t "$dir"/*.log 2>/dev/null | tail -n +21 | while IFS= read -r old; do rm -f -- "$old"; done
     return 0
@@ -149,6 +146,57 @@ close_run_log() {
     ( umask 077
       sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r$//' "$log" > "$log.tmp" 2>/dev/null && mv -f "$log.tmp" "$log"
     ) 2>/dev/null
+    return 0
+}
+
+# ── When a step fails: what failed and what to do ────────
+# Installation review (2026-12-02), P0-5: a failed pull or build ended the
+# install with Docker's raw error and nothing else. The long steps that can
+# fail are named (run_step); if the script exits with an error while one is
+# running, a short report says which step, the likely cause read from the
+# log, where the log is, and that running the same command again continues.
+# Failures outside a named step already print their own message.
+RUN_STEP=""
+run_step() { RUN_STEP="$1"; }
+failure_cause() {   # $1: the log file. Prints one sentence, or nothing.
+    local tail
+    tail=$(tail -n 300 "$1" 2>/dev/null) || return 0
+    case "$tail" in
+        *"o space left on device"*)
+            echo "the disk is full. Free some space (\`docker system df\` shows what Docker holds), then run it again." ;;
+        *"toomanyrequests"*|*"rate limit"*)
+            echo "the image registry is refusing for now (rate limit). Wait a few minutes, then run it again." ;;
+        *"permission denied while trying to connect to the Docker daemon"*|*"docker.sock: connect: permission denied"*)
+            echo "this user may not use Docker. Log out and in again after joining the docker group, then run it again." ;;
+        *"port is already allocated"*|*"address already in use"*)
+            echo "a port OpenNVR needs is taken by another program. Stop that program, then run it again." ;;
+        *"server misbehaving"*|*"Temporary failure in name resolution"*|*"no such host"*|*"i/o timeout"*|*"connection timed out"*|*"connection reset by peer"*|*"TLS handshake timeout"*|*"failed to do request"*|*"failed to copy"*|*"unexpected EOF"*)
+            echo "the network: a download could not reach its server. Check this machine's internet connection and DNS, then run it again." ;;
+    esac
+}
+report_failure() {  # $1: the exit status
+    local rc="$1" cause=""
+    [ "$rc" -ne 0 ] && [ -n "$RUN_STEP" ] || return 0
+    if [ -n "${OPENNVR_LOG_FILE:-}" ]; then
+        sleep 0.5                                   # let tee catch up with the error
+        cause=$(failure_cause "$OPENNVR_LOG_FILE")
+    fi
+    echo ""
+    if [ "$rc" -eq 130 ]; then                       # Ctrl-C: nothing to diagnose
+        echo "  ✗ OpenNVR did not finish: \"$RUN_STEP\" was stopped."
+        cause=""
+    else
+        echo "  ✗ OpenNVR did not finish: \"$RUN_STEP\" failed (exit $rc)."
+    fi
+    [ -n "$cause" ] && echo "    Likely cause: $cause"
+    [ -n "${OPENNVR_LOG_FILE:-}" ] && echo "    Everything above is in ${OPENNVR_LOG_FILE#"$PWD"/}"
+    echo "    Run the same command again: it continues where it stopped and keeps what was downloaded."
+    return 0
+}
+on_run_exit() {
+    local rc=$?
+    report_failure "$rc"
+    close_run_log
     return 0
 }
 
@@ -2525,14 +2573,18 @@ run_up() {
     local up_flags="--remove-orphans"
     [ "${KEEP_ORPHANS:-}" = 1 ] && up_flags=""
     [ "${UP_BUILD:-}" = 1 ] && up_flags="$up_flags --build"
+    run_step "Starting OpenNVR"
     docker compose $ARGS up -d $up_flags
     ensure_compose_networks "$ARGS"
+    run_step ""
     echo ""
     ADMIN_USER=$(get_env_var "DEFAULT_ADMIN_USERNAME")
     ADMIN_USER=${ADMIN_USER:-admin}
     print_access_urls "$ADMIN_USER"
     print_security_posture
+    run_step "Waiting for OpenNVR to be ready"
     print_first_time_setup_token "$ARGS"
+    run_step ""
     check_edge_reachable
     # An installed host agent follows the core it talks to (scripts/host-agent.sh).
     # shellcheck source=scripts/host-agent.sh
@@ -2598,9 +2650,12 @@ run_build() {
     export_camera_lan_ips
     write_net_hints
     echo -e "  ${GREEN}Building images and starting all services ...${NC}"
+    run_step "Building images"
     docker compose $ARGS build
+    run_step "Starting OpenNVR"
     docker compose $ARGS up -d --remove-orphans
     ensure_compose_networks "$ARGS"
+    run_step ""
     echo ""
     ADMIN_USER=$(get_env_var "DEFAULT_ADMIN_USERNAME")
     ADMIN_USER=${ADMIN_USER:-admin}
