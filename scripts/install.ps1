@@ -1176,6 +1176,38 @@ function Pull-AndBuild {
     if ($LASTEXITCODE -ne 0) { Fail 'Docker build failed' }
 }
 
+# -- A log of every install and start -----------------------------------
+# Installation review (2026-12-02), P0-4: after a failed install the user
+# had only the console's scrollback. Every install and start now keeps a
+# transcript in data\logs\<command>-<time>.log (the newest 20 kept) and
+# says where at the start. The first script of a run starts it; the ones it
+# hands over to find OPENNVR_LOG_FILE set and add to the same transcript.
+# Only the script that started it stops it (Stop-RunLog in a finally block,
+# which PowerShell runs on `exit` too). Windows PowerShell 5.1 transcripts
+# hold OpenNVR's own messages and prompts, not the output of docker itself.
+function Start-RunLog([string]$Kind) {
+    if ($env:OPENNVR_LOG_FILE) { return }
+    try {
+        $dir = Join-Path (Get-Location) 'data\logs'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $log = Join-Path $dir ('{0}-{1}.log' -f $Kind, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        Start-Transcript -Path $log -Append | Out-Null
+        $env:OPENNVR_LOG_FILE = $log
+        $script:StartedRunLog = $true
+        Write-Host "  Log of this run: $log"
+        Get-ChildItem $dir -Filter '*.log' | Sort-Object LastWriteTime -Descending |
+            Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch { }   # cannot log: carry on without
+}
+function Stop-RunLog {
+    if (-not $script:StartedRunLog) { return }
+    try { Stop-Transcript | Out-Null } catch { }
+    $env:OPENNVR_LOG_FILE = $null
+    $script:StartedRunLog = $false
+}
+
+Start-RunLog install
+try {
 Show-Logo
 Write-Host '  OpenNVR interactive installer'; Write-Host ''
 Detect-Platform
@@ -1224,3 +1256,4 @@ Write-Host ''; Info 'Configuration and images are ready. Starting OpenNVR...'; W
 if ($script:Platform -eq 'Windows') { & (Join-Path $ProjectRoot 'start.ps1') up; exit $LASTEXITCODE }
 & bash (Join-Path $ProjectRoot 'start.sh') up
 exit $LASTEXITCODE
+} finally { Stop-RunLog }
