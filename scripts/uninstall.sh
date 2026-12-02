@@ -649,7 +649,12 @@ remove_runner() {
                 priv systemctl daemon-reload >/dev/null 2>&1 || true
                 ok "Update runner removed"
             else
-                failed "could not remove the update runner: sudo ./start.sh auto-update disable"
+                # Not `sudo ./start.sh auto-update disable`: start.sh refuses sudo.
+                failed "could not remove the update runner (it needs sudo). Remove it with:"
+                say "    sudo systemctl disable --now opennvr-update.timer"
+                say "    sudo rm -f $SYSTEMD_DIR/opennvr-update.service $SYSTEMD_DIR/opennvr-update.timer"
+                say "    sudo systemctl daemon-reload"
+                say "  Until then it does nothing here: it waits for a finished setup."
             fi
             ;;
         launchd)
@@ -669,7 +674,8 @@ remove_time_sync_wait() {
         priv systemctl daemon-reload >/dev/null 2>&1 || true
         ok "Docker no longer waits for NTP at boot"
     else
-        failed "could not remove the time-sync drop-ins: ./start.sh time-sync-wait disable"
+        failed "could not remove the time-sync drop-ins (it needs sudo). Remove them with:"
+        say "    sudo rm -f $SYSTEMD_DIR/*.service.d/opennvr-time-sync.conf && sudo systemctl daemon-reload"
     fi
 }
 
@@ -681,7 +687,9 @@ remove_host_agent() {
                 priv systemctl daemon-reload >/dev/null 2>&1 || true
                 ok "Host agent removed"
             else
-                failed "could not remove the host agent: ./start.sh host-agent uninstall"
+                failed "could not remove the host agent (it needs sudo). Remove it with:"
+                say "    sudo systemctl disable --now $HOST_UNIT"
+                say "    sudo rm -f $SYSTEMD_DIR/$HOST_UNIT && sudo systemctl daemon-reload"
             fi
             ;;
         launchd)
