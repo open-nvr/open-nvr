@@ -2628,6 +2628,24 @@ warn_setup_unfinished() {
     echo -e "  ${YELLOW}  webcams, the update runner, ...). Finish it: ${CYAN}./start.sh${YELLOW} and choose 1.${NC}"
 }
 
+# ── Missing images, downloaded before up ──────────────────
+# Installation review (2026-12-02), P0-11: the installer pulled the base
+# compose file only; the images of the overlays this set adds (the hardware
+# flavour, apps, examples) were then pulled inside `up`, with no step of its
+# own. Now the exact resolved set's missing images are downloaded first, as
+# a named step (a failure says so). `--policy missing` contacts no registry
+# when every image is present, so a restart stays offline and an air-gapped
+# site's loaded images are used as they are. Services built from this
+# folder are skipped; `up` builds them.
+pull_missing_images() {    # $1: compose args
+    # Compose before 2.22 has no --policy: leave it to `up`, as before.
+    docker compose pull --help 2>/dev/null | grep -q -- '--policy' || return 0
+    run_step "Downloading the images"
+    # shellcheck disable=SC2086
+    docker compose $1 pull --ignore-buildable --policy missing
+    run_step ""
+}
+
 # ── Bind-mount folders, made as this user ─────────────────
 # Installation review (2026-12-02), P0-10: a bind mount whose source is
 # missing is created by the Docker daemon, as root. Only three folders were
@@ -2687,6 +2705,7 @@ run_up() {
     # them root-owned on Linux and the agent's key hash could never be written.
     mkdir -p data/updates data/update-requests data/host-agent
     ensure_bind_folders "$ARGS"
+    pull_missing_images "$ARGS"
     # The LAN prober (docker-compose.lan-discovery.yml) is the host agent's
     # code in a container: it needs the agent key, and core its hash.
     if [[ "$(get_env_var LAN_DISCOVERY)" == "on" && "$(uname -s)" == "Linux" ]]; then
@@ -2775,6 +2794,7 @@ run_build() {
     write_net_hints
     echo -e "  ${GREEN}Building images and starting all services ...${NC}"
     ensure_bind_folders "$ARGS"
+    pull_missing_images "$ARGS"
     run_step "Building images"
     docker compose $ARGS build
     run_step "Starting OpenNVR"
