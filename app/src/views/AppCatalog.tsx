@@ -626,6 +626,7 @@ function InstallWatcher({ id, onSettled }: { id: string; onSettled: () => void }
 const LONG_INSTALL_MESSAGE = 160
 
 function InstallStatusNote({ status, watchEnded = false }: { status: InstallStatusResp; watchEnded?: boolean }) {
+  const fmt = useDateFormat()
   const variant: BadgeVariant =
     status.status === 'applied' ? 'success' : status.status === 'failed' ? 'destructive' : 'warning'
   const label =
@@ -661,7 +662,7 @@ function InstallStatusNote({ status, watchEnded = false }: { status: InstallStat
       {status.status === 'failed' && (
         <div className="text-[var(--text-dim)]" data-testid="install-retry-note">
           {watchEnded ? RETRY_WATCH_ENDED_NOTE : INSTALL_RETRY_NOTE}
-          {lastAttemptText(status.updated_at) && ` ${lastAttemptText(status.updated_at)}.`}
+          {lastAttemptText(status.updated_at, fmt) && ` ${lastAttemptText(status.updated_at, fmt)}.`}
         </div>
       )}
     </div>

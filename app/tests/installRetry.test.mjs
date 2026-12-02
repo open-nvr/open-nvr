@@ -28,8 +28,10 @@ test('a failing request is followed longer than a silent one', () => {
   assert.ok(RETRY_WATCH_MAX_MS > PENDING_WATCH_MAX_MS)
 })
 
-test('the last attempt is shown from updated_at, and nothing for junk', () => {
-  assert.match(lastAttemptText('2026-12-02T02:21:09Z'), /^Last attempt /)
-  assert.equal(lastAttemptText(null), '')
-  assert.equal(lastAttemptText('not a date'), '')
+test('the last attempt is shown from updated_at in the operator\'s format, and nothing for junk', () => {
+  // The operator's formatters (useDateFormat), never the browser's.
+  const fmt = { time: (v) => `T(${new Date(v).toISOString().slice(11, 19)})` }
+  assert.equal(lastAttemptText('2026-12-02T02:21:09Z', fmt), 'Last attempt T(02:21:09)')
+  assert.equal(lastAttemptText(null, fmt), '')
+  assert.equal(lastAttemptText('not a date', fmt), '')
 })

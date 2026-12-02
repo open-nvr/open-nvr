@@ -16,6 +16,7 @@ import { extractApiError } from '../lib/apiError'
 import { copyText } from '../lib/copyText'
 import { featureService, type FeatureView, type InstallStatus } from '../services/featureService'
 import { INSTALL_RETRY_NOTE, RETRY_WATCH_ENDED_NOTE, lastAttemptText, nextInstallPoll } from '../lib/installRetry'
+import { useDateFormat } from '../i18n'
 
 /** How long to wait for the plugin to register once its container runs.
  *  The installer's own budgets (pending, failed and retrying) are
@@ -49,6 +50,7 @@ export function HostCommand({ command, note }: { command: string; note: string }
  *  has registered, which follows the container start by a few seconds. */
 export function PluginInstall({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
   const { showError } = useSnackbar()
+  const fmt = useDateFormat()
   const info = view.install
   // installing: waiting for the installer. retrying: its last attempt
   // failed and it tries again by itself (#1102), so keep following it.
@@ -134,7 +136,7 @@ export function PluginInstall({ view, onChanged }: { view: FeatureView; onChange
           </p>
           <p className="text-[var(--text-dim)]">
             {phase === 'retrying' ? INSTALL_RETRY_NOTE : RETRY_WATCH_ENDED_NOTE}
-            {lastAttemptText(status?.updated_at) && ` ${lastAttemptText(status?.updated_at)}.`}
+            {lastAttemptText(status?.updated_at, fmt) && ` ${lastAttemptText(status?.updated_at, fmt)}.`}
           </p>
         </div>
       )}

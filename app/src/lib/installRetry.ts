@@ -13,6 +13,8 @@
  * installer went on and succeeded (#1102).
  */
 
+import type { DateFormatters } from '../i18n'
+
 export type InstallPhase = 'none' | 'pending' | 'applied' | 'failed' | string
 
 /** "Pending" this long without an answer: the installer may not be running. */
@@ -44,10 +46,11 @@ export function nextInstallPoll(status: InstallPhase | undefined, elapsedMs: num
   return null // applied, none, or anything the installer has no retry for
 }
 
-/** "Last attempt 02:21:09" from the request's updated_at, or ''. */
-export function lastAttemptText(updatedAt: string | null | undefined): string {
-  if (!updatedAt) return ''
-  const t = new Date(updatedAt)
-  if (Number.isNaN(t.getTime())) return ''
-  return `Last attempt ${t.toLocaleTimeString()}`
+/** "Last attempt 02:21:09" from the request's updated_at, or ''. The time
+ *  is in the operator's chosen format (the date-format hook's ``time``), not the
+ *  browser's: pass the formatters in. */
+export function lastAttemptText(updatedAt: string | null | undefined, fmt: Pick<DateFormatters, 'time'>): string {
+  if (!updatedAt || Number.isNaN(new Date(updatedAt).getTime())) return ''
+  const time = fmt.time(updatedAt)
+  return time ? `Last attempt ${time}` : ''
 }
