@@ -4,9 +4,9 @@
 
 ### Your cameras. Your hardware. Your AI. Your audit.
 
-**The open platform for AI on your cameras — new capabilities arrive as software, not new boxes.**
+**The open vision AI platform for the cameras you already have — new capabilities arrive as software, not new boxes.**
 
-OpenNVR is open-source video infrastructure for organisations and people who cannot hand their cameras to a vendor. It records and streams like any NVR, puts any AI model you choose behind the cameras, ships ready-made applications, and lets you write your own — on hardware you own, air-gapped if you need, with every inference audited.
+OpenNVR is open-source video infrastructure for organisations and people who cannot hand their cameras to a vendor. It records and streams like any NVR, puts any AI model you choose behind the cameras, ships ready-made applications, and lets you write your own — on hardware you own, air-gapped if you need, with every inference audited. Plates, safety kit, intrusion, search by description and a camera agent you can talk to ship today, on a plain CPU, Intel graphics or a Qualcomm NPU, and [robots read what the cameras see over ROS 2](examples/ros2-bridge).
 
 [![CI](https://github.com/open-nvr/open-nvr/actions/workflows/ci.yml/badge.svg)](https://github.com/open-nvr/open-nvr/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/open-nvr/open-nvr?label=release&color=2ea44f)](https://github.com/open-nvr/open-nvr/releases)
