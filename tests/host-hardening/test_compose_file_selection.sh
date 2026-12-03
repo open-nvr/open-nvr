@@ -114,7 +114,7 @@ fi
 start_test "print_access_urls scheme (https://) matches default-compose listener"
 # Two things must align: print_access_urls says https://, AND the
 # default compose has nginx publishing port 443.
-if grep -qE 'Web UI.*https://' "${REPO_ROOT}/start.sh" && \
+if grep -qE 'Open .*https://' "${REPO_ROOT}/start.sh" && \
    python3 - "${REPO_ROOT}" "${linux_default}" <<'PY'
 import sys, yaml
 from pathlib import Path
