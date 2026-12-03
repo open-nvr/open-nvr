@@ -147,6 +147,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   72. `./start.sh update --apps --app <id>` installs one now. Attendly is
   the first app released this way; release manifests no longer pin it.
 
+### Changed
+
+- **Loitering page, redesigned.**
+  - The headline tiles carry a second line (how many are over the threshold, the average stay, the alert policy, the longest stay as a multiple of the threshold).
+  - *Dwelling now* bars run to twice the threshold with a marker at it, so a stay well past the line no longer looks the same as one that only just crossed it. The longest stay is listed first.
+  - The hourly chart fills its card instead of shrinking to a strip, and stay lengths are shown as bars, with those at or over the threshold marked.
+  - The camera card and *Recent stays* share a row. The alarm list below takes the full width and is the Alerts & Incidents table, with its filters, paging and row selection: 25 alarms a page in a box five rows tall that scrolls, the pager beside the week's summary.
+  - Tighter spacing throughout, so the page needs about a quarter less scrolling.
+- **App pages share one header.** Loitering, Perimeter, Occupancy, Vehicles and the other app pages in the sidebar now open with the same header as an app's catalog page: icon, name, category, version, whether it's running and for how long, and the page's own buttons. The description is shown in full instead of being cut off at the card's edge.
+
 ### Fixed
 
 - **The App Catalog fits its cards, and a phone.** On a licensed app's card

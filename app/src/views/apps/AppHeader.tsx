@@ -11,24 +11,29 @@
 // app's actual content.
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Boxes } from 'lucide-react'
+import { ArrowLeft, Boxes, RefreshCw } from 'lucide-react'
 import { Badge, Card } from '../../components/ui'
+import { statusVariant } from '../AppCatalog'
 
 export function AppHeader({
-  name, category, version, badges, summary, meta, actions, children,
+  name, category, version, badges, summary, meta, actions, children, icon,
 }: {
-  name: string
+  /** Text, or a node when the page dresses its title. */
+  name: ReactNode
   category?: string | null
   version?: string | null
   /** Extra badges after the version — status, pricing, "not installed". */
   badges?: ReactNode
-  summary?: string | null
+  summary?: ReactNode
   /** A quiet line under the summary (provenance, links). */
   meta?: ReactNode
   /** Right-hand controls. Keep them `size="sm"`. */
   actions?: ReactNode
   /** Full-width content under the row: a notice, screenshots. */
   children?: ReactNode
+  /** The tile's icon. Defaults to the generic app glyph; an app's own
+   *  page passes its sidebar icon. */
+  icon?: ReactNode
 }) {
   return (
     <Card className="px-4 py-3">
@@ -42,7 +47,7 @@ export function AppHeader({
           <ArrowLeft size={16} />
         </Link>
         <div className="grid h-10 w-10 shrink-0 place-items-center border border-[var(--border)] bg-[var(--bg-2)]">
-          <Boxes size={20} className="text-[var(--accent,var(--text-dim))]" />
+          <span className="text-[var(--accent,var(--text-dim))]">{icon ?? <Boxes size={20} />}</span>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -51,8 +56,9 @@ export function AppHeader({
             {version && <span className="text-xs text-[var(--text-dim)]">v{version}</span>}
             {badges}
           </div>
-          {/* One line; the whole summary is a hover away. */}
-          <p className="mt-0.5 truncate text-sm text-[var(--text-dim)]" title={summary || undefined}>
+          {/* The whole sentence: cut at the card's edge it ended mid-word
+              ("and the dwell …") on any window narrower than ~1800px. */}
+          <p className="mt-0.5 text-sm leading-snug text-[var(--text-dim)]">
             {summary || 'No summary provided.'}
           </p>
           {meta && <div className="mt-1">{meta}</div>}
@@ -61,5 +67,44 @@ export function AppHeader({
       </div>
       {children}
     </Card>
+  )
+}
+
+function formatUptime(seconds: number): string {
+  const s = Math.floor(seconds)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ${m % 60}m`
+  return `${Math.floor(h / 24)}d ${h % 24}h`
+}
+
+/** "Running · up 6h 15m ⟳" — the app's health beside its name, the same
+ *  on its catalog page and on its own page in the sidebar. */
+export function AppStatusBadges({ health, uptimeS, enabled, onRefresh, refreshing }: {
+  health: string
+  uptimeS?: number
+  enabled: boolean
+  onRefresh?: () => void
+  refreshing?: boolean
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs">
+      <Badge variant={statusVariant(health)}>{health === 'ok' ? 'Running' : health}</Badge>
+      {uptimeS != null && (
+        <span className="text-[var(--text-dim)]">up {formatUptime(uptimeS)}</span>
+      )}
+      {enabled && onRefresh && (
+        <button
+          className="text-[var(--text-dim)] hover:text-[var(--text)]"
+          title="Refresh status"
+          aria-label="Refresh status"
+          onClick={onRefresh}
+        >
+          <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+        </button>
+      )}
+    </span>
   )
 }

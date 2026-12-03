@@ -29,7 +29,7 @@ import { useTranslation } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Settings2, Trash2, Activity, ExternalLink, BookOpen } from 'lucide-react'
+import { Settings2, Trash2, Activity, ExternalLink, BookOpen } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import { useSnackbar } from '../components/Snackbar'
@@ -40,7 +40,6 @@ import {
   AppActionModal,
   LiveStateViews,
   asStringList,
-  statusVariant,
   resolveUiUrl,
   type RegisteredApp,
   type AppStatusResp,
@@ -56,7 +55,7 @@ import { AppNoCamerasNotice } from './apps/AppSetup'
 import { skillLabel } from '../lib/skillNames'
 import { Switch } from '../components/ui/Switch'
 import { AppCamerasCard } from './apps/AppCamerasCard'
-import { AppHeader } from './apps/AppHeader'
+import { AppHeader, AppStatusBadges } from './apps/AppHeader'
 import { useAppCameras } from './apps/CameraPicker'
 import { LiveCameraPanel } from '../components/live/LiveCameraPanel'
 import { Modal } from '../components/Modal'
@@ -290,22 +289,13 @@ export function AppView() {
         version={app.version}
         summary={app.manifest?.summary}
         badges={<>
-          <span className="inline-flex items-center gap-1.5 text-xs">
-            <Badge variant={statusVariant(health)}>{health === 'ok' ? 'Running' : health}</Badge>
-            {uptimeS != null && (
-              <span className="text-[var(--text-dim)]">up {formatUptime(uptimeS)}</span>
-            )}
-            {app.enabled && (
-              <button
-                className="text-[var(--text-dim)] hover:text-[var(--text)]"
-                title="Refresh status"
-                aria-label="Refresh status"
-                onClick={() => status.refetch()}
-              >
-                <RefreshCw size={12} className={status.isFetching ? 'animate-spin' : ''} />
-              </button>
-            )}
-          </span>
+          <AppStatusBadges
+            health={health}
+            uptimeS={uptimeS}
+            enabled={app.enabled}
+            onRefresh={() => status.refetch()}
+            refreshing={status.isFetching}
+          />
           {/* Only when something is missing — a "requirement met"
               badge on every healthy app was noise. */}
           {missing.length > 0 && (
@@ -577,12 +567,3 @@ export function AppView() {
   )
 }
 
-function formatUptime(seconds: number): string {
-  const s = Math.floor(seconds)
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ${m % 60}m`
-  return `${Math.floor(h / 24)}d ${h % 24}h`
-}
