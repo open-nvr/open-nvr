@@ -359,7 +359,7 @@ export function Loitering() {
               <RefreshCw size={14} /> Refresh
             </Button>
             {app && (
-              <AppConfigureButton app={app} size="sm" variant="primary" label="Configure" />
+              <AppConfigureButton app={app} size="sm" variant="outline" label="Configure" />
             )}
           </>
         }

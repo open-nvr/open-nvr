@@ -33,12 +33,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, CameraOff, PenLine, Settings2 } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import { Button } from '../../components/ui'
-import { useLocation } from 'react-router-dom'
-import { verticalIcon } from '../../lib/verticalIcons'
 import { useTranslation } from '../../i18n'
 import { AppConfigModal, type AppStatusResp, type RegisteredApp } from '../AppCatalog'
 import { apiService } from '../../lib/apiService'
-import { AppHeader, AppStatusBadges } from './AppHeader'
+import { AppEnableSwitch, AppHeader, AppStatusBadges } from './AppHeader'
 import { listOf, skillLabel } from '../../lib/skillNames'
 
 /** Does this app work on cameras and have none? Apps that act only on
@@ -169,11 +167,10 @@ export function AppPageHeader({ app, title, description, actions, icon, children
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
-  /** Defaults to the route's sidebar icon. */
+  /** Defaults to the generic app glyph, as on the app's catalog page. */
   icon?: ReactNode
   children?: ReactNode
 }) {
-  const { pathname } = useLocation()
   // Same key as the app's own page and the pages that poll their app's
   // state, so this rides their fetch instead of adding one.
   const status = useQuery({
@@ -195,7 +192,7 @@ export function AppPageHeader({ app, title, description, actions, icon, children
   return (
     <div className="mb-3">
       <AppHeader
-        icon={icon ?? verticalIcon(pathname, 20)}
+        icon={icon}
         name={title}
         category={app?.category}
         version={app?.version}
@@ -209,7 +206,9 @@ export function AppPageHeader({ app, title, description, actions, icon, children
             refreshing={status.isFetching}
           />
         ) : undefined}
-        actions={actions}
+        // The On/Off switch first, as on the app's catalog page, then the
+        // page's own controls.
+        actions={app || actions ? <>{app && <AppEnableSwitch app={app} />}{actions}</> : undefined}
       >
         <AppNoCamerasNotice app={app} />
         {/* Tabs and the like run edge to edge along the card's foot. */}

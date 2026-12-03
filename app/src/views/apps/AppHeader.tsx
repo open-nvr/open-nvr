@@ -11,9 +11,16 @@
 // app's actual content.
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Boxes, RefreshCw } from 'lucide-react'
 import { Badge, Card } from '../../components/ui'
-import { statusVariant } from '../AppCatalog'
+import { Switch } from '../../components/ui/Switch'
+import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { useSnackbar } from '../../components/Snackbar'
+import { useTranslation } from '../../i18n'
+import { apiService } from '../../lib/apiService'
+import { extractApiError } from '../../lib/apiError'
+import { statusVariant, type RegisteredApp } from '../AppCatalog'
 
 export function AppHeader({
   name, category, version, badges, summary, meta, actions, children, icon,
@@ -106,5 +113,55 @@ export function AppStatusBadges({ health, uptimeS, enabled, onRefresh, refreshin
         </button>
       )}
     </span>
+  )
+}
+
+/** The app's On/Off switch — the same control on its catalog page and on
+ *  its own page in the sidebar. Turning an app off stops its detections
+ *  and alerts on every camera at once, so that direction asks first;
+ *  turning it on needs no second thought. */
+export function AppEnableSwitch({ app }: { app: Pick<RegisteredApp, 'id' | 'name' | 'enabled'> }) {
+  const { t } = useTranslation()
+  const confirm = useConfirm()
+  const queryClient = useQueryClient()
+  const { showSuccess, showError } = useSnackbar()
+  const toggle = useMutation({
+    mutationFn: () => (app.enabled ? apiService.disableApp(app.id) : apiService.enableApp(app.id)),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['apps'] })
+      showSuccess(
+        app.enabled
+          ? `${app.name} disabled — it stops watching its cameras within a few seconds. Its settings and camera selection are kept.`
+          : `${app.name} enabled`
+      )
+    },
+    onError: (e) => showError(extractApiError(e, 'Failed to toggle app.')),
+  })
+  return (
+    <label
+      className="inline-flex items-center gap-2 border border-[var(--border)] px-2.5 py-1 text-sm"
+      title={app.enabled ? 'Turn the app off. Its settings and cameras are kept.' : 'Turn the app on'}
+    >
+      <Switch
+        checked={app.enabled}
+        onChange={async () => {
+          if (app.enabled) {
+            const ok = await confirm({
+              title: t('apps.confirmDisableTitle', { name: app.name }),
+              message: t('apps.confirmDisableMessage'),
+              confirmLabel: t('apps.disable'),
+              danger: true,
+            })
+            if (!ok) return
+          }
+          toggle.mutate()
+        }}
+        disabled={toggle.isPending}
+        label={`${app.name} enabled`}
+      />
+      <span className={app.enabled ? '' : 'text-[var(--text-dim)]'}>
+        {toggle.isPending ? 'Working…' : app.enabled ? 'On' : 'Off'}
+      </span>
+    </label>
   )
 }
