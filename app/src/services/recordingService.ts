@@ -67,6 +67,11 @@ export const recordingService = {
   deleteHlsPlaybackSession: (sessionId: string) => {
     return api.delete(`/api/v1/recordings/playback/hls/${sessionId}`)
   },
+  /** Detection boxes kept for a camera over a window (≤ 15 min), for
+   *  drawing over recorded video. */
+  getRecordedTracks: (cameraId: number, params: { start: string; end: string }, signal?: AbortSignal) => {
+    return api.get(`/api/v1/recordings/tracks/${cameraId}`, { params, signal })
+  },
 
   // Clip export: mint a short-lived single-use ticket (authenticated), then
   // navigate an <a> at the returned download_url — the backend streams the

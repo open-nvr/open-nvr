@@ -18,7 +18,7 @@
 
 import { useState, useEffect } from 'react'
 import { apiService } from '../../lib/apiService'
-import { Save, FolderOpen, Clock, Shield, HardDrive, Archive, Link2, Trash2, RefreshCw, AlertTriangle, RotateCcw } from 'lucide-react'
+import { Save, FolderOpen, Clock, Shield, HardDrive, Archive, Link2, Trash2, RefreshCw, AlertTriangle, RotateCcw, ScanEye } from 'lucide-react'
 import { useSnackbar } from '../../components/Snackbar'
 import { UsageBar } from '../../components/ui/stats'
 import { RecordingPauseSetting } from './RecordingPauseSetting'
@@ -102,6 +102,10 @@ export function RecordingSettings() {
     // What the gauge marks: the operator's floor, else the automatic one; none when rotation is off (0).
     const floorInForce = minFreeSpace !== '' ? (minFreeSpace > 0 ? minFreeSpace : null) : autoFreeSpace
     const [purgeOrphaned, setPurgeOrphaned] = useState(false)
+    // Keep the live detection boxes so playback can draw them. `boxesAllowed`
+    // is false when DETECTION_TRACKS_HISTORY_ENABLED=false in .env overrides it.
+    const [keepBoxes, setKeepBoxes] = useState(true)
+    const [boxesAllowed, setBoxesAllowed] = useState(true)
 
     // Disk usage of the effective recordings volume (absent on older
     // backends or stat failure — the gauge is simply hidden then).
@@ -154,6 +158,8 @@ export function RecordingSettings() {
             setMinFreeSpace(retention.min_free_space_gb ?? '')
             setAutoFreeSpace(retention.effective_min_free_space_gb ?? null)
             setPurgeOrphaned(retention.purge_orphaned_under_pressure ?? false)
+            setKeepBoxes(retention.keep_detection_boxes ?? true)
+            setBoxesAllowed(retention.detection_boxes_allowed ?? true)
         } catch (e: any) {
             showError(e?.message || 'Failed to load recording settings')
         } finally {
@@ -291,7 +297,8 @@ export function RecordingSettings() {
                 retention_days: retentionDays,
                 protect_flagged: protectFlagged,
                 min_free_space_gb: minFreeSpace === '' ? null : minFreeSpace,
-                purge_orphaned_under_pressure: purgeOrphaned
+                purge_orphaned_under_pressure: purgeOrphaned,
+                keep_detection_boxes: keepBoxes
             }
             await apiService.updateRecordingRetention(payload)
             showSuccess('Retention settings saved successfully')
@@ -524,6 +531,37 @@ export function RecordingSettings() {
                             When the free-space purge runs out of regular recordings, also delete quarantined
                             footage from the orphaned/ folder (oldest first). Off by default — quarantined footage
                             is normally kept recoverable.
+                        </p>
+
+                        {/* Detection boxes kept for playback */}
+                        <div className="flex items-center gap-3">
+                            <input
+                                type="checkbox"
+                                id="keep-detection-boxes"
+                                checked={boxesAllowed && keepBoxes}
+                                disabled={!boxesAllowed}
+                                onChange={(e) => setKeepBoxes(e.target.checked)}
+                                className="w-4 h-4 text-[var(--accent)] bg-[var(--bg-2)] border-[var(--border)] focus:ring-[var(--accent)]"
+                            />
+                            <label htmlFor="keep-detection-boxes" className="text-sm font-medium flex items-center gap-2">
+                                <ScanEye size={16} className="text-[var(--accent)]" />
+                                Keep Detection Boxes for Playback
+                            </label>
+                        </div>
+                        <p className="text-xs text-[var(--text-dim)] ml-7">
+                            {boxesAllowed ? (
+                                <>
+                                    Keep the boxes drawn on Live View so Playback can show what was detected, and
+                                    when, over the footage. About 15 MB a day for a camera with people in view all
+                                    day; deleted with the footage. A camera can opt out in its detection settings.
+                                    Turning this off stops keeping new boxes; boxes already kept stay until their
+                                    footage is deleted.
+                                </>
+                            ) : (
+                                <>
+                                    Turned off for this server by DETECTION_TRACKS_HISTORY_ENABLED=false in .env.
+                                </>
+                            )}
                         </p>
                     </div>
                 </div>

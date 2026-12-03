@@ -16,6 +16,7 @@ import json
 import time
 from collections.abc import Callable
 
+from .captime import capture_wall
 from .pipeline import FrameResult
 
 # publish(subject: str, data: bytes) -> None  (best-effort; never raises upward)
@@ -33,6 +34,13 @@ def subject_for(camera_id: str) -> str:
     return f"opennvr.inference.{ADAPTER}.{camera_id}.completed"
 
 
+def _capture_wall_ts(frame) -> float | None:
+    mono = getattr(frame, "ts", None)
+    if isinstance(mono, bool) or not isinstance(mono, (int, float)):
+        return None
+    return round(capture_wall(mono), 3)
+
+
 def build_payload(camera_id: str, result: FrameResult, frame) -> dict:
     return {
         "schema": SCHEMA,
@@ -47,6 +55,11 @@ def build_payload(camera_id: str, result: FrameResult, frame) -> dict:
         # nothing that already reads ``ts`` changes meaning.
         "ts": getattr(frame, "ts", None),
         "wall_ts": time.time(),
+        # When the frame was decoded, as wall clock (captime.py). ``wall_ts``
+        # is publish time, after inference — late by the detector's
+        # latency, which shows when boxes are drawn over recorded video.
+        # Additive (EVENT_CONTRACTS.md); None when the frame has no stamp.
+        "capture_wall_ts": _capture_wall_ts(frame),
         # Frame size lets consumers normalize the pixel-space track boxes into
         # the contract's NormalizedBBox (x/y/w/h in 0-1) — see the App SDK's
         # tier0_to_detections bridge.

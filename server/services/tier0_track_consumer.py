@@ -53,6 +53,10 @@ _app_picks_cache: dict[str, tuple[float, frozenset[int]]] = {}
 #: minute for a down bus, not a hot loop.
 _RETRY_SECONDS = 60.0
 
+#: The source name the platform detector's frames carry (as the browser's
+#: overlayMerge.TIER0_SOURCE).
+TIER0_SOURCE = "tier0"
+
 #: Below this the tracker is guessing; the overlay would just flicker.
 DEFAULT_MIN_SCORE = 0.25
 
@@ -325,7 +329,11 @@ async def _handle_message(msg) -> None:
         if payload is None:
             return   # nothing drawable this frame; not an error
         from services.event_bus_service import publish_tracks
+        from services.track_history import record as record_history
 
+        # Kept for playback (services/track_history), stamped with the
+        # frame's capture time from the raw payload.
+        record_history(camera_id, TIER0_SOURCE, payload, raw)
         await publish_tracks(camera_id=camera_id, payload=payload)
     except Exception as exc:  # noqa: BLE001
         _dropped += 1
@@ -459,7 +467,9 @@ async def _handle_app_message(msg) -> None:
             return
         out["source"] = f"app:{app_id}"
         from services.event_bus_service import publish_tracks
+        from services.track_history import record as record_history
 
+        record_history(camera_id, out["source"], out, raw)
         await publish_tracks(camera_id=camera_id, payload=out, task="overlay")
     except Exception as exc:  # noqa: BLE001
         _dropped += 1

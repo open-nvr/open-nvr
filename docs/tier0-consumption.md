@@ -20,6 +20,7 @@ are deliberately different, and the difference is why an app can look
 // Tier-0, opennvr.inference.tier0.cam1.completed
 { "schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "cam1",
   "seq": 41, "ts": 1234.5, "wall_ts": 1755700000.0,
+  "capture_wall_ts": 1755699999.71,
   "frame": { "w": 1920, "h": 1080 }, "calibrating": false,
   "tracks": [ { "id": 3, "label": "person", "score": 0.91,
                 "box": [768, 432, 960, 540],     // PIXELS, not normalised
@@ -34,6 +35,9 @@ Three traps live in that payload:
 * **`ts` is `time.monotonic()`, not a date.** It counts from an arbitrary
   origin (typically boot). Store it as a timestamp and every record lands
   near 1970. Use **`wall_ts`** (epoch seconds) for anything time-related.
+  `wall_ts` is when the result was published, after inference; for
+  lining a frame up against recorded video use **`capture_wall_ts`**
+  (when the frame was decoded, epoch seconds; absent from older images).
 
 ## Detector apps: one flag
 

@@ -41,6 +41,7 @@ import {
   Download,
   Upload,
   MousePointerClick,
+  ScanEye,
 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import {
@@ -258,6 +259,21 @@ export function SyncPlayback() {
   const [playing, setPlaying] = useState(false)
   const [rateIdx, setRateIdx] = useState(RATE_1X)
   const [muted, setMuted] = useState(false)
+  // Detection boxes kept with the recordings — the playback twin of Live
+  // View's switch, remembered on its own. On by default: reviewing what
+  // was detected, and when, is what they are for.
+  const [showDetections, setShowDetections] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('playback-detections') !== 'off'
+    } catch {
+      return true
+    }
+  })
+  const toggleDetections = () => setShowDetections((prev) => {
+    const next = !prev
+    try { localStorage.setItem('playback-detections', next ? 'on' : 'off') } catch { /* private mode */ }
+    return next
+  })
   const [view, setView] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
   const [zoomIdx, setZoomIdx] = useState(0)
   const [previewMs, setPreviewMs] = useState<number | null>(null)
@@ -918,6 +934,7 @@ export function SyncPlayback() {
                 muted={muted || cam.camera_id !== activeId}
                 active={cam.camera_id === activeId}
                 onActivate={() => setActiveId(cam.camera_id)}
+                showDetections={showDetections}
                 {...(cameraAspects[cam.camera_id] ?? {})}
               />
             ))
@@ -953,6 +970,23 @@ export function SyncPlayback() {
           )}
 
           <div className="flex-1" />
+
+          {/* Detection boxes on/off — lit when on, as on Live View. */}
+          <button
+            onClick={toggleDetections}
+            aria-pressed={showDetections}
+            aria-label={t('live.boxes')}
+            title={showDetections
+              ? `${t('live.boxes')}: ${t('playback.boxesOn')}`
+              : `${t('live.boxes')}: ${t('playback.boxesOff')}`}
+            className={`mr-1 p-1 transition-colors ${
+              showDetections
+                ? 'text-[var(--accent)] bg-[var(--panel)]'
+                : 'text-[var(--text-dim)] hover:bg-[var(--panel)]'
+            }`}
+          >
+            <ScanEye size={14} />
+          </button>
 
           <div className="flex items-center overflow-hidden border border-[var(--border)]">
             {ZOOMS.map((z, i) => (
