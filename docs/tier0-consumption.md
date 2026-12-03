@@ -39,6 +39,18 @@ Three traps live in that payload:
   lining a frame up against recorded video use **`capture_wall_ts`**
   (when the frame was decoded, epoch seconds; absent from older images).
 
+## Gate records share the subject tree
+
+`opennvr.inference.tier0.>` also delivers the gate's decision records
+(`opennvr.tier0.gate.v1`, on `<camera>.gate`). They carry `decisions`
+and no `tracks`, so code that reads every Tier-0 message as a frame sees
+an empty scene between real frames.
+
+* A `Detector` with `consume_tier0` skips them: they never reach
+  `on_detections` and do not refresh `/health`.
+* A whole-event app checks `opennvr_app_sdk.is_tier0_frame(event)` before
+  reading `tracks`, or subscribes to `opennvr.inference.tier0.*.completed`.
+
 ## Detector apps: one flag
 
 For apps built on the SDK's `Detector`, the bridge is built in — turn it
@@ -80,7 +92,7 @@ them — so it must parse `tracks` itself:
 
 ```python
 labels = [d["label"] for d in (event.get("result") or {}).get("detections", [])]
-if not labels:                                  # Tier-0 shape
+if not labels and is_tier0_frame(event):        # Tier-0 shape, not a gate record
     labels = list(dict.fromkeys(
         str(t["label"]) for t in event.get("tracks") or [] if t.get("label")))
 ```

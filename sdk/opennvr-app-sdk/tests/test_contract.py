@@ -934,3 +934,83 @@ def test_recovering_clears_the_verdict():
     health = det.health_snapshot()
     assert health["ready"] is True
     assert "not_ready" not in health
+
+
+# ── Tier-0: what counts as a frame (review round 3) ────────────────
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("tracks", [None, "missing"])
+@_pytest.mark.parametrize("schema", ["opennvr.tier0.v1", "missing"])
+def test_tier0_v1_null_or_missing_tracks_is_an_empty_frame(schema, tracks, caplog):
+    """A publisher that sends tracks null when the scene empties: the app
+    must get the empty frame (an occupancy count returns to zero), it is
+    counted as seen, and nothing is logged about a skipped schema."""
+    ev = _tier0_ev()
+    if tracks == "missing":
+        del ev["tracks"]
+    else:
+        ev["tracks"] = tracks
+    if schema == "missing":
+        del ev["schema"]
+    det = _FrameRecorder(_cfg(consume_tier0=True), AlertDispatcher([_RecorderChannel()]))
+    with caplog.at_level("WARNING", logger="opennvr_app_sdk.detector"):
+        det.handle_event(_tier0_ev())
+        det.handle_event(ev)
+    assert [len(f) for f in det.frames] == [1, 0]
+    assert det._events_seen == 2
+    assert not [r for r in caplog.records if "skipping Tier-0" in r.getMessage()]
+
+
+def test_tier0_gate_record_without_adapter_field_is_still_tier0():
+    """Recognised by schema family, so it neither reaches on_detections nor
+    counts as seen; and an app that does not consume Tier-0 is not kept
+    looking fresh by it."""
+    gate = _gate_ev()
+    del gate["adapter"]
+    det = _FrameRecorder(_cfg(consume_tier0=True), AlertDispatcher([_RecorderChannel()]))
+    assert det.handle_event(gate) == []
+    assert det.frames == [] and det._events_seen == 0
+    plain = _detector()
+    assert plain.handle_event(gate) == []
+    assert plain._events_seen == 0
+
+
+def test_tier0_frame_without_adapter_field_is_bridged():
+    ev = _tier0_ev()
+    del ev["adapter"]
+    det = _detector(_cfg(consume_tier0=True))
+    assert len(det.handle_event(ev)) == 1
+
+
+def test_adapter_events_are_untouched_by_the_tier0_checks():
+    """An ordinary adapter event has no Tier-0 schema or adapter name; it
+    goes down the detections path and counts as seen, as before."""
+    det = _FrameRecorder(_cfg(consume_tier0=True), AlertDispatcher([_RecorderChannel()]))
+    det.handle_event({"camera_id": "cam-1", "adapter_name": "yolov8",
+                      "result": {"detections": [{"label": "person", "score": 0.9}]}})
+    assert [len(f) for f in det.frames] == [1]
+    assert det._events_seen == 1
+
+
+def test_tier0_stream_through_the_raw_handler_frame_gate_interleaved():
+    """The whole path a NATS message takes (_handle_raw: bytes in), with the
+    stream a real camera produces: a frame and a gate record per processed
+    frame, then the scene empties."""
+    import json as _json
+    det = _FrameRecorder(_cfg(consume_tier0=True), AlertDispatcher([_RecorderChannel()]))
+    two = _tier0_ev()
+    two["tracks"] = two["tracks"] + [dict(two["tracks"][0], id=2)]
+    stream = [
+        ("opennvr.inference.tier0.cam-1.completed", two),
+        ("opennvr.inference.tier0.cam-1.gate", _gate_ev()),
+        ("opennvr.inference.tier0.cam-1.completed", two),
+        ("opennvr.inference.tier0.cam-1.gate", _gate_ev()),
+        ("opennvr.inference.tier0.cam-1.completed", _tier0_ev()),
+        ("opennvr.inference.tier0.cam-1.gate", _gate_ev()),
+    ]
+    for subject, payload in stream:
+        det._handle_raw(_json.dumps(payload).encode(), subject=subject)
+    assert [len(f) for f in det.frames] == [2, 2, 1]     # never a 0 in between
+    assert det._events_seen == 3

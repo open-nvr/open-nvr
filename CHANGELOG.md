@@ -28,6 +28,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     decoded. Boxes are placed by that time, not by when the detector
     finished.
 
+- **App SDK 0.15.0: `is_tier0_frame` and `is_tier0_event`.** One test for
+  "is this Tier-0 record a detection frame", used by `Detector`, the cookbook
+  and the camera agent. See *Fixed* below for what it corrects.
+
 - **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
   - *Start a N-day trial*, with the app's own terms;
   - the days left while a trial runs;
@@ -168,6 +172,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the first app released this way; release manifests no longer pin it.
 
 ### Fixed
+
+- **Apps counting from Tier-0 no longer drop to zero between frames.** The
+  detector publishes a gate decision record next to each detection frame, on
+  the same subjects. Apps read it as a frame with nothing in it:
+  - an SDK `Detector` with `consume_tier0` passed it to `on_detections` as an
+    empty frame, so an occupancy count flickered to zero;
+  - the camera agent answered "nothing detected right now" when the gate
+    record was the newest one.
+
+  Both now skip gate records, and a skipped record no longer keeps an app's
+  `/health` looking fresh. The agent's *detection events* self-check reports
+  degraded when detection frames have stopped but gate records still arrive.
 
 - **The App Catalog fits its cards, and a phone.** On a licensed app's card
   the licence key box kept its full width, so "Save & verify" and

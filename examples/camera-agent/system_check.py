@@ -32,6 +32,27 @@ _STATUS_ICON = {OK: "✅", DEGRADED: "⚠️", DOWN: "❌"}
 CheckFn = Callable[[], Awaitable[tuple[str, str]]]
 
 
+def tier0_flow_status(frame_age: float | None, any_age: float | None,
+                      *, stale_after_s: float = 10.0) -> tuple[str, str]:
+    """The "detection events" verdict, from two ages in seconds.
+
+    ``frame_age``: the newest Tier-0 detection FRAME. ``any_age``: the newest
+    Tier-0 record of any kind, gate decision records included. Both matter:
+    a gate record proves the pipeline is publishing, and only a frame can
+    answer "what is there". Frames that stopped while other records keep
+    arriving is a fault, and one that either age alone would hide."""
+    if any_age is None:
+        return DEGRADED, ("subscriber up, but no Tier-0 events received yet "
+                          "(quiet scene, or detect-pipeline down)")
+    if frame_age is None:
+        return DEGRADED, (f"Tier-0 is publishing (newest record {any_age:.0f}s ago) "
+                          "but no detection frame has arrived")
+    if frame_age - any_age > stale_after_s:
+        return DEGRADED, (f"detection frames stopped (newest {frame_age:.0f}s ago) while "
+                          f"other Tier-0 records still arrive (newest {any_age:.0f}s ago)")
+    return OK, f"Tier-0 events flowing (newest frame {frame_age:.0f}s ago)"
+
+
 @dataclass
 class CheckResult:
     name: str

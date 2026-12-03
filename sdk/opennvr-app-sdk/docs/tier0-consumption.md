@@ -45,6 +45,42 @@ flag when one is available.
 `GET <pipeline_metrics_origin>/best_frame?camera=<camera>&track=<id>` (JPEG, `404`
 if none yet). Omit `&track=` to get the camera's most-recent best frame.
 
+## The other record on the same subjects: gate decisions
+
+The Tier-0 tree carries a second kind of record. For each processed frame the
+gate may publish its decisions to `opennvr.inference.tier0.<camera>.gate`:
+
+```jsonc
+{
+  "schema": "opennvr.tier0.gate.v1",
+  "adapter": "tier0",
+  "camera_id": "front",
+  "escalated": 0, "suppressed": 1, "shadow": true,
+  "decisions": [ { "id": 1, "label": "person", "escalate": false, "reason": "..." } ]
+}
+```
+
+It has **no `tracks`**. A subscription to `opennvr.inference.tier0.>` receives
+it, and `snapshot_from_event` turns it into an empty snapshot, which reads as
+"nothing in view" right after a frame that showed two people.
+
+* A `Detector` with `consume_tier0` skips it for you. It never reaches
+  `on_detections` and does not count towards `/health`.
+* Code that reads payloads itself checks first:
+
+```python
+from opennvr_app_sdk import is_tier0_frame, snapshot_from_event
+
+if is_tier0_frame(event_payload):
+    snap = snapshot_from_event(event_payload)
+```
+
+`is_tier0_frame` is true for `opennvr.tier0.v1` and for schema-less records
+from older pipelines (null or missing `tracks` there means an empty scene),
+false for the gate record, and for any other schema true only when it carries
+a `tracks` list. Subscribing to `opennvr.inference.tier0.*.completed` avoids
+receiving gate records at all.
+
 ## Using the SDK helpers
 
 The App SDK provides both primitives so you don't re-implement them:
@@ -52,7 +88,8 @@ The App SDK provides both primitives so you don't re-implement them:
 ```python
 from opennvr_app_sdk import snapshot_from_event, BestFrameClient
 
-# 1) Metadata — parse a Tier-0 event you received on the bus:
+# 1) Metadata — parse a Tier-0 event you received on the bus
+#    (a detection frame: check is_tier0_frame on a tier0.> subscription):
 snap = snapshot_from_event(event_payload)   # event_payload = decoded JSON dict
 snap.counts            # {"person": 1, "car": 2}
 snap.present("person") # True

@@ -88,7 +88,7 @@ Lower-level helpers that predate the client and remain public:
 `filter_cameras_for_skill(...)`, `full_frame_polygon()`, `EventsClient`
 / `StoredEvent` (async event search), `KaiCClient` / `KaiCError`
 (direct KAI-C HTTP), and the Tier-0 helpers `Tier0Snapshot`,
-`snapshot_from_event`, `tier0_to_detections`, `is_tier0_subject`, `is_tier0_frame`,
+`snapshot_from_event`, `tier0_to_detections`, `is_tier0_subject`, `is_tier0_frame`, `is_tier0_event`,
 `describe_counts`, `BestFrameClient`, `make_best_frame_fetch`.
 
 ## Raise alerts

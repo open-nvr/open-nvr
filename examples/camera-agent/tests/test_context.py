@@ -332,3 +332,33 @@ def test_last_tier0_seen_with_only_gate_records():
     ))
     assert ctx.latest_inference("front", adapter="tier0") is None
     assert ctx.last_tier0_seen("front") is not None
+
+
+def test_latest_inference_keeps_a_v1_frame_with_null_tracks():
+    """A v1 record with tracks null is an empty scene, not a non-frame: it
+    is the newest result, and reads as nothing in view."""
+    ctx = CameraContext(cameras=[])
+    seen = _parse_inference_event(
+        "opennvr.inference.tier0.front.completed",
+        {"schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "front",
+         "tracks": [{"id": 1, "label": "person"}]},
+    )
+    empty = _parse_inference_event(
+        "opennvr.inference.tier0.front.completed",
+        {"schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "front",
+         "tracks": None},
+    )
+    ctx.record_event(seen)
+    ctx.record_event(empty)
+    assert ctx.latest_inference("front", adapter="tier0") is empty
+
+
+def test_the_sdk_the_agent_runs_on_has_the_frame_test():
+    """context.py imports is_tier0_frame at module top; pyproject asks for
+    the first SDK that has it."""
+    import pathlib
+
+    import opennvr_app_sdk
+    assert callable(opennvr_app_sdk.is_tier0_frame)
+    pyproject = (pathlib.Path(__file__).parent.parent / "pyproject.toml").read_text()
+    assert '"opennvr-app-sdk>=0.15.0"' in pyproject

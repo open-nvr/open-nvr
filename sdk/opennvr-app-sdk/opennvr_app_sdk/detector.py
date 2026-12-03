@@ -66,7 +66,9 @@ from .manifest import AppManifest
 from .nats_loop import NatsSubscriberMixin
 from .state import KeyedState
 from .state import keyed_state as _keyed_state
-from .tier0 import TIER0_GATE_SCHEMA, is_tier0_frame, tier0_to_detections
+from .tier0 import (
+    TIER0_GATE_SCHEMA, is_tier0_event, is_tier0_frame, tier0_to_detections,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -179,8 +181,8 @@ class Detector(ContractMixin, NatsSubscriberMixin):
             return
         seen.add(key)
         logger.warning(
-            "skipping Tier-0 records with schema %s: no tracks list, so not "
-            "a detection frame (logged once)", key,
+            "skipping Tier-0 records with schema %s: not a known detection "
+            "schema and no tracks list (logged once)", key,
         )
 
     def handle_event(self, event: Any) -> list[Alert]:
@@ -192,13 +194,9 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         # Contract counters (spec §03): every decoded event counts as
         # "seen" — /health's last_event_age_s is stall detection for
         # the pipe, not a per-shape metric.
-        is_tier0 = (
-            isinstance(event, dict)
-            and (
-                event.get("schema") == "opennvr.tier0.v1"
-                or event.get("adapter") == "tier0"
-            )
-        )
+        # By adapter OR by schema family: a Tier-0 record that lacks one of
+        # the two fields must not take the adapter path and count as seen.
+        is_tier0 = is_tier0_event(event)
         if is_tier0 and not self.consume_tier0:
             # Not counted as "seen": tier0 publishes per-frame, and letting it
             # refresh last_event_age_s would mask a stalled adapter for apps

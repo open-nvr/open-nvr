@@ -40,6 +40,9 @@ TIER0_SUBJECT_PREFIX = "opennvr.inference.tier0."
 #: subject tree and with the same ``adapter`` as detection frames, but it is
 #: an audit of what the gate decided and carries no ``tracks``.
 TIER0_GATE_SCHEMA = "opennvr.tier0.gate.v1"
+#: The detection frame's schema, and the prefix every Tier-0 schema shares.
+TIER0_FRAME_SCHEMA = "opennvr.tier0.v1"
+TIER0_SCHEMA_PREFIX = "opennvr.tier0."
 
 # Irregular plurals worth getting right for the COCO labels detectors emit most;
 # everything else takes a trailing 's'.
@@ -55,20 +58,43 @@ def is_tier0_subject(subject: str) -> bool:
     return subject.startswith(TIER0_SUBJECT_PREFIX)
 
 
+def is_tier0_event(payload: Any) -> bool:
+    """True if a decoded bus payload comes from Tier-0, whatever kind of
+    record it is: ``adapter`` is ``tier0``, or the schema is in the
+    ``opennvr.tier0.`` family. Either is enough, so a record that lacks one
+    of the two fields is still recognised."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("adapter") == TIER0_ADAPTER:
+        return True
+    schema = payload.get("schema")
+    return isinstance(schema, str) and schema.startswith(TIER0_SCHEMA_PREFIX)
+
+
 def is_tier0_frame(payload: Any) -> bool:
     """True if a Tier-0 payload is a detection frame, the record that says
     what is in view.
 
-    A gate decision record (``opennvr.tier0.gate.v1``) is not one, and neither
-    is any record without a ``tracks`` list. Read as a frame, such a record
-    looks like an empty scene, and an app that counts what is in view drops to
-    zero until the next real frame. The schema is not matched against one
-    known version, so a later detection schema that still carries ``tracks``
-    keeps working, and so does an older pipeline that sent no schema."""
+    * The gate decision record (``opennvr.tier0.gate.v1``) is never a frame.
+    * ``opennvr.tier0.v1``, or no schema at all (older pipelines), is always
+      a frame. ``tracks`` that is null or missing means an empty scene, as
+      it did before this check existed.
+    * Any other schema is a frame only if it carries a ``tracks`` list. So a
+      later detection schema keeps working, and a new kind of audit record
+      does not read as an empty scene.
+
+    Read as a frame, a non-frame record looks like "nothing in view", and an
+    app that counts what is in view drops to zero until the next real frame.
+    Use this on payloads from the Tier-0 tree (:func:`is_tier0_subject`,
+    :func:`is_tier0_event`); it does not itself tell Tier-0 from other
+    adapters."""
     if not isinstance(payload, dict):
         return False
-    if payload.get("schema") == TIER0_GATE_SCHEMA:
+    schema = payload.get("schema")
+    if schema == TIER0_GATE_SCHEMA:
         return False
+    if schema is None or schema == TIER0_FRAME_SCHEMA:
+        return True
     return isinstance(payload.get("tracks"), list)
 
 
