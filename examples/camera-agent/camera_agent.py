@@ -5816,9 +5816,11 @@ class CameraAgentRuntime:
                 return DOWN, "NATS subscriber is not running — no detection events reach the agent"
             newest = None
             for cid in cam_ids:
-                ev = self.context.latest_inference(cid, adapter="tier0")
-                if ev is not None:
-                    age = time.time() - ev.received_at
+                # Any Tier-0 record, gate audit records included: this asks
+                # whether the pipeline is publishing, not what it saw.
+                seen = self.context.last_tier0_seen(cid)
+                if seen is not None:
+                    age = time.time() - seen
                     newest = age if newest is None else min(newest, age)
             if newest is None:
                 return DEGRADED, ("subscriber up, but no Tier-0 events received yet "

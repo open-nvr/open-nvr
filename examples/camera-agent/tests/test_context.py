@@ -306,7 +306,29 @@ def test_latest_inference_skips_tier0_gate_records():
     )
     ctx.record_event(frame)
     ctx.record_event(gate)
+    # Any other record without a tracks list is not a result either.
+    other = _parse_inference_event(
+        "opennvr.inference.tier0.front.audit",
+        {"schema": "opennvr.tier0.audit.v1", "adapter": "tier0", "camera_id": "front"},
+    )
+    ctx.record_event(other)
     latest = ctx.latest_inference("front", adapter="tier0")
     assert latest is frame
+    # Liveness does count them: the pipeline is publishing.
+    assert ctx.last_tier0_seen("front") == other.received_at
+    assert ctx.last_tier0_seen("nowhere") is None
     # The gate record stays in the ring: it is still proof the pipeline is up.
-    assert len(ctx.recent_events(camera_id="front", window_seconds=60)) == 2
+    assert len(ctx.recent_events(camera_id="front", window_seconds=60)) == 3
+
+
+def test_last_tier0_seen_with_only_gate_records():
+    """Frames dropped, gate records still arriving: no result to read, but
+    the pipeline is alive, and the health check must not call it down."""
+    ctx = CameraContext(cameras=[])
+    ctx.record_event(_parse_inference_event(
+        "opennvr.inference.tier0.front.gate",
+        {"schema": "opennvr.tier0.gate.v1", "adapter": "tier0", "camera_id": "front",
+         "decisions": []},
+    ))
+    assert ctx.latest_inference("front", adapter="tier0") is None
+    assert ctx.last_tier0_seen("front") is not None

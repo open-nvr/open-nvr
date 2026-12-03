@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
 from frame_sources import FrameSource, FrameSourceError
+from opennvr_app_sdk import is_tier0_frame
 
 logger = logging.getLogger(__name__)
 
@@ -512,19 +513,32 @@ class CameraContext:
         always-on Tier-0 stream with **no new inference** — the detection already
         ran; we just read its latest result off the ring.
 
-        For Tier-0 that means the newest detection FRAME. The gate's decision
-        records share the adapter name and the ring, and carry no tracks: read
-        as the latest result, one answers "nothing there" right after a frame
-        that showed two people."""
+        For Tier-0 that means the newest detection FRAME (the SDK's
+        ``is_tier0_frame``, the same test its detectors use). The gate's
+        decision records share the adapter name and the ring, and carry no
+        tracks: read as the latest result, one answers "nothing there" right
+        after a frame that showed two people."""
         ring = self._events.get(camera_id) if camera_in_scope(camera_id) else None
         if not ring:
             return None
         for ev in reversed(ring):            # newest-first
             if ev.adapter != adapter:
                 continue
-            if (ev.raw or {}).get("schema") == _TIER0_GATE_SCHEMA:
+            if adapter == "tier0" and not is_tier0_frame(ev.raw):
                 continue
             return ev
+        return None
+
+    def last_tier0_seen(self, camera_id: str) -> float | None:
+        """When Tier-0 last published ANYTHING for a camera, or None.
+
+        Liveness, not a result: gate decision records count here, because an
+        audit record is still proof the pipeline is up and watching the
+        camera. For what the camera shows, use :meth:`latest_inference`."""
+        ring = self._events.get(camera_id) if camera_in_scope(camera_id) else None
+        for ev in reversed(ring or ()):      # newest-first
+            if ev.adapter == "tier0":
+                return ev.received_at
         return None
 
     # ── App alert ring (app door — read/relay) ─────────────────────
@@ -761,11 +775,6 @@ def _parse_inference_event(
         summary=summary,
         raw=payload,
     )
-
-
-#: The detect-pipeline's gate decision record (bus.py GATE_SCHEMA). Kept in
-#: the ring (it is proof the pipeline is alive) but never a detection result.
-_TIER0_GATE_SCHEMA = "opennvr.tier0.gate.v1"
 
 
 def _adapter_from_subject(subject: str) -> str:
