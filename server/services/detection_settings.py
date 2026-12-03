@@ -73,6 +73,11 @@ class DetectionSettingsIn(BaseModel):
     # full-resolution evidence from the same frame) — the per-camera
     # switch that lets the two be compared on the same scene.
     detect_stream: Literal["auto", "sub", "main"] | None = None
+    # Keep this camera's detection boxes for playback (services/
+    # track_history). None = follow the site setting; False = never keep
+    # them for this camera. Core's own concern: it is not sent to the
+    # pipeline (see for_pipeline), so changing it restarts no worker.
+    keep_boxes: bool | None = None
     object_filters: dict[str, ObjectFilterIn] | None = None
 
     @field_validator("object_filters")
@@ -116,6 +121,19 @@ def normalize(raw: Any) -> dict[str, Any]:
         return DetectionSettingsIn.model_validate(raw).stored() or {}
     except Exception:
         return {}
+
+
+#: Fields core keeps for itself: never in the record the pipeline reads.
+CORE_ONLY_FIELDS = ("keep_boxes",)
+
+
+def for_pipeline(raw: Any) -> dict[str, Any]:
+    """The record as the detect-pipeline gets it: without core's own fields,
+    so changing one of them is not a spec change that restarts the worker."""
+    out = normalize(raw)
+    for k in CORE_ONLY_FIELDS:
+        out.pop(k, None)
+    return out
 
 
 def serialize(camera) -> dict[str, Any]:

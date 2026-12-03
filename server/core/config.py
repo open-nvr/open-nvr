@@ -442,6 +442,11 @@ class Settings(BaseSettings):
     # tail; a phantom (never re-scanned) ages to minutes and drops out.
     # Widen on sites with many tracks per camera or a low DETECT_FPS.
     detection_overlay_draw_window_s: float = 8.0
+    # Keep the overlay's boxes next to the recordings (``.tracks/`` under
+    # the recordings root, gzip JSON lines per camera-hour) so playback can
+    # draw what was detected when. They age out with the footage. Needs
+    # detection_overlay_enabled: only boxes that reach the overlay are kept.
+    detection_tracks_history_enabled: bool = True
 
     # Self-service sign-up (``POST /auth/register`` → a viewer account).
     # Off by default: an NVR's users are created by its administrator

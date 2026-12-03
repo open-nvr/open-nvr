@@ -28,6 +28,8 @@ import { ZoomSurface } from './ZoomSurface'
 import { useTranslation } from '../i18n'
 import { loadHls } from '../lib/loadHls'
 import type { TimelineSegment } from './PlaybackTimeline'
+import { DetectionOverlay } from './VideoPlayer/DetectionOverlay'
+import { recordedDetectionFeed, RECORDED_STALE_MS } from '../lib/recordedDetections'
 
 interface SyncPlaybackTileProps {
   cameraId: number
@@ -46,6 +48,8 @@ interface SyncPlaybackTileProps {
   onActivate: () => void
   /** Per-camera display-aspect override — see lib/aspect.ts (issue #354). */
   displayAspectOverride?: AspectOverride | null
+  /** Draw the detection boxes kept with the recording. */
+  showDetections?: boolean
 }
 
 type TileStatus = 'idle' | 'loading' | 'ok' | 'gap' | 'live' | 'error'
@@ -72,6 +76,7 @@ export function SyncPlaybackTile({
   active,
   onActivate,
   displayAspectOverride,
+  showDetections = false,
 }: SyncPlaybackTileProps) {
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -99,6 +104,19 @@ export function SyncPlaybackTile({
 
   const [status, setStatus] = useState<TileStatus>('idle')
   const [buffering, setBuffering] = useState(false)
+  const statusRef = useRef<TileStatus>(status)
+  statusRef.current = status
+
+  // The wall-clock instant the picture shows — the clock the stored boxes
+  // are replayed against. Read from the <video> itself, not the master
+  // clock: the master leads the picture by up to the drift tolerance, and
+  // a box must sit on the frame that is actually on screen.
+  const detectionFeed = useMemo(() => recordedDetectionFeed(() => {
+    const el = videoRef.current
+    const w = windowRef.current
+    if (!el || !w || statusRef.current !== 'ok' || el.readyState < 2) return null
+    return w.startMs + el.currentTime * 1000
+  }), [])
 
   const teardownMedia = useCallback(() => {
     if (hlsRef.current) {
@@ -392,12 +410,28 @@ export function SyncPlaybackTile({
           stream is not the size to show it at — see lib/aspect.ts (#354). */}
       <AspectFrame aspect={videoAspect}>
         <ZoomSurface>
-          <video
-            ref={videoRef}
-            className={`block w-full h-full ${stretched ? 'object-fill' : 'object-contain'}`}
-            playsInline
-            crossOrigin="anonymous"
-          />
+          <div className="relative w-full h-full">
+            <video
+              ref={videoRef}
+              className={`block w-full h-full ${stretched ? 'object-fill' : 'object-contain'}`}
+              playsInline
+              crossOrigin="anonymous"
+            />
+            {/* Boxes kept with the recording, over the picture they were
+                detected on. Inside the zoom layer, so they zoom with it;
+                the frame box is the video box, as on the live player. */}
+            {showDetections && (
+              <DetectionOverlay
+                cameraId={cameraId}
+                feed={detectionFeed}
+                staleMs={RECORDED_STALE_MS}
+                badge={false}
+                // Playback has no layer picker of its own: layers switched
+                // off on Live View stay off here.
+                scope="live"
+              />
+            )}
+          </div>
         </ZoomSurface>
       </AspectFrame>
 

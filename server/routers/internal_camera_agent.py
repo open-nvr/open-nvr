@@ -1193,6 +1193,7 @@ def list_camera_agent_sources(
     )
     # The operator's masks (services.masks), one query for the fleet: what
     # the detect-pipeline's motion gate and object filter must ignore.
+    from services.detection_settings import for_pipeline as detection_for_pipeline
     from services.detection_settings import normalize as normalize_detection
     from services.masks import masks_for_cameras
 
@@ -1358,7 +1359,8 @@ def list_camera_agent_sources(
                 **masks.get(int(cam.id), {"motion_masks": [], "object_masks": []}),
                 # This camera's overrides of the pipeline's global knobs
                 # (services/detection_settings.py). {} = inherit all.
-                "detection": normalize_detection(cam.detection_settings),
+                # Core-only fields (keep_boxes) stay out of it.
+                "detection": detection_for_pipeline(cam.detection_settings),
                 # An app needs this camera watched closely right now
                 # (services.skill_assignments, stay-active leases): no
                 # idle decode while it is true.

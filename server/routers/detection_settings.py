@@ -6,7 +6,8 @@ the detect-pipeline's global knobs (services/detection_settings.py).
 Same rule as zones and masks: seeing needs what seeing the camera needs;
 changing needs ``cameras.manage`` and the camera. PUT replaces the whole
 record; an empty body clears every override. The detect-pipeline picks a
-change up on its next reconcile tick (the camera's worker restarts).
+change up on its next reconcile tick (the camera's worker restarts) —
+except ``keep_boxes``, which is core's alone and applies in seconds.
 """
 
 from __future__ import annotations
@@ -56,4 +57,8 @@ async def put_detection_settings(
     audit_request(db, request, action="camera.detection_settings", user_id=current_user.id,
                   entity_type="camera", entity_id=camera.id,
                   details={"camera_id": camera.id, "from": before, "to": after})
+    if before.get("keep_boxes") != after.get("keep_boxes"):
+        from services import track_history
+
+        track_history.invalidate_policy()
     return ds.serialize(camera)

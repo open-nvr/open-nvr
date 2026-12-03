@@ -809,6 +809,18 @@ async def lifespan(app: FastAPI):
 
     spawn_background(background_live_state_sweeper(), name="live-state-sweeper")
 
+    # Detection boxes kept for playback: the consumer above queues each
+    # overlay frame; this writes them next to the recordings.
+    async def background_track_history_writer():
+        async def _loop():
+            from services.track_history import run_writer
+
+            await run_writer()
+
+        await run_consumer_forever("track history writer", _loop)
+
+    spawn_background(background_track_history_writer(), name="track-history-writer")
+
     # Server-described entities (HA-114): one resolver for the site.
     async def background_entity_states():
         async def _loop():
