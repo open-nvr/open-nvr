@@ -676,15 +676,25 @@ function Show-FirstTimeSetupToken {
     }
 
     Write-Color ""
+    # The code alone (core's banner prints it on its own line between two
+    # dashed lines); it is shown at the end, next to the address.
     if ($banner) {
-        $script:SetupTokenShown = $true
-        Write-Color "  🔑 First-time setup token (one-time use — copy into the UI):" Yellow
+        foreach ($l in ($banner -split "`r?`n")) {
+            # A letter or digit in it: not the dashed lines around the code.
+            # (Captured first: a second -match would overwrite $Matches.)
+            if ($l -match '^\s*([A-Za-z0-9_-]{20,})\s*$') {
+                $candidate = $Matches[1]
+                if ($candidate -match '[A-Za-z0-9]') { $script:SetupCode = $candidate; break }
+            }
+        }
+    }
+    if ($script:SetupCode) {
+        Write-Color "  [OK] First-time setup code ready (shown at the end)." Green
+    } elseif ($banner) {
+        # A banner whose code could not be picked out: show it as it is.
         Write-Color ""
         foreach ($line in ($banner -split "
 ")) { Write-Color ("  " + $line) White }
-        Write-Color ""
-        Write-Color "  Rejected as missing or invalid? It may already be used - run" DarkGray
-        Write-Color "  .\start.ps1 restart and paste the fresh token it prints." DarkGray
         Write-Color ""
     } else {
         # Healthy and no banner. That is what an install whose setup is
@@ -737,25 +747,36 @@ function Show-Banner {
     Write-Color ""
 }
 
+# The last lines of up/build: where to open OpenNVR and, on a first start,
+# the setup code next to it, in plain words (not core's API banner).
 function Show-RunningInfo {
-    $u = Get-EnvVar "DEFAULT_ADMIN_USERNAME"
-    if ([string]::IsNullOrWhiteSpace($u)) { $u = 'admin' }
-    Write-Color "  Web UI (local) → http://localhost:8000  (login: $u)" Cyan
-    Write-Color "  Web UI (HTTPS) → https://localhost/" Cyan
-    Write-Color "  Web UI (LAN)   → https://<this-host-ip>/" Cyan
-    Write-Color "  API Docs       → http://localhost:8000/docs" Cyan
-    # If an agent example is active, surface its demo URL(s) too. The agents
-    # serve their own https on the LAN (sign in with your OpenNVR account).
+    $ip = $env:OPENNVR_HOST_IP
+    if ([string]::IsNullOrWhiteSpace($ip)) { $ip = Get-EnvVar "OPENNVR_HOST_IP" }
+    Write-Color ""
+    Write-Host "    Open        " -NoNewline
+    if (-not [string]::IsNullOrWhiteSpace($ip)) {
+        Write-Host "https://$ip/" -NoNewline -ForegroundColor Cyan
+        Write-Host "      (on this machine: https://localhost/)" -ForegroundColor DarkGray
+    } else {
+        Write-Host "https://localhost/" -NoNewline -ForegroundColor Cyan
+        Write-Host "      (from another device: https://<this machine's address>/)" -ForegroundColor DarkGray
+    }
+    if ($script:SetupCode) {
+        Write-Host "    Setup code  " -NoNewline
+        Write-Host $script:SetupCode -ForegroundColor White
+    }
+    # An active agent example has its own page (sign in with your OpenNVR account).
     $exProfile = Get-EnvVar "OPENNVR_EXAMPLE_PROFILE"
     $example = Get-EnvVar "OPENNVR_EXAMPLE"
     if ($exProfile -in @('camera-agent', 'camera-agent-chat') -or $example -eq 'camera-agent') {
-        Write-Color "  Camera Agent   → https://localhost:9100/demo  (ask your cameras - voice or chat)" Cyan
-        Write-Color "  Camera Agent (LAN) → https://<this-host-ip>:9100/demo  (OpenNVR login)" Cyan
+        $agentHost = if ([string]::IsNullOrWhiteSpace($ip)) { 'localhost' } else { $ip }
+        Write-Color "    Camera Agent https://${agentHost}:9100/demo  (ask your cameras, by voice or chat)" Cyan
     }
-    if ($script:SetupTokenShown) {
-        Write-Color "  First visit opens the setup page: paste the setup token shown above." DarkGray
-    } else {
-        Write-Color "  First-time setup page opens automatically on first visit." DarkGray
+    if ($script:SetupCode) {
+        Write-Color ""
+        Write-Color "    Paste the code on the first page to create your admin account; it works once."
+        Write-Color "    The browser warns about the certificate the first time: click Advanced, then Accept the risk." DarkGray
+        Write-Color "    Code refused? Run .\start.ps1 restart for a new one." DarkGray
     }
 }
 
@@ -1348,6 +1369,7 @@ switch ($Command) {
         # reads what opennvr-core already printed. Says so if setup is complete.
         $ca = if (Test-Path ".env") { Get-ComposeArgs } else { @("-f", $ComposeFile) }
         Show-FirstTimeSetupToken -ComposeArgs $ca
+        if ($script:SetupCode) { Show-RunningInfo }
     }
 
     "refresh-net" {

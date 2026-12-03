@@ -2223,40 +2223,35 @@ EOF
     fi
 }
 
+# The last lines of up/build: where to open OpenNVR and, on a first start,
+# the setup code next to it. The code used to be printed in the middle, as
+# core's own log banner ("Pass this token in the `setup_token` field of
+# POST /auth/first-time-setup ..."), followed by the update runner's lines,
+# the URLs, a certificate tip and the API docs; "paste the setup token shown
+# above" then pointed at something already scrolled away (2026-12-03).
 print_access_urls() {
-    local admin_user="$1"
     local lan_ip
     lan_ip=$(detect_lan_ip)
-
+    echo ""
     if [ -n "$lan_ip" ]; then
-        echo -e "  Web UI (LAN)    → ${CYAN}https://${lan_ip}/${NC}  ${GRAY}(login: ${admin_user})${NC}"
+        echo -e "    Open        ${CYAN}https://${lan_ip}/${NC}      ${GRAY}(on this machine: https://localhost/)${NC}"
     else
-        echo -e "  Web UI (LAN)    → ${CYAN}https://<server-ip>/${NC}  ${GRAY}(login: ${admin_user})${NC}"
+        echo -e "    Open        ${CYAN}https://localhost/${NC}      ${GRAY}(from another device: https://<this machine's address>/)${NC}"
     fi
-    echo -e "  Web UI (local)  → ${CYAN}https://localhost/${NC}"
-    echo -e "  API Docs        → ${CYAN}https://localhost/docs${NC}"
-    # If an agent example is active, surface its demo URL(s) too. The agents
-    # serve their own https on the LAN (sign in with your OpenNVR account).
+    [ -z "${SETUP_CODE:-}" ] || echo -e "    Setup code  ${WHITE}${SETUP_CODE}${NC}"
+    # An active agent example has its own page (sign in with your OpenNVR account).
     _ex_profile="$(get_env_var OPENNVR_EXAMPLE_PROFILE 2>/dev/null)"
     _ex="$(get_env_var OPENNVR_EXAMPLE 2>/dev/null)"
     case "${_ex_profile}:${_ex}" in
         camera-agent:*|camera-agent-chat:*|*:camera-agent)
-            echo -e "  Camera Agent    → ${CYAN}https://localhost:9100/demo${NC}  ${GRAY}(ask your cameras — voice or chat)${NC}"
-            echo -e "  Camera Agent (LAN) → ${CYAN}https://<server-ip>:9100/demo${NC}  ${GRAY}(OpenNVR login)${NC}"
+            echo -e "    Camera Agent ${CYAN}https://${lan_ip:-localhost}:9100/demo${NC}  ${GRAY}(ask your cameras, by voice or chat)${NC}"
             ;;
     esac
-    echo ""
-    echo -e "  ${YELLOW}First visit:${NC} the browser will warn about a self-signed"
-    echo -e "  certificate. Click ${WHITE}Advanced → Accept the risk${NC}. The cert is"
-    echo -e "  generated locally and never leaves this machine."
-    if [ -z "$(get_env_var OPENNVR_HOST_IP 2>/dev/null)" ]; then
-        echo -e "  ${GRAY}Tip: set ${WHITE}OPENNVR_HOST_IP=${lan_ip:-<server-ip>}${GRAY} in .env to silence${NC}"
-        echo -e "  ${GRAY}     the CN/IP-mismatch part of the warning on next regenerate.${NC}"
-    fi
-    if [ "${SETUP_TOKEN_SHOWN:-}" = 1 ]; then
-        echo -e "  ${GRAY}First visit opens the setup page: paste the setup token shown above.${NC}"
-    else
-        echo -e "  ${GRAY}First-time setup page opens automatically on first visit.${NC}"
+    if [ -n "${SETUP_CODE:-}" ]; then
+        echo ""
+        echo -e "    Paste the code on the first page to create your admin account; it works once."
+        echo -e "    ${GRAY}The browser warns about the certificate the first time: click Advanced, then Accept the risk.${NC}"
+        echo -e "    ${GRAY}Code refused? Run ${CYAN}./start.sh restart${GRAY} for a new one.${NC}"
     fi
 }
 
@@ -2411,6 +2406,13 @@ setup_state_from_db() {
     classify_setup_state "$rc" "$out"
 }
 
+# The code from core's banner: the one line that is nothing but the code
+# (server/main.py prints it between two dashed lines; token_urlsafe).
+setup_code_from_banner() {
+    printf '%s\n' "$1" | sed -n 's/^[[:space:]]*\([A-Za-z0-9_-]\{20,\}\)[[:space:]]*$/\1/p' \
+        | grep -m 1 '[A-Za-z0-9]'      # not the dashed lines around it
+}
+
 print_first_time_setup_token() {
     local compose_args="$1"
     local container="opennvr_core"   # container_name from docker-compose.*.yml
@@ -2515,15 +2517,15 @@ print_first_time_setup_token() {
         | tail -7 \
         || true)
 
-    if [ -n "$banner" ]; then
-        SETUP_TOKEN_SHOWN=1
-        echo ""
-        echo -e "  ${YELLOW}🔑 First-time setup token (one-time use — copy into the UI):${NC}"
+    # The code alone: the banner's other lines are core's API note. It is
+    # shown at the end, next to the address (print_access_urls).
+    [ -z "$banner" ] || SETUP_CODE=$(setup_code_from_banner "$banner")
+    if [ -n "${SETUP_CODE:-}" ]; then
+        echo -e "  ${GREEN}✓ First-time setup code ready (shown at the end).${NC}"
+    elif [ -n "$banner" ]; then
+        # A banner whose code could not be picked out: show it as it is.
         echo ""
         echo "$banner" | sed 's/^/  /'
-        echo ""
-        echo -e "  ${GRAY}Rejected as missing or invalid? It may already be used — run${NC}"
-        echo -e "  ${GRAY}./start.sh restart and paste the fresh token it prints.${NC}"
         echo ""
     else
         # Healthy and no banner. That is what an install whose setup is
@@ -2969,6 +2971,7 @@ case "$COMMAND" in
     # it says so and reminds you how to re-arm.
     ARGS=$(compose_args 2>/dev/null || echo "-f $COMPOSE_FILE")
     print_first_time_setup_token "$ARGS"
+    [ -z "${SETUP_CODE:-}" ] || print_access_urls
     ;;
 
   refresh-net)
