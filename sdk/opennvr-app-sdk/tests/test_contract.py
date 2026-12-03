@@ -775,6 +775,36 @@ def test_tier0_gate_record_never_reaches_on_detections():
     assert det.handle_event(_gate_ev()) == []
     det.handle_event(_tier0_ev())
     assert [len(f) for f in det.frames] == [1, 1]
+    # Not counted as seen: gate records that keep arriving must not keep
+    # last_event_age_s fresh once detection frames have stopped.
+    assert det._events_seen == 2
+
+
+def test_tier0_gate_record_not_counted_by_default():
+    det = _detector()
+    assert det.handle_event(_gate_ev()) == []
+    assert det._events_seen == 0
+
+
+def test_tier0_later_schema_with_tracks_still_bridged():
+    """The check rejects what is not a frame; it does not pin one schema
+    version, so a newer pipeline does not silence apps on an older SDK."""
+    ev = _tier0_ev()
+    ev["schema"] = "opennvr.tier0.v2"
+    det = _detector(_cfg(consume_tier0=True))
+    assert len(det.handle_event(ev)) == 1
+
+
+def test_tier0_unknown_record_without_tracks_skipped_and_logged_once(caplog):
+    ev = {"schema": "opennvr.tier0.other.v1", "adapter": "tier0", "camera_id": "cam-1"}
+    det = _FrameRecorder(_cfg(consume_tier0=True), AlertDispatcher([_RecorderChannel()]))
+    with caplog.at_level("WARNING", logger="opennvr_app_sdk.detector"):
+        assert det.handle_event(ev) == []
+        assert det.handle_event(ev) == []
+        det.handle_event(_gate_ev())
+    assert det.frames == [] and det._events_seen == 0
+    skipped = [r for r in caplog.records if "skipping Tier-0" in r.getMessage()]
+    assert len(skipped) == 1 and "opennvr.tier0.other.v1" in skipped[0].getMessage()
 
 
 def test_tier0_event_without_schema_still_bridged():

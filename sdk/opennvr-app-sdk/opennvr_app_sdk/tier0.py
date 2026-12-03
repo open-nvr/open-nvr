@@ -36,6 +36,10 @@ from typing import Any, Awaitable, Callable
 
 TIER0_ADAPTER = "tier0"
 TIER0_SUBJECT_PREFIX = "opennvr.inference.tier0."
+#: The gate's decision record: published on ``<camera>.gate``, in the same
+#: subject tree and with the same ``adapter`` as detection frames, but it is
+#: an audit of what the gate decided and carries no ``tracks``.
+TIER0_GATE_SCHEMA = "opennvr.tier0.gate.v1"
 
 # Irregular plurals worth getting right for the COCO labels detectors emit most;
 # everything else takes a trailing 's'.
@@ -43,8 +47,29 @@ _IRREGULAR_PLURALS = {"person": "people", "man": "men", "woman": "women"}
 
 
 def is_tier0_subject(subject: str) -> bool:
-    """True if a NATS subject is a Tier-0 inference event."""
+    """True if a NATS subject is in the Tier-0 tree.
+
+    The tree carries detection frames (``<camera>.completed``) and gate
+    decision records (``<camera>.gate``). Check the payload with
+    :func:`is_tier0_frame` before reading it as "what is in view"."""
     return subject.startswith(TIER0_SUBJECT_PREFIX)
+
+
+def is_tier0_frame(payload: Any) -> bool:
+    """True if a Tier-0 payload is a detection frame, the record that says
+    what is in view.
+
+    A gate decision record (``opennvr.tier0.gate.v1``) is not one, and neither
+    is any record without a ``tracks`` list. Read as a frame, such a record
+    looks like an empty scene, and an app that counts what is in view drops to
+    zero until the next real frame. The schema is not matched against one
+    known version, so a later detection schema that still carries ``tracks``
+    keeps working, and so does an older pipeline that sent no schema."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("schema") == TIER0_GATE_SCHEMA:
+        return False
+    return isinstance(payload.get("tracks"), list)
 
 
 @dataclass
@@ -97,7 +122,11 @@ class Tier0Snapshot:
 
 
 def snapshot_from_event(payload: dict[str, Any]) -> Tier0Snapshot:
-    """Parse a Tier-0 event payload (``opennvr.tier0.v1``) into a snapshot."""
+    """Parse a Tier-0 event payload (``opennvr.tier0.v1``) into a snapshot.
+
+    Any other record parses to an empty snapshot, which reads as "nothing in
+    view". On a subscription that also receives gate records, check
+    :func:`is_tier0_frame` first."""
     payload = payload or {}
     # Keep only dict tracks — the payload is whatever JSON arrived on the bus, so a
     # junk `tracks` (a string, or a list of ints) must degrade, not raise.

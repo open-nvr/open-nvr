@@ -288,3 +288,25 @@ async def test_get_frame_falls_back_to_the_source_when_the_pipeline_has_nothing(
     ctx2.set_latest_frame_fetch(broken)
     assert await ctx2.get_frame("front-porch") == b"rtsp-x"
 
+
+
+def test_latest_inference_skips_tier0_gate_records():
+    """A gate record shares Tier-0's adapter name and ring but has no tracks;
+    returned as the latest result it read as 'nothing there'."""
+    ctx = CameraContext(cameras=[])
+    frame = _parse_inference_event(
+        "opennvr.inference.tier0.front.completed",
+        {"schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "front",
+         "tracks": [{"id": 1, "label": "person"}]},
+    )
+    gate = _parse_inference_event(
+        "opennvr.inference.tier0.front.gate",
+        {"schema": "opennvr.tier0.gate.v1", "adapter": "tier0", "camera_id": "front",
+         "decisions": [{"id": 1, "label": "person", "escalate": False}]},
+    )
+    ctx.record_event(frame)
+    ctx.record_event(gate)
+    latest = ctx.latest_inference("front", adapter="tier0")
+    assert latest is frame
+    # The gate record stays in the ring: it is still proof the pipeline is up.
+    assert len(ctx.recent_events(camera_id="front", window_seconds=60)) == 2
