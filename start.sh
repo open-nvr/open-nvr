@@ -2640,7 +2640,7 @@ setup_unfinished() {
 warn_setup_unfinished() {
     echo -e "  ${YELLOW}⚠ Setup did not finish: the installer stopped before its last question,${NC}"
     echo -e "  ${YELLOW}  so the settings it never asked about kept their defaults (one-click apps,${NC}"
-    echo -e "  ${YELLOW}  webcams, the update runner, ...). Finish it: ${CYAN}./start.sh${YELLOW} and choose 1.${NC}"
+    echo -e "  ${YELLOW}  webcams, the update runner, ...). Finish it: ${CYAN}./start.sh${YELLOW}.${NC}"
 }
 
 # ── Missing images, downloaded before up ──────────────────
@@ -2863,25 +2863,16 @@ run_start() {
     fi
 
     if setup_unfinished && [ -t 0 ] && stdout_tty; then
-        # The installer stopped part-way (#1098): offer to finish it first.
-        # Install mode on an existing .env asks every question again with
-        # the answers so far as defaults, then starts OpenNVR.
+        # The installer stopped part-way (#1098): continue it. Install mode
+        # on an existing .env asks every question again with the answers so
+        # far as defaults, then starts OpenNVR. No menu: every question takes
+        # Enter, so finishing is as quick as skipping, and `./start.sh up`
+        # (documented, used by the updater and scripts) still starts as is.
         echo ""
-        echo -e "  ${YELLOW}The last setup stopped before it finished${NC}${GRAY} (for example, the SSH session${NC}"
-        echo -e "  ${GRAY}running it dropped). The questions after that point were never asked.${NC}"
-        echo -e "    ${WHITE}1)${NC} ${GRAY}Finish setup: your answers so far are the defaults, then start${NC}"
-        echo -e "    ${WHITE}2)${NC} ${GRAY}Start with the configuration as it is${NC}"
-        echo -e "    ${WHITE}3)${NC} ${GRAY}Quit${NC}"
+        echo -e "  ${YELLOW}Setup was not finished last time.${NC} Continuing it: the questions you"
+        echo -e "  already answered show your answers; press Enter to keep each one."
         echo ""
-        local resume
-        read -rp "  Your choice [1]: " resume
-        resume="${resume:-1}"
-        case "$resume" in
-            1) exec bash "$INSTALLER" ;;
-            2) run_up; return ;;
-            3) echo -e "  ${GRAY}Nothing started.${NC}"; exit 0 ;;
-            *) echo -e "  ${RED}Invalid choice: $resume${NC}"; exit 1 ;;
-        esac
+        exec bash "$INSTALLER"
     fi
 
     if [ -t 0 ] && stdout_tty; then
