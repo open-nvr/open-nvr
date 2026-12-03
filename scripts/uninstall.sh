@@ -221,12 +221,31 @@ pinned_images() {
     {
         cat "$ROOT"/docker-compose*.yml "$ROOT"/compose*.yml 2>/dev/null \
             | grep -E '^[[:space:]]*(-[[:space:]]*)?image:' | sed -E 's/^[^:]*image:[[:space:]]*//'
-        cat "$ROOT"/Dockerfile "$ROOT"/*/Dockerfile "$ROOT"/examples/*/Dockerfile "$ROOT"/docker-compose*.yml 2>/dev/null \
+        cat "$ROOT"/Dockerfile "$ROOT"/*/Dockerfile "$ROOT"/scripts/*/Dockerfile "$ROOT"/examples/*/Dockerfile "$ROOT"/docker-compose*.yml 2>/dev/null \
             | grep -E '^[[:space:]]*(FROM[[:space:]]|COPY[[:space:]].*--from=)' \
             | sed -E 's/^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?//; s/^[[:space:]]*COPY[[:space:]].*--from=//; s/[[:space:]].*$//'
+        # The image the updater verifies signatures with (scripts/update-host.sh).
+        sed -n 's/^UPD_COSIGN="\([^"@]*\).*/\1/p' "$ROOT"/scripts/update-host.sh 2>/dev/null
     } | sed -E 's/[[:space:]]*#.*$//; s/["'"'"']//g; s/\$\{[A-Za-z_0-9]+:-([^{}]*)\}/\1/g; s/\$\{[A-Za-z_0-9]+:-([^{}]*)\}/\1/g; s/[[:space:]]+$//' \
       | grep -vE '\$|^(ghcr\.io/open-nvr/|opennvr/)' \
       | grep -E '^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$' | grep -E '[:/]' | sort -u
+}
+
+# How to name an image for `docker image rm`. An image pulled by digest only
+# (the catalog pins apps and plugins: ghcr.io/open-nvr/sites@sha256:...) has
+# no tag, and "ghcr.io/open-nvr/sites:<none>", as docker images prints it, is
+# not a reference Docker accepts: removing it failed every time and was
+# reported as "still in use" (vms, 2026-12-02). Such an image is named by
+# repository@digest, a fully untagged one by its id.
+# $1 repository:tag, $2 id, $3 digest.
+image_ref() {
+    case "$1" in
+        "<none>:<none>") printf '%s' "$2" ;;
+        *:"<none>")
+            if [ -n "$3" ] && [ "$3" != "<none>" ]; then printf '%s@%s' "${1%:<none>}" "$3"
+            else printf '%s' "$2"; fi ;;
+        *) printf '%s' "$1" ;;
+    esac
 }
 
 # An image a container of another stack runs is never ours to remove.
@@ -279,23 +298,26 @@ collect() {
     local labelled="" id
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        while IFS='|' read -r line id size; do
+        while IFS='|' read -r line id size digest; do
             [ -n "$line" ] || continue
-            [ "$line" != "<none>:<none>" ] || line="$id"
+            line=$(image_ref "$line" "$id" "$digest")
             labelled=$(add_line "$labelled" "$line")
-        done <<< "$(docker images --filter "label=com.docker.compose.project=$p" --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}')"
+        done <<< "$(docker images --filter "label=com.docker.compose.project=$p" --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}|{{.Digest}}')"
     done <<< "$PROJECTS"
 
     IMAGES=""; IMAGES_MB=0; BASE_IMAGES=""; BASE_MB=0
     local ours size pinned
     pinned="$(pinned_images)"
-    while IFS='|' read -r line id size; do
-        [ -n "$line" ] || continue
-        [ "$line" != "<none>:<none>" ] || line="$id"
+    local name
+    while IFS='|' read -r name id size digest; do
+        [ -n "$name" ] || continue
+        # Whose it is goes by the repository; what to remove by the reference
+        # (Docker 29 prints no digest for a digest-pinned pull: then its id).
+        line=$(image_ref "$name" "$id" "$digest")
         used_elsewhere "$line" && continue
         ours=0
         in_lines "$labelled" "$line" && ours=1
-        case "$line" in
+        case "$name" in
             ghcr.io/open-nvr/*|opennvr/*) ours=1 ;;
             *)
                 # A locally built <project>-<service>: only one this install ran.
@@ -315,7 +337,7 @@ collect() {
             BASE_IMAGES=$(add_line "$BASE_IMAGES" "$line")
             BASE_MB=$((BASE_MB + $(size_mb "${size:-0}")))
         fi
-    done <<< "$(docker images --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}')"
+    done <<< "$(docker images --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}|{{.Digest}}')"
 }
 
 recordings_root() {

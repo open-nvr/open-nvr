@@ -145,6 +145,20 @@ function Get-ImagesLine {
 # The third-party images this install names: image: lines of its compose
 # files, FROM and COPY --from of its Dockerfiles (inline ones included), with
 # ${VAR:-default} read as the default. Only exact repository:tag references.
+# How to name an image for `docker image rm`. An image pulled by digest only
+# (the catalog pins apps and plugins) has no tag, and "repo:<none>", as
+# docker images prints it, is not a reference Docker accepts: removing it
+# failed and was reported as "still in use". Such an image is named by
+# repository@digest, a fully untagged one by its id.
+function Get-ImageRef([string]$Line, [string]$Id, [string]$Digest) {
+    if ($Line -eq '<none>:<none>') { return $Id }
+    if ($Line -like '*:<none>') {
+        if ($Digest -and $Digest -ne '<none>') { return ($Line -replace ':<none>$', '') + '@' + $Digest }
+        return $Id
+    }
+    return $Line
+}
+
 function Get-PinnedImages {
     $refs = @()
     $compose = @(Get-ChildItem -Path $Root -Filter 'docker-compose*.yml' -File -ErrorAction SilentlyContinue) +
@@ -155,7 +169,11 @@ function Get-PinnedImages {
             elseif ($l -match '^\s*FROM\s+(--platform=\S+\s+)?(\S+)') { $refs += $Matches[2] }
         }
     }
-    $dockerfiles = @(Get-ChildItem -Path (Join-Path $Root 'Dockerfile'), (Join-Path $Root '*\Dockerfile'), (Join-Path $Root 'examples\*\Dockerfile') -File -ErrorAction SilentlyContinue)
+    $dockerfiles = @(Get-ChildItem -Path (Join-Path $Root 'Dockerfile'), (Join-Path $Root '*\Dockerfile'), (Join-Path $Root 'scripts\*\Dockerfile'), (Join-Path $Root 'examples\*\Dockerfile') -File -ErrorAction SilentlyContinue)
+    # The image the updater verifies signatures with (scripts\update-host.ps1).
+    foreach ($l in @(Get-Content (Join-Path $Root 'scripts\update-host.ps1') -ErrorAction SilentlyContinue)) {
+        if ($l -match '^\$UpdCosign\s*=\s*"([^"@]+)') { $refs += $Matches[1] }
+    }
     foreach ($f in $dockerfiles) {
         foreach ($l in @(Get-Content $f.FullName -ErrorAction SilentlyContinue)) {
             if ($l -match '^\s*FROM\s+(--platform=\S+\s+)?(\S+)') { $refs += $Matches[2] }
@@ -217,23 +235,24 @@ function Find-Install {
     # an untagged one (a rebuild left it) by its id.
     $labelled = @()
     foreach ($p in $projects) {
-        foreach ($row in @(docker images --filter "label=com.docker.compose.project=$p" --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}')) {
+        foreach ($row in @(docker images --filter "label=com.docker.compose.project=$p" --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}|{{.Digest}}')) {
             if (-not $row) { continue }
-            $parts = $row -split '\|', 3
-            $labelled += $(if ($parts[0] -eq '<none>:<none>') { $parts[1] } else { $parts[0] })
+            $parts = $row -split '\|', 4
+            $labelled += Get-ImageRef $parts[0] $parts[1] $(if ($parts.Count -ge 4) { $parts[3] } else { '' })
         }
     }
 
     $pinned = @(Get-PinnedImages)
     $images = @(); $imagesMB = 0.0; $base = @(); $baseMB = 0.0
-    foreach ($row in @(docker images --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}')) {
+    foreach ($row in @(docker images --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}|{{.Digest}}')) {
         if (-not $row) { continue }
-        $parts = $row -split '\|', 3
-        $line = $parts[0]; $size = if ($parts.Count -ge 3) { $parts[2] } else { '' }
-        if ($line -eq '<none>:<none>') { $line = $parts[1] }
+        $parts = $row -split '\|', 4
+        $size = if ($parts.Count -ge 3) { $parts[2] } else { '' }
+        $line = Get-ImageRef $parts[0] $parts[1] $(if ($parts.Count -ge 4) { $parts[3] } else { '' })
         # An image a container of another stack runs is never ours to remove.
         if (($otherUsed -contains $line) -or ($otherUsed -contains ($line -replace ':latest$', ''))) { continue }
-        $ours = ($line -like "ghcr.io/open-nvr/*" -or $line -like "opennvr/*" -or ($labelled -contains $line))
+        # Whose it is goes by the repository; what to remove by the reference.
+        $ours = ($parts[0] -like "ghcr.io/open-nvr/*" -or $parts[0] -like "opennvr/*" -or ($labelled -contains $line))
         if (-not $ours) {
             # A locally built <project>-<service>: only one this install ran.
             foreach ($p in $projects) {
