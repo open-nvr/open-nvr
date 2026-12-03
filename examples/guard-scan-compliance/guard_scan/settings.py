@@ -39,6 +39,35 @@ class ScanSettings:
     #: credited "front" for the whole screening.
     step_hold_s: float = 0.0
 
+    # ── the shape of the surfaces ──
+    # Every default below reproduces the behaviour before these became
+    # settings, so upgrading an install changes nothing until someone
+    # sets them. Measured on a client entrance (101 screenings, a ceiling
+    # camera looking down at an angle): at arm_width 0.55 the arms were
+    # credited in 24-40% of screenings although the guards scanned them;
+    # at 1.5 in 62-75%, at 2.0 in 87-90%. A wider band also credits an
+    # arm the detector only passed near, so a site widens it only as far
+    # as a staged session with deliberate skips still catches them.
+    #: Half-thickness of an arm, in shoulder-widths.
+    arm_width: float = 0.55
+    #: Half-thickness of the body (shoulders to feet), in shoulder-widths.
+    torso_width: float = 0.65
+    #: Measure the bands against the person's typical shoulder width over
+    #: the last few seconds, not this frame's. The apparent width swings
+    #: about 1.5x within one screening as the person turns, and every band
+    #: shrank with it.
+    steady_scale: bool = False
+    #: Seconds a change in which way the person faces must persist before
+    #: front and back swap. 0 reads it afresh every frame, as before; on
+    #: the client entrance that flipped a median of 16 times per
+    #: screening, so any pass over the body credited both front and back.
+    facing_hold_s: float = 0.0
+    #: Seconds the other hand must out-move the current one before the
+    #: app decides it holds the detector. 0 keeps the old choice: the
+    #: guard's wrist nearest the person, which while an outstretched arm
+    #: is scanned is often the FREE hand.
+    hand_hold_s: float = 0.0
+
     # ── who is being scanned ──
     #: How close the wand must be, in shoulder-widths.
     reach_dist: float = 2.2

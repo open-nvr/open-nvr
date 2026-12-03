@@ -417,6 +417,25 @@ def test_the_scan_zone_is_the_same_place_at_any_resolution():
     assert list(big[0]) == [small[0][0] * 2, small[0][1] * 2]
 
 
+def test_a_zone_drawn_in_the_catalog_lands_where_it_was_drawn():
+    """The catalog's editor saves fractions of the frame. Read as
+    thousandths, the zone shrank to the top-left pixel, nobody ever
+    stood in it, and every screening on the camera was silently
+    dropped."""
+    drawn = G.SiteConfig({"scan_zone": {"polygon": [[0.5, 0.4], [0.7, 0.4],
+                                                    [0.7, 0.8], [0.5, 0.8]]}})
+    units = G.SiteConfig({"scan_zone": {"polygon": [[500, 400], [700, 400],
+                                                    [700, 800], [500, 800]]}})
+    assert drawn.zone_for(640, 480).tolist() == units.zone_for(640, 480).tolist()
+    assert drawn.zone_for(640, 480).tolist()[0] == [320, 192]
+
+    # FRAME is 960x480; the customer's feet are at (560, 390).
+    e = Engine(site={"scan_zone": {"polygon": [[0.5, 0.4], [0.7, 0.4],
+                                               [0.7, 0.9], [0.5, 0.9]]}})
+    e.run(FULL)
+    assert len(e.screenings) == 1, "a drawn zone dropped a real screening"
+
+
 def test_every_screening_is_reported_not_only_the_failures():
     """Compliance is complete scans over ALL screenings, so a clean one
     has to be recorded too."""
@@ -613,7 +632,8 @@ def test_the_three_copies_of_every_default_agree():
            ).read_text(encoding="utf-8")
     settings = ScanSettings()
     for name in ("dwell_s", "dwell_decay", "no_scan_engaged", "step_hold_s",
-                 "min_screen", "session_gap", "led_ratio", "led_window_s"):
+                 "min_screen", "session_gap", "led_ratio", "led_window_s",
+                 "arm_width", "torso_width", "facing_hold_s", "hand_hold_s"):
         want = getattr(settings, name)
         in_manifest = re.search(
             rf'Param\("{name}",\s*\w+,\s*default=([0-9.]+)', src)
@@ -886,3 +906,143 @@ def test_abandon_drops_an_unfinished_screening_but_keeps_a_complete_one():
     assert not e.engine.sessions
     assert len(e.screenings) == before, (
         "an unfinished screening was published as a result")
+
+
+def test_steady_scale_has_the_same_default_everywhere():
+    import re
+
+    src = (Path(__file__).resolve().parents[1] / "guard_scan_compliance.py"
+           ).read_text(encoding="utf-8")
+    assert ScanSettings().steady_scale is False
+    assert re.search(r'Param\("steady_scale",\s*bool,\s*default=False', src)
+    assert "\n    steady_scale: bool = False" in src
+
+
+# ── surface shapes, facing and the detector hand (client entrance, 2026-12) ──
+#
+# Every one of these is OFF by default, so an upgrade changes nothing
+# until a site sets it. The tests pin down both halves: the default
+# still behaves as before, and the setting does what it says.
+
+
+def _arm_pass_beside(e, offset_widths, seconds=3.0, start=2000.0):
+    """The guard's hand sweeps alongside the left arm, `offset_widths`
+    shoulder-widths off the arm line (below it in the picture)."""
+    cust = person(2, 560, 300)
+    (sx, sy), (wx, wy) = cust.regions()["left_arm"][0]
+    now = start
+    for i in range(int(seconds * FPS)):
+        now += DT
+        t = 0.3 + 0.6 * ((i % 8) / 7.0)          # along the arm, past the shoulder
+        x, y = sx + t * (wx - sx), sy + t * (wy - sy)
+        hand = (x - offset_widths * cust.scale, y)
+        bodies = [person(1, 400, 300, wrists=(hand, None)), person(2, 560, 300)]
+        e.engine.guard_id = e.engine.guard.update(bodies, now)
+        e.engine._handle(FRAME, bodies, now)
+    return e.engine.sessions.get(2)
+
+
+def test_a_wider_arm_band_credits_a_pass_the_default_misses():
+    """On the client entrance the detector passed ~1 shoulder-width off
+    the arm line as seen from the ceiling; the 0.55 band never saw it."""
+    narrow = Engine()
+    establish(narrow, region="torso")
+    s = _arm_pass_beside(narrow, 0.8)
+    assert s is not None and "left_arm" not in s.done
+
+    wide = Engine(arm_width=1.2)
+    establish(wide, region="torso")
+    s = _arm_pass_beside(wide, 0.8)
+    assert s is not None and "left_arm" in s.done
+
+
+def test_the_default_widths_are_the_old_bands():
+    b = person(2, 560, 300)
+    assert b.regions() == b.regions(None, 0.55, 0.65)
+    assert b.regions()["left_arm"][1] == pytest.approx(b.scale * 0.55)
+
+
+def test_steady_scale_is_the_median_of_recent_widths():
+    s = G.ScanSession(2, 0.0, G.ScanRules())
+    assert s.steady_scale() is None
+    for w in (60, 62, 30, 61, 59):            # one side-on frame
+        s.scales.append(w)
+    assert s.steady_scale() == 60
+
+
+def test_body_replaces_front_and_back():
+    """A camera that cannot tell which way the person faces: one body
+    surface, credited whichever way they face, and still missable."""
+    rules = {"steps": [{"name": "left_arm"}, {"name": "right_arm"},
+                       {"name": "body"}]}
+    e = Engine(rules=rules)
+    e.run([(20, "left_arm", True, True), (20, "right_arm", True, True),
+           (10, "torso", False, True), (15, None, True, True),
+           (8, None, True, False)])
+    assert e.screenings[0]["verdict"] == "compliant"
+    assert e.session_logs[0]["order"] == ["left_arm", "right_arm", "body"]
+
+    skipped = Engine(rules=rules)
+    skipped.run([(20, "left_arm", True, True), (20, "right_arm", True, True),
+                 (15, None, True, True), (8, None, True, False)])
+    assert skipped.alerts[0]["steps_missing"] == ["Body"]
+
+
+def test_body_cannot_be_asked_for_with_front_or_back():
+    with pytest.raises(G.ConfigError):
+        G.ScanRules({"steps": [{"name": "body"}, {"name": "back"}]})
+
+
+def test_a_held_facing_ignores_a_one_frame_flip():
+    e = Engine(facing_hold_s=1.0)
+    s = G.ScanSession(2, 0.0, e.engine.rules)
+    front, back = person(2, 560, 300, facing=True), person(2, 560, 300, facing=False)
+    e.engine._update_facing(s, front, 0.0)
+    e.engine._update_facing(s, back, 0.1)      # one mis-read frame
+    e.engine._update_facing(s, front, 0.2)
+    assert s.facing is True
+    for i in range(12):                        # they really turned round
+        e.engine._update_facing(s, back, 0.3 + i * 0.1)
+    assert s.facing is False
+
+
+def test_facing_hold_zero_reads_every_frame_as_before():
+    e = Engine()
+    s = G.ScanSession(2, 0.0, e.engine.rules)
+    e.engine._update_facing(s, person(2, 560, 300, facing=True), 0.0)
+    e.engine._update_facing(s, person(2, 560, 300, facing=False), 0.1)
+    assert s.facing is False
+
+
+def _guard(lw, rw):
+    return person(1, 400, 300, wrists=(lw, rw))
+
+
+def test_the_hand_that_keeps_moving_holds_the_detector():
+    """The free hand hanging near the customer must not be scored just
+    because it is nearer; the sweeping hand is the detector."""
+    e = Engine(hand_hold_s=0.5)
+    now = 0.0
+    side = None
+    for i in range(40):
+        now += DT
+        sweep = (300 + 40 * ((i % 6) - 3), 250 + 10 * (i % 3))   # moving
+        still = (470, 330)                                       # resting
+        side, _p = e.engine._held_hand(_guard(still, sweep), now) or (None, None)
+    assert side == "r"
+
+
+def test_hand_hold_zero_keeps_the_old_rule():
+    e = Engine()
+    assert e.engine._held_hand(_guard((470, 330), (300, 250)), 1.0) is None
+
+
+def test_the_session_log_carries_what_a_replay_needs():
+    e = Engine()
+    e.run(FULL)
+    rec = e.session_logs[0]
+    assert rec["schema"] == 2
+    frame = next(f for f in rec["keypoints"] if f["guard_wrist"])
+    assert len(frame["guard"]) == 17
+    assert frame["hand"] in ("l", "r")
+    assert "led" in frame and "facing" in frame

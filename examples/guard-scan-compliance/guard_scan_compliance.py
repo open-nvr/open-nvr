@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gzip
 import logging
 import signal
 import sys
@@ -156,9 +157,11 @@ MANIFEST = AppManifest(
         Param("required_surfaces", list, default=[],
               label="Surfaces that must be covered",
               group="What counts as a proper scan",
-              suggestions=["left_arm", "right_arm", "front", "back"],
+              suggestions=["left_arm", "right_arm", "front", "back", "body"],
               description="Leave empty for all four: left arm, right arm, front, "
-                          "back."),
+                          "back. 'body' stands for front and back together, for "
+                          "a camera that cannot tell which way the person faces; "
+                          "use it instead of front and back, not with them."),
         Param("order_weight", float, default=0.0,
               label="Does the ORDER of the scan count?",
               group="What counts as a proper scan",
@@ -201,6 +204,38 @@ MANIFEST = AppManifest(
               label="How long a covered surface stays covered (seconds)",
               group="Timing",
               description="0 keeps it for the whole screening."),
+
+        # ── Surface shapes ── (defaults = the behaviour before these existed)
+        Param("arm_width", float, default=0.55, advanced=True,
+              label="How close to an arm the detector must pass",
+              group="Surface shapes",
+              description="Half-thickness of each arm, in shoulder-widths. "
+                          "Raise it when guards visibly scan the arms but they "
+                          "are reported missed; check with a staged skip that a "
+                          "missed arm is still caught."),
+        Param("torso_width", float, default=0.65, advanced=True,
+              label="How close to the body the detector must pass",
+              group="Surface shapes",
+              description="Half-thickness of the body (shoulders to feet), in "
+                          "shoulder-widths."),
+        Param("steady_scale", bool, default=False, advanced=True,
+              label="Measure against the person's usual size",
+              group="Surface shapes",
+              description="Size the surfaces from the person's shoulder width "
+                          "over the last few seconds, so they do not shrink "
+                          "while the person stands side-on."),
+        Param("facing_hold_s", float, default=0.0, advanced=True,
+              label="Seconds before front and back swap",
+              group="Surface shapes",
+              description="How long a change in which way the person faces must "
+                          "last before front and back swap. 0 decides it afresh "
+                          "every frame."),
+        Param("hand_hold_s", float, default=0.0, advanced=True,
+              label="Follow the hand that holds the detector",
+              group="Surface shapes",
+              description="Seconds the other hand must move more before it is "
+                          "taken to hold the detector. 0 uses whichever of the "
+                          "guard's hands is nearest the person."),
 
         # ── The scanner's light ──
         Param("led_ratio", float, default=0.08, advanced=True,
@@ -558,6 +593,11 @@ class GuardScanConfig(BaseAppConfig):
     led_ratio: float = 0.08
     led_hits: int = 3
     led_window_s: float = 0.8
+    arm_width: float = 0.55
+    torso_width: float = 0.65
+    steady_scale: bool = False
+    facing_hold_s: float = 0.0
+    hand_hold_s: float = 0.0
     # Per camera, keyed by camera id: {"3": {"low": [h,s,v], "high": [h,s,v]}},
     # h on OpenCV's 0-179 scale. camera_config() hands each camera its own.
     uniform_hsv: dict = field(default_factory=dict)
@@ -570,6 +610,10 @@ class GuardScanConfig(BaseAppConfig):
     #: volume in weeks. 0 disables the prune for anyone who is shipping
     #: these somewhere themselves.
     session_log_days: int = 90
+    #: And at most this many megabytes, oldest dropped first. A size cap
+    #: as well as an age, because on a board whose recordings already sit
+    #: at the disk floor every megabyte here is footage lost. 0 = no cap.
+    session_log_max_mb: int = 1024
 
 
 def _stream_settings(cfg: dict) -> tuple:
@@ -893,14 +937,17 @@ class GuardScanApp(FrameApp):
                       or "/data/sessions")
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"{record['session']}.json"
-            path.write_text(_json_dumps(record), encoding="utf-8")
+            # Compressed: keypoint logs shrink ~5x, and the volume shares
+            # a disk with the recordings.
+            path = folder / f"{record['session']}.json.gz"
+            with gzip.open(path, "wt", encoding="utf-8") as fh:
+                fh.write(_json_dumps(record))
         except OSError as exc:
             log.warning("could not write session log: %s", exc)
             return
-        self._prune_session_logs(folder)
+        self._prune_session_logs(folder, keep=path)
 
-    def _prune_session_logs(self, folder: Path) -> None:
+    def _prune_session_logs(self, folder: Path, keep: Path | None = None) -> None:
         """Drop keypoint logs past `session_log_days`.
 
         This has to happen HERE. Core prunes the screening ledger after
@@ -916,28 +963,49 @@ class GuardScanApp(FrameApp):
         directory scan.
         """
         days = int(getattr(self.config, "session_log_days", 90) or 0)
-        if days <= 0:
+        cap_mb = int(getattr(self.config, "session_log_max_mb", 1024) or 0)
+        if days <= 0 and cap_mb <= 0:
             return
         now = time.time()
         if now - self._session_logs_swept < 3600:
             return
         self._session_logs_swept = now
-        cutoff = now - days * 86400
-        dropped = 0
         try:
-            for entry in folder.glob("*.json"):
-                try:
-                    if entry.stat().st_mtime < cutoff:
-                        entry.unlink()
-                        dropped += 1
-                except OSError:
-                    continue        # vanished under us, or not ours to delete
+            # Both shapes: older installs wrote plain .json, this one
+            # writes .json.gz, and a sweep that knew only one of them
+            # would let the other grow for ever.
+            entries = []
+            for pattern in ("*.json", "*.json.gz"):
+                for entry in folder.glob(pattern):
+                    try:
+                        st = entry.stat()
+                    except OSError:
+                        continue
+                    entries.append((st.st_mtime, st.st_size, entry))
         except OSError as exc:
             log.warning("could not sweep session logs: %s", exc)
             return
+        entries.sort(key=lambda e: e[0])           # oldest first
+        total = sum(size for _m, size, _e in entries)
+        cutoff = now - days * 86400 if days > 0 else None
+        cap = cap_mb * 1024 * 1024
+        dropped = 0
+        for mtime, size, entry in entries:
+            too_old = cutoff is not None and mtime < cutoff
+            too_big = cap > 0 and total > cap
+            if not (too_old or too_big):
+                continue
+            if keep is not None and entry == keep:
+                continue                            # never the one just written
+            try:
+                entry.unlink()
+            except OSError:
+                continue        # vanished under us, or not ours to delete
+            total -= size
+            dropped += 1
         if dropped:
-            log.info("pruned %d session log(s) older than %d days",
-                     dropped, days)
+            log.info("pruned %d session log(s) (older than %d days or over "
+                     "%d MB)", dropped, days, cap_mb)
 
     # ── inference ──
 

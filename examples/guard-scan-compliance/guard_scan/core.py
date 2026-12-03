@@ -65,12 +65,17 @@ ALERT_KIND = {
     "no_scan": "no_scan",
 }
 
-STEPS = ("left_arm", "right_arm", "front", "back")
+STEPS = ("left_arm", "right_arm", "front", "back", "body")
 STEP_LABEL = {
     "left_arm": "Left arm",
     "right_arm": "Right arm",
     "front": "Front",
     "back": "Back",
+    # Front and back as ONE surface. Telling them apart rests on seeing
+    # which way the person faces, and from a ceiling camera at an angle
+    # that is often not knowable; a site that cannot trust the split
+    # asks for "body" instead, and a skipped body is then still caught.
+    "body": "Body",
 }
 
 
@@ -236,7 +241,7 @@ class Body:
         # to clear 0.9 outright; anything less has to also beat the ears.
         return face_conf >= 0.9 or (face_conf >= 0.5 and face_conf > ear_conf)
 
-    def regions(self):
+    def regions(self, scale=None, arm_width=0.55, torso_width=0.65):
         """The surfaces a wand has to cover, shaped like the body parts.
 
         These were three circles — one at each elbow, one at the chest —
@@ -251,7 +256,13 @@ class Body:
         between the shoulders and the hips, so that is what these are:
         segments with a thickness, measured by distance to the segment
         rather than to one point on it.
+
+        ``scale`` replaces this frame's shoulder width as the unit the
+        bands are measured in (a steadier figure from the session), and
+        the two widths are the band half-thicknesses in that unit. The
+        defaults are the values these bands always had.
         """
+        s = float(scale) if scale else self.scale
         out = {}
         # Shoulder to wrist, so the whole arm counts — but it sits
         # alongside the body region, and "nearest wins" keeps a sweep
@@ -259,9 +270,9 @@ class Body:
         left = _limb(self.l_sho, self.l_elb, self.l_wri)
         right = _limb(self.r_sho, self.r_elb, self.r_wri)
         if left:
-            out["left_arm"] = (left, self.scale * 0.55)
+            out["left_arm"] = (left, s * arm_width)
         if right:
-            out["right_arm"] = (right, self.scale * 0.55)
+            out["right_arm"] = (right, s * arm_width)
         # The body itself: shoulders all the way DOWN, not just the
         # chest. "Front" and "back" mean the whole front and back of a
         # person, and a guard wanding someone spends much of the pass on
@@ -279,9 +290,11 @@ class Body:
             ((self.box[0] + self.box[2]) / 2.0, self.box[3]),
         )
         if top and bottom:
-            out["torso"] = ((top, bottom), self.scale * 0.65)
+            out["torso"] = ((top, bottom), s * torso_width)
         else:
-            out["torso"] = (self.torso, self.scale * 0.85)
+            # A single point stands in for the whole body here, so it
+            # gets a fatter radius; kept in the old 0.85:0.65 proportion.
+            out["torso"] = (self.torso, s * torso_width * (0.85 / 0.65))
         return out
 
     def head_box(self):
@@ -364,9 +377,18 @@ class SiteConfig:
         key = (int(width), int(height))
         hit = self._zone_cache.get(key)
         if hit is None:
+            # The catalog's zone editor saves FRACTIONS of the frame
+            # (0-1). Dividing those by UNIT_FRAME as well put a drawn
+            # zone in the top-left pixel — and since anyone who never
+            # stands in the zone is not ruled on at all, drawing one
+            # silently stopped every screening on that camera. Fractions
+            # and the older 0-1000 unit polygons are both accepted; a
+            # polygon is fractional when no coordinate exceeds 1.
+            unit = 1.0 if all(max(abs(x), abs(y)) <= 1.0
+                              for x, y in self._unit_zone) else UNIT_FRAME
             hit = np.array(
-                [[int(round(x * width / UNIT_FRAME)),
-                  int(round(y * height / UNIT_FRAME))]
+                [[int(round(x * width / unit)),
+                  int(round(y * height / unit))]
                  for x, y in self._unit_zone], dtype=np.int32)
             self._zone_cache[key] = hit
         return hit
@@ -832,6 +854,12 @@ class ScanRules:
         if bad:
             raise ConfigError("unknown surface(s) " + ", ".join(bad)
                               + "; known surfaces are " + ", ".join(STEPS))
+        if "body" in self.steps and {"front", "back"} & set(self.steps):
+            # The body is credited INSTEAD of front and back, so asking
+            # for both would make front and back impossible to cover and
+            # fail every screening.
+            raise ConfigError("'body' replaces front and back; "
+                              "require either body, or front and back")
         if not self.grades:
             raise ConfigError("the procedure needs at least one grade band")
 
@@ -916,6 +944,20 @@ class ScanSession:
         self.scene = None
         self.track = []           # keypoint log, for later training
         self.engaged_frames = 0
+        # Recent shoulder widths, for a scale that does not swing as the
+        # person turns (settings.steady_scale).
+        self.scales = deque(maxlen=60)
+        # Which way they face, held against one-frame flips
+        # (settings.facing_hold_s): the held answer, and since when the
+        # frames have been saying otherwise.
+        self.facing = None
+        self.facing_against_since = None
+
+    def steady_scale(self):
+        """The median of recent shoulder widths, or None before any."""
+        if not self.scales:
+            return None
+        return float(np.median(self.scales))
 
     def result(self):
         return self.rules.score(self.order)
@@ -982,6 +1024,13 @@ class ScanEngine:
             ratio=args.led_ratio, hits=args.led_hits,
             window_s=args.led_window_s)
         self.alert_count = 0
+        # Which of the guard's hands holds the detector (settings.hand_hold_s).
+        self._hand = None             # "l" | "r" | None
+        self._hand_guard = None       # the guard track it was decided for
+        self._hand_motion = {"l": 0.0, "r": 0.0}
+        self._hand_prev = {"l": None, "r": None}
+        self._hand_at = None
+        self._hand_against_since = None
         self.finished = {}        # track id -> when we ruled on them
         self.orphans = {}         # screenings whose track id vanished
 
@@ -1164,6 +1213,9 @@ class ScanEngine:
         # no picture of who was scanned is not much of a record.
         images = self._write_evidence(session)
         record = {
+            # 2: each frame also carries the guard's keypoints, the hand
+            # scored, the scanner-light reading and the held facing.
+            "schema": 2,
             "session": session.id,
             "camera": self.camera,
             "subject_track": session.subject_id,
@@ -1401,6 +1453,7 @@ class ScanEngine:
         self.guard.reset()
         self.light.reset()
         self._light_subject = None
+        self._hand_guard = None       # re-decided for whoever comes back
 
     # per-frame logic
     def _handle(self, frame, bodies, now):
@@ -1410,8 +1463,15 @@ class ScanEngine:
         guard = next((b for b in bodies if b.track_id == self.guard_id), None)
         subjects = [b for b in bodies if b.track_id != self.guard_id]
 
-        wrist, target = None, None
-        if guard is not None:
+        wrist, target, hand = None, None, None
+        held = self._held_hand(guard, now) if guard is not None else None
+        if held is not None:
+            # The hand that has been doing the scanning, held across
+            # frames (settings.hand_hold_s).
+            hand, wrist = held
+            if subjects:
+                target = min(subjects, key=lambda s: _dist(wrist, s.torso))
+        elif guard is not None:
             # The scanning hand is whichever of the guard's wrists is
             # nearest to somebody being screened.
             cands = [w for w in (guard.l_wri, guard.r_wri) if w]
@@ -1421,6 +1481,8 @@ class ScanEngine:
                 wrist = min(cands, key=lambda w: _dist(w, target.torso))
             elif cands:
                 wrist = cands[0]
+            if wrist is not None:
+                hand = "l" if wrist is guard.l_wri else "r"
 
         # The rolling window belongs to ONE person. It is fed from the
         # guard's wrist, so when the wand moves to the next visitor the
@@ -1469,6 +1531,8 @@ class ScanEngine:
             session.last_seen = now
             session.anchor = sub.torso
             session.scale = sub.scale
+            session.scales.append(sub.scale)
+            self._update_facing(session, sub, now)
             # Once they have stood on the scanned spot, that is the
             # strongest thing we know about who they are.
             if self.site.in_scan_zone(sub):
@@ -1486,6 +1550,15 @@ class ScanEngine:
                             for kp in sub.kps.tolist()],
                 "guard_wrist": ([round(wrist[0], 1), round(wrist[1], 1)]
                                 if wrist else None),
+                # Schema 2: what a replay needs to try other rules for
+                # which hand scans, which side the guard is on, and the
+                # scanner light — none of it recoverable from the wrist.
+                "guard": ([[round(float(v), 1) for v in kp]
+                           for kp in guard.kps.tolist()]
+                          if guard is not None else None),
+                "hand": hand,
+                "led": round(float(getattr(self.light, "last_ratio", 0.0)), 3),
+                "facing": session.facing,
             })
 
             if engaged:
@@ -1522,6 +1595,84 @@ class ScanEngine:
                 self._close_session(session, reason, now)
 
         return guard, wrist, lit
+
+    def _held_hand(self, guard, now):
+        """(side, point) of the hand holding the detector, or None.
+
+        None means "use the old rule" (the wrist nearest the person): the
+        setting is off, or there is nothing to go on yet.
+
+        The detector hand is the one that keeps moving: it sweeps the
+        arms, the front and the back, while the free hand mostly hangs
+        or rests. Motion is a decaying average of each wrist's speed in
+        shoulder-widths per second, and the choice only moves to the
+        other hand once that hand has out-moved it by half again for
+        ``hand_hold_s``, so a gesture with the free hand does not steal
+        the label.
+        """
+        hold = float(getattr(self.args, "hand_hold_s", 0.0) or 0.0)
+        if hold <= 0:
+            return None
+        pts = {"l": guard.l_wri, "r": guard.r_wri}
+        if guard.track_id != self._hand_guard:
+            self._hand_guard = guard.track_id
+            self._hand = None
+            self._hand_motion = {"l": 0.0, "r": 0.0}
+            self._hand_prev = {"l": None, "r": None}
+            self._hand_at = None
+            self._hand_against_since = None
+        dt = (0.0 if self._hand_at is None
+              else min(max(now - self._hand_at, 0.0), 1.0))
+        self._hand_at = now
+        keep = math.exp(-dt / 2.0) if dt else 1.0
+        for side, p in pts.items():
+            prev = self._hand_prev[side]
+            speed = (_dist(p, prev) / max(guard.scale, 1.0) / dt
+                     if p and prev and dt else 0.0)
+            self._hand_motion[side] = (keep * self._hand_motion[side]
+                                       + (1.0 - keep) * speed)
+            self._hand_prev[side] = p
+        m = self._hand_motion
+        if self._hand is None:
+            if m["l"] == m["r"]:
+                return None
+            self._hand = "l" if m["l"] > m["r"] else "r"
+        other = "r" if self._hand == "l" else "l"
+        if m[other] > 1.5 * m[self._hand]:
+            if self._hand_against_since is None:
+                self._hand_against_since = now
+            elif now - self._hand_against_since >= hold:
+                self._hand, self._hand_against_since = other, None
+        else:
+            self._hand_against_since = None
+        if pts[self._hand] is not None:
+            return self._hand, pts[self._hand]
+        if pts[other] is not None:      # this frame only; the choice stands
+            return other, pts[other]
+        return None
+
+    def _update_facing(self, session, sub, now):
+        """Hold which way this person faces against one-frame flips.
+
+        With ``facing_hold_s`` at 0 this is this frame's reading, as it
+        always was. Otherwise the held answer only changes once the
+        frames have disagreed with it for that long: a person turning
+        round to have their back scanned takes a couple of seconds, a
+        mis-read face takes one frame.
+        """
+        raw = sub.facing_camera
+        hold = float(getattr(self.args, "facing_hold_s", 0.0) or 0.0)
+        if hold <= 0 or session.facing is None:
+            session.facing = raw
+            session.facing_against_since = None
+            return
+        if raw == session.facing:
+            session.facing_against_since = None
+        elif session.facing_against_since is None:
+            session.facing_against_since = now
+        elif now - session.facing_against_since >= hold:
+            session.facing = raw
+            session.facing_against_since = None
 
     def _session_over(self, session, now, seen_ids, engaged_now):
         """Has this screening finished?
@@ -1561,7 +1712,14 @@ class ScanEngine:
         would tick the front while the guard is still on an arm, and a
         properly ordered scan would come out as done out of order.
         """
-        regions = sub.regions()
+        a = self.args
+        scale = (session.steady_scale()
+                 if getattr(a, "steady_scale", False) else None)
+        regions = sub.regions(scale, float(getattr(a, "arm_width", 0.55)),
+                              float(getattr(a, "torso_width", 0.65)))
+        body_mode = "body" in session.rules.weights
+        facing = (session.facing if session.facing is not None
+                  else sub.facing_camera)
         ranked = sorted((_seg_dist(wrist, shape) / width, name)
                         for name, (shape, width) in regions.items())
         nearest = ranked[0][1] if ranked and ranked[0][0] <= 1.0 else None
@@ -1576,7 +1734,10 @@ class ScanEngine:
 
         for name in regions:
             if name == "torso":
-                step = "front" if sub.facing_camera else "back"
+                if body_mode:
+                    step = "body"
+                else:
+                    step = "front" if facing else "back"
             else:
                 step = name
             if name == nearest:
