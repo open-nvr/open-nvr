@@ -140,6 +140,40 @@ def test_the_buffer_is_bounded_while_the_disk_refuses(tmp_path, monkeypatch):
     assert w.dropped >= 15
 
 
+# ─── who keeps boxes ────────────────────────────────────────────────────
+
+
+def test_the_site_switch_and_a_camera_opt_out_both_stop_keeping(monkeypatch, tmp_path):
+    w = _writer(tmp_path)
+    monkeypatch.setattr(th, "_writer", w)
+    monkeypatch.setattr(th, "history_enabled", lambda: True)
+    monkeypatch.setattr(th, "_policy", th._Policy())
+
+    th.set_policy(True, frozenset({2}))
+    th.record(1, "tier0", _payload(), {"wall_ts": T0 / 1000})
+    th.record(2, "tier0", _payload(), {"wall_ts": T0 / 1000})   # opted out
+    assert {p.parts[-3] for p in w.take()} == {"cam-1"}
+
+    th.set_policy(False, frozenset())                            # site off
+    th.record(1, "tier0", _payload(), {"wall_ts": T0 / 1000})
+    assert w.take() == {}
+
+    th.set_policy(True, frozenset())
+    monkeypatch.setattr(th, "history_enabled", lambda: False)    # .env master off
+    th.record(1, "tier0", _payload(), {"wall_ts": T0 / 1000})
+    assert w.take() == {}
+
+
+def test_a_saved_change_is_read_at_the_next_pass_not_after_the_ttl(monkeypatch):
+    monkeypatch.setattr(th, "_policy", th._Policy())
+    assert th.policy_due(), "never loaded: load at once"
+    th.set_policy(True, frozenset())
+    assert not th.policy_due()
+    assert th.policy_due(now=th._policy.loaded_at + th.POLICY_TTL_S)
+    th.invalidate_policy()
+    assert th.policy_due()
+
+
 # ─── retention ──────────────────────────────────────────────────────────
 
 

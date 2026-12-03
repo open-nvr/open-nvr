@@ -17,7 +17,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - They are stored next to the recordings (`.tracks/`, gzip). A camera with
     people in view around the clock uses about 15 MB a day; quiet hours cost
     nothing. They are deleted with the footage they belong to.
-  - `DETECTION_TRACKS_HISTORY_ENABLED=false` stops keeping them.
+  - Whether they are kept is a switch under Settings → Recording, *Keep Detection
+    Boxes for Playback* (on by default). A camera can opt out in its detection
+    settings (*Detection boxes in playback → Never keep for this camera*), for
+    privacy or to save disk. Both apply within seconds, without restarting
+    detection. Boxes already kept stay until their footage is deleted.
+  - `DETECTION_TRACKS_HISTORY_ENABLED=false` in `.env` turns it off for the
+    whole server, whatever those settings say.
   - Tier-0 frames now also carry `capture_wall_ts`, when the frame was
     decoded. Boxes are placed by that time, not by when the detector
     finished.

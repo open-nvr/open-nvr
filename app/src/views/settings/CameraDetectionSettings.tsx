@@ -40,6 +40,8 @@ type Form = {
   min_spawn_score: string
   stationary_interval: string
   detect_stream: '' | 'auto' | 'sub' | 'main'
+  /** '' = follow the site setting; 'false' = never keep this camera's boxes. */
+  keep_boxes: '' | 'false'
   filters: FilterRow[]
 }
 
@@ -72,6 +74,7 @@ function toForm(d: DetectionSettings | null | undefined): Form {
     min_spawn_score: numStr(d?.min_spawn_score),
     stationary_interval: numStr(d?.stationary_interval),
     detect_stream: (d?.detect_stream ?? '') as Form['detect_stream'],
+    keep_boxes: d?.keep_boxes === false ? 'false' : '',
     filters,
   }
 }
@@ -97,6 +100,7 @@ function toBody(f: Form): DetectionSettings {
     min_spawn_score: numOrNull(f.min_spawn_score),
     stationary_interval: numOrNull(f.stationary_interval),
     detect_stream: f.detect_stream === '' ? null : f.detect_stream,
+    keep_boxes: f.keep_boxes === 'false' ? false : null,
     object_filters: Object.keys(object_filters).length ? object_filters : null,
   }
 }
@@ -222,7 +226,7 @@ export function CameraDetectionSettings() {
     return <p className="text-sm text-[var(--text-dim)]">{t('detect.noCameras')}</p>
   }
 
-  const numberField = (key: keyof Omit<Form, 'filters' | 'motion_enabled'>, label: string, hint: string, step = '1') => (
+  const numberField = (key: keyof Omit<Form, 'filters' | 'motion_enabled' | 'detect_stream' | 'keep_boxes'>, label: string, hint: string, step = '1') => (
     <label className="block space-y-1">
       <span className="text-sm">{label}</span>
       <input
@@ -326,6 +330,16 @@ export function CameraDetectionSettings() {
                 <option value="main">{t('detect.streamMain')}</option>
               </select>
               <span className="block text-xs text-[var(--text-dim)]">{t('detect.detectStreamHint')}</span>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-sm">{t('detect.keepBoxes')}</span>
+              <select className={inputCls} value={form.keep_boxes} disabled={!canEdit}
+                      onChange={(e) => set({ keep_boxes: e.target.value as Form['keep_boxes'] })}
+                      data-testid="keep-boxes">
+                <option value="">{t('detect.keepBoxesSite')}</option>
+                <option value="false">{t('detect.keepBoxesOff')}</option>
+              </select>
+              <span className="block text-xs text-[var(--text-dim)]">{t('detect.keepBoxesHint')}</span>
             </label>
           </div>
 

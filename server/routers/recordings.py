@@ -622,6 +622,11 @@ async def get_retention(
         **{**RecordingRetentionSettings().model_dump(), **val}
     )
     out = obj.model_dump()
+    # False when DETECTION_TRACKS_HISTORY_ENABLED=false in .env: the form
+    # then says the switch is overridden instead of offering a dead toggle.
+    from services.track_history import history_enabled
+
+    out["detection_boxes_allowed"] = history_enabled()
     # The floor in force, so the form can show what "automatic" means here.
     try:
         from services.retention_service import RetentionService
@@ -645,7 +650,12 @@ async def update_retention(
     obj = RecordingRetentionSettings(**payload.model_dump())
     row.json_value = json.dumps(obj.model_dump())
     db.commit()
-    return obj.model_dump()
+    from services import track_history
+
+    track_history.invalidate_policy()   # keep_detection_boxes applies in ~2 s
+    out = obj.model_dump()
+    out["detection_boxes_allowed"] = track_history.history_enabled()
+    return out
 
 
 # =============================================================================

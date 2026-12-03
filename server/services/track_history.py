@@ -215,17 +215,85 @@ def get_writer() -> TrackHistoryWriter:
 
 
 def history_enabled() -> bool:
+    """The .env master switch (DETECTION_TRACKS_HISTORY_ENABLED)."""
     from core.config import settings
 
     return bool(getattr(settings, "detection_tracks_history_enabled", True))
 
 
+# ---------------------------------------------------------------------------
+# Who wants boxes kept: the site switch (Settings → Recording) and each
+# camera's opt-out (its detection settings). Both live in the DB; frames
+# arrive several times a second per camera, so they are read here from a
+# cache the writer loop refreshes off the event loop, never per frame.
+
+#: How long a policy read is trusted. A save through the API invalidates it,
+#: so a change made in the UI applies at the writer's next pass (~2 s).
+POLICY_TTL_S = 30.0
+
+
+class _Policy:
+    site = True
+    cameras_off: frozenset[int] = frozenset()
+    loaded_at = 0.0     # monotonic; 0 = load on the next pass
+
+
+_policy = _Policy()
+
+
+def load_policy(db=None) -> tuple[bool, frozenset[int]]:
+    """(site keeps boxes, cameras that opted out), from the DB. Blocking.
+    Opens its own session unless one is given."""
+    if db is None:
+        from core.database import SessionLocal
+
+        with SessionLocal() as own:
+            return load_policy(own)
+    from models import Camera, SecuritySetting
+    from services.detection_settings import normalize
+
+    site = True
+    row = (db.query(SecuritySetting.json_value)
+           .filter(SecuritySetting.key == "recordings_retention").first())
+    if row and row[0]:
+        try:
+            site = json.loads(row[0]).get("keep_detection_boxes", True) is not False
+        except (ValueError, AttributeError):
+            site = True
+    off = {int(cam_id) for cam_id, ds in
+           db.query(Camera.id, Camera.detection_settings)
+             .filter(Camera.detection_settings.isnot(None)).all()
+           if normalize(ds).get("keep_boxes") is False}
+    return site, frozenset(off)
+
+
+def set_policy(site: bool, cameras_off: frozenset[int]) -> None:
+    _policy.site = bool(site)
+    _policy.cameras_off = frozenset(cameras_off)
+    _policy.loaded_at = time.monotonic()
+
+
+def invalidate_policy() -> None:
+    """A setting changed: re-read it at the writer's next pass."""
+    _policy.loaded_at = 0.0
+
+
+def policy_due(now: float | None = None) -> bool:
+    now = time.monotonic() if now is None else now
+    return _policy.loaded_at == 0.0 or now - _policy.loaded_at >= POLICY_TTL_S
+
+
+def keeps(camera_id: int) -> bool:
+    """Should this camera's frames be kept right now?"""
+    return history_enabled() and _policy.site and int(camera_id) not in _policy.cameras_off
+
+
 def record(camera_id: int, source: str, payload: dict[str, Any],
            raw: dict[str, Any] | None = None) -> None:
     """Keep one overlay frame for playback. Never raises."""
-    if not history_enabled():
-        return
     try:
+        if not keeps(camera_id):
+            return
         get_writer().record(camera_id, source, payload, raw)
     except Exception:  # noqa: BLE001
         logger.debug("track history: could not queue a frame", exc_info=True)
@@ -237,6 +305,14 @@ async def run_writer(flush_every_s: float = FLUSH_EVERY_S) -> None:
 
     writer = get_writer()
     while True:
+        if policy_due():
+            try:
+                set_policy(*await asyncio.to_thread(load_policy))
+            except Exception:  # noqa: BLE001
+                # Keep the last answer; try again after the TTL, not every pass.
+                _policy.loaded_at = time.monotonic()
+                logger.warning("track history: could not read the keep-boxes settings",
+                               exc_info=True)
         try:
             await asyncio.sleep(flush_every_s)
         except asyncio.CancelledError:

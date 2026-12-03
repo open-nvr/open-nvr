@@ -1351,6 +1351,11 @@ class RecordingRetentionSettings(BaseModel):
     # indexed recordings are exhausted. Off by default: quarantine is meant to
     # stay recoverable (see retention_service._cleanup_orphans_by_age).
     purge_orphaned_under_pressure: bool = False
+    # Keep the detection boxes drawn live, so playback can draw them over
+    # the footage (services/track_history). Site-wide; a camera can opt out
+    # in its detection settings. DETECTION_TRACKS_HISTORY_ENABLED=false in
+    # .env overrides this to off.
+    keep_detection_boxes: bool = True
 
 
 class SystemMonitoringSettings(BaseModel):
