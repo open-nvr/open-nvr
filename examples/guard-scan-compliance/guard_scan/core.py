@@ -1217,6 +1217,12 @@ class ScanEngine:
             # scored, the scanner-light reading and the held facing.
             "schema": 2,
             "session": session.id,
+            # Wall-clock bounds, to find the screening in the recordings.
+            # Frame times ("t") count from the start; without these the
+            # only clue was the log file's own timestamp, which a copy
+            # can lose.
+            "started_at": _iso(session.started_at),
+            "ended_at": _iso(now),
             "camera": self.camera,
             "subject_track": session.subject_id,
             "verdict": verdict,

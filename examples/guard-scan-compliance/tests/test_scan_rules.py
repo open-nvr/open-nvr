@@ -20,6 +20,7 @@ seconds, because that is what the port changed.
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -1046,3 +1047,7 @@ def test_the_session_log_carries_what_a_replay_needs():
     assert len(frame["guard"]) == 17
     assert frame["hand"] in ("l", "r")
     assert "led" in frame and "facing" in frame
+    # When it happened, so it can be found in the recordings.
+    start = datetime.fromisoformat(rec["started_at"])
+    end = datetime.fromisoformat(rec["ended_at"])
+    assert (end - start).total_seconds() == pytest.approx(rec["duration_s"], abs=1)
