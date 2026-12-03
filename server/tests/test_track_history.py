@@ -169,7 +169,9 @@ def test_a_saved_change_is_read_at_the_next_pass_not_after_the_ttl(monkeypatch):
     assert th.policy_due(), "never loaded: load at once"
     th.set_policy(True, frozenset())
     assert not th.policy_due()
-    assert th.policy_due(now=th._policy.loaded_at + th.POLICY_TTL_S)
+    # A hair past the TTL: (t + 30) - t is 29.99999... for some monotonic
+    # readings, so landing exactly on it failed now and then in CI.
+    assert th.policy_due(now=th._policy.loaded_at + th.POLICY_TTL_S + 0.001)
     th.invalidate_policy()
     assert th.policy_due()
 
