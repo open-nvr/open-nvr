@@ -101,6 +101,8 @@ export const translations: TranslationCatalog = {
   'firmware.confirmApplyMessage': 'Services may restart while updates install, briefly interrupting live view and recording.',
   'playback.export': 'Export',
   'playback.exportTitle': 'Export a clip',
+  'playback.boxesOn': 'on — what was detected is outlined where it was (footage recorded since boxes were kept)',
+  'playback.boxesOff': 'off — outline what was detected, as it was seen live',
   'playback.exportLength': 'Length',
   'playback.exportFailed': 'Export failed',
   'playback.exportRangeHint': 'Drag across the timeline to choose the range. One MP4 per camera, up to 4 hours.',

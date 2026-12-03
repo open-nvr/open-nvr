@@ -42,7 +42,7 @@
 // stream that VideoPlayer un-squishes carries its boxes with it.
 
 import { useEffect, useRef } from 'react'
-import { subscribeDetections, type OverlayFrame, type OverlayTrack } from '../../lib/detectionFeed'
+import { subscribeDetections, type DetectionFeed, type OverlayFrame, type OverlayTrack } from '../../lib/detectionFeed'
 import { planMerge, TIER0_SOURCE, wearLabel } from '../../lib/overlayMerge'
 import { BADGE_LAYER, layerOf, type OverlayLayer } from '../../lib/overlayLayers'
 import { hiddenLayers, onLayersChange, reportLayers } from '../../lib/overlayLayerStore'
@@ -62,6 +62,10 @@ export interface DetectionOverlayProps {
   /** Which view this is, for what the viewer switched off here
    *  (lib/overlayLayerStore): 'live', 'dashboard', 'tour', 'peek', 'app:<id>'. */
   scope?: string
+  /** Where frames come from. Default: the live socket. Playback passes a
+   *  feed that replays stored frames at the video's position
+   *  (lib/recordedDetections). Keep it stable: a new one resubscribes. */
+  feed?: DetectionFeed
 }
 
 /** ``s`` as it appears on a picture zoomed by ``z``, in normalized units
@@ -118,7 +122,7 @@ interface Shown {
   trail: { x: number, y: number, at: number }[]
 }
 
-export function DetectionOverlay({ cameraId, staleMs = 2000, badge = true, zoom, scope }: DetectionOverlayProps) {
+export function DetectionOverlay({ cameraId, staleMs = 2000, badge = true, zoom, scope, feed = subscribeDetections }: DetectionOverlayProps) {
   // Read by the draw loop: switching views' scope must not restart it.
   const scopeRef = useRef(scope)
   scopeRef.current = scope
@@ -270,7 +274,7 @@ export function DetectionOverlay({ cameraId, staleMs = 2000, badge = true, zoom,
 
     // A layer switched on or off (here or in another view): redraw now.
     const unlayers = onLayersChange(cameraId, requestTick)
-    const unsubscribe = subscribeDetections(cameraId, (frame) => {
+    const unsubscribe = feed(cameraId, (frame) => {
       frames.set(frame.source, frame)
       ingest(frame)
       requestTick()
@@ -291,7 +295,7 @@ export function DetectionOverlay({ cameraId, staleMs = 2000, badge = true, zoom,
       frames.clear()
       ctx.clearRect(0, 0, canvas.width, canvas.height)
     }
-  }, [cameraId, staleMs, badge])
+  }, [cameraId, staleMs, badge, feed])
 
   useEffect(() => { redrawRef.current() }, [zoom?.s, zoom?.x, zoom?.y])
 

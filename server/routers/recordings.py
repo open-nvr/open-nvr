@@ -1691,6 +1691,64 @@ async def get_playback_config(
     }
 
 
+@router.get("/tracks/{camera_id}")
+async def get_recorded_tracks(
+    camera_id: int,
+    start: str = Query(..., description="Window start (ISO 8601)"),
+    end: str = Query(..., description="Window end (ISO 8601); at most 15 minutes after start"),
+    request: Request = None,
+    db: Session = Depends(get_db),
+):
+    """The detection boxes kept for a camera over a window, for playback.
+
+    Each frame is what the live overlay drew at that instant: its capture
+    time ``t`` (epoch ms), its ``source`` (``tier0`` or ``app:<id>``) and
+    its ``tracks`` with boxes normalized to 0..1. Frames exist only where
+    something was detected, and only for footage recorded since boxes
+    began to be kept (``detection_tracks_history_enabled``).
+    """
+    from services import track_history
+
+    user_obj = await _authenticate_request(request, db)
+    if not user_obj:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    # Binned and paused cameras resolve too, as for their footage.
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    _require_camera_view(user_obj, camera, db)
+    # The last query is done: the file read below must not hold a pooled
+    # connection (playback asks for this about once a minute per tile).
+    from core.database import release
+
+    release(db)
+
+    try:
+        start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        end_dt = datetime.fromisoformat(end.replace("Z", "+00:00"))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid time format: {e}")
+    if start_dt.tzinfo is None:
+        start_dt = start_dt.replace(tzinfo=UTC)
+    if end_dt.tzinfo is None:
+        end_dt = end_dt.replace(tzinfo=UTC)
+    if end_dt <= start_dt:
+        raise HTTPException(status_code=400, detail="End time must be after start time")
+    if (end_dt - start_dt).total_seconds() > track_history.MAX_READ_WINDOW_S:
+        raise HTTPException(status_code=400, detail="Window is longer than 15 minutes")
+
+    start_ms = int(start_dt.timestamp() * 1000)
+    end_ms = int(end_dt.timestamp() * 1000)
+    frames = await asyncio.to_thread(track_history.read_frames, camera_id, start_ms, end_ms)
+    return {
+        "camera_id": camera_id,
+        "start": start_ms,
+        "end": end_ms,
+        "truncated": len(frames) >= track_history.MAX_READ_FRAMES,
+        "frames": frames,
+    }
+
+
 @router.get("/segments/{camera_id}")
 async def get_day_segments(
     camera_id: int,

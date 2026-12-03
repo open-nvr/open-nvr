@@ -101,6 +101,8 @@ export const translations: TranslationCatalog = {
   'firmware.confirmApplyMessage': 'Des services peuvent redémarrer pendant l’installation, interrompant brièvement la vue en direct et l’enregistrement.',
   'playback.export': 'Exporter',
   'playback.exportTitle': 'Exporter un extrait',
+  'playback.boxesOn': 'activé — ce qui a été détecté est encadré là où il était (enregistrements faits depuis la conservation des cadres)',
+  'playback.boxesOff': 'désactivé — encadrer ce qui a été détecté, comme en direct',
   'playback.exportLength': 'Durée',
   'playback.exportFailed': 'Échec de l’export',
   'playback.exportRangeHint': 'Faites glisser sur la frise pour choisir la plage. Un MP4 par caméra, jusqu’à 4 heures.',

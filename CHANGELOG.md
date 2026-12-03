@@ -8,6 +8,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Detection boxes in playback.** Recordings now play back with the boxes the
+  live view drew: the detector's objects and the boxes of apps allowed to draw,
+  over the frame they were detected on, as you play, pause or seek.
+  - Switch them on or off with the boxes button on the Playback toolbar (on by default).
+  - Layers switched off on Live View stay off in playback.
+  - Boxes are kept from this release on, so older footage has none.
+  - They are stored next to the recordings (`.tracks/`, gzip). A camera with
+    people in view around the clock uses about 15 MB a day; quiet hours cost
+    nothing. They are deleted with the footage they belong to.
+  - `DETECTION_TRACKS_HISTORY_ENABLED=false` stops keeping them.
+  - Tier-0 frames now also carry `capture_wall_ts`, when the frame was
+    decoded. Boxes are placed by that time, not by when the detector
+    finished.
+
 - **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
   - *Start a N-day trial*, with the app's own terms;
   - the days left while a trial runs;
