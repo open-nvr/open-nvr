@@ -745,6 +745,46 @@ def test_tier0_bridged_into_on_detections_when_opted_in():
     assert det._events_seen == 1
 
 
+def _gate_ev() -> dict:
+    """The detect-pipeline's gate decision record, published on
+    opennvr.inference.tier0.<camera>.gate between detection frames."""
+    return {
+        "schema": "opennvr.tier0.gate.v1",
+        "adapter": "tier0",
+        "camera_id": "cam-1",
+        "frame": {"w": 100, "h": 100},
+        "decisions": [], "escalated": [], "suppressed": [], "shadow": True,
+    }
+
+
+class _FrameRecorder(_EchoDetector):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.frames: list[list] = []
+
+    def on_detections(self, camera_id, detections, event):
+        self.frames.append(list(detections))
+        return super().on_detections(camera_id, detections, event)
+
+
+def test_tier0_gate_record_never_reaches_on_detections():
+    """A gate record is not a frame: passed on, it read as 'nobody here'
+    and reset occupancy counts to zero between every real frame."""
+    det = _FrameRecorder(_cfg(consume_tier0=True), AlertDispatcher([_RecorderChannel()]))
+    det.handle_event(_tier0_ev())
+    assert det.handle_event(_gate_ev()) == []
+    det.handle_event(_tier0_ev())
+    assert [len(f) for f in det.frames] == [1, 1]
+
+
+def test_tier0_event_without_schema_still_bridged():
+    """Older detect-pipelines sent no schema; adapter=tier0 alone still counts."""
+    ev = _tier0_ev()
+    del ev["schema"]
+    det = _detector(_cfg(consume_tier0=True))
+    assert len(det.handle_event(ev)) == 1
+
+
 # ── GET /ui (RFC-0002 Phase 4 app-surface convention) ──────────────
 
 

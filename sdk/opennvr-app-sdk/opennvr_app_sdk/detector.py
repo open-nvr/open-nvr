@@ -199,6 +199,15 @@ class Detector(ContractMixin, NatsSubscriberMixin):
             # subscriber.
             return []
         if is_tier0:
+            schema = event.get("schema")
+            if schema is not None and schema != "opennvr.tier0.v1":
+                # Tier-0 publishes more than detections on the same subject
+                # tree: the gate's decision record (opennvr.tier0.gate.v1,
+                # on <camera>.gate) carries no tracks. Bridged, it would
+                # reach on_detections as an empty frame, and every app that
+                # reads a frame as "what is there now" (occupancy counts)
+                # would drop to zero between real frames.
+                return []
             from .tier0 import tier0_to_detections
 
             detections: Any = tier0_to_detections(event)
