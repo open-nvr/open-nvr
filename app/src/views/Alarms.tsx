@@ -18,7 +18,7 @@
 
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BellRing, PhoneCall, Shield, Volume2 } from 'lucide-react'
+import { BellRing, ChevronDown, PhoneCall, Settings2, Shield, Volume2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { playTestSound } from '../components/AlertBell'
 import { useAuth } from '../auth/AuthContext'
@@ -188,112 +188,8 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
       )}
 
-      {/* Sound policy + working-proof, side by side */}
-      <div className="grid md:grid-cols-2 gap-3">
-        <div className="border border-[var(--border)] p-3 space-y-2">
-          <div className="flex items-center gap-2 font-medium">
-            <Volume2 size={14} /> {t('alerts.soundPolicy')}
-          </div>
-          <div className="text-[12px] text-[var(--text-dim)]">
-            {t('alerts.soundPolicyHelp')}
-          </div>
-          <button
-            className="px-2 py-1 border border-[var(--border)] hover:bg-[var(--panel-2)] text-sm"
-            onClick={playTestSound}
-          >
-            🔊 {t('alerts.playTest')}
-          </button>
-          <div className="text-[11px] text-[var(--text-dim)]">
-            {t('alerts.noSound')}
-          </div>
-          {ring && (
-            <div className="grid grid-cols-2 gap-2 text-sm">
-              {SEVERITIES.map((sev) => (
-                <label
-                  key={sev}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <span className="capitalize">{sev}</span>
-                  <select
-                    className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 disabled:opacity-60"
-                    value={ring[sev]}
-                    disabled={!isAdmin}
-                    title={isAdmin ? undefined : 'Only an administrator can change the site alarm policy'}
-                    onChange={(e) =>
-                      saveRing.mutate({
-                        ...ring,
-                        [sev]: e.target.value as RingMode,
-                      })
-                    }
-                  >
-                    {RING_MODES.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
 
-        {isAdmin && (
-        <div className="border border-[var(--border)] p-3 space-y-2">
-          <div className="font-medium">Verify the alarm chain</div>
-          <div className="text-[12px] text-[var(--text-dim)]">
-            Fires a clearly-labelled test alarm through the real pipeline —
-            it lands in the list below and rings the bell exactly like a
-            live one. Acknowledge it to silence.
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {SEVERITIES.map((sev) => (
-              <Button
-                key={sev}
-                variant="outline"
-                disabled={testAlarm.isPending}
-                onClick={() => testAlarm.mutate(sev)}
-              >
-                Test <SeverityBadge severity={sev} />
-              </Button>
-            ))}
-          </div>
-          {testAlarm.isError && (
-            <div className="text-[12px] text-[var(--danger)]">
-              Test alarm failed — is the backend up to date?
-            </div>
-          )}
-        </div>
-        )}
-
-        {isAdmin && (
-        <div className="border border-[var(--border)] p-3 space-y-2 md:col-span-2">
-          <div className="font-medium">Arm vehicle alarms (LPR)</div>
-          <div className="text-[12px] text-[var(--text-dim)]">
-            Vehicle alarm policy lives in the ANPR — License Plate Recognition
-            app:{' '}
-            <Link
-              to="/app-catalog/license-plate-recognition"
-              className="underline hover:text-[var(--text)]"
-            >
-              open the app
-            </Link>{' '}
-            → Configure. <span className="text-[var(--text)]">Unknown
-            vehicles</span>: enable <code>alarm_on_unknown</code> and add
-            your known plates to <code>registry</code> (type a plate,
-            press Enter). <span className="text-[var(--text)]">Monitored
-            vehicles</span>: add plates to <code>denylist</code> or{' '}
-            <code>monitors</code>. Both fire high severity — with the
-            sound policy above, they ring until acknowledged.
-          </div>
-        </div>
-        )}
-
-        <SiteModeCard canChange={isAdmin} />
-        {isAdmin && <AlarmActionsCard />}
-      </div>
-
-      {/* The list */}
+      {/* The list — first, so it gets the screen */}
       <AlarmsTable
         caption={t('alerts.tableTitle')}
         rows={rows}
@@ -333,6 +229,7 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
                 cameraId={cameraFilter}
                 onCameraId={(id) => { setCameraFilter(id); pager.setPage(1) }}
                 cameras={camerasQuery.data ?? []}
+                unackedCount={unackedCount}
               />
               <AlarmsSelectionBar
                 count={sel.count}
@@ -365,7 +262,177 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
           </>
         }
       />
+
+      {/* Settings live under the list, folded by default. They used to
+          sit above it, which pushed the table below the fold — and a
+          table that sizes itself to the window then fell back to its
+          220px minimum, a 5-row box with a second scrollbar. */}
+      <AlarmSettingsPanel ring={ring}>
+          <div className="grid md:grid-cols-2 gap-3">
+            <div className="border border-[var(--border)] p-3 space-y-2">
+              <div className="flex items-center gap-2 font-medium">
+                <Volume2 size={14} /> {t('alerts.soundPolicy')}
+              </div>
+              <div className="text-[12px] text-[var(--text-dim)]">
+                {t('alerts.soundPolicyHelp')}
+              </div>
+              <button
+                className="px-2 py-1 border border-[var(--border)] hover:bg-[var(--panel-2)] text-sm"
+                onClick={playTestSound}
+              >
+                🔊 {t('alerts.playTest')}
+              </button>
+              <div className="text-[11px] text-[var(--text-dim)]">
+                {t('alerts.noSound')}
+              </div>
+              {ring && (
+                <div className="grid grid-cols-2 gap-2 text-sm">
+                  {SEVERITIES.map((sev) => (
+                    <label
+                      key={sev}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="capitalize">{sev}</span>
+                      <select
+                        className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 disabled:opacity-60"
+                        value={ring[sev]}
+                        disabled={!isAdmin}
+                        title={isAdmin ? undefined : 'Only an administrator can change the site alarm policy'}
+                        onChange={(e) =>
+                          saveRing.mutate({
+                            ...ring,
+                            [sev]: e.target.value as RingMode,
+                          })
+                        }
+                      >
+                        {RING_MODES.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {isAdmin && (
+            <div className="border border-[var(--border)] p-3 space-y-2">
+              <div className="font-medium">Verify the alarm chain</div>
+              <div className="text-[12px] text-[var(--text-dim)]">
+                Fires a clearly-labelled test alarm through the real pipeline —
+                it lands in the list below and rings the bell exactly like a
+                live one. Acknowledge it to silence.
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {SEVERITIES.map((sev) => (
+                  <Button
+                    key={sev}
+                    variant="outline"
+                    disabled={testAlarm.isPending}
+                    onClick={() => testAlarm.mutate(sev)}
+                  >
+                    Test <SeverityBadge severity={sev} />
+                  </Button>
+                ))}
+              </div>
+              {testAlarm.isError && (
+                <div className="text-[12px] text-[var(--danger)]">
+                  Test alarm failed — is the backend up to date?
+                </div>
+              )}
+            </div>
+            )}
+
+            {isAdmin && (
+            <div className="border border-[var(--border)] p-3 space-y-2 md:col-span-2">
+              <div className="font-medium">Arm vehicle alarms (LPR)</div>
+              <div className="text-[12px] text-[var(--text-dim)]">
+                Vehicle alarm policy lives in the ANPR — License Plate Recognition
+                app:{' '}
+                <Link
+                  to="/app-catalog/license-plate-recognition"
+                  className="underline hover:text-[var(--text)]"
+                >
+                  open the app
+                </Link>{' '}
+                → Configure. <span className="text-[var(--text)]">Unknown
+                vehicles</span>: enable <code>alarm_on_unknown</code> and add
+                your known plates to <code>registry</code> (type a plate,
+                press Enter). <span className="text-[var(--text)]">Monitored
+                vehicles</span>: add plates to <code>denylist</code> or{' '}
+                <code>monitors</code>. Both fire high severity — with the
+                sound policy above, they ring until acknowledged.
+              </div>
+            </div>
+            )}
+
+            <SiteModeCard canChange={isAdmin} />
+            {isAdmin && <AlarmActionsCard />}
+          </div>
+      </AlarmSettingsPanel>
     </div>
+  )
+}
+
+// ── Settings panel ────────────────────────────────────────────────
+
+const SETTINGS_OPEN_KEY = 'opennvr.alarms.settingsOpen'
+
+// A fold around the page's settings cards. Closed, it still shows the
+// two answers people come here for without opening it: how each
+// severity sounds, and whether the site is armed.
+function AlarmSettingsPanel({ ring, children }: { ring?: RingConfig; children: React.ReactNode }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(SETTINGS_OPEN_KEY) === '1' } catch { return false }
+  })
+  const toggle = () => setOpen((o) => {
+    try { localStorage.setItem(SETTINGS_OPEN_KEY, o ? '0' : '1') } catch { /* private mode */ }
+    return !o
+  })
+  // Same query key as the Site mode card: one request, shared.
+  const mode = useQuery({
+    queryKey: ['site-mode'],
+    queryFn: async () => {
+      const { data } = await alertsInboxService.getSiteMode()
+      return data as { mode: string; changed_at: string | null; changed_by: string | null }
+    },
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+  })
+  const armed = mode.data?.mode && mode.data.mode !== 'disarmed'
+  return (
+    <section className="border border-[var(--border)] bg-[var(--panel-2)]">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="w-full flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-left hover:bg-[var(--bg-2)]"
+      >
+        <Settings2 size={16} className="text-[var(--text-dim)]" />
+        <span className="font-medium">Alarm settings</span>
+        <span className="text-xs text-[var(--text-dim)]">sound, test alarms, site mode, calls &amp; external alarm</span>
+        <span className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+          {mode.data?.mode && (
+            <span className="inline-flex items-center gap-1.5 border border-[var(--border)] px-2 py-0.5"
+                  style={{ color: armed ? 'var(--badge-success-text)' : 'var(--text-dim)' }}>
+              <Shield size={12} /> {t(`siteMode.${mode.data.mode}`)}
+            </span>
+          )}
+          {ring && SEVERITIES.map((sev) => (
+            <span key={sev} className="hidden lg:inline-flex items-center gap-1.5 border border-[var(--border)] px-2 py-0.5 text-[var(--text-dim)]"
+                  title={`${sev} alarms: ${ring[sev]}`}>
+              <SeverityBadge severity={sev} className="!px-1 !py-0 text-[9px]" />
+              {ring[sev] === 'none' ? 'silent' : ring[sev]}
+            </span>
+          ))}
+          <ChevronDown size={16} className={`text-[var(--text-dim)] transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
+      </button>
+      {open && <div className="border-t border-[var(--border)] p-3 bg-[var(--bg)]">{children}</div>}
+    </section>
   )
 }
 

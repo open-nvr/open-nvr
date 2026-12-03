@@ -27,7 +27,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle, Download, Hourglass, Moon, PenLine, RefreshCw, Timer, UserCheck, Users,
+  AlertTriangle, Download, Hourglass, MapPin, Moon, PenLine, RefreshCw, Timer, UserCheck, Users,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
@@ -37,7 +37,12 @@ import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, PageHeader, Skeleton,
 } from '../components/ui'
-import { AlarmsTable } from '../components/alarms/AlarmsTable'
+import {
+  AlarmsFilters, AlarmsSelectionBar, AlarmsTable,
+} from '../components/alarms/AlarmsTable'
+import { Pagination } from '../components/ui/Pagination'
+import { usePagination } from '../hooks/usePagination'
+import { useRowSelection } from '../hooks/useRowSelection'
 import { useAckAlarms, useAlarmsList } from '../components/alarms/useAlarmsList'
 import type { RegisteredApp } from './AppCatalog'
 import { AppCamerasCard } from './apps/AppCamerasCard'
@@ -138,8 +143,8 @@ function mmss(s: number | null | undefined): string {
 
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
-const STAGE_TONE: Record<string, { variant: 'destructive' | 'warning' | 'neutral' | 'success'; text: string }> = {
-  watching: { variant: 'neutral', text: 'watching' },
+const STAGE_TONE: Record<string, { variant: 'destructive' | 'warning' | 'neutral' | 'success' | 'info'; text: string }> = {
+  watching: { variant: 'info', text: 'watching' },
   alerted: { variant: 'destructive', text: 'alerted' },
   escalated: { variant: 'destructive', text: 'escalated' },
   dismissed: { variant: 'success', text: 'dismissed' },
@@ -209,7 +214,7 @@ export function Loitering() {
   })
 
   const rows = state.per_camera ?? []
-  const dwelling = state.dwelling ?? []
+  const dwelling = [...(state.dwelling ?? [])].sort((a, b) => b.dwell_s - a.dwell_s)
   const recent = [...(state.recent ?? [])].reverse().slice(0, 20)
   const needsZone = state.needs_zone ?? []
   const threshold = state.threshold_now ?? state.threshold_seconds ?? 60
@@ -253,12 +258,39 @@ export function Loitering() {
     URL.revokeObjectURL(url)
   }
 
+  // The same filter bar, paging and row selection as Alerts & Incidents,
+  // scoped to this app's alarms.
+  const [onlyUnacked, setOnlyUnacked] = useState(false)
+  const [severityFilter, setSeverityFilter] = useState<string | null>(null)
+  const [typeFilter, setTypeFilter] = useState<string | null>(null)
+  const [cameraFilter, setCameraFilter] = useState<number | null>(null)
+  const pager = usePagination(25, 'loitering-alarms')
   const alarms = useAlarmsList({
     queryKeyPrefix: 'loitering-alarms', sourceName: SOURCE,
-    unacked: false, severity: null, page: 1, pageSize: 8, skip: 0,
+    unacked: onlyUnacked, severity: severityFilter,
+    alertType: typeFilter, cameraId: cameraFilter,
+    page: pager.page, pageSize: pager.pageSize, skip: pager.skip,
   })
-  const ack = useAckAlarms()
+  const sel = useRowSelection<number>({
+    unacked: onlyUnacked, severity: severityFilter,
+    alertType: typeFilter, camera: cameraFilter,
+    page: pager.page, size: pager.pageSize,
+  })
+  const ack = useAckAlarms(() => {
+    sel.clear()
+    // 'loitering-alarms' is not among the keys an ack invalidates.
+    alarms.refetch()
+    if (alarms.rows.length <= 1 && pager.page > 1) pager.setPage(pager.page - 1)
+  })
   const alarmRows = alarms.rows.filter((a) => a.source_name === SOURCE)
+  // The ack endpoint understands source_name and severity only.
+  const ackCanMatchFilter = typeFilter === null && cameraFilter === null
+  const alarmTypes = ((app?.manifest as { emits?: unknown[] } | null | undefined)?.emits ?? [])
+    .map((e) => (typeof e === 'string' ? e : (e as { name?: string })?.name))
+    .filter((n): n is string => !!n)
+  const alarmCameras = (camerasQuery.data ?? []).filter((c) =>
+    rows.some((r) => idFromHandle(r.camera) === c.id))
+  const firstPage = (f: () => void) => { f(); pager.setPage(1) }
 
   if (appsQuery.isError) {
     return (
@@ -284,6 +316,13 @@ export function Loitering() {
   }
 
   const today = state.today ?? { stays: 0, alerts: 0, longest_s: 0 }
+  const overCount = dwelling.filter((d) => d.stage !== 'dismissed' && d.dwell_s >= threshold).length
+  const staysSum = rows.reduce((s, r) => s + r.stays_today, 0)
+  const avgToday = staysSum ? rows.reduce((s, r) => s + r.avg_s * r.stays_today, 0) / staysSum : 0
+  // The live bars run to twice the threshold (or the longest stay, if
+  // longer), so a stay well past the line still reads longer than one
+  // that only just crossed it.
+  const barMax = Math.max(threshold * 2, ...dwelling.map((d) => d.dwell_s))
   const quiet = state.alerts_active_now === false
   const policy = quiet
     ? 'outside alert hours'
@@ -325,17 +364,22 @@ export function Loitering() {
       />
 
       {/* ── Headline ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Stat icon={<Users size={16} />} value={state.dwelling_now ?? 0} label="dwelling now"
-              tone={dwelling.some((d) => d.stage === 'alerted' || d.stage === 'escalated') ? 'warn' : undefined} />
-        <Stat icon={<Hourglass size={16} />} value={today.stays} label="stays today" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat icon={<Users size={18} />} value={state.dwelling_now ?? 0} label="Dwelling now"
+              sub={overCount > 0 ? `${overCount} over threshold` : `threshold ${mmss(threshold)}`}
+              tone={overCount > 0 ? 'danger' : 'accent'} />
+        <Stat icon={<Hourglass size={18} />} value={today.stays.toLocaleString()} label="Stays today"
+              sub={rows.length ? `avg ${mmss(avgToday)}` : undefined} tone="accent" />
         <Stat
-          icon={quiet ? <Moon size={16} /> : <AlertTriangle size={16} />}
+          icon={quiet ? <Moon size={18} /> : <AlertTriangle size={18} />}
           value={today.alerts}
-          label={`alerts today · ${policy}`}
-          tone={today.alerts > 0 ? 'warn' : undefined}
+          label="Alerts today"
+          sub={policy}
+          tone={today.alerts > 0 ? 'warn' : 'neutral'}
         />
-        <Stat icon={<Timer size={16} />} value={mmss(today.longest_s)} label="longest stay today" />
+        <Stat icon={<Timer size={18} />} value={mmss(today.longest_s)} label="Longest stay today"
+              sub={today.longest_s > threshold ? `${(today.longest_s / threshold).toFixed(1)}× threshold` : undefined}
+              tone="neutral" />
       </div>
 
       {needsZone.length > 0 && app && (
@@ -365,28 +409,38 @@ export function Loitering() {
           ) : dwelling.length === 0 ? (
             <div className="text-sm text-[var(--text-dim)] py-3 text-center">Nobody is inside a zone right now.</div>
           ) : (
-            <ul className="divide-y divide-[var(--border)]">
+            <ul className="space-y-2">
               {dwelling.map((d) => {
                 const tone = STAGE_TONE[d.stage] ?? STAGE_TONE.watching
-                const barColor = d.stage === 'alerted' || d.stage === 'escalated' ? 'var(--danger)'
+                const hot = d.stage === 'alerted' || d.stage === 'escalated'
+                const barColor = hot ? 'var(--danger)'
                   : d.stage === 'dismissed' ? 'var(--text-dim)' : d.progress >= 0.75 ? 'var(--warn)' : 'var(--accent)'
+                const pct = Math.min(100, (d.dwell_s / barMax) * 100)
+                const markPct = (threshold / barMax) * 100
                 return (
-                  <li key={`${d.camera}/${d.track}`} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-                    <span className="font-medium min-w-[9rem] truncate">{cameraName(d.camera)}</span>
-                    <span className="text-[var(--text-dim)] w-16">{d.label}</span>
-                    <div className="flex-1 min-w-[10rem]">
-                      <div className="h-2 bg-[var(--bg-2)] overflow-hidden" title={`${Math.round(d.progress * 100)}% of the threshold`}>
-                        <div className="h-full transition-[width]" style={{ width: `${Math.round(Math.min(1, d.progress) * 100)}%`, background: barColor }} />
-                      </div>
+                  <li key={`${d.camera}/${d.track}`}
+                      className="grid grid-cols-[minmax(0,13rem)_1fr_auto] sm:grid-cols-[minmax(0,13rem)_1fr_5.5rem_6rem_auto] items-center gap-x-4 gap-y-2 border border-[var(--border)] border-l-4 px-3 py-2.5 text-sm"
+                      style={{ borderLeftColor: barColor, background: hot ? 'color-mix(in srgb, var(--danger) 6%, transparent)' : undefined }}>
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{cameraName(d.camera)}</div>
+                      <div className="text-xs text-[var(--text-dim)] truncate">{d.label} · track {d.track}</div>
                     </div>
-                    <span className="tabular-nums w-14 text-right font-semibold">{mmss(d.dwell_s)}</span>
-                    <Badge variant={tone.variant}>{tone.text}</Badge>
-                    {d.stage !== 'dismissed' && (
+                    <div className="relative h-2.5 bg-[var(--bg-2)] border border-[var(--border)]"
+                         title={`${Math.round(d.progress * 100)}% of the ${mmss(threshold)} threshold`}>
+                      <div className="h-full transition-[width] duration-700" style={{ width: `${pct}%`, background: barColor }} />
+                      <div className="absolute -top-1.5 -bottom-1.5 w-0.5 bg-[var(--text)]" style={{ left: `${markPct}%` }} />
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <span className="text-base font-semibold" style={{ color: hot ? 'var(--danger)' : undefined }}>{mmss(d.dwell_s)}</span>
+                      <span className="text-xs text-[var(--text-dim)]"> / {mmss(threshold)}</span>
+                    </div>
+                    <Badge variant={tone.variant} className="hidden sm:inline-flex justify-center uppercase tracking-wide text-[10px] font-semibold">{tone.text}</Badge>
+                    {d.stage !== 'dismissed' ? (
                       <Button size="sm" variant="outline" title="Known person — raise nothing more for this stay"
                               disabled={dismiss.isPending} onClick={() => dismiss.mutate(d)}>
                         <UserCheck size={14} /> Dismiss
                       </Button>
-                    )}
+                    ) : <span />}
                   </li>
                 )
               })}
@@ -395,93 +449,178 @@ export function Loitering() {
         </CardContent>
       </Card>
 
-      {/* ── Per camera ── */}
-      {statusQuery.isError ? null : statusQuery.isPending ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3"><Skeleton className="h-44" /><Skeleton className="h-44" /></div>
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon={<Hourglass size={24} />}
-          title="No cameras selected"
-          description="Select cameras for Loitering Detection and draw each one's zone (Configure, top right). The app starts measuring within a few seconds."
-          action={app ? <AppConfigureButton app={app} variant="primary" label="Configure" /> : undefined}
-        />
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          {rows.map((r) => (
-            <Card key={r.camera}>
-              <CardHeader>
-                <Hourglass size={16} className="text-[var(--text-dim)]" />
-                <CardTitle>{cameraName(r.camera)}</CardTitle>
-                <span className="text-xs text-[var(--text-dim)]">{r.drawn ? r.zone : 'whole frame'}</span>
-                {r.dwelling > 0 && <Badge variant="warning">{r.dwelling} inside</Badge>}
-                <span className="ml-auto text-xs text-[var(--text-dim)]">last seen {ago(r.last)}</span>
-              </CardHeader>
-              <CardContent>
-                <div className="flex flex-wrap gap-5 mb-2">
-                  <Mini value={r.stays_today} label="stays today" />
-                  <Mini value={r.alerts_today} label="alerts" tone={r.alerts_today > 0 ? 'warn' : undefined} />
-                  <Mini value={mmss(r.longest_s)} label="longest" />
-                  <Mini value={mmss(r.avg_s)} label="average" />
-                  <Mini value={r.total} label="since start" dim />
-                </div>
-                <StayBars series={seriesFor(r.camera)} daily={windowDays === 7} />
-                <Histogram buckets={r.histogram} />
-              </CardContent>
-            </Card>
-          ))}
+      {/* ── Per camera, with the recent stays beside it ── */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <div className="xl:col-span-2 min-w-0">
+        {/* ── Per camera ── */}
+        {statusQuery.isError ? null : statusQuery.isPending ? (
+          <Skeleton className="h-72" />
+        ) : rows.length === 0 ? (
+          <EmptyState
+            icon={<Hourglass size={24} />}
+            title="No cameras selected"
+            description="Select cameras for Loitering Detection and draw each one's zone (Configure, top right). The app starts measuring within a few seconds."
+            action={app ? <AppConfigureButton app={app} variant="primary" label="Configure" /> : undefined}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-3">
+            {rows.map((r) => (
+              <Card key={r.camera}>
+                <CardHeader>
+                  <Hourglass size={16} className="text-[var(--text-dim)]" />
+                  <CardTitle>{cameraName(r.camera)}</CardTitle>
+                  <Badge variant="neutral" title={r.drawn ? 'Zone watched on this camera' : 'No zone drawn — the whole frame is watched'}>
+                    <MapPin size={11} /> {r.drawn ? r.zone : 'whole frame'}
+                  </Badge>
+                  {r.dwelling > 0 && <Badge variant="warning">{r.dwelling} inside</Badge>}
+                  <span className="ml-auto text-xs text-[var(--text-dim)]">last seen {ago(r.last)}</span>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 border border-[var(--border)] divide-x divide-[var(--border)] mb-4">
+                    <Mini value={r.stays_today.toLocaleString()} label="stays today" />
+                    <Mini value={r.alerts_today} label="alerts" tone={r.alerts_today > 0 ? 'warn' : undefined} />
+                    <Mini value={mmss(r.longest_s)} label="longest" />
+                    <Mini value={mmss(r.avg_s)} label="average" className="hidden sm:block" />
+                    <Mini value={r.total.toLocaleString()} label="since start" dim className="hidden sm:block" />
+                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-6">
+                    <div className="min-w-0">
+                      <SectionLabel
+                        title={windowDays === 7 ? 'Stays per day · last 7 days' : 'Stays per hour · last 24 h'}
+                        legend={windowDays === 1 ? <><Swatch color="var(--accent)" /> stays <Swatch color="var(--danger)" /> alerts</> : undefined}
+                      />
+                      <StayBars series={seriesFor(r.camera)} daily={windowDays === 7} />
+                    </div>
+                    <div className="min-w-0">
+                      <SectionLabel title="How long people stayed · today"
+                                    legend={<><Swatch color="var(--warn)" /> at/over {mmss(threshold)}</>} />
+                      <Histogram buckets={r.histogram} threshold={threshold} />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
         </div>
-      )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
         {/* ── Recent stays ── */}
-        <Card className="xl:col-span-2">
+        <Card className={`flex flex-col min-w-0 ${rows.length > 0 ? 'xl:h-0 xl:min-h-full' : ''}`}>
           <CardHeader>
-            <CardTitle>Recent</CardTitle>
+            <Hourglass size={16} className="text-[var(--text-dim)]" />
+            <CardTitle>Recent stays</CardTitle>
+            <span className="ml-auto text-xs text-[var(--text-dim)]">last {recent.length}</span>
           </CardHeader>
-          <CardContent>
+          <div className="flex-1 min-h-0 flex flex-col">
             {recent.length === 0 ? (
               <div className="text-sm text-[var(--text-dim)] py-4 text-center">No stays yet.</div>
             ) : (
-              <ul className="divide-y divide-[var(--border)] text-sm">
-                {recent.map((c, i) => (
-                  <li key={i} className="flex items-center gap-2 py-1.5">
-                    {c.level && c.level !== 'info'
-                      ? <AlertTriangle size={14} className="text-[var(--danger)] shrink-0" />
-                      : <Hourglass size={14} className="text-[var(--text-dim)] shrink-0" />}
-                    <span className="truncate">
-                      {c.message && c.camera ? c.message.replace(c.camera, cameraName(c.camera)) : (c.message ?? `${c.label ?? 'object'} at ${c.camera ?? ''}`)}
-                    </span>
-                    <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(c.time)}</span>
-                  </li>
-                ))}
+              <ul className="divide-y divide-[var(--border)] text-sm max-h-[22rem] xl:max-h-none flex-1 min-h-0 overflow-y-auto thin-scroll">
+                {recent.map((c, i) => {
+                  const alert = Boolean(c.level && c.level !== 'info')
+                  const full = c.message && c.camera ? c.message.replace(c.camera, cameraName(c.camera)) : (c.message ?? `${c.label ?? 'object'} at ${c.camera ?? ''}`)
+                  // The chip beside it shows the stay's length; the
+                  // message's own "after 15s" / "for 1:04" only repeated it.
+                  const text = c.dwell_s != null ? full.replace(/\s+(after|for)\s+[\d:]+s?\.?$/, '') : full
+                  return (
+                    <li key={i} className="flex items-center gap-3 px-4 py-2"
+                        style={alert ? { background: 'color-mix(in srgb, var(--danger) 6%, transparent)' } : undefined}>
+                      {alert
+                        ? <AlertTriangle size={14} className="text-[var(--danger)] shrink-0" />
+                        : <Hourglass size={14} className="text-[var(--text-dim)] shrink-0" />}
+                      <span className={`truncate ${alert ? 'font-medium' : ''}`} title={full}>{text}</span>
+                      {c.dwell_s != null && (
+                        <span className="ml-auto shrink-0 tabular-nums text-xs font-semibold px-1.5 py-0.5 border border-[var(--border)]"
+                              style={{ color: c.dwell_s >= threshold ? 'var(--danger)' : 'var(--text-dim)' }}>
+                          {mmss(c.dwell_s)}
+                        </span>
+                      )}
+                      <span className={`${c.dwell_s != null ? '' : 'ml-auto'} w-16 text-right text-xs text-[var(--text-dim)] shrink-0`}>{ago(c.time)}</span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
-          </CardContent>
+          </div>
         </Card>
 
-        {/* ── Alarms with evidence ── */}
-        <div className="xl:col-span-3">
-          <AlarmsTable
-            caption="Loitering alarms"
-            rows={alarmRows}
-            cameraLabel={(handle) => (handle ? cameraName(handle) : '—')}
-            onAck={(ids) => ack.mutate(ids)}
-            ackPending={ack.isPending}
-            isPending={alarms.isPending}
-            isFetching={alarms.isFetching}
-            isError={alarms.isError}
-            error={alarms.error}
-            emptyTitle="No loitering alarms"
-            emptyDescription="Alarms appear here with a snapshot from the camera as they fire. Lower threshold_seconds in the app's config if nothing ever fires."
-            fillHeight={false}
-            footer={
-              <div className="text-xs text-[var(--text-dim)] px-1 py-1">
-                Last 7 days across all zones: {week.stays} stays · average {mmss(week.avg)} · longest {mmss(week.longest)}.
+      </div>
+
+      {/* ── Alarms with evidence, full width ── */}
+      <div className="flex flex-col h-[34rem] min-h-0">
+        <AlarmsTable
+          caption="Loitering alarms"
+          rows={alarmRows}
+          cameraLabel={(handle) => (handle ? cameraName(handle) : '—')}
+          selected={sel.selected}
+          onToggle={sel.toggle}
+          onToggleAll={(on) => sel.toggleMany(alarmRows.map((a) => a.id), on)}
+          onAck={(ids) => ack.mutate(ids)}
+          ackPending={ack.isPending}
+          isPending={alarms.isPending}
+          isFetching={alarms.isFetching}
+          isError={alarms.isError}
+          error={alarms.error}
+          onRetry={() => alarms.refetch()}
+          emptyTitle={onlyUnacked || severityFilter || typeFilter || cameraFilter != null ? 'No loitering alarms match these filters' : 'No loitering alarms'}
+          emptyDescription="Alarms appear here with a snapshot from the camera as they fire. Lower threshold_seconds in the app's config if nothing ever fires."
+          fillHeight={false}
+          fillParent
+          toolbar={
+            <div className="flex flex-wrap items-center gap-2 py-1.5 px-3">
+              <AlarmsFilters
+                onlyUnacked={onlyUnacked}
+                onUnacked={(only) => firstPage(() => setOnlyUnacked(only))}
+                severity={severityFilter}
+                onSeverity={(sev) => firstPage(() => setSeverityFilter(sev))}
+                alertType={typeFilter}
+                onAlertType={(t) => firstPage(() => setTypeFilter(t))}
+                alertTypes={alarmTypes}
+                cameraId={cameraFilter}
+                onCameraId={(id) => firstPage(() => setCameraFilter(id))}
+                cameras={alarmCameras}
+              />
+              <AlarmsSelectionBar
+                count={sel.count}
+                allOnPage={alarmRows.length > 0 && alarmRows.every((a) => sel.has(a.id))}
+                allMatching={sel.allMatching}
+                matchingTotal={alarms.total}
+                canSelectAllMatching={ackCanMatchFilter}
+                label="loitering alarms"
+                onSelectAllMatching={sel.selectAllMatching}
+                onClear={sel.clear}
+                onAck={() => ack.mutate(
+                  sel.allMatching
+                    ? { source_name: SOURCE, ...(severityFilter ? { severity: severityFilter } : {}) }
+                    : [...sel.selected],
+                )}
+              />
+            </div>
+          }
+          footer={
+            // The pager sits here rather than in the toolbar: beside four
+            // filter groups it wrapped onto a line of its own.
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1">
+              <div className="text-xs text-[var(--text-dim)]">
+                Last 7 days across all zones: {week.stays.toLocaleString()} stays · average {mmss(week.avg)} · longest {mmss(week.longest)}.
                 {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">All alarms</Link>
               </div>
-            }
-          />
-        </div>
+              <div className="ml-auto">
+                <Pagination
+                  page={pager.page}
+                  pageSize={pager.pageSize}
+                  total={alarms.total}
+                  rowCount={alarmRows.length}
+                  hasNext={alarmRows.length === pager.pageSize}
+                  isFetching={alarms.isFetching}
+                  label="alarms"
+                  onPageChange={pager.setPage}
+                  onPageSizeChange={pager.setPageSize}
+                />
+              </div>
+            </div>
+          }
+        />
       </div>
     </section>
   )
@@ -489,85 +628,142 @@ export function Loitering() {
 
 /* --------------------------- Pieces ----------------------------- */
 
-function Stat({ icon, value, label, tone }: { icon: React.ReactNode; value: React.ReactNode; label: string; tone?: 'warn' }) {
+type Tone = 'accent' | 'warn' | 'danger' | 'neutral'
+const TONE_VAR: Record<Tone, string> = {
+  accent: 'var(--accent)', warn: 'var(--warn)', danger: 'var(--danger)', neutral: 'var(--text-dim)',
+}
+
+function Stat({ icon, value, label, sub, tone = 'neutral' }: {
+  icon: React.ReactNode; value: React.ReactNode; label: string; sub?: string; tone?: Tone
+}) {
+  const c = TONE_VAR[tone]
+  const colored = tone === 'warn' || tone === 'danger'
   return (
-    <Card>
-      <CardContent className="flex items-center gap-3 py-3">
-        <span className="text-[var(--text-dim)]">{icon}</span>
+    <Card className="border-t-2" style={{ borderTopColor: c } as React.CSSProperties}>
+      <CardContent className="flex items-start gap-3 py-3.5">
+        <span className="grid place-items-center size-10 shrink-0"
+              style={{ color: c, background: `color-mix(in srgb, ${c} 12%, transparent)` }}>{icon}</span>
         <div className="min-w-0">
-          <div className={`text-xl font-semibold leading-none ${tone === 'warn' ? 'text-[var(--warn)]' : ''}`}>{value}</div>
-          <div className="text-xs text-[var(--text-dim)] mt-1 truncate">{label}</div>
+          <div className="text-[11px] uppercase tracking-wide text-[var(--text-dim)] font-medium truncate">{label}</div>
+          <div className="text-2xl font-semibold leading-tight tabular-nums" style={colored ? { color: c } : undefined}>{value}</div>
+          {sub && <div className="text-xs text-[var(--text-dim)] truncate" title={sub}>{sub}</div>}
         </div>
       </CardContent>
     </Card>
   )
 }
 
-function Mini({ value, label, tone, dim }: { value: React.ReactNode; label: string; tone?: 'warn'; dim?: boolean }) {
+function Mini({ value, label, tone, dim, className = '' }: { value: React.ReactNode; label: string; tone?: 'warn'; dim?: boolean; className?: string }) {
   const color = tone === 'warn' ? 'text-[var(--warn)]' : dim ? 'text-[var(--text-dim)]' : ''
   return (
-    <div>
-      <div className={`text-lg font-semibold leading-none ${color}`}>{value}</div>
-      <div className="text-[11px] text-[var(--text-dim)] mt-0.5">{label}</div>
+    <div className={`px-3 py-2 ${className}`}>
+      <div className={`text-lg font-semibold leading-tight tabular-nums ${color}`}>{value}</div>
+      <div className="text-[11px] uppercase tracking-wide text-[var(--text-dim)]">{label}</div>
     </div>
   )
 }
 
-/** Stays per hour (or per day), alerts overlaid in the danger colour. */
+function SectionLabel({ title, legend }: { title: string; legend?: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 mb-2 text-xs">
+      <span className="font-medium text-[var(--text)]">{title}</span>
+      {legend && <span className="ml-auto flex items-center gap-1.5 text-[var(--text-dim)]">{legend}</span>}
+    </div>
+  )
+}
+
+function Swatch({ color }: { color: string }) {
+  return <span className="inline-block size-2.5 ml-1.5" style={{ background: color }} />
+}
+
+/** Stays per hour (or per day), the alerts among them stacked in the
+ *  danger colour. Plain flex bars so it fills the card at any width. */
 function StayBars({ series, daily }: { series: Bucket[]; daily: boolean }) {
   const dfmt = useDateFormat()
   if (series.length === 0) {
-    return <div className="text-xs text-[var(--text-dim)] py-3 text-center">No history yet for this window.</div>
+    return <div className="text-xs text-[var(--text-dim)] py-10 text-center border border-dashed border-[var(--border)]">No history yet for this window.</div>
   }
   const top = Math.max(1, ...series.map((s) => s.stays))
-  const W = 480, H = 72, PAD = 4, LABEL_H = 14, PLOT = H - LABEL_H - PAD
-  const bw = (W - 2 * PAD) / series.length
-  const scale = (v: number) => (v / top) * PLOT
   const fmt = (t: number) => {
     const d = new Date(t * 1000)
     return daily ? dfmt.date(d, { weekday: 'short' }) : dfmt.time(d, { hour: '2-digit' })
   }
-  const every = Math.max(1, Math.ceil(series.length / 8))
+  const every = daily ? 1 : Math.max(1, Math.ceil(series.length / 8))
+  const peak = series.reduce((m, s) => (s.stays > m.stays ? s : m), series[0])
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H }} role="img"
-         aria-label={`Stays per ${daily ? 'day' : 'hour'}, alerts in red`}>
-      <line x1={PAD} x2={W - PAD} y1={PAD + PLOT} y2={PAD + PLOT} stroke="var(--border,#333)" strokeWidth="1" />
-      {series.map((s, i) => {
-        const x = PAD + i * bw + 1
-        const h = scale(s.stays), a = scale(s.alerts)
-        return (
-          <g key={s.t}>
-            {h > 0 && <rect x={x} y={PAD + PLOT - h} width={Math.max(1, bw - 2)} height={h} rx="2" fill="var(--accent,#3b82f6)" fillOpacity="0.8" />}
-            {a > 0 && <rect x={x} y={PAD + PLOT - a} width={Math.max(1, bw - 2)} height={a} rx="2" fill="var(--danger,#e5484d)" fillOpacity="0.9" />}
-            <rect x={x} y={0} width={bw} height={H - LABEL_H} fill="transparent">
-              <title>{`${fmt(s.t)} · ${s.stays} stays · ${s.alerts} alerts`}</title>
-            </rect>
-            {i % every === 0 && (
-              <text x={x} y={H - 2} fontSize="9" fill="var(--text-dim,#6b7280)">{fmt(s.t)}</text>
-            )}
-          </g>
-        )
-      })}
-    </svg>
+    <div role="img" aria-label={`Stays per ${daily ? 'day' : 'hour'}, alerts in red`}>
+      <div className="flex gap-2 pt-4">
+        <div className="flex flex-col justify-between text-[10px] text-[var(--text-dim)] tabular-nums text-right h-32 -mt-1 -mb-1">
+          <span>{top}</span><span>{Math.round(top / 2)}</span><span>0</span>
+        </div>
+        <div className="relative flex-1 h-32 flex items-end gap-[3px] border-b border-l border-[var(--border)]">
+          <div className="absolute inset-x-0 top-0 border-t border-dashed border-[var(--border)]" />
+          <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-[var(--border)]" />
+          {series.map((s) => {
+            const h = (s.stays / top) * 100
+            const a = s.stays ? (s.alerts / s.stays) * 100 : 0
+            return (
+              <div key={s.t} className="group relative flex-1 h-full flex items-end" title={`${fmt(s.t)} · ${s.stays} stays · ${s.alerts} alerts`}>
+                <div className="w-full flex flex-col justify-end transition-[height] duration-500 group-hover:opacity-80"
+                     style={{ height: `${h}%`, minHeight: s.stays ? 2 : 0 }}>
+                  <div className="w-full flex-1" style={{ background: 'var(--accent)' }} />
+                  {s.alerts > 0 && <div className="w-full" style={{ height: `${a}%`, minHeight: 2, background: 'var(--danger)' }} />}
+                </div>
+                {s === peak && s.stays > 0 && (
+                  <span className="absolute left-1/2 -translate-x-1/2 text-[10px] font-semibold tabular-nums whitespace-nowrap"
+                        style={{ bottom: `calc(${h}% + 2px)` }}>{s.stays}</span>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      <div className="flex gap-[3px] mt-1 pl-8">
+        {series.map((s, i) => (
+          <div key={s.t} className="flex-1 text-[10px] text-[var(--text-dim)] whitespace-nowrap overflow-visible">
+            {i % every === 0 ? fmt(s.t) : ''}
+          </div>
+        ))}
+      </div>
+    </div>
   )
+}
+
+/** "<30s" → 0, "30s–1m" → 30, "1–2m" → 60, "5m+" → 300: the lower edge of
+ *  a histogram bucket in seconds, to mark buckets at or past the threshold. */
+function bucketFloor(label: string): number {
+  if (label.startsWith('<')) return 0
+  const m = /^(\d+(?:\.\d+)?)\s*([smh])?/.exec(label)
+  if (!m) return 0
+  const unit = m[2] ?? (/[smh]/.exec(label.slice(m[0].length))?.[0] ?? 's')
+  return Number(m[1]) * (unit === 'h' ? 3600 : unit === 'm' ? 60 : 1)
 }
 
 /** Today's stays by length — the tuning view: if most stays sit just
  *  under the threshold the threshold is right; if most sit far above
  *  it, it is too loose. */
-function Histogram({ buckets }: { buckets: { bucket: string; n: number }[] }) {
+function Histogram({ buckets, threshold }: { buckets: { bucket: string; n: number }[]; threshold: number }) {
   const top = Math.max(1, ...buckets.map((b) => b.n))
+  const total = buckets.reduce((s, b) => s + b.n, 0)
+  if (buckets.length === 0) {
+    return <div className="text-xs text-[var(--text-dim)] py-10 text-center border border-dashed border-[var(--border)]">No stays yet today.</div>
+  }
   return (
-    <div className="mt-2 flex items-end gap-2" aria-label="Stay length histogram, today">
-      {buckets.map((b) => (
-        <div key={b.bucket} className="flex-1 text-center" title={`${b.n} stays of ${b.bucket}`}>
-          <div className="h-8 flex items-end justify-center">
-            <div className="w-full max-w-[28px] rounded-t bg-[var(--text-dim)]/40" style={{ height: `${Math.max(2, (b.n / top) * 100)}%` }} />
-          </div>
-          <div className="text-[10px] text-[var(--text-dim)] mt-0.5">{b.bucket}</div>
-          <div className="text-[10px] tabular-nums">{b.n}</div>
-        </div>
-      ))}
-    </div>
+    <ul className="space-y-2" aria-label="Stay length histogram, today">
+      {buckets.map((b) => {
+        const over = bucketFloor(b.bucket) >= threshold
+        const pct = total ? Math.round((b.n / total) * 100) : 0
+        return (
+          <li key={b.bucket} className="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2 text-xs" title={`${b.n} stays of ${b.bucket} (${pct}%)`}>
+            <span className="text-[var(--text-dim)] tabular-nums">{b.bucket}</span>
+            <div className="h-4 bg-[var(--bg-2)]">
+              <div className="h-full transition-[width] duration-500"
+                   style={{ width: `${b.n ? Math.max(1, (b.n / top) * 100) : 0}%`, background: over ? 'var(--warn)' : 'var(--accent)', opacity: over ? 1 : 0.55 }} />
+            </div>
+            <span className="text-right tabular-nums"><b>{b.n.toLocaleString()}</b> <span className="text-[var(--text-dim)]">{pct}%</span></span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

@@ -147,6 +147,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   72. `./start.sh update --apps --app <id>` installs one now. Attendly is
   the first app released this way; release manifests no longer pin it.
 
+### Changed
+
+- **Loitering page, redesigned.**
+  - The headline tiles carry a second line (how many are over the threshold, the average stay, the alert policy, the longest stay as a multiple of the threshold).
+  - *Dwelling now* bars run to twice the threshold with a marker at it, so a stay well past the line no longer looks the same as one that only just crossed it. The longest stay is listed first.
+  - The hourly chart fills its card instead of shrinking to a strip, and stay lengths are shown as bars, with those at or over the threshold marked.
+  - The camera card and *Recent stays* share a row. The alarm list below takes the full width, with the same filters, paging and row selection as Alerts & Incidents, and scrolls inside its own box.
+- **Alarm tables.** On Alerts & Incidents and every app page that lists alarms:
+  - an unacknowledged alarm has a severity-coloured edge;
+  - *Ack* is a labelled button at the end of the row (acknowledged rows say so there) instead of a bare tick in a left gutter;
+  - a row with no photo shows a placeholder, so the column stays aligned;
+  - the time shows how long ago it was.
+
+  The filter bar has colour dots on the severities, removable chips for the active filters and, on Alerts & Incidents, the unacknowledged count.
+- **Alerts & Incidents puts the alarm list first.** The sound, test-alarm, site-mode and call settings fold into an *Alarm settings* bar under it, which shows the site mode and how each severity rings while folded. Above the list, they pushed it below the fold, where it shrank to five rows with a scrollbar of its own.
+
 ### Fixed
 
 - **The App Catalog fits its cards, and a phone.** On a licensed app's card

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { Check } from 'lucide-react'
+import { Check, CheckCheck, ImageOff, Tag, Video, X } from 'lucide-react'
 import { Button, EmptyState, SeverityBadge } from '../ui'
 import { useTranslation, useDateFormat, type DateFormatters } from '../../i18n'
 import { DataTable, type Column } from '../ui/DataTable'
@@ -9,12 +9,37 @@ import { AuthedImage } from '../AuthedImage'
 import { EvidenceViewer } from '../EvidenceViewer'
 import { AlertClip } from './AlertClip'
 import {
-  alarmSeenAt, alarmSeenTitle, alertsInboxService, type InboxAlert,
+  alarmSeenAt, alarmSeenIso, alarmSeenTitle, alertsInboxService, type InboxAlert,
 } from '../../services/alertsInboxService'
 
 /** Which photo best represents an alert in one 32px square: the face if
  *  the producer sent one, then the body, then the whole scene. */
 const THUMB_ORDER = ['face', 'body', 'subject', 'scene', 'snapshot']
+
+// Severity ink, for the dot in the filter and the stripe on a row. The
+// classes are spelled out in full so Tailwind sees each one.
+const SEVERITY_INK: Record<string, string> = {
+  critical: 'var(--badge-critical-bg)',
+  high: 'var(--danger)',
+  medium: 'var(--warn)',
+  low: 'var(--text-dim)',
+}
+const SEVERITY_STRIPE: Record<string, string> = {
+  critical: '[&>td:first-child]:shadow-[inset_3px_0_0_var(--badge-critical-bg)]',
+  high: '[&>td:first-child]:shadow-[inset_3px_0_0_var(--danger)]',
+  medium: '[&>td:first-child]:shadow-[inset_3px_0_0_var(--warn)]',
+  low: '[&>td:first-child]:shadow-[inset_3px_0_0_var(--text-dim)]',
+}
+
+function agoShort(iso: string | null): string {
+  if (!iso) return ''
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000)
+  if (!Number.isFinite(s)) return ''
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86400)}d ago`
+}
 
 export function bestImageName(images: string[]): string | null {
   if (!images?.length) return null
@@ -80,6 +105,9 @@ export type AlarmsTableProps = {
   footer?: ReactNode
   toolbar?: ReactNode
   fillHeight?: boolean
+  /** Fill an already-bounded parent and scroll inside it (DataTable's
+   *  `fillParent`), for a table that shares a row with other cards. */
+  fillParent?: boolean
 }
 
 export function AlarmsTable({
@@ -87,7 +115,7 @@ export function AlarmsTable({
   selected, onToggle, onToggleAll,
   emptyTitle, emptyDescription, emptyAction, caption,
   isPending, isFetching, isError, error, onRetry, footer, toolbar,
-  fillHeight = true,
+  fillHeight = true, fillParent = false,
 }: AlarmsTableProps) {
   const fmt = useDateFormat()
   const { t } = useTranslation()
@@ -128,33 +156,19 @@ export function AlarmsTable({
         />
       ),
     } as Column<InboxAlert>] : []),
-    {
-      // Left gutter, like the reads table, and always visible: an action
-      // an operator performs on most rows should not require discovering
-      // it by hovering. It is a dim icon until you approach it, so it
-      // stays quiet without hiding.
-      key: 'ack', header: '', srHeader: 'Acknowledge',
-      width: 'w-10', className: 'whitespace-nowrap',
-      isAction: true,
-      cell: (a) => a.acknowledged_at ? null : (
-        <button
-          type="button"
-          title="Acknowledge this alarm"
-          aria-label={`Acknowledge: ${a.title}`}
-          className="p-1 text-[var(--text-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--text)]"
-          disabled={ackPending}
-          onClick={() => onAck([a.id])}
-        >
-          <Check size={15} />
-        </button>
-      ),
-    },
     ...(anyImages ? [{
       key: 'photo', header: '', srHeader: 'Evidence photo',
-      width: 'w-[46px]',
+      width: 'w-[52px]',
       cell: (a: InboxAlert) => {
         const name = bestImageName(a.images)
-        if (!name) return null
+        if (!name) {
+          return (
+            <span className={clsx('grid place-items-center h-9 w-9 border border-dashed border-[var(--border)] text-[var(--text-dim)]', a.acknowledged_at && 'opacity-60')}
+                  title="No photo with this alarm">
+              <ImageOff size={14} className="opacity-60" />
+            </span>
+          )
+        }
         return (
           <AuthedImage
             queryKey={['alert-image', a.id, name]}
@@ -162,7 +176,7 @@ export function AlarmsTable({
               alertsInboxService.getAlertImage(a.id, name, signal)}
             alt={`Evidence for: ${a.title}`}
             className={clsx(
-              'h-8 w-8 cursor-zoom-in  object-cover',
+              'h-9 w-9 cursor-zoom-in object-cover transition-transform hover:scale-105',
               'border border-[var(--border)]',
               a.acknowledged_at && 'opacity-60',
             )}
@@ -172,11 +186,11 @@ export function AlarmsTable({
       },
     } as Column<InboxAlert>] : []),
     {
-      key: 'severity', header: t('alerts.severity'), width: 'w-[92px]',
+      key: 'severity', header: t('alerts.severity'), width: 'w-[104px]',
       cell: (a) => (
         <SeverityBadge
           severity={a.severity}
-          className={a.acknowledged_at ? 'opacity-60' : undefined}
+          className={clsx('min-w-[72px] justify-center font-semibold', a.acknowledged_at && 'opacity-60')}
         />
       ),
     },
@@ -224,10 +238,48 @@ export function AlarmsTable({
       cell: (a) => cameraLabel?.(a.camera_id) ?? (a.camera_id || '—'),
     },
     {
-      key: 'seen', header: t('alerts.dateTime'), width: 'w-[164px]',
+      key: 'seen', header: t('alerts.dateTime'), width: 'w-[150px]',
       className: 'whitespace-nowrap',
-      cellClassName: 'text-[var(--text-dim)] tabular-nums',
-      cell: (a) => <span title={alarmSeenTitle(a, fmt)}>{alarmSeenAt(a, fmt)}</span>,
+      cellClassName: 'tabular-nums',
+      cell: (a) => {
+        const iso = alarmSeenIso(a)
+        const d = iso ? new Date(iso) : null
+        if (!d || Number.isNaN(d.getTime())) return <span className="text-[var(--text-dim)]">{alarmSeenAt(a, fmt)}</span>
+        return (
+          <div title={alarmSeenTitle(a, fmt)} className="leading-tight">
+            <div>
+              {fmt.time(d, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              <span className="ml-1.5 text-xs text-[var(--text-dim)]">{fmt.date(d, { day: '2-digit', month: 'short' })}</span>
+            </div>
+            <div className="text-[11px] text-[var(--text-dim)]">{agoShort(iso)}</div>
+          </div>
+        )
+      },
+    },
+    {
+      // Row-end action, mail-client style, and always visible: an action
+      // an operator performs on most rows should not require discovering
+      // it by hovering. It used to be a bare tick in a left gutter, one
+      // of four narrow columns before the alarm itself began.
+      key: 'ack', header: '', srHeader: 'Acknowledge',
+      width: 'w-[84px]', className: 'whitespace-nowrap text-right',
+      isAction: true,
+      cell: (a) => a.acknowledged_at ? (
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--badge-success-text)] opacity-80" title="Acknowledged">
+          <CheckCheck size={14} /> Acked
+        </span>
+      ) : (
+        <button
+          type="button"
+          title="Acknowledge this alarm"
+          aria-label={`Acknowledge: ${a.title}`}
+          className="inline-flex items-center gap-1 h-7 px-2 border border-[var(--border)] bg-[var(--panel)] text-xs text-[var(--text)] transition-colors hover:border-[var(--badge-success-text)] hover:bg-[var(--badge-success-bg)] hover:text-[var(--badge-success-text)] disabled:opacity-50"
+          disabled={ackPending}
+          onClick={(e) => { e.stopPropagation(); onAck([a.id]) }}
+        >
+          <Check size={14} /> Ack
+        </button>
+      ),
     },
   ]
 
@@ -259,6 +311,7 @@ export function AlarmsTable({
       // would darken the row that needs the MOST attention.
       striped={false}
       rowClassName={(a) => clsx(
+        !a.acknowledged_at && SEVERITY_STRIPE[a.severity],
         a.acknowledged_at
           // Recedes on both grounds: the dim token plus a little
           // transparency, which also takes the severity badge and the
@@ -280,6 +333,7 @@ export function AlarmsTable({
       footer={footer}
       toolbar={toolbar}
       fillHeight={fillHeight}
+      fillParent={fillParent}
       fixed
       dense
       minWidth="min-w-[640px]"
@@ -415,7 +469,7 @@ const STATUS_OPTIONS: SegmentOption<'all' | 'unacked'>[] = [
 export function AlarmsFilters({
   onlyUnacked, onUnacked, severity, onSeverity, children,
   alertType, onAlertType, alertTypes = [],
-  cameraId, onCameraId, cameras = [],
+  cameraId, onCameraId, cameras = [], unackedCount,
 }: {
   onlyUnacked: boolean
   onUnacked: (only: boolean) => void
@@ -430,10 +484,49 @@ export function AlarmsFilters({
   cameraId?: number | null
   onCameraId?: (id: number | null) => void
   cameras?: { id: number; name: string }[]
+  /** Shown on the Unacknowledged option, so the count is visible
+   *  without switching to it. */
+  unackedCount?: number
 }) {
   const { t } = useTranslation()
-  const severityOptions: SegmentOption<string | null>[] = [{ value: null, label: t('alerts.all') }, ...ALARM_SEVERITIES.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))]
-  const statusOptions: SegmentOption<'all' | 'unacked'>[] = [{ value: 'all', label: t('alerts.all') }, { value: 'unacked', label: t('alerts.unacknowledged'), title: t('alerts.onlyUnacknowledged') }]
+  const severityOptions: SegmentOption<string | null>[] = [{ value: null, label: t('alerts.all') }, ...ALARM_SEVERITIES.map((s) => ({
+    value: s,
+    label: (
+      <span className="inline-flex items-center gap-1.5">
+        <span aria-hidden className="inline-block size-2" style={{ background: SEVERITY_INK[s] }} />
+        {s[0].toUpperCase() + s.slice(1)}
+      </span>
+    ),
+  }))]
+  const selectLabel = 'select-none text-[11px] uppercase tracking-wider text-[var(--text-dim)] opacity-80'
+  const selectBox = 'h-[26px] min-w-[9rem] border border-[var(--border)] bg-[var(--bg-2)] px-2 text-xs text-[var(--text)] hover:border-[var(--text-dim)] focus:outline-none focus:border-[var(--accent)]'
+  const divider = <span aria-hidden className="hidden md:block h-5 w-px bg-[var(--border)]" />
+  const statusOptions: SegmentOption<'all' | 'unacked'>[] = [
+    { value: 'all', label: t('alerts.all') },
+    {
+      value: 'unacked',
+      title: t('alerts.onlyUnacknowledged'),
+      label: (
+        <span className="inline-flex items-center gap-1.5">
+          {t('alerts.unacknowledged')}
+          {!!unackedCount && (
+            <span className="min-w-[18px] px-1 text-center text-[10px] font-semibold leading-4 bg-[var(--badge-critical-bg)] text-[var(--badge-critical-text)]">
+              {unackedCount > 999 ? '999+' : unackedCount}
+            </span>
+          )}
+        </span>
+      ),
+    },
+  ]
+  // What is narrowing the list right now, as chips you can take off one
+  // at a time — the dropdowns alone made a filtered view look complete.
+  const chips: { key: string; label: string; clear: () => void }[] = []
+  if (onlyUnacked) chips.push({ key: 'status', label: 'Unacknowledged only', clear: () => onUnacked(false) })
+  if (severity) chips.push({ key: 'sev', label: `Severity: ${severity}`, clear: () => onSeverity(null) })
+  if (alertType && onAlertType) chips.push({ key: 'type', label: `Type: ${alertType.replace(/_/g, ' ')}`, clear: () => onAlertType(null) })
+  if (cameraId != null && onCameraId) {
+    chips.push({ key: 'cam', label: `Camera: ${cameras.find((c) => c.id === cameraId)?.name ?? cameraId}`, clear: () => onCameraId(null) })
+  }
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -444,6 +537,7 @@ export function AlarmsFilters({
           value={onlyUnacked ? 'unacked' : 'all'}
           onChange={(v) => onUnacked(v === 'unacked')}
         />
+        {divider}
         <SegmentedControl
           label={t('alerts.severity')}
           showLabel
@@ -455,14 +549,14 @@ export function AlarmsFilters({
             "A guard skipped the back pass" and "the wand went off on
             someone" are both high-or-above and are not the same job, so
             triaging the inbox needs this and not only the volume knob. */}
-        {onAlertType && alertTypes.length > 0 && (
-          <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
-            Type
+        {onAlertType && alertTypes.length > 0 && <>{divider}
+          <label className="flex items-center gap-2 text-xs text-[var(--text-dim)]">
+            <span className={selectLabel}><Tag size={11} className="inline -mt-0.5 mr-1" />Type</span>
             <select
               value={alertType ?? ''}
               onChange={(e) => onAlertType(e.target.value || null)}
               aria-label="Filter by alert type"
-              className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs text-[var(--text)]"
+              className={selectBox}
             >
               <option value="">All types</option>
               {alertTypes.map((t) => (
@@ -470,15 +564,15 @@ export function AlarmsFilters({
               ))}
             </select>
           </label>
-        )}
-        {onCameraId && cameras.length > 0 && (
-          <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
-            Camera
+        </>}
+        {onCameraId && cameras.length > 0 && <>{divider}
+          <label className="flex items-center gap-2 text-xs text-[var(--text-dim)]">
+            <span className={selectLabel}><Video size={11} className="inline -mt-0.5 mr-1" />Camera</span>
             <select
               value={cameraId ?? ''}
               onChange={(e) => onCameraId(e.target.value === '' ? null : Number(e.target.value))}
               aria-label="Filter by camera"
-              className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs text-[var(--text)]"
+              className={selectBox}
             >
               <option value="">All cameras</option>
               {cameras.map((c) => (
@@ -486,7 +580,24 @@ export function AlarmsFilters({
               ))}
             </select>
           </label>
-        )}
+        </>}
+        {chips.length > 0 && <>{divider}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {chips.map((c) => (
+              <button key={c.key} type="button" onClick={c.clear}
+                      title="Remove this filter"
+                      className="inline-flex items-center gap-1 h-[22px] px-2 text-[11px] capitalize border border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--text)] hover:bg-[var(--accent)]/20">
+                {c.label} <X size={11} />
+              </button>
+            ))}
+            {chips.length > 1 && (
+              <button type="button" className="text-[11px] text-[var(--accent)] underline px-1"
+                      onClick={() => chips.forEach((c) => c.clear())}>
+                Clear all
+              </button>
+            )}
+          </div>
+        </>}
       </div>
       {children}
     </>
