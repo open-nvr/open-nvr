@@ -422,8 +422,10 @@ def test_every_camera_to_selected_cameras_delivers_no_frame_twice(broker):
         _connected(det, picked={3})
         await pump
         assert broker.subjects == cam(3)
-        await broker.publish(completed(3), frame("cam3", 999))
-        assert await _until(lambda: det.seen and det.seen[-1] == ("cam3", 999))
+        # A number the traffic cannot have used, however many frames a
+        # fast machine got through.
+        await broker.publish(completed(3), frame("cam3", -1))
+        assert await _until(lambda: det.seen and det.seen[-1] == ("cam3", -1))
 
     _run(det, broker, body)
     assert max(broker.deliveries) == 1, "a frame was delivered to two subscriptions"
