@@ -29,7 +29,7 @@ import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useDateFormat } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
-import { StepUpCode, stepUpReady, useSsoStepUp } from '../../components/StepUpCode'
+import { StepUpCode, stepUpReady, usePasswordStepUp, useSsoStepUp } from '../../components/StepUpCode'
 
 type Factor = {
   id: number
@@ -41,7 +41,7 @@ type Factor = {
 }
 
 type Props = {
-  user: { id: number; username: string; email: string }
+  user: { id: number; username: string; email: string; mfa_required?: boolean }
   onClose: () => void
   onReset: () => void
   onChanged: () => void
@@ -50,7 +50,10 @@ type Props = {
 export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
   const fmt = useDateFormat()
   const confirm = useConfirm()
-  const sso = useSsoStepUp()
+  // SSO accounts and password-only accounts confirm without a code.
+  const ssoOnly = useSsoStepUp()
+  const passwordOnly = usePasswordStepUp()
+  const sso = ssoOnly || passwordOnly
   const [factors, setFactors] = useState<Factor[] | null>(null)
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -74,7 +77,9 @@ export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
     if (isLast(f) && !(await confirm({
       title: `“${f.label}” is ${user.username}'s only working authenticator app. ` +
         `${what === 'remove' ? 'Removing' : 'Turning off'} it resets their two-factor sign-in: ` +
-        'they are signed out and set up a new app at their next sign-in.',
+        (user.mfa_required === false
+          ? 'they are signed out and then sign in with their password alone.'
+          : 'they are signed out and set up a new app at their next sign-in.'),
       confirmLabel: what === 'remove' ? 'Remove and reset' : 'Turn off and reset',
       danger: true,
     }))) return

@@ -29,6 +29,9 @@ type User = {
   role_id: number
   is_superuser: boolean
   mfa_enabled: boolean
+  // The site's two-step sign-in policy requires this account to have MFA.
+  // Absent from an older server: treat as required.
+  mfa_required?: boolean
   auth_provider?: string | null
 }
 

@@ -21,12 +21,19 @@
 // instead of the six-digit field they get a button that opens the identity
 // provider in a pop-up to sign in again. The server answers with a
 // short-lived step-up token, which goes where the code would ("sso:<token>").
+// A local account the site lets go without MFA, and that has none, confirms
+// with its password instead: exchanged for a token sent as "pw:<token>", so
+// the password itself never goes in a header.
 
 import { useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { KeyRound, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
+import { apiService } from '../lib/apiService'
+import { extractApiError } from '../lib/apiError'
+import { useTranslation } from '../i18n'
 
 export const SSO_STEP_UP_PREFIX = 'sso:'
+export const PASSWORD_STEP_UP_PREFIX = 'pw:'
 const CHANNEL = 'opennvr-sso-step-up'
 const WAIT_MS = 5 * 60 * 1000
 
@@ -38,9 +45,19 @@ export function useSsoStepUp(): boolean {
   return user?.auth_provider === 'oidc' && !user?.mfa_enabled
 }
 
-/** Whether ``value`` can be sent: six digits, or a single sign-on confirmation. */
+/** True when the signed-in account confirms with its password: a local
+ * account with no authenticator, on a site that doesn't require one of it. */
+export function usePasswordStepUp(): boolean {
+  const { user } = useAuth()
+  return !!user && user.auth_provider !== 'oidc' && !user.mfa_enabled && user.mfa_required === false
+}
+
+/** Whether ``value`` can be sent: six digits, or a single sign-on or password confirmation. */
 export function stepUpReady(value: string): boolean {
-  return value.startsWith(SSO_STEP_UP_PREFIX) ? value.length > SSO_STEP_UP_PREFIX.length : /^\d{6}$/.test(value.trim())
+  for (const prefix of [SSO_STEP_UP_PREFIX, PASSWORD_STEP_UP_PREFIX]) {
+    if (value.startsWith(prefix)) return value.length > prefix.length
+  }
+  return /^\d{6}$/.test(value.trim())
 }
 
 function requestId(): string {
@@ -93,8 +110,83 @@ type Props = {
 
 /** The six-digit MFA code field, or for a single sign-on account the
  * "Confirm with single sign-on" button. Either way ``value`` is what to send. */
-export function StepUpCode({ value, onChange, className, placeholder = '123456', autoFocus, required, ...rest }: Props) {
+export function StepUpCode(props: Props) {
   const sso = useSsoStepUp()
+  const password = usePasswordStepUp()
+  if (password) return <PasswordStepUp {...props} />
+  return <CodeOrSso {...props} sso={sso} />
+}
+
+/** For an account without MFA: the account password, exchanged for a
+ * confirmation that lasts a few minutes. */
+function PasswordStepUp({ value, onChange, className, autoFocus, ...rest }: Props) {
+  const { t } = useTranslation()
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const confirmed = value.startsWith(PASSWORD_STEP_UP_PREFIX)
+
+  const confirm = async () => {
+    if (!password) return
+    setBusy(true)
+    setError(null)
+    try {
+      const { data } = await apiService.passwordStepUp(password)
+      onChange(PASSWORD_STEP_UP_PREFIX + data.token)
+      setPassword('')
+    } catch (e) {
+      onChange('')
+      setError(extractApiError(e, t('stepUp.passwordFailed')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (confirmed) {
+    return (
+      <div className="flex flex-wrap items-center gap-2" data-testid={rest['data-testid']}>
+        <span className="text-xs text-[var(--ok)]">{t('stepUp.passwordConfirmed')}</span>
+        <button type="button" className="text-xs underline text-[var(--text-dim)]" onClick={() => onChange('')}>
+          {t('stepUp.confirmAgain')}
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-1" data-testid={rest['data-testid']}>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="password"
+          autoComplete="current-password"
+          className={className}
+          placeholder={t('stepUp.passwordPlaceholder')}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          // Enter confirms here; it must not submit the surrounding form
+          // before there is a confirmation to send.
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirm() } }}
+          autoFocus={autoFocus}
+          data-testid="password-step-up-input"
+        />
+        <button
+          type="button"
+          onClick={confirm}
+          disabled={busy || !password}
+          className="inline-flex items-center gap-2 px-3 py-2 text-sm border border-[var(--border)] bg-[var(--bg-2)] hover:bg-[var(--panel-2)] disabled:opacity-50"
+          data-testid="password-step-up-button"
+        >
+          <KeyRound size={16} />
+          {busy ? t('stepUp.checking') : t('stepUp.confirmWithPassword')}
+        </button>
+      </div>
+      <span className="text-[10px] text-[var(--text-dim)]">{t('stepUp.passwordHelp')}</span>
+      {error && <span role="alert" className="text-xs text-[var(--danger)]">{error}</span>}
+    </div>
+  )
+}
+
+function CodeOrSso({ value, onChange, className, placeholder = '123456', autoFocus, required, sso, ...rest }: Props & { sso: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
