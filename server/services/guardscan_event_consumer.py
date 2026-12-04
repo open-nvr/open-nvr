@@ -35,6 +35,9 @@ from datetime import UTC, datetime, timedelta
 logger = logging.getLogger(__name__)
 
 SUBJECT = "opennvr.events.screening.completed.v1.>"
+#: Screenings under way, held in memory for the live rows
+#: (services/guardscan_live.py); never written to the ledger.
+PROGRESS_SUBJECT = "opennvr.events.screening.progress.v1.>"
 
 RETENTION_DAYS = 90
 _PRUNE_EVERY = 200
@@ -98,6 +101,10 @@ def apply_screening_event(envelope: object, db=None) -> str:
 
         db = SessionLocal()
     try:
+        # Recorded now (or already): it is no longer under way.
+        from services import guardscan_live
+
+        guardscan_live.forget(session_id, _camera_num(envelope.get("camera_id")))
         exists = (db.query(GuardScreening.id)
                   .filter(GuardScreening.session_id == session_id).first())
         if exists is not None:
@@ -266,6 +273,16 @@ async def _handle_message(msg) -> None:
         logger.warning("guard screenings: apply failed", exc_info=True)
 
 
+async def _handle_progress(msg) -> None:
+    """A live progress message: kept in memory, cheap, never raises."""
+    try:
+        from services import guardscan_live
+
+        guardscan_live.apply_progress(json.loads(msg.data.decode("utf-8")))
+    except Exception:  # noqa: BLE001
+        logger.debug("guard screenings: bad progress message on %s", msg.subject)
+
+
 async def run_consumer_loop() -> None:
     """Subscribe to the screening subject for the process lifetime."""
     from core.config import settings
@@ -288,20 +305,23 @@ async def run_consumer_loop() -> None:
     token = (getattr(settings, "internal_api_key", "") or "").strip() or None
 
     while True:
-        client = sub = None
+        client = sub = progress = None
         try:
             client = await nats.connect(url, connect_timeout=5, token=token,
                                         name="opennvr-guardscan-consumer")
             sub = await client.subscribe(SUBJECT, cb=_handle_message)
-            logger.info("guard screenings: subscribed to %s", SUBJECT)
+            progress = await client.subscribe(PROGRESS_SUBJECT, cb=_handle_progress)
+            logger.info("guard screenings: subscribed to %s and %s", SUBJECT, PROGRESS_SUBJECT)
             while client.is_connected:
                 await asyncio.sleep(5.0)
         except asyncio.CancelledError:
+            await _teardown(progress, None)
             await _teardown(sub, client)
             raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("guard screenings: consumer error (%s); retrying in %.0fs",
                            exc, _RETRY_SECONDS)
+        await _teardown(progress, None)
         await _teardown(sub, client)
         await asyncio.sleep(_RETRY_SECONDS)
 

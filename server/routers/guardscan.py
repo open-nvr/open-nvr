@@ -230,6 +230,25 @@ async def list_screenings(
             "total": resolve_total(len(rows), skip, limit, q.count)}
 
 
+@router.get("/live")
+async def live_screenings(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Screenings under way right now, from the app's progress messages.
+
+    Held in memory, never stored (services/guardscan_live.py): which
+    surfaces are done, which one the wand is on now, and how long it has
+    run. A screening leaves this list as it is recorded as completed.
+    """
+    from services import guardscan_live
+    from services.camera_scope import visible_camera_ids
+
+    scope = visible_camera_ids(db, current_user)
+    release(db)
+    return {"screenings": guardscan_live.snapshot(scope)}
+
+
 @router.get("/report")
 async def compliance_report(
     days: int = Query(7, ge=1, le=92),

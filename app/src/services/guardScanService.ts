@@ -81,6 +81,22 @@ export type ReviewOutcome = 'agrees' | 'too_strict' | 'missed_skip' | 'not_a_scr
 
 export type ReviewTally = Record<ReviewOutcome | 'reviewed', number>
 
+/** A screening under way, from the app's live progress (never stored). */
+export type LiveScreening = {
+  session: string
+  camera_id: number
+  started_at: string | null
+  /** Seconds it had run when the app last said. */
+  elapsed_s: number | null
+  /** Surfaces covered so far, in the order they were. */
+  done: string[]
+  /** Required surfaces not covered yet. */
+  missing: string[]
+  /** The surface the wand is on now, as the rule sees it. */
+  current: string | null
+  flagged: boolean
+}
+
 export type Tally = {
   label?: string
   /** Axis-sized form of `label` ("Sep", "W37", "Sun 13"); the server
@@ -157,6 +173,8 @@ export const guardScanService = {
   screeningImage: (id: number, name: string, signal?: AbortSignal) =>
     api.get(`/api/v1/guardscan/screenings/${id}/images/${encodeURIComponent(name)}`,
             { responseType: 'blob', signal }),
+
+  live: () => api.get('/api/v1/guardscan/live'),
 
   saveReview: (id: number, review: ScreeningReviewInput) =>
     api.put(`/api/v1/guardscan/screenings/${id}/review`, review),

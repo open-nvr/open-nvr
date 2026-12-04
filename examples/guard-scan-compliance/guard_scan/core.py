@@ -942,6 +942,11 @@ class ScanRules:
 
 # sessions ------------------------------------------------------------
 
+#: Seconds of recent frames that decide which surface is "being scanned
+#: now". One frame would flicker between arm and body as the wand
+#: sweeps; the surface the hand was on most over a second does not.
+LIVE_WINDOW_S = 1.0
+
 class ScanSession:
     """One customer being screened: which steps happened, and when."""
 
@@ -980,6 +985,9 @@ class ScanSession:
         # frames have been saying otherwise.
         self.facing = None
         self.facing_against_since = None
+        # The surface the hand counted towards, frame by frame, over the
+        # last LIVE_WINDOW_S: what the live view says is "being scanned".
+        self.recent_hits = deque()
 
     def steady_scale(self):
         """The median of recent shoulder widths, or None before any."""
@@ -1753,6 +1761,45 @@ class ScanEngine:
                      "steady_scale", "facing_hold_s", "hand_hold_s",
                      "min_screen")
 
+    def live_progress(self, now=None) -> list[dict]:
+        """The screenings under way on this camera, for the live view.
+
+        Only ones that already look like a screening: the wand has been
+        on the person for as long as a screening must last at the least
+        (min_screen) and, where a scan zone is set, they stood in it.
+        Below that most are passers-by the wand swung past, and a row
+        that appears and vanishes for each of them is noise.
+
+        "Now" is the surface the hand was on most over the last second,
+        not in the last frame, which flickers as the wand sweeps. It is
+        the same rule's live guess as the verdict, no more certain.
+        """
+        now = time.time() if now is None else now
+        out = []
+        floor = min(float(self.args.min_screen), 3.0)
+        for session in self.sessions.values():
+            if session.engaged_s < floor:
+                continue
+            if self.site.zone_configured and not session.in_zone:
+                continue
+            while session.recent_hits and now - session.recent_hits[0][0] > LIVE_WINDOW_S:
+                session.recent_hits.popleft()
+            counts = {}
+            for _t, step in session.recent_hits:
+                counts[step] = counts.get(step, 0) + 1
+            current = max(counts, key=counts.get) if counts else None
+            required = list(self.rules.steps)
+            out.append({
+                "session": session.id,
+                "started_at": _iso(session.started_at),
+                "elapsed_s": round(now - session.started_at, 1),
+                "done": [STEP_LABEL[x] for x in session.order if x in session.done],
+                "missing": [STEP_LABEL[x] for x in required if x not in session.done],
+                "current": STEP_LABEL.get(current) if current else None,
+                "flagged": bool(session.flagged),
+            })
+        return out
+
     def rule_snapshot(self) -> dict:
         """The rule in force, small enough to ride on every screening."""
         r = self.rules
@@ -1899,6 +1946,8 @@ class ScanEngine:
                     0.0, session.dwell.get(step, 0.0)
                     - dt * self.args.dwell_decay)
         self._expire_steps(session, now)
+        if hit is not None:
+            session.recent_hits.append((now, hit))
         # The surface this frame's hand counted towards (None: none), for
         # tools that check the attribution against people's judgements.
         return hit

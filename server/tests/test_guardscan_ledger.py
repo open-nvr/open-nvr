@@ -451,3 +451,71 @@ def test_reviews_export_as_labels_and_count_in_the_report(db, monkeypatch):
     reviews = _report(db, days=7, period="day", camera_id=None,
                       tz_offset_minutes=0)["reviews"]
     assert reviews["reviewed"] == 1 and reviews["unsure"] == 1
+
+
+# ── screenings under way (in memory, never in the ledger) ────────────
+
+
+def _progress(cam="cam4", *rows):
+    return {"schema": "screening.progress.v1", "camera_id": cam,
+            "payload": {"screenings": list(rows)}}
+
+
+def _under_way(session="live1", **kw):
+    return {"session": session, "started_at": "2026-12-04T10:00:00+00:00",
+            "elapsed_s": 12.3, "done": ["Left arm"], "missing": ["Right arm", "Front", "Back"],
+            "current": "Right arm", "flagged": False, **kw}
+
+
+def test_a_screening_under_way_is_shown_and_not_stored(db):
+    from services import guardscan_live as live
+
+    live.clear()
+    assert live.apply_progress(_progress("cam4", _under_way()), now=100.0) == "applied"
+    rows = live.snapshot(None, now=101.0)
+    assert len(rows) == 1 and rows[0]["camera_id"] == 4
+    assert rows[0]["current"] == "Right arm" and rows[0]["done"] == ["Left arm"]
+    assert db.query(models.GuardScreening).count() == 0
+
+
+def test_live_rows_respect_camera_scope_and_go_stale():
+    from services import guardscan_live as live
+
+    live.clear()
+    live.apply_progress(_progress("cam4", _under_way("a")), now=100.0)
+    live.apply_progress(_progress("cam6", _under_way("b")), now=100.0)
+    assert [r["session"] for r in live.snapshot({6}, now=101.0)] == ["b"]
+    assert live.snapshot(set(), now=101.0) == []
+    # The app went quiet: nothing is under way any more.
+    assert live.snapshot(None, now=100.0 + live.STALE_S + 1) == []
+
+
+def test_an_empty_message_clears_the_camera_at_once():
+    from services import guardscan_live as live
+
+    live.clear()
+    live.apply_progress(_progress("cam4", _under_way()), now=100.0)
+    live.apply_progress(_progress("cam4"), now=101.0)
+    assert live.snapshot(None, now=101.5) == []
+
+
+def test_a_recorded_screening_leaves_the_live_rows(db):
+    from services import guardscan_live as live
+
+    live.clear()
+    live.apply_progress(_progress("cam1", _under_way("s9"), _under_way("s10")))
+    apply_screening_event(envelope("s9", camera="cam1"), db=db)
+    assert [r["session"] for r in live.snapshot(None)] == ["s10"]
+
+
+def test_odd_progress_messages_are_refused_or_trimmed():
+    from services import guardscan_live as live
+
+    live.clear()
+    assert live.apply_progress("nope") == "malformed"
+    assert live.apply_progress({"camera_id": "front door", "payload": {}}) == "malformed"
+    live.apply_progress(_progress("cam2", {"no": "session"},
+                                  _under_way(current="x" * 500, done=["ok", 3, None],
+                                             elapsed_s=True)))
+    (row,) = live.snapshot(None)
+    assert len(row["current"]) == 40 and row["done"] == ["ok"] and row["elapsed_s"] is None

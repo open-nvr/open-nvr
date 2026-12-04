@@ -18,7 +18,7 @@
 // over an empty day is a number someone would act on.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ChevronDown, ChevronUp, Download, FileText, Settings2, UserCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
@@ -48,7 +48,7 @@ import {
 import { ScreeningReport } from './guardscan/ScreeningReport'
 import {
   guardScanService, VERDICT_LABEL,
-  type ComplianceReport, type ReviewTally, type Screening, type Tally,
+  type ComplianceReport, type LiveScreening, type ReviewTally, type Screening, type Tally,
 } from '../services/guardScanService'
 
 export const GUARD_SCAN_CAPABILITY = 'guard_scan'
@@ -134,6 +134,7 @@ function since(days: number): string {
 export default function GuardCompliance() {
   const { showError, showSuccess } = useSnackbar()
   const { user: me } = useAuth()
+  const queryClient = useQueryClient()
   const [days, setDays] = useState(7)
   const [figures, setFigures] = useState(() => recall(FIGURES_KEY) !== 'hidden')
   // How many full-width live pictures the column beside the list can
@@ -295,6 +296,31 @@ export default function GuardCompliance() {
     placeholderData: keepPreviousData,
   })
 
+  // Screenings under way, every 1.5 s while the page is open. Held in
+  // memory by core; a screening leaves this list as it is recorded, and
+  // the list is fetched again then, so the finished row replaces the
+  // live one instead of appearing up to 15 s later.
+  const live = useQuery({
+    queryKey: ['guardscan-live'],
+    queryFn: async () => (await guardScanService.live()).data as { screenings: LiveScreening[] },
+    refetchInterval: 1_500,
+  })
+  const liveSessions = live.data?.screenings ?? []
+  const liveIds = liveSessions.map((x) => x.session).join(',')
+  const previousLive = useRef<string>('')
+  useEffect(() => {
+    const before = previousLive.current.split(',').filter(Boolean)
+    const now = new Set(liveIds.split(',').filter(Boolean))
+    previousLive.current = liveIds
+    if (before.some((id) => !now.has(id))) {
+      queryClient.invalidateQueries({ queryKey: ['guardscan-screenings'] })
+      queryClient.invalidateQueries({ queryKey: ['guardscan-report'] })
+    }
+  }, [liveIds, queryClient])
+  const liveShown = show === 'all' && rows.skip === 0
+    ? liveSessions.filter((x) => cameraId === '' || x.camera_id === cameraId)
+    : []
+
   const list = useMemo(() => screenings.data?.screenings ?? [], [screenings.data])
   const total = screenings.data?.total ?? list.length
   // Every screening is attributed to nobody until a duty roster exists,
@@ -442,6 +468,8 @@ export default function GuardCompliance() {
           <CardContent className="flex min-h-0 flex-1 flex-col p-0">
             <ScreeningTable
               rows={list}
+              live={liveShown}
+              liveAt={live.dataUpdatedAt}
               query={screenings}
               show={show}
               cameraName={cameraName}
@@ -868,6 +896,34 @@ function ReviewsPanel({ reviews, screened, agreement, decided, onReview }: {
   )
 }
 
+/** Done, being scanned now, still to do: a screening as it happens. */
+function LiveSurfaces({ live }: { live: LiveScreening }) {
+  const chip = 'shrink-0 whitespace-nowrap rounded border px-1 text-[10px] leading-4'
+  const todo = live.missing.filter((m) => m !== live.current)
+  return (
+    <span className="flex flex-nowrap items-center gap-1 overflow-hidden"
+          title={[
+            live.done.length ? `Done: ${live.done.join(', ')}` : 'Nothing done yet',
+            live.current ? `scanning ${live.current} now` : null,
+            todo.length ? `to do: ${todo.join(', ')}` : null,
+          ].filter(Boolean).join(' · ')}>
+      {live.done.map((x) => (
+        <span key={x} className={`${chip} border-[var(--ok)]/50 text-[var(--ok)]`}>✓ {shortSurface(x)}</span>
+      ))}
+      {live.current && !live.done.includes(live.current) && (
+        <span className={`${chip} animate-pulse border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]`}>
+          ● {shortSurface(live.current)}…
+        </span>
+      )}
+      {todo.map((x) => (
+        <span key={x} className={`${chip} border-dashed border-[var(--border)] text-[var(--text-dim)]`}>
+          {shortSurface(x)}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 function GuardTable({ guards }: { guards: Tally[] }) {
   const columns: Column<Tally>[] = [
     { key: 'guard', header: 'Guard', cell: (g) => g.label ?? '—' },
@@ -904,8 +960,39 @@ function GuardTable({ guards }: { guards: Tally[] }) {
 
 type Show = 'all' | 'problems' | 'flagged' | 'unreviewed'
 
-function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, toolbar }: {
+/** A list row: a recorded screening, or one still under way. */
+type Row = Screening & { live?: LiveScreening }
+
+/** A screening under way, shaped as a row so it shares the columns. */
+function liveRow(x: LiveScreening, i: number): Row {
+  return {
+    id: -(i + 1), session_id: x.session, camera_id: x.camera_id,
+    started_at: x.started_at, ended_at: null, verdict: 'in_progress', score: 0,
+    coverage: null, order_score: null, steps_done: x.done, steps_missing: x.missing,
+    flagged: x.flagged, ended_by: null, duration_s: x.elapsed_s, engaged_s: null,
+    guard_key: null, guard_name: null, alert_id: null, images: [], live: x,
+  }
+}
+
+/** Seconds a live screening has run, counting on between updates. */
+function Elapsed({ base, since }: { base: number | null; since: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+  if (base === null) return <>—</>
+  return <>{seconds(base + Math.max(0, (now - since) / 1000))}</>
+}
+
+function ScreeningTable({
+  rows, live = [], liveAt = 0, query, show, cameraName, selectedId, onOpen, toolbar,
+}: {
   rows: Screening[]
+  /** Screenings under way, shown first (All, first page only). */
+  live?: LiveScreening[]
+  /** When the live rows were fetched, to count their time on from. */
+  liveAt?: number
   query: {
     isPending: boolean; isFetching: boolean; isError: boolean
     error: unknown; refetch: () => unknown
@@ -930,10 +1017,17 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
   // earns its width only once one row names somebody.
   const anyGuard = rows.some((s) => s.guard_name || s.guard_key)
 
-  const columns: Column<Screening>[] = [
+  const columns: Column<Row>[] = [
     {
       key: 'photo', header: '', srHeader: 'Who was scanned', width: 'w-[56px]',
       cell: (s) => {
+        if (s.live) {
+          return (
+            <span className="flex h-10 w-10 items-center justify-center rounded border border-[var(--accent)]/40">
+              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--accent)]" aria-hidden="true" />
+            </span>
+          )
+        }
         const name = s.images.includes('face') ? 'face'
           : s.images.includes('body') ? 'body' : s.images[0]
         if (!name) return null
@@ -949,7 +1043,12 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
     },
     {
       key: 'verdict', header: 'Outcome', width: 'w-[150px]',
-      cell: (s) => (
+      cell: (s) => s.live ? (
+        <span className="inline-flex items-center gap-1.5" title="Being screened now; the outcome comes when it ends">
+          <Badge variant="info">In progress</Badge>
+          {s.flagged && <AlertTriangle size={13} className="text-[var(--danger)]" aria-label="Scanner flagged" />}
+        </span>
+      ) : (
         <span className="inline-flex items-center gap-1.5">
           <Badge variant={VERDICT_BADGE[s.verdict] ?? 'neutral'}>
             {VERDICT_LABEL[s.verdict] ?? s.verdict}
@@ -972,7 +1071,7 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
     },
     { key: 'score', header: 'Score', width: 'w-[64px]',
       cellClassName: 'tabular-nums',
-      cell: (s) => (
+      cell: (s) => s.live ? <span className="text-[var(--text-dim)]">—</span> : (
         <span title={[
           `Score ${s.score}%`,
           s.coverage === null ? null : `surfaces covered ${s.coverage}%`,
@@ -988,7 +1087,7 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
       // One line, missed first: a row is as tall as its tallest cell, and
       // wrapped chips doubled every row and halved the list. What was
       // missed is what the eye looks for, so it leads.
-      cell: (s) => (
+      cell: (s) => s.live ? <LiveSurfaces live={s.live} /> : (
         <span className="flex flex-nowrap gap-1 overflow-hidden"
               title={surfacesOf(s).map((x) => `${x.name}: ${x.done ? 'scanned' : 'missed'}`).join(', ')}>
           {[...surfacesOf(s)].sort((a, b) => Number(a.done) - Number(b.done)).map((x) => (
@@ -1018,7 +1117,7 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
       ) },
     { key: 'lasted', header: 'Lasted', width: 'w-[72px]', hideBelow: 'md',
       cellClassName: 'tabular-nums text-[var(--text-dim)]',
-      cell: (s) => (
+      cell: (s) => s.live ? <Elapsed base={s.live.elapsed_s} since={liveAt} /> : (
         <span title={s.engaged_s ? `Wand on the person ${seconds(s.engaged_s)}` : undefined}>
           {seconds(s.duration_s)}
         </span>
@@ -1026,13 +1125,20 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
     ...(anyGuard ? [{
       key: 'guard', header: 'Guard', width: 'w-[120px]', hideBelow: 'lg' as const,
       cellClassName: 'truncate text-[var(--text-dim)]',
-      cell: (s: Screening) => s.guard_name || s.guard_key || '—',
+      cell: (s: Row) => s.guard_name || s.guard_key || '—',
     }] : []),
     // Time over date: the time is what tells neighbouring rows apart,
     // and two short lines leave the list no reason to scroll sideways.
     { key: 'when', header: 'When', width: 'w-[96px]',
       cellClassName: 'whitespace-nowrap tabular-nums leading-snug',
-      cell: (s) => s.ended_at
+      cell: (s) => s.live
+        ? <span className="block">
+            <span className="block text-[var(--accent)]">Now</span>
+            {s.started_at && (
+              <span className="block text-[11px] text-[var(--text-dim)]">from {fmt.time(s.started_at)}</span>
+            )}
+          </span>
+        : s.ended_at
         ? <span className="block" title={`Ended ${fmt.dateTime(s.ended_at)}`
             + (s.started_at ? ` · started ${fmt.time(s.started_at, {})}` : '')}>
             <span className="block">{fmt.time(s.ended_at)}</span>
@@ -1041,19 +1147,21 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
         : '—' },
   ]
   return (
-    <DataTable<Screening>
+    <DataTable<Row>
       caption="Screenings"
       columns={columns}
-      rows={rows}
-      rowKey={(s) => s.id}
+      rows={[...live.map(liveRow), ...rows]}
+      rowKey={(s) => s.live ? `live-${s.live.session}` : s.id}
       isPending={query.isPending}
       isFetching={query.isFetching}
       isError={query.isError}
       error={query.error}
       errorTitle="Could not load the screenings"
       onRetry={() => query.refetch()}
-      onRowClick={onOpen}
-      rowClassName={(s) => s.id === selectedId ? '!bg-[var(--accent)]/10' : ''}
+      // A screening under way has no clip or record to open yet.
+      onRowClick={(s) => { if (!s.live) onOpen(s) }}
+      rowClassName={(s) => s.live ? '!bg-[var(--accent)]/5 cursor-default'
+        : s.id === selectedId ? '!bg-[var(--accent)]/10' : ''}
       toolbar={toolbar}
       empty={<EmptyState title={emptyTitle} description={emptyHint} />}
       fixed

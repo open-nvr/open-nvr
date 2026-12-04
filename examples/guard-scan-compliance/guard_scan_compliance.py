@@ -101,6 +101,13 @@ class PoseUnavailable(RuntimeError):
 #: it. (It was guardscan.screening.v1, which named this app and left
 #: the verb out.)
 SCREENING_EVENT = "screening.completed.v1"
+#: The screenings under way on a camera, for the live view: published
+#: when one changes (a surface done, the one being scanned now) and every
+#: PROGRESS_BEAT_S while any is open, so a listener can tell "still
+#: going" from "the app went away". Not stored by anyone: a screening is
+#: recorded once, when it is over, as SCREENING_EVENT.
+PROGRESS_EVENT = "screening.progress.v1"
+PROGRESS_BEAT_S = 2.0
 
 
 MANIFEST = AppManifest(
@@ -588,6 +595,7 @@ class CameraWorker:
                                               engine._being_scanned())
         engine._handle(image, bodies, frame.wall_ts)
         self.app.publish_overlay(self.handle, bodies, engine, frame)
+        self.app.publish_progress(self.handle, engine, frame.wall_ts)
 
 
 @dataclass
@@ -753,6 +761,9 @@ class GuardScanApp(FrameApp):
         self.screenings = 0
         self.compliant = 0
         self.recent: list[str] = []
+        #: Per camera, what the live view was last told and when
+        #: (publish_progress); each camera's worker writes only its own.
+        self._progress_last: dict[str, tuple] = {}
         self._per_camera: dict[int, dict] = {}
         #: Monotonic-ish stamp of the last session-log sweep. 0.0 so the
         #: first screening after a boot sweeps, which is when a volume
@@ -958,6 +969,33 @@ class GuardScanApp(FrameApp):
         # the clean ones included — a compliance rate with no denominator
         # is just a complaint count.
         self.events.publish(SCREENING_EVENT, camera_id=handle, payload=summary)
+
+    def publish_progress(self, handle: str, engine, now: float) -> None:
+        """Tell the live view what is being screened on this camera.
+
+        Only on a change, or every PROGRESS_BEAT_S while a screening is
+        open: at 10 fps an unconditional publish is ten identical
+        messages a second per camera. When the last one closes, one
+        empty message clears the camera at once rather than after the
+        listener's timeout.
+        """
+        try:
+            live = engine.live_progress(now)
+        except Exception:  # noqa: BLE001 — the live view must never stop the rule
+            log.debug("live progress failed", exc_info=True)
+            return
+        sig = tuple((x["session"], tuple(x["done"]), x["current"], x["flagged"])
+                    for x in live)
+        last = self._progress_last.get(handle)
+        if last is not None:
+            last_sig, last_at = last
+            if sig == last_sig and (not live or now - last_at < PROGRESS_BEAT_S):
+                return
+        elif not live:
+            return                  # nothing was open, nothing is: say nothing
+        self._progress_last[handle] = (sig, now)
+        self.events.publish(PROGRESS_EVENT, camera_id=handle,
+                            payload={"screenings": live, "ts": now})
 
     def on_session_log(self, handle: str, record: dict) -> None:
         """The per-frame keypoints: the training set this collects as it
