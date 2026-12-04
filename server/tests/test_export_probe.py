@@ -179,3 +179,91 @@ def test_a_range_inside_a_recording_is_not_clamped(monkeypatch):
     with pytest.raises(HTTPException) as ei:
         asyncio.new_event_loop().run_until_complete(rr.export_clip(ticket))
     assert ei.value.status_code == 404 and len(fake.params) == 1
+
+
+# ── a downloaded clip is an ordinary MP4 ──────────────────────────────
+# MediaMTX answers /get with a fragmented MP4 whose header says it lasts
+# 0 s. Windows' players then showed a screening's download as cut short
+# although every frame was there. Short clips are rewritten first.
+
+import shutil  # noqa: E402
+import struct  # noqa: E402
+import subprocess  # noqa: E402
+
+HAS_FFMPEG = shutil.which("ffmpeg") is not None
+
+
+class BytesResp(FakeResp):
+    def __init__(self, data):
+        super().__init__(200)
+        self._data = data
+
+    async def aiter_bytes(self, chunk_size=0):
+        for i in range(0, len(self._data), 4096):
+            yield self._data[i:i + 4096]
+
+
+class BytesClient(FakeClient):
+    def __init__(self, data):
+        super().__init__(200)
+        self._data = data
+
+    async def send(self, req, stream=False):
+        self.last_resp = BytesResp(self._data)
+        return self.last_resp
+
+
+async def _drain(resp):
+    return b"".join([c async for c in resp.body_iterator])
+
+
+def _fragmented_mp4(tmp_path) -> bytes:
+    out = tmp_path / "frag.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+         "-i", "testsrc=size=160x120:rate=10:duration=4", "-c:v", "mpeg4",
+         "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-g", "10",
+         str(out)], check=True)
+    return out.read_bytes()
+
+
+def _mvhd_seconds(data: bytes) -> float:
+    i = data.index(b"mvhd")
+    version = data[i + 4]
+    if version == 0:
+        timescale, duration = struct.unpack(">II", data[i + 16:i + 24])
+    else:
+        timescale, duration = struct.unpack(">IQ", data[i + 24:i + 36])
+    return duration / timescale
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="needs ffmpeg")
+def test_a_short_clip_is_sent_as_a_plain_mp4_with_its_length(tmp_path):
+    frag = _fragmented_mp4(tmp_path)
+    assert _mvhd_seconds(frag) == 0          # what MediaMTX-style output says
+    rr.mediamtx_client.get_client = lambda: BytesClient(frag)
+    loop = asyncio.new_event_loop()
+    result = loop.run_until_complete(rr.export_clip(_mint_ticket()))
+    body = loop.run_until_complete(_drain(result))
+    assert b"moof" not in body                     # one ordinary movie
+    assert _mvhd_seconds(body) == pytest.approx(4.0, abs=0.2)
+    assert result.headers["content-length"] == str(len(body))
+
+
+def test_when_the_rewrite_fails_the_clip_is_sent_as_received(tmp_path, monkeypatch):
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    rr.mediamtx_client.get_client = lambda: BytesClient(b"not really a video")
+    loop = asyncio.new_event_loop()
+    result = loop.run_until_complete(rr.export_clip(_mint_ticket()))
+    assert loop.run_until_complete(_drain(result)) == b"not really a video"
+    assert not list(tmp_path.glob("clip-export-*"))      # spool removed after sending
+
+
+def test_a_long_clip_still_streams_straight_through(monkeypatch):
+    monkeypatch.setattr(rr, "CLIP_REMUX_MAX_S", 30.0)    # the ticket asks for 60 s
+    rr.mediamtx_client.get_client = lambda: BytesClient(b"fragmented bytes")
+    loop = asyncio.new_event_loop()
+    result = loop.run_until_complete(rr.export_clip(_mint_ticket()))
+    assert "content-length" not in result.headers
+    assert loop.run_until_complete(_drain(result)) == b"fragmented bytes"
