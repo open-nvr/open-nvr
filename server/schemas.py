@@ -737,6 +737,40 @@ class MfaFactorDelete(BaseModel):
     current_password: str | None = None
 
 
+class MfaTurnOffRequest(BaseModel):
+    current_password: str | None = None
+
+
+class MfaTurnOffResponse(BaseModel):
+    message: str
+    # This browser's new session: turning MFA off ends every session the
+    # account had, this one included.
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+
+
+class PasswordStepUpRequest(BaseModel):
+    password: str | None = None
+
+
+class PasswordStepUpResponse(BaseModel):
+    # Send as X-MFA-Code: "pw:<token>".
+    token: str
+    expires_in: int
+
+
+class MfaPolicyResponse(BaseModel):
+    policy: Literal["required", "admins", "optional"]
+    # Active local accounts with no second factor (single sign-on excluded).
+    accounts_without_mfa: int = 0
+
+
+class MfaPolicyUpdate(BaseModel):
+    policy: Literal["required", "admins", "optional"]
+    current_password: str | None = None
+
+
 class MfaAdminFactorPatch(BaseModel):
     enabled: bool
 
@@ -801,6 +835,9 @@ class UserResponse(UserBase):
     mfa_enabled: bool
     # Working authenticators (confirmed, enabled) on the account.
     mfa_factor_count: int = 0
+    # The site's two-step sign-in policy requires this account to have a
+    # second factor (services.mfa_policy).
+    mfa_required: bool = True
     auth_provider: str | None = None
     created_at: datetime
     updated_at: datetime | None = None

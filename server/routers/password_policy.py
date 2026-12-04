@@ -19,14 +19,23 @@ Password policy router to view and update global password policy.
 Superuser-only for updates; readable by superuser (and optionally by others if needed).
 """
 
-from fastapi import APIRouter, Depends, Request
+import contextlib
+
+from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_superuser
 from core.database import get_db
-from models import PasswordPolicy
-from schemas import PasswordPolicyResponse, PasswordPolicyUpdate
+from models import PasswordPolicy, User
+from schemas import (
+    MfaPolicyResponse,
+    MfaPolicyUpdate,
+    PasswordPolicyResponse,
+    PasswordPolicyUpdate,
+)
+from services import mfa_policy
 from services.audit_service import write_audit_log
+from utils.mfa_guard import require_reauth
 
 router = APIRouter(prefix="/password-policy", tags=["password-policy"])
 
@@ -76,3 +85,44 @@ async def update_policy(
     except Exception:
         pass
     return policy
+
+
+@router.get("/mfa", response_model=MfaPolicyResponse)
+async def get_mfa_policy(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_superuser),
+):
+    """Who must use two-step sign-in: "required" (every local account),
+    "admins" (superusers only) or "optional"."""
+    return MfaPolicyResponse(policy=mfa_policy.get_policy(db),
+                             accounts_without_mfa=mfa_policy.accounts_without_mfa(db))
+
+
+@router.put("/mfa", response_model=MfaPolicyResponse)
+async def update_mfa_policy(
+    payload: MfaPolicyUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_superuser),
+    request: Request = None,
+    mfa_code: str | None = Header(None, alias="X-MFA-Code"),
+):
+    """Change who must use two-step sign-in. Kept apart from the password
+    policy PUT, which writes every field unconfirmed: this one asks for the
+    admin's password and a current code (the password alone for an admin the
+    site already lets go without MFA, who has none). Accounts newly required
+    to enrol land on the enrolment screen at their next request."""
+    require_reauth(current_user, mfa_code, password=payload.current_password, need_password=True)
+    previous = mfa_policy.set_policy(db, payload.policy)
+    with contextlib.suppress(Exception):
+        write_audit_log(
+            db,
+            action="mfa.policy_changed",
+            user_id=current_user.id,
+            entity_type="password_policy",
+            entity_id="mfa_policy",
+            details={"from": previous, "to": payload.policy},
+            ip=request.client.host if request and request.client else None,
+            user_agent=request.headers.get("user-agent") if request else None,
+        )
+    return MfaPolicyResponse(policy=payload.policy,
+                             accounts_without_mfa=mfa_policy.accounts_without_mfa(db))

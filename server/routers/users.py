@@ -28,7 +28,7 @@ from core.logging_config import main_logger
 from models import Permission, User
 from routers.mfa import factor_out
 from schemas import MfaAdminFactorPatch, MfaFactorList, UserCreate, UserList, UserResponse, UserUpdate
-from services import mailer, mfa_service
+from services import mailer, mfa_policy, mfa_service
 from services.audit_service import write_audit_log
 from services.user_service import UserService
 from utils.mfa_guard import require_mfa_code
@@ -485,9 +485,13 @@ async def reset_user_mfa(
                     f"Hello {target.first_name or target.username},\n\n"
                     f"An OpenNVR administrator ({current_user.username}) reset the two-factor "
                     f"sign-in for your account '{target.username}'. You have been signed out.\n\n"
-                    "The next time you sign in with your password, OpenNVR asks you to set up "
-                    "an authenticator app again.\n\n"
-                    "If you did not ask for this, tell your administrator straight away.\n",
+                    + ("The next time you sign in with your password, OpenNVR asks you to set up "
+                       "an authenticator app again.\n\n"
+                       if mfa_policy.mfa_required_for(db, target) else
+                       "This site does not require two-step sign-in for your account, so you now "
+                       "sign in with your password alone. You can set up an authenticator app "
+                       "again under Settings > Two-factor sign-in.\n\n")
+                    + "If you did not ask for this, tell your administrator straight away.\n",
                 )
                 notified = True
         except Exception as e:

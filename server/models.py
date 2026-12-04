@@ -172,6 +172,16 @@ class User(Base):
         return n or (1 if self.mfa_enabled and self.encrypted_mfa_secret else 0)
 
     @property
+    def mfa_required(self) -> bool:
+        """Whether the site's two-step sign-in policy requires this account
+        to have a second factor (services.mfa_policy)."""
+        from sqlalchemy.orm import object_session
+
+        from services.mfa_policy import mfa_required_for
+
+        return mfa_required_for(object_session(self), self)
+
+    @property
     def mfa_secret(self):
         """Return decrypted MFA secret."""
         from utils.encryption import decrypt_value
@@ -1045,6 +1055,9 @@ class PasswordPolicy(Base):
     reset_token_ttl_minutes = Column(Integer, nullable=False, default=15)
     # Privileged
     require_mfa_for_privileged = Column(Boolean, nullable=False, default=True)
+    # Two-step sign-in: "required" | "admins" | "optional" (services.mfa_policy).
+    # Changed only through its own confirmed route, never the policy PUT.
+    mfa_policy = Column(String(16), nullable=False, default="required", server_default="required")
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
