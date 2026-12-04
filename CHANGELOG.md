@@ -36,9 +36,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     They were decoded and dropped: about half of each app's Tier-0 messages.
     It subscribes to `opennvr.inference.tier0.*.completed` and
     `opennvr.inference.tier0.*.*.>` instead, so camera ids with a dot in
-    them keep working. No config or manifest changes. An app that replaces
-    `handle_event` keeps the wide subject. A record kind a later pipeline
-    adds on `<camera>.<kind>` will need the SDK's subjects updated.
+    them keep working. No config or manifest changes.
+    - Only that exact subject is narrowed; any other is left as configured.
+    - An app that replaces `handle_event`, `_handle_raw` or
+      `_note_skipped_tier0` keeps the wide subject, gate records included.
+    - A record kind a later pipeline adds on `<camera>.<kind>` will need
+      the SDK's subjects updated.
 
 - **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
   - *Start a N-day trial*, with the app's own terms;

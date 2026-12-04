@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as _dt
+import inspect
 import json
 import logging
 import signal
@@ -211,7 +212,11 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         if subjects != [TIER0_SUBJECT]:
             return subjects
         for name, stock in _STOCK_HANDLERS.items():
-            if getattr(getattr(self, name), "__func__", None) is not stock:
+            # Looked up statically (no descriptors, no __getattr__): what is
+            # stored for the name must BE the shipped function. Reading
+            # ``.__func__`` off the bound method would be fooled by a proxy
+            # wrapper that forwards attributes to the function it wraps.
+            if inspect.getattr_static(self, name, None) is not stock:
                 return subjects
         return [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT]
 
@@ -345,7 +350,8 @@ class Detector(ContractMixin, NatsSubscriberMixin):
 #: Detector's own handlers as shipped, captured at import. ``_nats_subjects``
 #: narrows the Tier-0 subject only for an app still running all three: a
 #: comparison against ``Detector`` at call time would miss a handler patched
-#: onto the base class itself (a tracing wrapper, a test spy).
+#: onto the base class itself (a tracing wrapper, a test spy). The lookup
+#: there is static, so a proxy that imitates the function does not pass.
 _STOCK_HANDLERS = {
     name: Detector.__dict__[name]
     for name in ("handle_event", "_handle_raw", "_note_skipped_tier0")
