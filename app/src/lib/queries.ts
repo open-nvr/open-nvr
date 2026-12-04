@@ -217,6 +217,38 @@ export function useCameraSegments(
   })
 }
 
+export type FootageResponse = {
+  camera_id: number
+  date: string
+  /** Day start, UTC ISO. Bucket i covers start + i * bucket_seconds. */
+  start: string
+  bucket_seconds: number
+  bytes: number[]
+  seconds: number[]
+}
+
+/** Footage stored per bucket for each camera (the hourly archive grid). */
+export function useFootageForCameras(
+  cameraIds: number[],
+  date: string | null,
+  opts: { enabled?: boolean } = {}
+) {
+  const on = opts.enabled ?? true
+  const polling = date === todayLocalKey()
+  return useQueries({
+    queries: cameraIds.map((id) => ({
+      queryKey: ['footage', id, date],
+      enabled: on && id > 0 && !!date,
+      queryFn: async () => {
+        const { data } = await apiService.getFootage(id, date as string)
+        return data as FootageResponse
+      },
+      refetchInterval: on && polling ? 60_000 : (false as const),
+      staleTime: polling ? 30_000 : 10 * 60_000,
+    })),
+  })
+}
+
 /** Multi-camera variant for the sync playback grid (one query per camera). */
 export function useSegmentsForCameras(
   cameraIds: number[],

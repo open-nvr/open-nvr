@@ -42,6 +42,8 @@ import {
   Upload,
   MousePointerClick,
   ScanEye,
+  GanttChart,
+  BarChart3,
 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import {
@@ -57,12 +59,14 @@ import { ClipDownloadPanel, clipJobRunning, type ClipJob } from '../components/C
 import { useAuth } from '../auth/AuthContext'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { warmHls } from '../lib/loadHls'
-import { useCameraAspects, useRecordingsByDate, useSegmentsForCameras } from '../lib/queries'
+import { useCameraAspects, useFootageForCameras, useRecordingsByDate, useSegmentsForCameras, type FootageResponse } from '../lib/queries'
 import { localDateKey, localDayEnd, localDayStart, todayLocalKey } from '../lib/time'
 import { useSnackbar } from '../components/Snackbar'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { RecordingCalendar } from '../components/RecordingCalendar'
 import { MultiCamTimeline, type TimelineRow } from '../components/MultiCamTimeline'
+import { HourlyArchiveGrid, type ArchiveCamera } from '../components/HourlyArchiveGrid'
+import { useCameraInks } from '../hooks/useCameraInks'
 import { SyncPlaybackTile } from '../components/SyncPlaybackTile'
 import type { TimelineSegment } from '../components/PlaybackTimeline'
 
@@ -274,6 +278,19 @@ export function SyncPlayback() {
     try { localStorage.setItem('playback-detections', next ? 'on' : 'off') } catch { /* private mode */ }
     return next
   })
+  // Bottom of the page: the zoomable timeline bar, or the day as one row
+  // per hour of 2-minute footage bars. Remembered per browser.
+  const [timelineMode, setTimelineMode] = useState<'bar' | 'hourly'>(() => {
+    try {
+      return localStorage.getItem('playback-timeline-mode') === 'hourly' ? 'hourly' : 'bar'
+    } catch {
+      return 'bar'
+    }
+  })
+  const chooseTimelineMode = (mode: 'bar' | 'hourly') => {
+    setTimelineMode(mode)
+    try { localStorage.setItem('playback-timeline-mode', mode) } catch { /* private mode */ }
+  }
   const [view, setView] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
   const [zoomIdx, setZoomIdx] = useState(0)
   const [previewMs, setPreviewMs] = useState<number | null>(null)
@@ -384,6 +401,24 @@ export function SyncPlayback() {
     })
     return out
   }, [selectedIds, segData0, segData1, segData2, segData3])
+
+  // Hourly grid bar colours; the camera list shows them as its legend.
+  const cameraInks = useCameraInks(selectedIds)
+  const footageQueries = useFootageForCameras(selectedIds, selectedDate, {
+    enabled: timelineMode === 'hourly',
+  })
+  const fpData0 = footageQueries[0]?.data
+  const fpData1 = footageQueries[1]?.data
+  const fpData2 = footageQueries[2]?.data
+  const fpData3 = footageQueries[3]?.data
+  const footageByCam = useMemo(() => {
+    const datas = [fpData0, fpData1, fpData2, fpData3]
+    const out: Record<number, FootageResponse | undefined> = {}
+    selectedIds.forEach((id, i) => {
+      out[id] = datas[i]
+    })
+    return out
+  }, [selectedIds, fpData0, fpData1, fpData2, fpData3])
 
   const liveEdges = useMemo(() => {
     const datas = [segData0, segData1, segData2, segData3]
@@ -663,6 +698,8 @@ export function SyncPlayback() {
       setExportMode(false)
       return
     }
+    // The clip range is drawn on the timeline bar.
+    if (timelineMode !== 'bar') chooseTimelineMode('bar')
     const start = clamp(previewMs ?? masterMs, dayStart, dayEnd - 1)
     const end = Math.min(start + 300_000, dayEnd)
     setExportSel({ startMs: start, endMs: end })
@@ -801,6 +838,16 @@ export function SyncPlayback() {
         liveEdgeMs: liveEdges[c.camera_id] ?? null,
       })),
     [selectedCams, segsByCam, liveEdges]
+  )
+
+  const archiveCams: ArchiveCamera[] = useMemo(
+    () =>
+      selectedCams.map((c) => ({
+        id: c.camera_id,
+        name: c.camera_name,
+        segments: segsByCam[c.camera_id] || [],
+      })),
+    [selectedCams, segsByCam]
   )
 
   const effectiveCurrent = previewMs ?? masterMs
@@ -988,6 +1035,34 @@ export function SyncPlayback() {
             <ScanEye size={14} />
           </button>
 
+          {/* Timeline bar or the hourly grid. */}
+          <div
+            role="group"
+            aria-label={t('playback.timelineMode')}
+            className="mr-1 flex items-center overflow-hidden border border-[var(--border)]"
+          >
+            {([
+              ['bar', GanttChart, t('playback.timelineBar')],
+              ['hourly', BarChart3, t('playback.timelineHourly')],
+            ] as const).map(([mode, Icon, label]) => (
+              <button
+                key={mode}
+                onClick={() => chooseTimelineMode(mode)}
+                aria-pressed={timelineMode === mode}
+                title={label}
+                className={`px-1.5 py-0.5 flex items-center gap-1 text-[10px] transition-colors ${
+                  timelineMode === mode
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-dim)] hover:bg-[var(--panel)]'
+                }`}
+              >
+                <Icon size={12} />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {timelineMode === 'bar' && (
           <div className="flex items-center overflow-hidden border border-[var(--border)]">
             {ZOOMS.map((z, i) => (
               <button
@@ -1003,6 +1078,7 @@ export function SyncPlayback() {
               </button>
             ))}
           </div>
+          )}
 
           <button
             onClick={toggleExport}
@@ -1107,8 +1183,36 @@ export function SyncPlayback() {
           </div>
         )}
 
+        {/* Hourly archive grid */}
+        {timelineMode === 'hourly' && archiveCams.length > 0 && dayEnd > dayStart && (
+          <div className="shrink-0 h-[38vh] min-h-48 flex flex-col px-2 pt-1 pb-1 border-t border-[var(--border)]">
+            {segsLoading ? (
+              <div className="flex-1 flex items-center justify-center text-sm text-[var(--text-dim)]">
+                <Loader2 size={16} className="animate-spin mr-2 text-[var(--accent)]" /> {t('playback.loadingTimeline')}
+              </div>
+            ) : (
+              <HourlyArchiveGrid
+                className="flex-1"
+                cameras={archiveCams}
+                footage={footageByCam}
+                inks={cameraInks}
+                dayStart={dayStart}
+                dayEnd={dayEnd}
+                currentTime={effectiveCurrent}
+                onSeek={(ms) => {
+                  // Picking a slice means "show me this": jump every
+                  // camera there and play.
+                  seekTo(ms)
+                  setPlaying(true)
+                }}
+                onCameraClick={setActiveId}
+              />
+            )}
+          </div>
+        )}
+
         {/* Multi-camera timeline */}
-        {timelineRows.length > 0 && view.end > view.start && (
+        {timelineMode === 'bar' && timelineRows.length > 0 && view.end > view.start && (
           <div className="shrink-0 px-2 pt-0.5 pb-1 border-t border-[var(--border)]">
             {segsLoading ? (
               <div className="h-16 flex items-center justify-center text-sm text-[var(--text-dim)]">
@@ -1175,6 +1279,7 @@ export function SyncPlayback() {
             selectedIds={selectedIds}
             activeId={activeId}
             onToggle={toggleCamera}
+            inks={timelineMode === 'hourly' ? cameraInks : undefined}
             onUpload={user?.is_superuser ? uploadDay : undefined}
             uploadingKey={uploadingKey}
           />
@@ -1215,6 +1320,7 @@ const CameraChecklist = memo(function CameraChecklist({
   selectedIds,
   activeId,
   onToggle,
+  inks,
   onUpload,
   uploadingKey,
 }: {
@@ -1225,6 +1331,8 @@ const CameraChecklist = memo(function CameraChecklist({
   selectedIds: number[]
   activeId: number | null
   onToggle: (id: number) => void
+  /** Hourly view: each selected camera's bar colour, shown as a dot. */
+  inks?: Record<number, string>
   /** Superusers only: queue this camera's selected day for cloud upload. */
   onUpload?: (cam: OverviewCamera, date: string) => void
   uploadingKey: string | null
@@ -1269,6 +1377,13 @@ const CameraChecklist = memo(function CameraChecklist({
               {checked && <Check size={12} className="text-white" />}
             </span>
             <span className="truncate flex-1">{cam.camera_name}</span>
+            {checked && inks?.[cam.camera_id] && (
+              <span
+                aria-hidden
+                className="shrink-0 w-2.5 h-2.5 rounded-[2px]"
+                style={{ background: inks[cam.camera_id] }}
+              />
+            )}
             <span className="shrink-0 text-[10px] font-mono text-[var(--text-dim)]">
               {rec ? formatDuration(rec.total_duration) : '—'}
             </span>
