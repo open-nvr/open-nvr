@@ -33,6 +33,7 @@ import { verticalIcon } from '../lib/verticalIcons'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { CameraStatusProvider } from '../hooks/useCameraStatus'
 import { SystemAlertBanner } from '../components/SystemAlertBanner'
+import { MfaPolicyBanner } from '../components/MfaPolicyBanner'
 import { AlertBell } from '../components/AlertBell'
 import { WebcamPublishingIndicator } from '../components/WebcamPublishingIndicator'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
@@ -554,6 +555,7 @@ export function AppShell() {
         {/* Main content — boundary keyed by route so navigating away resets a crash */}
         <main className="flex-1 min-w-0 p-4 bg-[var(--panel)] min-h-[calc(100vh-3rem)]">
           <SystemAlertBanner />
+          {location.pathname === '/' && <MfaPolicyBanner />}
           <ErrorBoundary key={location.pathname}>
             <Outlet />
           </ErrorBoundary>

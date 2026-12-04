@@ -60,4 +60,10 @@ export const userService = {
   // Password Policy
   getPasswordPolicy: () => api.get('/api/v1/password-policy/'),
   updatePasswordPolicy: (payload: any) => api.put('/api/v1/password-policy/', payload),
+  // Who must use two-step sign-in. Changing it needs the admin's password
+  // and a current code (or, for an admin without MFA, a "pw:" confirmation).
+  getMfaPolicy: () => api.get('/api/v1/password-policy/mfa'),
+  updateMfaPolicy: (policy: 'required' | 'admins' | 'optional', currentPassword: string, mfaCode?: string) =>
+    api.put('/api/v1/password-policy/mfa', { policy, current_password: currentPassword },
+      mfaCode ? { headers: { 'X-MFA-Code': mfaCode } } : undefined),
 }

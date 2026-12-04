@@ -26,7 +26,7 @@ import { RecoveryCodesPanel } from '../components/RecoveryCodesPanel'
 
 export function MFASetup() {
   const { t } = useTranslation()
-  const { user, refreshUser } = useAuth()
+  const { user, refreshUser, logout } = useAuth()
   const [otpauthUrl, setOtpauthUrl] = useState<string>('')
   const [secret, setSecret] = useState<string>('')
   const [code, setCode] = useState('')
@@ -88,7 +88,16 @@ export function MFASetup() {
   return (
     <div className="min-h-screen grid place-items-center bg-[var(--bg)] text-[var(--text)] p-4">
       <div className="w-full max-w-lg bg-[var(--panel)] border border-[var(--border)] p-4">
-        <h1 className="text-lg font-semibold mb-1">{t('mfa.setup')}</h1>
+        <div className="flex items-start justify-between gap-3 mb-1">
+          <h1 className="text-lg font-semibold">{t('mfa.setup')}</h1>
+          {/* This screen replaces every page, so it is the only way back to the
+              login page. Hidden while the one-time recovery codes are shown. */}
+          {!recoveryCodes && (
+            <button type="button" onClick={() => { logout(); navigate('/login', { replace: true }) }} className="shrink-0 text-sm text-[var(--text-dim)] hover:text-[var(--text)] underline">
+              {t('header.logout')}
+            </button>
+          )}
+        </div>
         <p className="text-sm text-[var(--text-dim)] mb-3">Scan the QR code with your authenticator app (Google Authenticator, Authy, etc.), then enter the 6‑digit code to verify.</p>
         {recoveryCodes ? (
           <RecoveryCodesPanel

@@ -154,7 +154,9 @@ function ProtectedShell({ children }: { children?: React.ReactNode }) {
   const { user, loading } = useAuth()
   if (loading) return <div className="p-4 text-sm">Loading…</div>
   if (!user) return <Login />
-  if (!user.mfa_enabled && user.auth_provider !== 'oidc') return <MFASetup />   // the provider owns MFA for SSO accounts
+  // The enrolment screen, for an account the site requires MFA of (an older
+  // server sends no mfa_required: required). The provider owns MFA for SSO.
+  if (!user.mfa_enabled && user.mfa_required !== false && user.auth_provider !== 'oidc') return <MFASetup />
   return children ?? <AppShell />
 }
 

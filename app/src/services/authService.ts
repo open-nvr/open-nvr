@@ -77,6 +77,13 @@ export const authService = {
     api.post('/api/v1/auth/mfa/recovery-codes', { current_password: currentPassword }, { headers: { 'X-MFA-Code': mfaCode } }),
   mfaRemoveFactor: (factorId: number, currentPassword: string, mfaCode: string) =>
     api.delete(`/api/v1/auth/mfa/factors/${factorId}`, { headers: { 'X-MFA-Code': mfaCode } }, { current_password: currentPassword }),
+  // Turn off your own two-step sign-in (where the site allows it). Every
+  // session ends; the answer carries a new one for this browser.
+  mfaTurnOff: (currentPassword: string, mfaCode: string) =>
+    api.delete('/api/v1/auth/mfa', { headers: { 'X-MFA-Code': mfaCode } }, { current_password: currentPassword }),
+  // An account without MFA confirms sensitive actions with its password:
+  // the answer's token goes in X-MFA-Code as "pw:<token>".
+  passwordStepUp: (password: string) => api.post('/api/v1/auth/mfa/step-up', { password }),
   logout: () => api.post('/api/v1/auth/logout', ''),
   refreshToken: (refresh_token: string) => api.post('/api/v1/auth/refresh', { refresh_token }),
 }

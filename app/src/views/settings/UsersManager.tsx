@@ -24,7 +24,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { useTranslation } from '../../i18n'
 import { Modal } from '../../components/Modal'
 import { UserMfaDialog } from './UserMfaDialog'
-import { StepUpCode, stepUpReady, useSsoStepUp } from '../../components/StepUpCode'
+import { StepUpCode, stepUpReady, usePasswordStepUp, useSsoStepUp } from '../../components/StepUpCode'
 
 type User = {
   id: number
@@ -37,6 +37,8 @@ type User = {
   role_id: number
   mfa_enabled?: boolean
   mfa_factor_count?: number
+  // The site's two-step sign-in policy requires this account to have MFA.
+  mfa_required?: boolean
   auth_provider?: string | null
 }
 
@@ -63,7 +65,10 @@ type Role = {
 export function UsersManager() {
   const { t } = useTranslation()
   const { user: me } = useAuth()
-  const ssoStepUp = useSsoStepUp()
+  // SSO accounts and password-only accounts confirm without a code.
+  const ssoOnly = useSsoStepUp()
+  const passwordOnly = usePasswordStepUp()
+  const ssoStepUp = ssoOnly || passwordOnly
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [users, setUsers] = useState<User[]>([])
@@ -412,7 +417,9 @@ export function UsersManager() {
               ) : confirmAction.kind === 'permanent-delete' ? (
                 <>Permanently delete <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email})? This cannot be undone. Required records must be resolved first, and historical audit records will be retained.</>
               ) : confirmAction.kind === 'reset-mfa' ? (
-                <>Reset two-factor sign-in for <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email})? They are signed out everywhere, and at their next sign-in they set up a new authenticator app. Until they do, their password alone gets them to that setup screen, so do this when they are ready to sign in. API tokens they created keep working; revoke those under API Tokens if needed.</>
+                <>Reset two-factor sign-in for <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email})? They are signed out everywhere. {confirmAction.user.mfa_required === false
+                  ? 'This site does not require two-step sign-in for them, so from now on they sign in with their password alone (they can add an authenticator app again in their settings).'
+                  : 'At their next sign-in they set up a new authenticator app. Until they do, their password alone gets them to that setup screen, so do this when they are ready to sign in.'} API tokens they created keep working; revoke those under API Tokens if needed.</>
               ) : (
                 <>You are about to reactivate <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email}). They will be able to log in again.</>
               )}

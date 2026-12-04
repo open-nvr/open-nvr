@@ -20,6 +20,9 @@
 // Moving to a new app: add it, check it signs in, then remove the old one.
 // The last working app can't be removed or turned off (the server enforces
 // it too); losing every app is what an administrator's "Reset 2FA" is for.
+// Where the site's policy doesn't require MFA of the account, it can turn
+// two-step sign-in off altogether (password + code), and an account with no
+// app adds its first one with just its password.
 
 import { useCallback, useEffect, useState } from 'react'
 import { toDataURL } from 'qrcode'
@@ -49,6 +52,7 @@ type Pending =
   | { kind: 'toggle'; factor: Factor }
   | { kind: 'remove'; factor: Factor }
   | { kind: 'codes' }
+  | { kind: 'turnOffAll' }
 
 type Enrolment = { factorId: number; secret: string; qr: string }
 
@@ -57,7 +61,7 @@ const inputCls = 'w-full bg-[var(--panel)] border border-[var(--border)] px-3 py
 export function TwoFactorSettings() {
   const { t } = useTranslation()
   const fmt = useDateFormat()
-  const { user } = useAuth()
+  const { user, loginWithTokens } = useAuth()
   const { showSuccess, showError } = useSnackbar()
   const [factors, setFactors] = useState<Factor[] | null>(null)
   const [remaining, setRemaining] = useState<number | null>(null)
@@ -89,6 +93,9 @@ export function TwoFactorSettings() {
   const confirmed = (factors ?? []).filter((f) => f.confirmed)
   const working = confirmed.filter((f) => f.enabled)
   const isLastWorking = (f: Factor) => f.enabled && f.confirmed && working.length <= 1
+  const optional = user?.mfa_required === false
+  // No working app yet: there is no code to give, only the password.
+  const needsCode = working.length > 0
 
   const open = (p: Pending) => {
     setPending(p)
@@ -105,8 +112,13 @@ export function TwoFactorSettings() {
     setBusy(true)
     setDialogError(null)
     try {
-      if (pending.kind === 'add') {
-        const { data } = await apiService.mfaBeginTotp({ label: label.trim() || undefined, current_password: password }, code.trim())
+      if (pending.kind === 'turnOffAll') {
+        const { data } = await apiService.mfaTurnOff(password, code.trim())
+        // Turning it off ended every session, this one included.
+        await loginWithTokens(data)
+        showSuccess(t('twoFactor.allOffToast'))
+      } else if (pending.kind === 'add') {
+        const { data } = await apiService.mfaBeginTotp({ label: label.trim() || undefined, current_password: password }, needsCode ? code.trim() : undefined)
         const qr = await toDataURL(data.otpauth_url, { width: 200, margin: 2, color: { dark: '#000000', light: '#ffffff' } })
         setEnrolment({ factorId: data.factor_id, secret: data.secret, qr })
         setNewCode('')
@@ -156,7 +168,10 @@ export function TwoFactorSettings() {
   return (
     <div className="space-y-4" data-testid="two-factor-settings">
       <div className="flex items-start justify-between gap-4">
-        <p className="text-xs text-[var(--text-dim)] max-w-2xl">{t('twoFactor.description')}</p>
+        <div className="space-y-1 max-w-2xl">
+          <p className="text-xs text-[var(--text-dim)]">{t('twoFactor.description')}</p>
+          {optional && <p className="text-xs text-[var(--text-dim)]" data-testid="two-factor-optional">{t('twoFactor.optionalHere')}</p>}
+        </div>
         {!enrolment && (
           <Button variant="primary" data-testid="two-factor-add" onClick={() => open({ kind: 'add' })}>
             {t('twoFactor.add')}
@@ -235,6 +250,16 @@ export function TwoFactorSettings() {
         </div>
       )}
 
+      {optional && working.length > 0 && !enrolment && (
+        <div className="border border-[var(--border)] p-4 flex flex-wrap items-center justify-between gap-3" data-testid="two-factor-turn-off-all">
+          <div className="space-y-1">
+            <div className="text-sm font-medium">{t('twoFactor.allOffHeading')}</div>
+            <p className="text-xs text-[var(--text-dim)] max-w-2xl">{t('twoFactor.allOffHelp')}</p>
+          </div>
+          <Button variant="danger" onClick={() => open({ kind: 'turnOffAll' })}>{t('twoFactor.allOffButton')}</Button>
+        </div>
+      )}
+
       {!freshCodes && confirmed.length > 0 && (
         <div className="border border-[var(--border)] p-4 flex flex-wrap items-center justify-between gap-3" data-testid="recovery-codes-summary">
           <div className="space-y-1">
@@ -255,6 +280,7 @@ export function TwoFactorSettings() {
               : pending.kind === 'rename' ? t('twoFactor.renameTitle', { label: pending.factor.label })
                 : pending.kind === 'toggle' ? (pending.factor.enabled ? t('twoFactor.turnOffTitle', { label: pending.factor.label }) : t('twoFactor.turnOnTitle', { label: pending.factor.label }))
                   : pending.kind === 'codes' ? t('recoveryCodes.generateTitle')
+                    : pending.kind === 'turnOffAll' ? t('twoFactor.allOffTitle')
                     : t('twoFactor.removeTitle', { label: pending.factor.label })
           }</span>}
           onClose={close}
@@ -264,6 +290,9 @@ export function TwoFactorSettings() {
           <form onSubmit={submit} className="space-y-3 p-1" data-testid="two-factor-confirm">
             {dialogError && (
               <div className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] text-sm">{dialogError}</div>
+            )}
+            {pending.kind === 'turnOffAll' && (
+              <p className="text-sm text-[var(--text-dim)]">{t('twoFactor.allOffConfirm')}</p>
             )}
             {(pending.kind === 'add' || pending.kind === 'rename') && (
               <label className="block">
@@ -277,16 +306,18 @@ export function TwoFactorSettings() {
               <input className={inputCls} type="password" autoComplete="current-password" value={password}
                 onChange={(e) => setPassword(e.target.value)} required autoFocus />
             </label>
-            <label className="block">
-              <span className="text-xs text-[var(--text-dim)]">{t('twoFactor.currentCode')}</span>
-              <input className={`${inputCls} tracking-widest`} autoComplete="one-time-code" maxLength={24}
-                placeholder="123456" value={code} onChange={(e) => setCode(e.target.value.trim())} required />
-              <span className="text-[11px] text-[var(--text-dim)]">{t('recoveryCodes.orCode')}</span>
-            </label>
+            {needsCode && (
+              <label className="block">
+                <span className="text-xs text-[var(--text-dim)]">{t('twoFactor.currentCode')}</span>
+                <input className={`${inputCls} tracking-widest`} autoComplete="one-time-code" maxLength={24}
+                  placeholder="123456" value={code} onChange={(e) => setCode(e.target.value.trim())} required />
+                <span className="text-[11px] text-[var(--text-dim)]">{t('recoveryCodes.orCode')}</span>
+              </label>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="outline" onClick={close}>{t('twoFactor.cancel')}</Button>
-              <Button variant={pending.kind === 'remove' ? 'danger' : 'primary'} type="submit"
-                disabled={busy || !password || code.length < 6 || (pending.kind === 'rename' && !label.trim())}>
+              <Button variant={pending.kind === 'remove' || pending.kind === 'turnOffAll' ? 'danger' : 'primary'} type="submit"
+                disabled={busy || !password || (needsCode && code.length < 6) || (pending.kind === 'rename' && !label.trim())}>
                 {pending.kind === 'add' ? t('twoFactor.continue') : t('twoFactor.confirm')}
               </Button>
             </div>
