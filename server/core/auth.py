@@ -180,19 +180,28 @@ _ENROLMENT_ROUTES = frozenset({
 _ENROLMENT_PREFIX = "/auth/mfa/"
 
 
-def mfa_enrolment_pending(user: User) -> bool:
-    """A local account without an enrolled second factor. Single sign-on
+def mfa_enrolment_pending(user: User, db: Session | None = None) -> bool:
+    """A local account the site's policy requires to have a second factor,
+    and that has not enrolled one (services.mfa_policy). Single sign-on
     accounts are exempt: their identity provider owns MFA."""
-    return (user.auth_provider or "local") != "oidc" and not user.mfa_enabled
+    if user.mfa_enabled:
+        return False
+    from services.mfa_policy import mfa_required_for
+
+    if db is None:
+        from sqlalchemy.orm import object_session
+
+        db = object_session(user)
+    return mfa_required_for(db, user)
 
 
-def _refuse_until_enrolled(request: Request, user: User) -> None:
+def _refuse_until_enrolled(request: Request, user: User, db: Session | None = None) -> None:
     """Server-side half of the MFA wall: until the account enrols, its session
     reaches only the routes above. The SPA routes such a session to the
     enrolment screen anyway; this stops the API being used around it. The
     check reads the database on every request, so a reset bites at once and
     no token can carry a stale "enrolled" claim."""
-    if not mfa_enrolment_pending(user):
+    if not mfa_enrolment_pending(user, db):
         return
     route = request.scope.get("route")
     path = getattr(route, "path", None) or request.url.path
@@ -274,7 +283,7 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Inactive user"
         )
-    _refuse_until_enrolled(request, user)
+    _refuse_until_enrolled(request, user, db)
 
     auth_logger.log_action(
         "auth.user_auth_success",

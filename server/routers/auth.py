@@ -36,6 +36,7 @@ from core.auth import (
     get_current_active_user,
     get_mfa_provisioning_uri,
     get_password_hash,
+    mfa_enrolment_pending,
 )
 from core.config import settings
 from core.database import get_db
@@ -770,6 +771,15 @@ async def mfa_setup(
     enrolled account this would replace the authenticator and switch MFA off
     on the strength of a session alone, so it is refused.
     """
+    if not mfa_service.has_active_factor(db, current_user) and not mfa_enrolment_pending(
+            current_user, db):
+        # The enrolment screen is for accounts the site requires MFA of. One
+        # the site lets go without it adds an authenticator from Settings,
+        # which asks for the password (routers/mfa.begin_totp).
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Add an authenticator under Settings > Two-factor sign-in.",
+        )
     if mfa_service.has_active_factor(db, current_user):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
