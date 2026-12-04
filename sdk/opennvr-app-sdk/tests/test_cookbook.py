@@ -265,6 +265,10 @@ def test_tier0_example_reads_a_snapshot():
                         camera_id="cam-dock")
     described = module.read_the_snapshot("opennvr.inference.tier0.cam-dock", event)
     assert described and "person" in described and "car" in described
+    # A gate record on the same tree is not a frame, so it is not "nothing in view".
+    gate = {"schema": "opennvr.tier0.gate.v1", "adapter": "tier0",
+            "camera_id": "cam-dock", "decisions": []}
+    assert module.read_the_snapshot("opennvr.inference.tier0.cam-dock.gate", gate) is None
     # A non-tier0 subject is not this function's business.
     assert module.read_the_snapshot("opennvr.inference.yolov8", event) is None
 

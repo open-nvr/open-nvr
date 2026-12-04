@@ -456,7 +456,8 @@ PLATFORM_RULES: dict[str, tuple[str, str]] = {
     "wide-subject": (
         "1", "subscribes to 'opennvr.inference.>' — with Tier-0 consumed, the day a heavy "
              "detector runs on the same camera every object arrives twice. Use "
-             "'opennvr.inference.tier0.>'"),
+             "'opennvr.inference.tier0.>' (a Detector skips the gate records on it; "
+             "an app that reads payloads itself checks is_tier0_frame first)"),
 }
 
 _MODEL_RUNTIMES = frozenset({

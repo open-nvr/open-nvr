@@ -5716,7 +5716,7 @@ class CameraAgentRuntime:
         registered, and had never received a single inference (KAI-C 403)."""
         import httpx
 
-        from system_check import DEGRADED, DOWN, OK, run_checks
+        from system_check import DEGRADED, DOWN, OK, run_checks, tier0_flow_status
 
         cam_ids = [c.camera_id for c in self.cfg.cameras]
         frame_holder: dict[str, bytes] = {}
@@ -5814,16 +5814,20 @@ class CameraAgentRuntime:
             task = self._subscriber_task
             if self.cfg.nats_inference_url and (task is None or task.done()):
                 return DOWN, "NATS subscriber is not running — no detection events reach the agent"
-            newest = None
+            # Two ages: the newest record of any kind (is the pipeline
+            # publishing?) and the newest detection frame (can a question
+            # be answered?). Gate records alone must not read as healthy.
+            now = time.time()
+            any_age = frame_age = None
             for cid in cam_ids:
+                seen = self.context.last_tier0_seen(cid)
+                if seen is not None:
+                    any_age = now - seen if any_age is None else min(any_age, now - seen)
                 ev = self.context.latest_inference(cid, adapter="tier0")
                 if ev is not None:
-                    age = time.time() - ev.received_at
-                    newest = age if newest is None else min(newest, age)
-            if newest is None:
-                return DEGRADED, ("subscriber up, but no Tier-0 events received yet "
-                                  "(quiet scene, or detect-pipeline down)")
-            return OK, f"Tier-0 events flowing (newest {newest:.0f}s ago)"
+                    age = now - ev.received_at
+                    frame_age = age if frame_age is None else min(frame_age, age)
+            return tier0_flow_status(frame_age, any_age)
 
         return await run_checks({
             "camera frame": check_frame,

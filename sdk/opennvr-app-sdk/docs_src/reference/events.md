@@ -52,6 +52,10 @@ runs, free to consume.
 
 ::: opennvr_app_sdk.is_tier0_subject
 
+::: opennvr_app_sdk.is_tier0_frame
+
+::: opennvr_app_sdk.is_tier0_event
+
 ::: opennvr_app_sdk.describe_counts
 
 ::: opennvr_app_sdk.BestFrameClient

@@ -66,6 +66,9 @@ from .manifest import AppManifest
 from .nats_loop import NatsSubscriberMixin
 from .state import KeyedState
 from .state import keyed_state as _keyed_state
+from .tier0 import (
+    TIER0_GATE_SCHEMA, is_tier0_event, is_tier0_frame, tier0_to_detections,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +168,23 @@ class Detector(ContractMixin, NatsSubscriberMixin):
             logger.exception("handle_event failed for subject=%s", subject)
             return []
 
+    def _note_skipped_tier0(self, schema: Any) -> None:
+        """Log, once per schema, a Tier-0 record skipped for not being a
+        detection frame. The gate record is expected and stays quiet; any
+        other schema is worth one line, so a pipeline that starts sending
+        something this SDK cannot read does not fail silently."""
+        if schema == TIER0_GATE_SCHEMA:
+            return
+        seen = self.__dict__.setdefault("_skipped_tier0_schemas", set())
+        key = repr(schema)
+        if key in seen or len(seen) >= 16:
+            return
+        seen.add(key)
+        logger.warning(
+            "skipping Tier-0 records with schema %s: not a known detection "
+            "schema and no tracks list (logged once)", key,
+        )
+
     def handle_event(self, event: Any) -> list[Alert]:
         """Process one decoded ``InferenceCompletedEvent`` dict:
         extract ``camera_id`` + ``result.detections`` (defensively —
@@ -174,17 +194,24 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         # Contract counters (spec §03): every decoded event counts as
         # "seen" — /health's last_event_age_s is stall detection for
         # the pipe, not a per-shape metric.
-        is_tier0 = (
-            isinstance(event, dict)
-            and (
-                event.get("schema") == "opennvr.tier0.v1"
-                or event.get("adapter") == "tier0"
-            )
-        )
+        # By adapter OR by schema family: a Tier-0 record that lacks one of
+        # the two fields must not take the adapter path and count as seen.
+        is_tier0 = is_tier0_event(event)
         if is_tier0 and not self.consume_tier0:
             # Not counted as "seen": tier0 publishes per-frame, and letting it
             # refresh last_event_age_s would mask a stalled adapter for apps
             # that don't consume tier0 at all.
+            return []
+        if is_tier0 and not is_tier0_frame(event):
+            # Tier-0 publishes more than detections on the same subject
+            # tree: the gate's decision record (opennvr.tier0.gate.v1, on
+            # <camera>.gate) carries no tracks. Bridged, it would reach
+            # on_detections as an empty frame, and every app that reads a
+            # frame as "what is there now" (occupancy counts) would drop to
+            # zero between real frames. Not counted as "seen" either: gate
+            # records that keep arriving would hide detection frames that
+            # have stopped.
+            self._note_skipped_tier0(event.get("schema"))
             return []
         self._contract_note_event()
         if not isinstance(event, dict):
@@ -199,8 +226,6 @@ class Detector(ContractMixin, NatsSubscriberMixin):
             # subscriber.
             return []
         if is_tier0:
-            from .tier0 import tier0_to_detections
-
             detections: Any = tier0_to_detections(event)
         else:
             result = event.get("result") or {}
