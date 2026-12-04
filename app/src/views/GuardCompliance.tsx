@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Download, FileText, Settings2, UserCheck } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronUp, Download, FileText, Settings2, UserCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
@@ -43,12 +43,12 @@ import { LiveWall } from './guardscan/LiveWall'
 import { ComplianceRing, HourChart, OutcomeBar } from './guardscan/Charts'
 import { ScreeningReview } from './guardscan/ScreeningReview'
 import {
-  complianceStatus, OUTCOME_TEXT, seconds, shortSurface, surfacesOf, VERDICT_COLOUR, VERDICT_ORDER,
+  complianceStatus, OUTCOME_TEXT, seconds, shortSurface, surfacesOf,
 } from './guardscan/screeningFormat'
 import { ScreeningReport } from './guardscan/ScreeningReport'
 import {
   guardScanService, VERDICT_LABEL,
-  type ComplianceReport, type Screening, type Tally,
+  type ComplianceReport, type ReviewTally, type Screening, type Tally,
 } from '../services/guardScanService'
 
 export const GUARD_SCAN_CAPABILITY = 'guard_scan'
@@ -76,6 +76,9 @@ const NO_GUARD = 'unidentified'
 // browser: whoever audits wants rows, whoever watches the door wants the
 // picture, and it is not our place to decide which.
 const SPLIT_KEY = 'opennvr.guardscan.split2'
+// Whether the figures band is open. Someone working through screenings
+// wants the height for the list; someone reporting wants the charts.
+const FIGURES_KEY = 'opennvr.guardscan.figures'
 
 /** Read a remembered setting. Private mode THROWS rather than
  *  returning null, so every read needs the guard. */
@@ -106,11 +109,6 @@ function recallNumber(key: string, fallback: number, lo: number, hi: number): nu
 const SPLIT_MIN = 50
 const SPLIT_MAX = 78
 
-const PERIODS = [
-  { value: 'day', label: 'Daily' },
-  { value: 'week', label: 'Weekly' },
-  { value: 'month', label: 'Monthly' },
-]
 const RANGES = [
   { value: '1', label: 'Today' },
   { value: '7', label: '7 days' },
@@ -136,8 +134,12 @@ function since(days: number): string {
 export default function GuardCompliance() {
   const { showError, showSuccess } = useSnackbar()
   const { user: me } = useAuth()
-  const [period, setPeriod] = useState<'day' | 'week' | 'month'>('day')
   const [days, setDays] = useState(7)
+  const [figures, setFigures] = useState(() => recall(FIGURES_KEY) !== 'hidden')
+  const toggleFigures = () => setFigures((open) => {
+    remember(FIGURES_KEY, open ? 'hidden' : 'open')
+    return !open
+  })
   // What the operator is looking for. "Not complete" is the reason this
   // list exists: on a busy door the handful that went wrong sit tens of
   // rows below everything that went right.
@@ -247,9 +249,9 @@ export default function GuardCompliance() {
     : undefined
 
   const report = useQuery({
-    queryKey: ['guardscan-report', period, days, tz, cameraId],
+    queryKey: ['guardscan-report', days, tz, cameraId],
     queryFn: async () => (await guardScanService.getReport({
-      period, days, tz_offset_minutes: tz,
+      period: 'day', days, tz_offset_minutes: tz,
       ...(cameraId === '' ? {} : { camera_id: cameraId }),
     })).data as ComplianceReport,
     refetchInterval: 30_000,
@@ -403,9 +405,9 @@ export default function GuardCompliance() {
       </AppPageHeader>
 
       <StatsBand
+        open={figures}
+        onToggle={toggleFigures}
         report={report}
-        period={period}
-        onPeriod={setPeriod}
         scopeLabel={cameraId === '' ? 'All cameras' : cameraName(cameraId)}
         days={days}
         guardApp={!!guardApp}
@@ -535,12 +537,13 @@ export default function GuardCompliance() {
  * on screen before anyone scrolls.
  */
 function StatsBand({
-  report, period, onPeriod, scopeLabel, days, guardApp, onShowProblems, onShowFlagged,
+  open, onToggle, report, scopeLabel, days, guardApp, onShowProblems, onShowFlagged,
   onShowUnreviewed, cameraName, selectedCamera, onCamera,
 }: {
+  /** The charts shown, or folded to one line of figures. */
+  open: boolean
+  onToggle: () => void
   report: { data?: ComplianceReport; isPending: boolean; isError: boolean; isPlaceholderData: boolean; error: unknown; refetch: () => unknown }
-  period: 'day' | 'week' | 'month'
-  onPeriod: (p: 'day' | 'week' | 'month') => void
   scopeLabel: string
   days: number
   guardApp: boolean
@@ -593,8 +596,58 @@ function StatsBand({
     )
   }
 
+  if (!open) {
+    return (
+      <Card className="shrink-0">
+        <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5 text-[11px]">
+          <span className={title}>Figures</span>
+          {totals ? (
+            <>
+              <span>
+                <span className="font-semibold tabular-nums" style={{ color: status.tone }}>
+                  {totals.compliance === null ? '—' : `${Math.round(totals.compliance)}%`}
+                </span>
+                <span className="text-[var(--text-dim)]"> complete · {status.text.toLowerCase()}</span>
+              </span>
+              <span className="text-[var(--text-dim)]">
+                <span className="tabular-nums text-[var(--text)]">{totals.screenings}</span> screenings
+              </span>
+              <button type="button" onClick={notComplete ? onShowProblems : undefined}
+                      className="text-[var(--text-dim)] hover:text-[var(--text)]">
+                <span className="tabular-nums" style={{ color: notComplete ? 'var(--warn)' : undefined }}>
+                  {notComplete}</span> not complete
+              </button>
+              {totals.flagged > 0 && (
+                <button type="button" onClick={onShowFlagged}
+                        className="text-[var(--text-dim)] hover:text-[var(--text)]">
+                  <span className="tabular-nums text-[var(--danger)]">{totals.flagged}</span> scanner flags
+                </button>
+              )}
+              <button type="button" onClick={onShowUnreviewed}
+                      className="text-[var(--text-dim)] hover:text-[var(--text)]">
+                {agreement === null ? 'no reviews yet'
+                  : <><span className="tabular-nums text-[var(--text)]">{agreement}%</span> agree with reviewers</>}
+              </button>
+            </>
+          ) : <span className="text-[var(--text-dim)]">{scopeLabel} · {rangeLabel}</span>}
+          <button type="button" onClick={onToggle} aria-expanded={false}
+                  className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]
+                             text-[var(--accent)] hover:bg-[var(--panel)]">
+            <ChevronDown size={13} /> Show charts
+          </button>
+        </CardContent>
+      </Card>
+    )
+  }
+
   return (
-    <Card className="shrink-0">
+    <Card className="relative shrink-0">
+      <button type="button" onClick={onToggle} aria-expanded
+              title="Fold the charts to one line, for more room for the list"
+              className="absolute right-2 top-1.5 z-10 inline-flex items-center gap-1 rounded px-1.5 py-0.5
+                         text-[11px] text-[var(--text-dim)] hover:bg-[var(--panel)] hover:text-[var(--text)]">
+        <ChevronUp size={13} /> Hide charts
+      </button>
       <CardContent className={`grid grid-cols-1 divide-y divide-[var(--border)] p-0 md:grid-cols-2 md:divide-y-0
                                xl:grid-cols-[minmax(270px,0.9fr)_minmax(0,1.25fr)_minmax(0,1.15fr)_minmax(0,1fr)]
                                xl:divide-x ${report.isPlaceholderData ? 'opacity-60 transition-opacity' : ''}`}>
@@ -625,12 +678,6 @@ function StatsBand({
                     <Chip n={totals.flagged} label="scanner flags" tone="var(--danger)"
                           onClick={totals.flagged ? onShowFlagged : undefined}
                           hint="The wand's indicator lit — click to list them" />
-                    <Chip n={rev?.reviewed ?? 0}
-                          label={agreement === null ? 'reviewed' : `reviewed · ${agreement}% agree`}
-                          tone="var(--accent)"
-                          onClick={onShowUnreviewed}
-                          hint={'Screenings someone checked against the recording, and how often '
-                            + 'the system agreed with them. Click to list the ones still to review'} />
                   </div>
                 </div>
               </div>
@@ -657,24 +704,17 @@ function StatsBand({
           </div>
         </section>
 
-        {/* 3 — over time */}
-        <section className={panel} aria-label="History">
-          <div className="flex items-center gap-2">
-            <h3 className={title}>History</h3>
-            <div className="ml-auto">
-              <SegmentedControl
-                label="Group by"
-                showLabel={false}
-                value={period}
-                options={PERIODS}
-                onChange={(v) => onPeriod(v as 'day' | 'week' | 'month')}
-              />
-            </div>
+        {/* 3 — is the system right? Compliance measures the guards; this
+            measures the rule, from people who watched the recording. */}
+        <section className={panel} aria-label="Checked by people">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h3 className={title}>Checked by people</h3>
+            <span className="text-[10px] text-[var(--text-dim)]">is the system right?</span>
           </div>
-          <div className={plot}>
-            {report.isPending ? <Skeleton className="h-full" />
-              : <BucketChart buckets={data?.buckets ?? []} />}
-          </div>
+          {report.isPending || !totals ? <Skeleton className="h-[96px]" /> : (
+            <ReviewsPanel reviews={rev} screened={screened} agreement={agreement}
+                          decided={decided} onReview={onShowUnreviewed} />
+          )}
         </section>
 
         {/* 4 — where it goes wrong */}
@@ -747,134 +787,65 @@ function LineKey({ colour, label }: { colour: string; label: string }) {
   )
 }
 
-/**
- * One stacked bar per period: how many screenings, and how they went.
- *
- * Laid out, not drawn. An SVG with a viewBox has a FIXED aspect ratio,
- * so the plot could only ever be as tall as its width allowed — in a
- * card half the page wide that left the bars at a third of the height
- * available to them. Boxes with percentage heights take whatever the
- * card gives them, at any size, with no second copy of the geometry to
- * keep in step.
- *
- * Columns are capped and start at the LEFT: a bar's width carries no
- * quantity — only its height does — so two days must not draw as two
- * slabs half the card wide; and time reads left to right, so a series
- * that grows should extend rightwards rather than creep out from the
- * middle.
- */
-function BucketChart({ buckets }: { buckets: Tally[] }) {
-  const ordered = [...buckets].reverse()          // oldest left, like a calendar
-  const top = Math.max(...ordered.map((b) => b.screenings), 1)
-  const every = Math.ceil(ordered.length / 8)     // keep the axis readable
-  // Bottom-up, because a flex column stacks its first child at the TOP
-  // and the baseline of a bar chart is the bottom.
-  const stack = [...VERDICT_ORDER].reverse()
-  const [hover, setHover] = useState<number | null>(null)
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-0 flex-1 items-end gap-1.5"
-           role="img" aria-label="Screenings per period, by outcome">
-        {ordered.map((bucket, i) => (
-          <div
-            key={bucket.key ?? i}
-            // The whole column is the target, not just the coloured
-            // part. A native `title` on the segments answered only if
-            // you found the bar itself — and on a quiet day that is a
-            // three-pixel stripe at the bottom of an empty column.
-            className="relative flex h-full max-w-[46px] flex-1 flex-col justify-end gap-[2px]"
-            onMouseEnter={() => setHover(i)}
-            onMouseLeave={() => setHover((h) => (h === i ? null : h))}
-          >
-            {hover === i && (
-              // Anchored to whichever side keeps it on the card: a
-              // centred tooltip on the first column hangs off the left
-              // edge, which is where the series now starts.
-              <BucketTip bucket={bucket}
-                         align={i < ordered.length / 2 ? 'left' : 'right'} />
-            )}
-            {bucket.screenings === 0 ? (
-              // A period nobody walked through is not a gap in the
-              // chart: it is a fact, and it reads as one.
-              <div className="h-[2px] bg-[var(--border)]" />
-            ) : stack.map((verdict) => {
-              const n = (bucket as unknown as Record<string, number>)[verdict] ?? 0
-              if (!n) return null
-              return (
-                <div
-                  key={verdict}
-                  className="rounded-sm"
-                  // A single screening in a busy period still has to be
-                  // visible, hence the floor.
-                  style={{
-                    height: `${(n / top) * 100}%`,
-                    minHeight: 3,
-                    background: VERDICT_COLOUR[verdict],
-                  }}
-                />
-              )
-            })}
-          </div>
-        ))}
-      </div>
-      {/* The axis mirrors the bars' own widths, so a label always sits
-          under the bar it names however many there are. */}
-      <div className="mt-1 flex shrink-0 gap-1.5">
-        {ordered.map((bucket, i) => (
-          <div key={bucket.key ?? i}
-               className="max-w-[46px] flex-1 truncate text-center text-[9px] leading-none text-[var(--text-dim)]">
-            {/* The server sends an axis-sized label. The fallback is
-                for a core older than that field, and is the crude thing
-                this replaced: taking two words turned "Week 37, 2026"
-                into "Week 37," and "September 2026" into an ellipsis. */}
-            {i % every === 0
-              ? bucket.short ?? (bucket.label ?? '').split(' ').slice(0, 2).join(' ')
-              : ''}
-          </div>
-        ))}
-      </div>
-    </div>
+/** Agreement with reviewers, what the disagreements were, and the queue. */
+function ReviewsPanel({ reviews, screened, agreement, decided, onReview }: {
+  reviews?: ReviewTally
+  screened: number
+  agreement: number | null
+  decided: number
+  onReview: () => void
+}) {
+  const reviewed = reviews?.reviewed ?? 0
+  const waiting = Math.max(0, screened - reviewed)
+  const queue = (
+    <button type="button" onClick={onReview} disabled={waiting === 0}
+            className="mt-auto self-start rounded border border-[var(--accent)] px-2 py-0.5 text-[11px]
+                       text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-40">
+      {waiting === 0 ? 'Everything reviewed' : `Review ${waiting} waiting`}
+    </button>
   )
-}
-
-/**
- * What one period actually held, on hover.
- *
- * Every outcome with a count, not just the one under the pointer: the
- * question a stacked bar raises is "what is that period made of", and
- * answering it one band at a time makes the reader do the assembling.
- */
-function BucketTip({ bucket, align }: { bucket: Tally; align: 'left' | 'right' }) {
-  const rows = VERDICT_ORDER
-    .map((v) => [v, (bucket as unknown as Record<string, number>)[v] ?? 0] as const)
-    .filter(([, n]) => n > 0)
+  if (!reviews || reviewed === 0) {
+    return (
+      <>
+        <p className="text-[11px] leading-4 text-[var(--text-dim)]">
+          Nobody has checked a screening yet. Open one, watch the clip and mark what the guard
+          scanned: every answer shows where the system is wrong, and is what it is tuned with.
+        </p>
+        {queue}
+      </>
+    )
+  }
+  const rows: { key: keyof ReviewTally; label: string; tone: string }[] = [
+    { key: 'agrees', label: 'Agrees', tone: 'var(--ok)' },
+    { key: 'missed_skip', label: 'Missed a skip', tone: 'var(--danger)' },
+    { key: 'too_strict', label: 'Too strict', tone: 'var(--warn)' },
+    { key: 'not_a_screening', label: 'Not a screening', tone: 'var(--warn)' },
+    { key: 'unsure', label: "Couldn't tell", tone: 'var(--text-dim)' },
+  ]
   return (
-    <div
-      // pointer-events-none so the tooltip can never sit between the
-      // pointer and the column that spawned it, which is how a hover
-      // tooltip ends up flickering.
-      className={`pointer-events-none absolute bottom-full z-20 mb-1
-                  whitespace-nowrap rounded border border-[var(--border)]
-                  bg-[var(--bg-2)] px-2 py-1.5 shadow-lg ${
-        align === 'left' ? 'left-0' : 'right-0'}`}
-    >
-      <div className="mb-0.5 text-[11px] font-medium text-[var(--text)]">
-        {bucket.label}
+    <>
+      <div className="flex items-baseline gap-2">
+        <span className="text-2xl font-semibold leading-none tabular-nums">
+          {agreement === null ? '—' : `${agreement}%`}
+        </span>
+        <span className="text-[11px] text-[var(--text-dim)]">
+          agree, of {decided} decided · {reviewed} reviewed
+        </span>
       </div>
-      <div className="text-[10px] text-[var(--text-dim)]">
-        {bucket.screenings} screening{bucket.screenings === 1 ? '' : 's'}
-        {bucket.compliance !== null && ` · ${bucket.compliance}% complete`}
-      </div>
-      {rows.map(([verdict, n]) => (
-        <div key={verdict} className="mt-0.5 flex items-center gap-1.5 text-[10px]">
-          <span className="inline-block h-2 w-2"
-                style={{ background: VERDICT_COLOUR[verdict] }} />
-          <span className="text-[var(--text-dim)]">{VERDICT_LABEL[verdict]}</span>
-          <span className="ml-auto pl-2 tabular-nums text-[var(--text)]">{n}</span>
-        </div>
-      ))}
-    </div>
+      <ul className="space-y-0.5">
+        {rows.filter((r) => r.key === 'agrees' || reviews[r.key] > 0).map((r) => (
+          <li key={r.key} className="grid grid-cols-[92px_1fr_24px] items-center gap-2 text-[11px]">
+            <span className="truncate">{r.label}</span>
+            <div className="h-1.5 rounded bg-[var(--panel)]">
+              <div className="h-full rounded" style={{
+                width: `${Math.min(100, (100 * reviews[r.key]) / reviewed)}%`, background: r.tone }} />
+            </div>
+            <span className="text-right tabular-nums text-[var(--text-dim)]">{reviews[r.key]}</span>
+          </li>
+        ))}
+      </ul>
+      {queue}
+    </>
   )
 }
 
