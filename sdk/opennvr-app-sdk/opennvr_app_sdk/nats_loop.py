@@ -207,16 +207,39 @@ class NatsSubscriberMixin:
         wanted go first: where an old subject covers a new one (every
         camera, then one camera) both at once would deliver each message
         twice. A subject on both sides is not touched, so a camera that
-        stays selected misses nothing while another is added."""
+        stays selected misses nothing while another is added.
+
+        Each subscription delivers through its own ticket, and only the
+        ticket on record for a subject is let into the queue. A subscribe
+        call that raises after the client has already registered the
+        subscription leaves one behind that nobody holds a handle to; the
+        next try makes a second for the same subject, and without the
+        ticket every message on it would be handled twice."""
+        live: dict[str, object] = self.__dict__.setdefault("_live_subscriptions", {})
         for subject in [s for s in subs if s not in wanted]:
             sub = subs.pop(subject)
+            live.pop(subject, None)
             try:
                 await sub.unsubscribe()
             except Exception:  # noqa: BLE001 — gone with a dropped connection
                 pass
         for subject in wanted:
-            if subject not in subs:
-                subs[subject] = await self._nc.subscribe(subject, cb=queue.put)
+            if subject in subs:
+                continue
+            ticket = object()
+
+            async def deliver(msg: Any, subject: str = subject, ticket: object = ticket) -> None:
+                if live.get(subject) is ticket:
+                    await queue.put(msg)
+
+            # On record before the call: a message can arrive before it returns.
+            live[subject] = ticket
+            try:
+                subs[subject] = await self._nc.subscribe(subject, cb=deliver)
+            except BaseException:
+                if live.get(subject) is ticket:
+                    del live[subject]
+                raise
         self._bus_state()["subjects"] = list(wanted)
 
     async def _follow_subjects(self, subs: dict[str, Any], queue: asyncio.Queue) -> None:
@@ -282,9 +305,14 @@ class NatsSubscriberMixin:
             subjects[0] if len(subjects) == 1 else subjects,
         )
         subs: dict[str, Any] = {}
+        self.__dict__["_live_subscriptions"] = {}
         try:
             # One queue, N subscriptions: every subject's messages are
-            # funnelled through the same handler in arrival order.
+            # funnelled through the same handler. In arrival order within
+            # a subscription. Between two subscriptions the client hands
+            # over whatever is waiting on one before it turns to the next,
+            # so when several messages are waiting (the app is behind)
+            # one subject's can come ahead of another's earlier ones.
             queue: asyncio.Queue = asyncio.Queue()
             await self._sync_subscriptions(subs, subjects, queue)
             next_check = time.monotonic() + SUBSCRIPTION_CHECK_S

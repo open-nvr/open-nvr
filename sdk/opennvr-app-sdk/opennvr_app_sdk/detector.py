@@ -241,7 +241,9 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         camera (``...tier0.cam3.completed``, ``...tier0.cam3.*.>``) and not
         for every camera: the frames of the others are not delivered at
         all. Before, they were delivered, decoded and dropped by
-        :meth:`camera_picked`. See :meth:`_tier0_cameras` for when.
+        :meth:`camera_picked`. See :meth:`_tier0_cameras` for when. One
+        camera's frames stay in order; the order between two cameras is
+        the arrival order only while the app keeps up.
 
         The bus loop asks again about once a second and subscribes or
         unsubscribes the difference, so a camera selected in the catalog is

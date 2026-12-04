@@ -74,6 +74,7 @@ class _Broker:
         self.unsubscribed: list[str] = []
         self.deliveries: list[int] = []      # per publish: how many subscriptions took it
         self.fail_subscribe: list[Exception] = []
+        self.fail_after_registering: list[Exception] = []
 
     async def connect(self, **kwargs):
         return self
@@ -85,6 +86,10 @@ class _Broker:
         self.active.append(sub)
         self.subscribed.append(subject)
         await asyncio.sleep(0)          # a network call: other tasks run meanwhile
+        if self.fail_after_registering:
+            # As nats-py can: the subscription is on its books, then the
+            # send raises. The caller gets no handle to it.
+            raise self.fail_after_registering.pop(0)
         return sub
 
     async def drain(self):
@@ -447,6 +452,125 @@ def test_a_subscribe_that_fails_is_tried_again_and_the_loop_lives(broker, caplog
         _run(det, broker, body)
     assert det.seen == [("cam4", 1)]
     assert any("could not update the subscriptions" in r.message for r in caplog.records)
+
+
+def test_a_subscription_left_behind_by_a_failed_subscribe_delivers_nothing(broker):
+    """The client registers the subscription, then the call raises. The
+    retry makes a second one for the same camera. Both receive every
+    frame; the app must handle each once."""
+    det = _connected(_make(), picked={3})
+
+    async def body():
+        broker.fail_after_registering.append(RuntimeError("write failed"))
+        det.picked_cameras = frozenset({3, 4})
+        assert await _until(lambda: det.bus_status()["subjects"] == cam(3) + cam(4))
+        assert broker.subjects.count(completed(4)) == 2          # the stray and the real one
+        for n in range(5):
+            assert await broker.publish(completed(4), frame("cam4", n)) == 2
+            await broker.publish(completed(3), frame("cam3", 100 + n))
+        assert await _until(lambda: len(det.seen) >= 10)
+        await asyncio.sleep(0.05)
+
+    _run(det, broker, body)
+    assert [n for c, n in det.seen if c == "cam4"] == [0, 1, 2, 3, 4]
+    assert [n for c, n in det.seen if c == "cam3"] == [100, 101, 102, 103, 104]
+    assert det.bus_status()["messages"] == 10
+
+
+def test_a_frame_arriving_before_subscribe_returns_is_not_lost(broker, monkeypatch):
+    """The server can send on a subscription before the client's call has
+    returned to the loop."""
+    det = _connected(_make(), picked={3})
+    real = broker.subscribe
+
+    async def eager(subject, cb=None, **kwargs):
+        sub = await real(subject, cb=cb, **kwargs)
+        if subject == completed(4):
+            await cb(SimpleNamespace(subject=subject, data=json.dumps(frame("cam4", 7)).encode()))
+        return sub
+
+    async def body():
+        monkeypatch.setattr(broker, "subscribe", eager)
+        det.picked_cameras = frozenset({3, 4})
+        assert await _until(lambda: det.seen == [("cam4", 7)])
+
+    _run(det, broker, body)
+
+
+def test_a_released_camera_s_late_message_is_not_handled(broker):
+    """A callback the client still runs after the unsubscribe."""
+    det = _connected(_make(), picked={3, 4})
+
+    async def body():
+        late = next(s for s in broker.active if s.subject == completed(3))
+        det.picked_cameras = frozenset({3, 4, 5})      # 3 stays: its ticket must stay good
+        assert await _until(lambda: completed(5) in broker.subjects)
+        await late.cb(SimpleNamespace(subject=completed(3), data=json.dumps(frame("cam3", 1)).encode()))
+        assert await _until(lambda: det.seen == [("cam3", 1)])
+        det.picked_cameras = frozenset({4, 5})
+        assert await _until(lambda: completed(3) not in broker.subjects)
+        det.picked_cameras = frozenset({3, 4, 5})      # selected again: a new subscription
+        assert await _until(lambda: completed(3) in broker.subjects)
+        await late.cb(SimpleNamespace(subject=completed(3), data=json.dumps(frame("cam3", 2)).encode()))
+        await asyncio.sleep(0.05)
+
+    _run(det, broker, body)
+    assert det.seen == [("cam3", 1)]                   # the old subscription's ticket is void
+
+
+class _ClientLikeBroker(_Broker):
+    """Delivery as nats-py does it: every subscription has its own waiting
+    line, and the client empties one line before it turns to the next."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting: dict[int, list] = {}
+
+    async def publish(self, subject: str, payload) -> int:
+        data = json.dumps(payload).encode()
+        took = 0
+        for sub in list(self.active):
+            if _match(sub.subject, subject):
+                took += 1
+                self.waiting.setdefault(id(sub), []).append((sub, SimpleNamespace(subject=subject, data=data)))
+        self.deliveries.append(took)
+        return took
+
+    async def hand_over(self) -> None:
+        for line in list(self.waiting.values()):
+            for sub, msg in line:
+                await sub.cb(msg)
+        self.waiting.clear()
+
+
+@pytest.mark.parametrize("per_camera", [True, False])
+def test_each_camera_s_frames_stay_in_order_when_the_app_is_behind(per_camera, monkeypatch):
+    """What is promised: one camera's frames in the order they were sent.
+    What is not, with one subscription per camera: the order BETWEEN two
+    cameras while several frames are waiting. An app that needs that
+    compares ``wall_ts``, or sets ``per_camera_subscriptions: false``
+    (one subscription, one waiting line, arrival order, the second case
+    here)."""
+    b = _ClientLikeBroker()
+    monkeypatch.setitem(sys.modules, "nats", SimpleNamespace(connect=b.connect))
+    monkeypatch.setattr(nats_loop, "SUBSCRIPTION_CHECK_S", 0.02)
+    det = _connected(_make(per_camera_subscriptions=per_camera), picked={3, 4})
+    sent = [(f"cam{3 + n % 2}", n) for n in range(40)]
+
+    async def body():
+        for camera, n in sent:                         # a backlog: all waiting before any is handed over
+            await b.publish(f"opennvr.inference.tier0.{camera}.completed", frame(camera, n))
+        await b.hand_over()
+        assert await _until(lambda: len(det.seen) == 40)
+
+    _run(det, b, body)
+    assert sorted(det.seen, key=lambda x: x[1]) == sent            # all of them, each once
+    for camera in ("cam3", "cam4"):
+        assert [n for c, n in det.seen if c == camera] == [n for c, n in sent if c == camera]
+    if per_camera:
+        assert det.seen != sent, "arrival order between cameras now holds: the docs can promise it"
+    else:
+        assert det.seen == sent
 
 
 def test_an_unchanged_selection_touches_no_subscription(broker):

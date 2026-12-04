@@ -35,7 +35,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   second, without a restart.
   - With one camera selected on a 16-camera site, an app receives 75
     messages in 15 s where it received 1,200. It handles the same frames
-    as before.
+    as before, each once.
+  - One camera's frames arrive in order. Between two cameras the order
+    is the arrival order while the app keeps up; when frames are
+    waiting, one camera's can come ahead of another's earlier ones. An
+    app that compares frames across cameras should order by `wall_ts`.
+  - `--once` on an app connected to core ends on the first frame of a
+    selected camera, not on any camera's.
   - With nothing selected, or the app switched off, it subscribes to no
     detections at all.
   - `/health`'s `events_seen` and `last_event_age_s` now count the

@@ -74,8 +74,16 @@ subscribed one selected camera at a time
 not to every camera. The frames of cameras not selected for the app are
 not delivered to it. Before, they were delivered, decoded and dropped.
 
-* The app handles exactly what it handled before. `on_detections` is
-  unchanged, and `camera_picked` still checks every frame.
+* The app handles the frames it handled before, each once.
+  `on_detections` is unchanged, and `camera_picked` still checks every
+  frame.
+* One camera's frames arrive in order. Between two cameras the order is
+  the arrival order while the app keeps up; when it is behind, a frame
+  of one camera can come ahead of an earlier frame of another. An app
+  that compares frames across cameras orders them by `wall_ts`, or sets
+  `per_camera_subscriptions: false`.
+* `--once` on an app connected to core now ends on the first frame of a
+  selected camera, not on any camera's.
 * A camera selected in the App Catalog is followed, and one taken away
   released, within about a second of the app's config poll seeing it. No
   restart.

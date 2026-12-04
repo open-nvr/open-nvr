@@ -130,8 +130,24 @@ The app's own CPU for this went from about 0.7 % of a core to 0.2 % at 16
 cameras, and from 2 to 3 % to under 0.3 % at 64 (a laptop; small either way,
 and it grows with cameras times apps).
 
-What stays the same: `on_detections` gets the same frames in the same order,
-and `camera_picked` still checks each one.
+What stays the same: `on_detections` gets the same frames, each once, and
+`camera_picked` still checks each one.
+
+**Order.** One camera's frames arrive in the order they were sent. The order
+between two cameras is the arrival order as long as the app keeps up. When
+several frames are waiting (a handler slower than the frame rate, a burst), the
+bus client hands over one camera's waiting frames before it turns to the next
+camera's, so a frame of camera 4 can come ahead of an earlier frame of camera 3.
+Measured with two cameras: none out of place while keeping up; with a handler
+slower than the frame rate, 45 of 300 frames one place late; with 4,000 waiting
+at once, up to 349 places. Before 0.16 (one subscription for every camera) the
+order was the arrival order in every case. An app that compares frames across
+cameras should order them by `wall_ts`, or set
+`per_camera_subscriptions: false`.
+
+**`--once`.** It ends after the first message. Connected to core, that is now
+the first frame of a selected camera; before, a frame of any camera ended it,
+handled or not. With nothing selected it waits. A standalone run is unchanged.
 
 The loop asks the app about once a second what it should be subscribed to, and
 subscribes or unsubscribes the difference:
