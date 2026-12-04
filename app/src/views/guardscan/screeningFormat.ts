@@ -5,7 +5,7 @@
 
 // Small shared readings of a screening, for the list and the review.
 
-import type { ReviewOutcome, ReviewPart, Screening } from '../../services/guardScanService'
+import type { ReviewAnswer, ReviewOutcome, ReviewPart, Screening } from '../../services/guardScanService'
 
 /** The order a procedure is written in, so every screening lists its
  *  surfaces the same way whatever order they were credited in. */
@@ -86,4 +86,33 @@ export function ruleSummary(rule: Screening['rule']): string | null {
   if (typeof rule.dwell_s === 'number') bits.push(`${rule.dwell_s}s per surface`)
   if (rule.order_weight) bits.push('order counts')
   return bits.join(' · ')
+}
+
+/** Which review parts each surface the system judges covers. */
+const SURFACE_PARTS: Record<string, ReviewPart[]> = {
+  'Left arm': ['left_arm'],
+  'Right arm': ['right_arm'],
+  Front: ['front_upper', 'front_legs'],
+  Back: ['back_upper', 'back_legs'],
+  Body: ['front_upper', 'front_legs', 'back_upper', 'back_legs'],
+  'Front, upper body': ['front_upper'],
+  'Front, legs': ['front_legs'],
+  'Back, upper body': ['back_upper'],
+  'Back, legs': ['back_legs'],
+}
+
+/**
+ * The system's verdict, part by part, in the reviewer's terms: what a
+ * "yes, it's right" means, and where a correction starts from. A part
+ * the rule did not judge is left out rather than guessed.
+ */
+export function systemParts(s: Screening): Partial<Record<ReviewPart, ReviewAnswer>> {
+  const out: Partial<Record<ReviewPart, ReviewAnswer>> = {}
+  for (const { name, done } of surfacesOf(s)) {
+    for (const part of SURFACE_PARTS[name] ?? []) {
+      // A part one surface missed stays missed, whatever another said.
+      out[part] = out[part] === 'no' ? 'no' : done ? 'yes' : 'no'
+    }
+  }
+  return out
 }

@@ -135,7 +135,7 @@ function Placeholder({ children }: { children: React.ReactNode }) {
 }
 
 export function LiveWall({
-  cameras, layerScope, overlayEnabled, emptyMessage, onPickCameras, onlyCameraId,
+  cameras, layerScope, overlayEnabled, emptyMessage, onPickCameras, onlyCameraId, fitRows = 1,
 }: {
   /** The app's picked cameras, in the order the tour visits them. */
   cameras: Cam[]
@@ -146,6 +146,11 @@ export function LiveWall({
   onPickCameras?: () => void
   /** The page is filtered to this camera: show it alone, no tour. */
   onlyCameraId?: number | null
+  /** How many full-width 16:9 pictures the space given to this fits,
+   *  one above the other. When every camera fits, they are all shown
+   *  stacked: a tour exists for want of room, and a tall column beside
+   *  the list otherwise sat empty under one picture. */
+  fitRows?: number
 }) {
   const visible = usePageVisible()
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs)
@@ -163,7 +168,8 @@ export function LiveWall({
   const count = shown.length
   const current = count ? Math.min(index, count - 1) : 0
   const cam = shown[current]
-  const grid = prefs.mode === 'grid' && count > 1
+  const stacked = count > 1 && fitRows >= count
+  const grid = stacked || (prefs.mode === 'grid' && count > 1)
   const touring = !grid && prefs.touring && count > 1
   const held = hover || !visible
   const tourMs = prefs.seconds * 1000
@@ -183,7 +189,7 @@ export function LiveWall({
 
   const step = (d: number) => setIndex((i) => (Math.min(i, count - 1) + d + count) % count)
   const iconBtn = 'rounded p-1 text-[var(--text-dim)] hover:bg-[var(--panel)] hover:text-[var(--text)]'
-  const cols = count <= 1 ? 1 : count <= 4 ? 2 : 3
+  const cols = stacked ? 1 : count <= 1 ? 1 : count <= 4 ? 2 : 3
   // The grid is as tall as its tiles need, so two cameras sit side by
   // side at 16:9 instead of in black bands inside one 16:9 frame.
   const rows = grid ? Math.max(1, Math.ceil(count / cols)) : 1
@@ -252,7 +258,7 @@ export function LiveWall({
             </>
           )}
           {!grid && cam && <OverlayLayersButton cameraId={cam.id} scope={layerScope} />}
-          {count > 1 && (
+          {count > 1 && !stacked && (
             <button
               type="button"
               className={iconBtn}

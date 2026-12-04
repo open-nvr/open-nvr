@@ -136,6 +136,23 @@ export default function GuardCompliance() {
   const { user: me } = useAuth()
   const [days, setDays] = useState(7)
   const [figures, setFigures] = useState(() => recall(FIGURES_KEY) !== 'hidden')
+  // How many full-width live pictures the column beside the list can
+  // hold, so the cameras stack into the height instead of leaving it
+  // empty under one picture. 34px is the wall's title strip.
+  const liveColumn = useRef<HTMLDivElement>(null)
+  const [liveFit, setLiveFit] = useState(1)
+  useEffect(() => {
+    const el = liveColumn.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const { width, height } = el.getBoundingClientRect()
+      setLiveFit(width > 0 ? Math.max(1, Math.floor((height - 34) / (width * 9 / 16))) : 1)
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const toggleFigures = () => setFigures((open) => {
     remember(FIGURES_KEY, open ? 'hidden' : 'open')
     return !open
@@ -351,6 +368,7 @@ export default function GuardCompliance() {
     // shell's own vertical padding.
     <section className="flex min-h-0 flex-col gap-3" style={{ height: 'calc(100vh - 5rem)' }}>
       <AppPageHeader
+        className=""
         app={guardApp}
         title={
 'Entry Screening'
@@ -476,7 +494,7 @@ export default function GuardCompliance() {
           <div className="h-10 w-[3px] rounded bg-[var(--border)] group-hover:bg-[var(--accent)]" />
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        <div ref={liveColumn} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           {/* Outside any dimming: live video is not report data, and
               fading it whenever the range changes reads as a camera
               dropping out. */}
@@ -487,6 +505,7 @@ export default function GuardCompliance() {
             emptyMessage={liveEmpty}
             onPickCameras={nothingPicked && canConfigure ? () => setConfigOpen(true) : undefined}
             onlyCameraId={cameraId === '' ? null : cameraId}
+            fitRows={guards.length > 0 ? 1 : liveFit}
           />
           {/* Who screened how well, once a duty roster names the guards;
               until then every row would read "unidentified". */}
@@ -965,16 +984,19 @@ function ScreeningTable({ rows, query, show, cameraName, selectedId, onOpen, too
     {
       // Every surface at a glance, scanned or not — a list of only what
       // was missed said nothing about what the guard DID cover.
-      key: 'surfaces', header: 'Surfaces', width: 'w-[200px]',
+      key: 'surfaces', header: 'Surfaces', width: 'w-[236px]',
+      // One line, missed first: a row is as tall as its tallest cell, and
+      // wrapped chips doubled every row and halved the list. What was
+      // missed is what the eye looks for, so it leads.
       cell: (s) => (
-        <span className="flex flex-wrap gap-1">
-          {surfacesOf(s).map((x) => (
+        <span className="flex flex-nowrap gap-1 overflow-hidden"
+              title={surfacesOf(s).map((x) => `${x.name}: ${x.done ? 'scanned' : 'missed'}`).join(', ')}>
+          {[...surfacesOf(s)].sort((a, b) => Number(a.done) - Number(b.done)).map((x) => (
             <span
               key={x.name}
-              title={`${x.name}: ${x.done ? 'scanned' : 'missed'}`}
               className={x.done
-                ? 'rounded border border-[var(--border)] px-1 text-[10px] leading-4 text-[var(--text-dim)]'
-                : 'rounded border border-[var(--danger)] bg-[var(--danger)]/15 px-1 text-[10px] font-medium leading-4 text-[var(--danger)]'}
+                ? 'shrink-0 whitespace-nowrap rounded border border-[var(--border)] px-1 text-[10px] leading-4 text-[var(--text-dim)]'
+                : 'shrink-0 whitespace-nowrap rounded border border-[var(--danger)] bg-[var(--danger)]/15 px-1 text-[10px] font-medium leading-4 text-[var(--danger)]'}
             >
               {x.done ? '✓' : '✕'} {shortSurface(x.name)}
             </span>

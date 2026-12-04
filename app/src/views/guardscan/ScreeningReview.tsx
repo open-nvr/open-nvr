@@ -43,6 +43,14 @@ const VERDICT_BADGE: Record<string, BadgeVariant> = {
   no_scan: 'critical',
 }
 
+/** The verdict's colour, for text (the badge has its own). */
+const VERDICT_TONE: Record<string, string> = {
+  compliant: 'var(--ok)',
+  partial: 'var(--warn)',
+  incomplete: 'var(--danger)',
+  no_scan: 'var(--danger)',
+}
+
 const ENDED_BY: Record<string, string> = {
   complete: 'Every surface was covered',
   left: 'The person left the scan point',
@@ -191,18 +199,10 @@ export function ScreeningReview({
         </div>
 
         <aside className="min-h-0 space-y-2 overflow-y-auto thin-scroll text-xs">
-          <Section title={s.review ? 'Your review' : 'Review · what did you see?'}>
-            <ReviewForm
-              key={`${s.id}-${s.reviewed_at ?? ''}`}
-              screening={s}
-              now={() => clockRef.current?.() ?? null}
-              onSeek={seekTo}
-              onSaved={onSaved}
-              onSavedNext={onNext}
-            />
-          </Section>
-
-          <Section title={times ? 'Surfaces · click one to see it scanned' : 'Surfaces'}>
+          {/* What the system decided comes first: the reviewer's job is to
+              say whether it is right, so they need it in front of them. */}
+          <Section title={<>The system decided: <span style={{ color: VERDICT_TONE[s.verdict] }}>{verdict}</span>
+            {times && <span className="font-normal normal-case tracking-normal"> · click a surface to see it</span>}</>}>
             <ul className="space-y-0.5">
               {surfaces.map((x) => {
                 const at = times?.[x.name]
@@ -240,6 +240,17 @@ export function ScreeningReview({
               })}
               {surfaces.length === 0 && <li className="text-[var(--text-dim)]">No surfaces recorded.</li>}
             </ul>
+          </Section>
+
+          <Section title={s.review ? 'Your check' : 'Your check · is it right?'} accent={!s.review}>
+            <ReviewForm
+              key={`${s.id}-${s.reviewed_at ?? ''}`}
+              screening={s}
+              now={() => clockRef.current?.() ?? null}
+              onSeek={seekTo}
+              onSaved={onSaved}
+              onNext={onNext}
+            />
           </Section>
 
           <details className="rounded border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2">
@@ -324,9 +335,15 @@ export function ScreeningReview({
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children, accent = false }: {
+  title: React.ReactNode
+  children: React.ReactNode
+  /** Draws the eye: the section waiting for the reader to act. */
+  accent?: boolean
+}) {
   return (
-    <section className="rounded border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2">
+    <section className={clsx('rounded border bg-[var(--panel)] px-2.5 py-2',
+      accent ? 'border-[var(--accent)]' : 'border-[var(--border)]')}>
       <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)]">{title}</h3>
       {children}
     </section>

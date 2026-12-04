@@ -163,7 +163,7 @@ export function AppNoCamerasNotice({ app, embedded = false }: {
  *  same title strip as Search and Cameras, with the page's sidebar icon),
  *  any rows the page adds under it (`children` — e.g. its cameras), and the
  *  app's camera notice, so the notice cannot end up anywhere else. */
-export function AppPageHeader({ app, title, description, actions, icon, children }: {
+export function AppPageHeader({ app, title, description, actions, icon, children, className = 'mb-3' }: {
   app: RegisteredApp | null | undefined
   title: ReactNode
   description?: ReactNode
@@ -171,10 +171,13 @@ export function AppPageHeader({ app, title, description, actions, icon, children
   /** Defaults to the route's sidebar icon. */
   icon?: ReactNode
   children?: ReactNode
+  /** Spacing below; a page that lays its parts out with a gap passes ''
+   *  so the space is not counted twice. */
+  className?: string
 }) {
   const { pathname } = useLocation()
   return (
-    <div className="mb-3 border border-[var(--border)] bg-[var(--panel-2)]">
+    <div className={`${className} border border-[var(--border)] bg-[var(--panel-2)]`}>
       <PageTitleBar icon={icon ?? verticalIcon(pathname)} title={title} description={description} actions={actions} />
       {children}
       <AppNoCamerasNotice app={app} embedded />
