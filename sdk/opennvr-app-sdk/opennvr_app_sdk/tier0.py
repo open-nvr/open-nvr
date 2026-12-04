@@ -68,6 +68,15 @@ TIER0_SCHEMA_PREFIX = "opennvr.tier0."
 _IRREGULAR_PLURALS = {"person": "people", "man": "men", "woman": "women"}
 
 
+def tier0_camera_subjects(camera_id: int) -> list[str]:
+    """The two Tier-0 subjects of one camera, by core's id for it:
+    ``TIER0_FRAMES_SUBJECT`` and ``TIER0_LONG_SUBJECT`` with the camera
+    named in place of the ``*``. Core, and the pipeline it runs, name
+    camera 3 ``cam3`` on the bus; no other spelling is subscribed."""
+    token = f"cam{int(camera_id)}"
+    return [f"{TIER0_SUBJECT_PREFIX}{token}.completed", f"{TIER0_SUBJECT_PREFIX}{token}.*.>"]
+
+
 def is_tier0_subject(subject: str) -> bool:
     """True if a NATS subject is in the Tier-0 tree.
 

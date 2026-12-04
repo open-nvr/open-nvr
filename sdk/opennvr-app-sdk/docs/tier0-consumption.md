@@ -105,10 +105,84 @@ Conditions, so you know when gate records still arrive:
   app gets what it asked for.
 * An app that replaces `handle_event`, `_handle_raw` or `_note_skipped_tier0`
   (including one that calls `super()`) keeps the wide subject: it reads events
-  itself and may want the gate records. It still needs `is_tier0_frame`. This is
-  decided when the app starts, so replace the handler before `run()`.
+  itself and may want the gate records. It still needs `is_tier0_frame`.
 * A gate record for a dotted camera id (`front.door.gate`) is still delivered,
   and dropped in `handle_event` as before.
+
+### Only the selected cameras (0.16)
+
+Once core has told the app which cameras are selected for it, the two subjects
+are subscribed per selected camera, not for every camera:
+
+* `opennvr.inference.tier0.cam3.completed`
+* `opennvr.inference.tier0.cam3.*.>`
+
+The frames of the other cameras are not delivered. Before, they were delivered,
+decoded and dropped by `camera_picked`. Measured on one app with one camera
+selected, the detector publishing at 5 fps per camera:
+
+| Cameras on the site | Delivered in 15 s, before | Delivered in 15 s, now |
+|---|---|---|
+| 16 | 1,200 | 75 |
+| 64 | 4,800 | 75 |
+
+The app's own CPU for this went from about 0.7 % of a core to 0.2 % at 16
+cameras, and from 2 to 3 % to under 0.3 % at 64 (a laptop; small either way,
+and it grows with cameras times apps).
+
+What stays the same: `on_detections` gets the same frames, each once, and
+`camera_picked` still checks each one.
+
+**Order.** One camera's frames arrive in the order they were sent. The order
+between two cameras is the arrival order as long as the app keeps up. When
+several frames are waiting (a handler slower than the frame rate, a burst), the
+bus client hands over one camera's waiting frames before it turns to the next
+camera's, so a frame of camera 4 can come ahead of an earlier frame of camera 3.
+Measured with two cameras: none out of place while keeping up; with a handler
+slower than the frame rate, 45 of 300 frames one place late; with 4,000 waiting
+at once, up to 349 places. Before 0.16 (one subscription for every camera) the
+order was the arrival order in every case. An app that compares frames across
+cameras should order them by `wall_ts`, or set
+`per_camera_subscriptions: false`.
+
+**`--once`.** It ends after the first message. Connected to core, that is now
+the first frame of a selected camera; before, a frame of any camera ended it,
+handled or not. With nothing selected it waits. A standalone run is unchanged.
+
+The loop asks the app about once a second what it should be subscribed to, and
+subscribes or unsubscribes the difference:
+
+* A camera selected in the catalog is followed without a restart; one taken
+  away is released. A camera that stays selected keeps its subscription
+  untouched, so it misses nothing.
+* A frame already delivered for a camera just taken away is dropped by
+  `camera_picked`, as before.
+* Before core's first answer, with nothing selected, or with the app switched
+  off, no Tier-0 subject is subscribed.
+* `bus_status()["subjects"]` names the current subscriptions; each change logs
+  one `subscriptions changed` line.
+* `/health`'s `events_seen` and `last_event_age_s` now count the selected
+  cameras' frames. They used to count every camera's.
+
+Every camera is subscribed, as before 0.16, when any of these holds:
+
+* no config poll is running (a standalone run);
+* the manifest says `camera_picker=False`;
+* the app replaces `camera_picked` (the SDK cannot know its answer), or one of
+  the handlers above;
+* `subject_pattern` is not exactly `opennvr.inference.tier0.>`;
+* the config says `per_camera_subscriptions: false`.
+
+Only the spelling `cam<N>` is subscribed, which is what core and the pipeline
+it runs put on the bus. `camera_picked` also accepts `3` and `cam-3`; a site
+whose pipeline publishes under one of those needs
+`per_camera_subscriptions: false`.
+
+`event_subscriptions` are not narrowed: domain events are few, and their camera
+token is the publishing app's to spell.
+
+This is a saving, not a permission: the apps bus still allows an app to
+subscribe to any camera's detections.
 
 `/manifest` and `cfg.subject_pattern` keep saying `opennvr.inference.tier0.>`:
 they are what the app asked for. The `started: subject=` log line names the

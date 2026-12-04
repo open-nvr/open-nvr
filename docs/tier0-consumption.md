@@ -57,14 +57,59 @@ an empty scene between real frames.
     publishes no such subject today. If a later pipeline adds one, a
     stock `Detector` will not receive it until the SDK is updated.
   - This holds only for that exact subject, and only while the app does
-    not replace `handle_event`, `_handle_raw` or `_note_skipped_tier0`
-    (before it starts). An app that does, even one that calls `super()`,
-    or one on `opennvr.inference.>`, still receives gate records.
+    not replace `handle_event`, `_handle_raw` or `_note_skipped_tier0`.
+    An app that does, even one that calls `super()`, or one on
+    `opennvr.inference.>`, still receives gate records.
   - `/manifest` and the config still show `opennvr.inference.tier0.>`.
     That is what the app asked for; the `started: subject=` log line
     names the subjects actually subscribed.
 * A whole-event app checks `opennvr_app_sdk.is_tier0_frame(event)` before
   reading `tracks`, or subscribes to `opennvr.inference.tier0.*.completed`.
+
+## Only the selected cameras are delivered
+
+From App SDK 0.16 a stock `Detector` on `opennvr.inference.tier0.>` is
+subscribed one selected camera at a time
+(`opennvr.inference.tier0.cam3.completed`, `opennvr.inference.tier0.cam3.*.>`),
+not to every camera. The frames of cameras not selected for the app are
+not delivered to it. Before, they were delivered, decoded and dropped.
+
+* The app handles the frames it handled before, each once.
+  `on_detections` is unchanged, and `camera_picked` still checks every
+  frame.
+* One camera's frames arrive in order. Between two cameras the order is
+  the arrival order while the app keeps up; when it is behind, a frame
+  of one camera can come ahead of an earlier frame of another. An app
+  that compares frames across cameras orders them by `wall_ts`, or sets
+  `per_camera_subscriptions: false`.
+* `--once` on an app connected to core now ends on the first frame of a
+  selected camera, not on any camera's.
+* A camera selected in the App Catalog is followed, and one taken away
+  released, within about a second of the app's config poll seeing it. No
+  restart.
+* Until core has answered the first time, with nothing selected, or with
+  the app switched off, no Tier-0 subject is subscribed at all.
+* `bus_status()["subjects"]` and the `subscriptions changed` log line
+  name what is subscribed now.
+* `/health`: `events_seen` and `last_event_age_s` used to count every
+  camera's frames. They now count the selected cameras' frames, which is
+  what the app can act on.
+
+Every camera is still subscribed, as before, when:
+
+* the app runs standalone (no core, so no selection to follow);
+* its manifest says `camera_picker=False`;
+* it replaces `camera_picked`, or one of the handlers named above;
+* its `subject_pattern` is anything other than `opennvr.inference.tier0.>`;
+* its config says `per_camera_subscriptions: false`. Use that on a site
+  whose pipeline does not name cameras `cam<N>` on the bus: only that
+  spelling is subscribed.
+
+Domain events (`event_subscriptions`) stay on every camera and are
+filtered in the app. They are few, and other apps publish them.
+
+This saves deliveries; it is not access control. The apps bus still
+lets an app subscribe to any camera's detections.
 
 ## Detector apps: one flag
 

@@ -149,7 +149,7 @@ container) unless you need full frame rate.
 
 | Name | Purpose |
 |---|---|
-| `BaseAppConfig` | The dataclass of everything the SDK reads from `cfg`: `nats_url` (required), `nats_token`, `subject_pattern`, `webhook_url`, `nats_alerts_*`, `contract_*`, `opennvr_url` / `opennvr_token`, `config_poll_seconds`. Subclass it and add your own fields |
+| `BaseAppConfig` | The dataclass of everything the SDK reads from `cfg`: `nats_url` (required), `nats_token`, `subject_pattern`, `webhook_url`, `nats_alerts_*`, `contract_*`, `opennvr_url` / `opennvr_token`, `config_poll_seconds`, `consume_tier0`, `handlers_in_thread`, `per_camera_subscriptions` (default true: Tier-0 is subscribed for the selected cameras only). Subclass it and add your own fields |
 | `load_app_config(path, cls=BaseAppConfig)` | One YAML file → your subclass: base keys validated (operator-readable errors), extra fields taken by name or defaulted, a field with no default required; put app checks in `__post_init__` |
 | `load_yaml(path)`, `require(cfg, key)` | The lower-level helpers, for anything richer |
 

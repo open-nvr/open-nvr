@@ -43,6 +43,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+#: How often the loop asks the app what it should be subscribed to, and
+#: subscribes or unsubscribes the difference (seconds). The answer changes
+#: when the cameras selected for the app do.
+SUBSCRIPTION_CHECK_S = 1.0
+
 
 class NatsSubscriberMixin:
     """The connect / subscribe / dispatch / drain loop shared by the
@@ -197,6 +202,61 @@ class NatsSubscriberMixin:
         return {"error_cb": error_cb, "reconnected_cb": reconnected_cb,
                 "disconnected_cb": disconnected_cb}
 
+    async def _sync_subscriptions(self, subs: dict[str, Any], wanted: list[str], queue: asyncio.Queue) -> None:
+        """Make the connection's subscriptions ``wanted``. Those no longer
+        wanted go first: where an old subject covers a new one (every
+        camera, then one camera) both at once would deliver each message
+        twice. A subject on both sides is not touched, so a camera that
+        stays selected misses nothing while another is added.
+
+        Each subscription delivers through its own ticket, and only the
+        ticket on record for a subject is let into the queue. A subscribe
+        call that raises after the client has already registered the
+        subscription leaves one behind that nobody holds a handle to; the
+        next try makes a second for the same subject, and without the
+        ticket every message on it would be handled twice."""
+        live: dict[str, object] = self.__dict__.setdefault("_live_subscriptions", {})
+        for subject in [s for s in subs if s not in wanted]:
+            sub = subs.pop(subject)
+            live.pop(subject, None)
+            try:
+                await sub.unsubscribe()
+            except Exception:  # noqa: BLE001 — gone with a dropped connection
+                pass
+        for subject in wanted:
+            if subject in subs:
+                continue
+            ticket = object()
+
+            async def deliver(msg: Any, subject: str = subject, ticket: object = ticket) -> None:
+                if live.get(subject) is ticket:
+                    await queue.put(msg)
+
+            # On record before the call: a message can arrive before it returns.
+            live[subject] = ticket
+            try:
+                subs[subject] = await self._nc.subscribe(subject, cb=deliver)
+            except BaseException:
+                if live.get(subject) is ticket:
+                    del live[subject]
+                raise
+        self._bus_state()["subjects"] = list(wanted)
+
+    async def _follow_subjects(self, subs: dict[str, Any], queue: asyncio.Queue) -> None:
+        """Ask the app again what it should be subscribed to, and follow a
+        change. Never ends the loop: an answer that cannot be had, or a
+        subscribe that fails, is tried again at the next check."""
+        try:
+            wanted = self._nats_subjects()
+            if wanted == self._bus_state()["subjects"] and len(subs) == len(set(wanted)):
+                return
+            before = set(subs)
+            await self._sync_subscriptions(subs, wanted, queue)
+            logger.info("subscriptions changed: added %s, dropped %s",
+                        sorted(set(subs) - before) or "none", sorted(before - set(subs)) or "none")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("could not update the subscriptions (%s); trying again", exc)
+
     async def _run_nats_loop(self, *, once: bool) -> None:
         import nats
 
@@ -244,22 +304,38 @@ class NatsSubscriberMixin:
             self.manifest.id if self.manifest else type(self).__name__,
             subjects[0] if len(subjects) == 1 else subjects,
         )
+        subs: dict[str, Any] = {}
+        self.__dict__["_live_subscriptions"] = {}
         try:
             # One queue, N subscriptions: every subject's messages are
-            # funnelled through the same handler in arrival order.
+            # funnelled through the same handler. In arrival order within
+            # a subscription. Between two subscriptions the client hands
+            # over whatever is waiting on one before it turns to the next,
+            # so when several messages are waiting (the app is behind)
+            # one subject's can come ahead of another's earlier ones.
             queue: asyncio.Queue = asyncio.Queue()
-            subs = [await self._nc.subscribe(subject, cb=queue.put)
-                    for subject in subjects]
+            await self._sync_subscriptions(subs, subjects, queue)
+            next_check = time.monotonic() + SUBSCRIPTION_CHECK_S
             # stop() must end the loop on a quiet bus too, not at the
             # next message: wait for whichever comes first.
             stopped = asyncio.ensure_future(self._stop_event.wait())
             while True:
-                getter = asyncio.ensure_future(queue.get())
-                await asyncio.wait({getter, stopped}, return_when=asyncio.FIRST_COMPLETED)
+                if getter is None:
+                    getter = asyncio.ensure_future(queue.get())
+                await asyncio.wait({getter, stopped}, return_when=asyncio.FIRST_COMPLETED,
+                                   timeout=max(0.0, next_check - time.monotonic()))
+                if time.monotonic() >= next_check:
+                    # What the app should be subscribed to can change while
+                    # it runs (the cameras selected for it). Asked on a
+                    # clock, not per message: on a busy bus and a quiet one.
+                    next_check = time.monotonic() + SUBSCRIPTION_CHECK_S
+                    await self._follow_subjects(subs, queue)
                 if not getter.done():
+                    if not stopped.done():
+                        continue
                     getter.cancel()
                     break
-                msg = getter.result()
+                msg, getter = getter.result(), None
                 bus["messages"] += 1
                 bus["last_message_at"] = time.monotonic()
                 # ``_handle_raw`` is sync on the stock archetypes, but
@@ -288,7 +364,7 @@ class NatsSubscriberMixin:
                 # wait=False: a handler still running must not hold up the
                 # close of the bus connection; the thread ends with it.
                 worker.shutdown(wait=False)
-            for sub in locals().get("subs", []) or []:
+            for sub in list(subs.values()):
                 try:
                     await sub.unsubscribe()
                 except Exception:  # noqa: BLE001
