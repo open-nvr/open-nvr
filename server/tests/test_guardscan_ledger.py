@@ -116,6 +116,23 @@ def test_the_start_time_is_derived_so_durations_and_clocks_agree(db):
     assert abs((row.ended_at - row.started_at).total_seconds() - 60.0) < 1.0
 
 
+def test_when_each_surface_was_scanned_is_kept_for_the_review(db):
+    """The review stops the footage on the moment a surface was
+    credited, so the times survive; junk from the bus does not."""
+    import json
+
+    apply_screening_event(envelope("steps", step_times={
+        "Left arm": 3.456, "Front": 9.0,
+        "Back": "soon", "": 1.0, "Right arm": -2, "Huge": 10**9, "Flag": True,
+    }), db=db)
+    assert json.loads(rows(db)[0].step_times) == {"Left arm": 3.46, "Front": 9.0}
+
+
+def test_a_screening_from_an_app_without_step_times_stores_none(db):
+    apply_screening_event(envelope("old"), db=db)
+    assert rows(db)[0].step_times is None
+
+
 def test_an_unknown_verdict_is_kept_not_dropped(db):
     """A future app version with a new grade band must not make its
     screenings vanish from the denominator."""
@@ -331,3 +348,106 @@ def test_only_the_hours_that_saw_somebody_are_reported(db):
     assert hours[0]["screenings"] == 2
     assert hours[0]["compliance"] == 50.0
     assert hours[1]["compliance"] == 100.0
+
+
+# ── the rule that judged it, and what a reviewer saw ─────────────────
+
+
+def test_the_rule_that_judged_a_screening_is_kept(db):
+    rule = {"surfaces": ["left_arm", "right_arm", "front", "back"],
+            "front_back": "guard_side", "split_legs": True, "arm_width": 2.0,
+            "weights": {"back": 3}, "junk": {"nested": {"deep": 1}}}
+    apply_screening_event(envelope("r1", rule=rule), db=db)
+    import json
+    kept = json.loads(rows(db)[0].rule)
+    assert kept["front_back"] == "guard_side" and kept["split_legs"] is True
+    assert kept["surfaces"] == rule["surfaces"] and kept["weights"] == {"back": 3.0}
+    assert kept["junk"] == {}           # nothing nested past one level
+
+
+def test_review_outcome_compares_the_field_with_the_system():
+    from routers.guardscan import review_outcome
+
+    every = {p: "yes" for p in ("left_arm", "right_arm", "front_upper",
+                                "front_legs", "back_upper", "back_legs")}
+    assert review_outcome("compliant", None) is None
+    assert review_outcome("compliant", {"real": "yes", "parts": every}) == "agrees"
+    assert review_outcome("partial", {"real": "yes", "parts": every}) == "too_strict"
+    skipped = {**every, "back_legs": "no"}
+    assert review_outcome("compliant", {"real": "yes", "parts": skipped}) == "missed_skip"
+    assert review_outcome("partial", {"real": "yes", "parts": skipped}) == "agrees"
+    assert review_outcome("partial", {"real": "no"}) == "not_a_screening"
+    unsure = {**every, "front_upper": "unsure"}
+    assert review_outcome("compliant", {"real": "yes", "parts": unsure}) == "unsure"
+    # Feet are recorded, not judged: a skipped foot is not a failed scan.
+    assert review_outcome("compliant", {"real": "yes",
+                                        "parts": {**every, "feet": "no"}}) == "agrees"
+
+
+class _Reviewer(_Super):
+    username = "supervisor"
+
+
+def _review(db, monkeypatch, row_id, **body):
+    import asyncio
+
+    import services.audit_service as audit
+    from routers.guardscan import ReviewIn, review_screening
+
+    seen = []
+    monkeypatch.setattr(audit, "audit_request", lambda *a, **k: seen.append(k))
+    out = asyncio.run(review_screening(row_id, ReviewIn(**body), request=None,
+                                       current_user=_Reviewer(), db=db))
+    return out, seen
+
+
+def test_a_review_is_stored_audited_and_compared(db, monkeypatch):
+    row = _screened(db, at=datetime.now(UTC), verdict="compliant")
+    out, audited = _review(db, monkeypatch, row.id, real="yes",
+                           parts={"left_arm": "yes", "back_legs": "no"},
+                           at={"left_arm": 3.24}, note="skipped the back legs")
+    assert out["review"]["by"] == "supervisor"
+    assert out["review"]["at"] == {"left_arm": 3.2}
+    assert out["review_outcome"] == "missed_skip"
+    assert out["reviewed_at"] is not None
+    assert audited[0]["action"] == "guardscan.review"
+    assert audited[0]["details"]["outcome"] == "missed_skip"
+
+    # Saving again replaces it.
+    out, _ = _review(db, monkeypatch, row.id, real="no")
+    assert out["review"]["parts"] == {} and out["review_outcome"] == "not_a_screening"
+
+
+def test_a_review_names_only_known_parts():
+    from pydantic import ValidationError
+
+    from routers.guardscan import ReviewIn
+
+    with pytest.raises(ValidationError):
+        ReviewIn(real="yes", parts={"head": "yes"})
+    with pytest.raises(ValidationError):
+        ReviewIn(real="yes", parts={"left_arm": "maybe"})
+    with pytest.raises(ValidationError):
+        ReviewIn(real="yes", at={"left_arm": -1})
+
+
+def test_reviews_export_as_labels_and_count_in_the_report(db, monkeypatch):
+    import asyncio
+
+    from routers.guardscan import export_reviews
+
+    now = datetime.now(UTC)
+    a = _screened(db, at=now, verdict="compliant")
+    _screened(db, at=now, verdict="partial")          # never reviewed
+    _review(db, monkeypatch, a.id, real="yes", parts={"left_arm": "yes"},
+            at={"left_arm": 2.0}, note="=HYPERLINK(\"x\")")
+    resp = asyncio.run(export_reviews(days=7, camera_id=None,
+                                      current_user=_Super(), db=db))
+    lines = resp.body.decode().splitlines()
+    assert len(lines) == 2                            # header + the reviewed one
+    assert lines[0].startswith("session,camera_id,") and "left_arm_at_s" in lines[0]
+    assert a.session_id in lines[1] and "'=HYPERLINK" in lines[1]
+
+    reviews = _report(db, days=7, period="day", camera_id=None,
+                      tz_offset_minutes=0)["reviews"]
+    assert reviews["reviewed"] == 1 and reviews["unsure"] == 1

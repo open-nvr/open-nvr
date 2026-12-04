@@ -14,6 +14,7 @@ the site.
     python tools/replay.py LOGDIR --surfaces left_arm,right_arm,body
     python tools/replay.py LOGDIR --set arm_width=1.5 --marks judged.csv
     python tools/replay.py LOGDIR --camera cam6 --zone 0.55,0.55:0.70,0.55:0.70,0.72:0.55,0.72
+    python tools/replay.py LOGDIR --labels labels.csv --selection selection.csv --compare
 
 What it can and cannot replay:
 
@@ -38,6 +39,22 @@ yes / no / unsure. With it the report gives, per surface:
   misses caught  of surfaces people say were NOT scanned, the share flagged
 
 Plain agreement is not reported: it rewards crediting everything.
+
+``--labels`` reads the reviews Entry Screening exports ("Reviews"
+button: one row per reviewed screening), or the CSV the offline
+labelling page exports (one row per clip:
+real_screening, left_arm, right_arm, front_upper, front_legs, back_upper,
+back_legs as yes / no / unsure), joined to sessions by ``--selection``
+(clip -> session). Front and back are judged the way the SOP means them:
+done only when BOTH halves were scanned, not done when either was not.
+
+``--compare`` replays the same screenings under each rule in VARIANTS
+and prints one table: per surface, false alarms and misses caught, and
+per screening whether the verdict "complete" matches what people saw.
+When the labels carry stamps (``<part>_at_s``, the moment in the clip the
+hand was on that part), it also says how often the rule put the hand on
+the stamped part within half a second: the check that tells whether the
+upper body / legs split can be trusted, since the counts alone cannot.
 """
 from __future__ import annotations
 
@@ -92,6 +109,7 @@ def replay_one(rec: dict, settings: ScanSettings, rules: G.ScanRules,
                           camera=rec.get("camera", "cam"))
     session = G.ScanSession(rec.get("subject_track", 0), 0.0, rules)
     flips, last_facing = 0, None
+    trace = []                      # (t, surface the hand counted towards)
     v2 = int(rec.get("schema", 1)) >= 2
     for f in rec.get("keypoints") or []:
         t = float(f["t"])
@@ -117,7 +135,7 @@ def replay_one(rec: dict, settings: ScanSettings, rules: G.ScanRules,
         if guard is not None:
             near = near and G._points_at(guard, wrist, sub, settings.reach_cos)
         if near:
-            engine._check_steps(session, sub, wrist, t)
+            trace.append((t, engine._check_steps(session, sub, wrist, t, guard)))
     res = session.result()
     verdict = res["verdict"]
     if site.zone_configured and not session.in_zone:
@@ -125,7 +143,7 @@ def replay_one(rec: dict, settings: ScanSettings, rules: G.ScanRules,
     return {"session": rec.get("session"), "camera": rec.get("camera"),
             "recorded": rec.get("verdict"), "verdict": verdict,
             "done": set(session.done), "steps": list(rules.steps),
-            "flips": flips, "schema": 2 if v2 else 1}
+            "flips": flips, "schema": 2 if v2 else 1, "trace": trace}
 
 
 def parse_kv(items):
@@ -156,6 +174,162 @@ def read_marks(path: Path) -> dict:
                 marks[sid] = {k: (v or "").strip().lower()
                               for k, v in row.items() if k != "session"}
     return marks
+
+
+#: Rules --compare puts side by side: (name, settings, surfaces).
+VARIANTS = [
+    ("today (face, 4 surfaces)", {}, None),
+    ("guard side, 4 surfaces", {"front_back": "guard_side"}, None),
+    ("guard side, legs split", {"front_back": "guard_side", "split_legs": True}, None),
+    ("guard side, legs split, by distance",
+     {"front_back": "guard_side", "split_legs": True, "nearest_by": "distance"}, None),
+    ("face, legs split, by distance",
+     {"split_legs": True, "nearest_by": "distance"}, None),
+]
+
+PARTS = ("left_arm", "right_arm", "front_upper", "front_legs", "back_upper", "back_legs")
+
+#: Seconds of video the labelling clips start before the screening does
+#: (cut_clips.py), so a stamp at 7.0 s in a clip is 2.0 s into the log.
+CLIP_LEAD_S = 5.0
+#: How far either side of a stamp a frame may be and still count for it:
+#: people press the stamp button a beat late, and frames come ~10 a second.
+STAMP_WINDOW_S = 0.5
+
+
+def read_labels(labels: Path, selection: Path | None = None) -> dict:
+    """Labels as marks keyed by session, from either source:
+
+    * the reviews core exports (Entry Screening, "Reviews"): a ``session``
+      column, stamps already in seconds from the screening's start;
+    * the offline labelling page: a ``clip`` column joined to sessions by
+      ``selection``, stamps in clip seconds (CLIP_LEAD_S ahead).
+    """
+    session_of = {}
+    if selection is not None:
+        with open(selection, newline="", encoding="utf-8") as fh:
+            session_of = {r["clip"].strip(): r["session"].strip()
+                          for r in csv.DictReader(fh)}
+    marks = {}
+    with open(labels, newline="", encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            clip = (row.get("clip") or "").strip().zfill(2)
+            direct = bool((row.get("session") or "").strip())
+            sid = row["session"].strip() if direct else session_of.get(clip)
+            lead = 0.0 if direct else CLIP_LEAD_S
+            got = {k: (row.get(k) or "").strip().lower() for k in ("real_screening", *PARTS)}
+            if not sid or not got["real_screening"]:
+                continue                      # not labelled yet
+            for side in ("front", "back"):
+                halves = (got[f"{side}_upper"], got[f"{side}_legs"])
+                got[side] = ("no" if "no" in halves
+                             else "yes" if halves == ("yes", "yes") else "unsure")
+            got["clip"] = clip
+            # The stamps people pressed while the hand was on a part:
+            # clip seconds, turned into seconds from the screening's start.
+            got["stamps"] = {}
+            for part in PARTS:
+                raw = (row.get(f"{part}_at_s") or "").strip()
+                try:
+                    got["stamps"][part] = float(raw) - lead
+                except ValueError:
+                    pass
+            marks[sid] = got
+    return marks
+
+
+def judged(rows, marks, steps):
+    """Per surface (false alarms, of n said scanned; caught, of n said
+    skipped) and per screening (complete said / ruled), labelled rows only."""
+    per = {}
+    for s in steps:
+        fa_n = fa = mc_n = mc = 0
+        for r in rows:
+            m = (marks.get(r["session"]) or {}).get(s, "")
+            if m == "yes":
+                fa_n += 1
+                fa += s not in r["done"]
+            elif m == "no":
+                mc_n += 1
+                mc += s not in r["done"]
+        per[s] = (fa, fa_n, mc, mc_n)
+    both = Counter()
+    for r in rows:
+        m = marks.get(r["session"])
+        if not m or m.get("real_screening") != "yes":
+            continue
+        truth = [m.get(s, "") for s in steps]
+        if "unsure" in truth or "" in truth:
+            continue
+        said = all(x == "yes" for x in truth)
+        ruled = r["verdict"] == "compliant"
+        both[(said, ruled)] += 1
+    return per, both
+
+
+def same_surface(hit, part) -> bool:
+    """Whether a surface the rule credited covers a part people stamped."""
+    if hit == part or hit == "body" and not part.endswith("_arm"):
+        return True
+    return hit in ("front", "back") and part.startswith(hit + "_")
+
+
+def stamp_check(rows, marks):
+    """Where the rule put the hand at the moments people stamped a part.
+
+    Returns (right, wrong Counter of (part, credited), unattributed, n).
+    "Unattributed" means no frame near the stamp counted the hand towards
+    any surface: the hand was off the person, or beside them with the
+    side unknown.
+    """
+    right = gone = n = 0
+    wrong = Counter()
+    for r in rows:
+        m = marks.get(r["session"]) or {}
+        for part, at in (m.get("stamps") or {}).items():
+            if m.get(part) != "yes":
+                continue                  # a stamp on a part not scanned
+            n += 1
+            hits = [h for t, h in r["trace"]
+                    if abs(t - at) <= STAMP_WINDOW_S and h is not None]
+            if not hits:
+                gone += 1
+            elif any(same_surface(h, part) for h in hits):
+                right += 1
+            else:
+                wrong[(part, Counter(hits).most_common(1)[0][0])] += 1
+    return right, wrong, gone, n
+
+
+def compare(recs, frame, polygon, marks, base: ScanSettings):
+    print(f"{len(recs)} logs; {sum(1 for r in recs if r.get('session') in marks)} labelled")
+    for name, overrides, surfaces in VARIANTS:
+        settings = replace(base, **overrides)
+        rules = G.ScanRules({"steps": [{"name": s} for s in surfaces.split(",")]}
+                            if surfaces else None)
+        rows = [replay_one(rec, settings, rules,
+                           G.SiteConfig({"scan_zone": {"polygon": polygon}}), frame)
+                for rec in recs]
+        rows = [r for r in rows if r["verdict"] != "dropped"]
+        labelled = [r for r in rows if r["session"] in marks]
+        steps = list(rules.steps)
+        per, both = judged(labelled, marks, steps)
+        n = len(rows)
+        print(f"\n== {name} ==  ruled complete {sum(r['verdict'] == 'compliant' for r in rows)}/{n} of all logs")
+        for s in steps:
+            fa, fa_n, mc, mc_n = per[s]
+            print(f"   {G.STEP_LABEL[s]:18s} false alarms {fa}/{fa_n:<3d}  skips caught "
+                  + (f"{mc}/{mc_n}" if mc_n else "- (none skipped)"))
+        ok = both[(True, True)] + both[(False, False)]
+        tot = sum(both.values())
+        print(f"   verdict: {ok}/{tot} agree · complete called incomplete {both[(True, False)]}"
+              f" · skipped scan passed as complete {both[(False, True)]}")
+        right, wrong, gone, n_st = stamp_check(labelled, marks)
+        if n_st:
+            print(f"   stamps: hand put on the stamped part {right}/{n_st}"
+                  f" · on another part {sum(wrong.values())} · on none {gone}")
+            for (part, got), k in wrong.most_common(4):
+                print(f"      {part} stamped, credited {got}: {k}")
 
 
 def report(rows, marks=None, title=""):
@@ -208,6 +382,11 @@ def main(argv=None) -> int:
     ap.add_argument("--marks", type=Path, help="CSV of people's judgements")
     ap.add_argument("--zone", help="scan zone as x,y:x,y:... fractions")
     ap.add_argument("--frame", default="640x524", help="WxH the app decoded at")
+    ap.add_argument("--labels", type=Path, help="CSV exported by the labelling page")
+    ap.add_argument("--selection", type=Path,
+                    help="clip -> session CSV, for labels from the offline page")
+    ap.add_argument("--compare", action="store_true",
+                    help="replay every rule in VARIANTS side by side")
     args = ap.parse_args(argv)
 
     base = ScanSettings()
@@ -226,6 +405,8 @@ def main(argv=None) -> int:
         print("no session logs found", file=sys.stderr)
         return 1
     marks = read_marks(args.marks) if args.marks else None
+    if args.labels:
+        marks = read_labels(args.labels, args.selection)
 
     runs = [("", base)]
     if args.sweep:
@@ -237,6 +418,9 @@ def main(argv=None) -> int:
     frame = tuple(int(v) for v in args.frame.lower().split("x"))
     polygon = ([[float(c) for c in pt.split(",")] for pt in args.zone.split(":")]
                if args.zone else [])
+    if args.compare:
+        compare(recs, frame, polygon, marks or {}, base)
+        return 0
     for title, settings in runs:
         rules = G.ScanRules(rules_data)
         rows = [replay_one(rec, settings, rules,

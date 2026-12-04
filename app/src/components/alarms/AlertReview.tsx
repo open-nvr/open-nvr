@@ -19,6 +19,9 @@ import { AlarmEvidenceViewer, bestImageName } from './AlarmsTable'
 import { AlertClip } from './AlertClip'
 import { Modal } from '../Modal'
 import { Skeleton } from '../ui'
+import { apiService } from '../../lib/apiService'
+import { guardScanService, type Screening } from '../../services/guardScanService'
+import { ScreeningReview } from '../../views/guardscan/ScreeningReview'
 
 /** How far around the feed's time to look: the feed's clock is the
  *  app's, the inbox's is core's, and the two may disagree a little. */
@@ -80,6 +83,63 @@ function onTop(node: ReactNode) {
  *  under them), else its description and the footage on their own. The
  *  alarm bell, the Alarms page and app pages all open this. */
 export function AlarmReviewer({ alert, onClose }: { alert: InboxAlert; onClose: () => void }) {
+  // An entry-screening alarm is about one screening, and the screening's
+  // own review (the footage, every surface, when each was scanned) says
+  // far more than the alarm's photos. Its evidence names the screening.
+  const screening = typeof alert.evidence?.session === 'string' ? alert.evidence.session : null
+  if (alert.source_name === GUARD_SCAN_APP && screening) {
+    return onTop(<GuardScanAlarm alert={alert} screeningAlert={screening} onClose={onClose} />)
+  }
+  return <GenericAlarmReviewer alert={alert} onClose={onClose} />
+}
+
+const GUARD_SCAN_APP = 'guard-scan-compliance'
+
+function GuardScanAlarm({ alert, screeningAlert, onClose }: {
+  alert: InboxAlert
+  screeningAlert: string
+  onClose: () => void
+}) {
+  const found = useQuery({
+    queryKey: ['screening-by-alert', screeningAlert],
+    queryFn: async () => {
+      const { data } = await guardScanService.listScreenings({ alert_id: screeningAlert, limit: 1 })
+      return ((data as { screenings?: Screening[] }).screenings ?? [])[0] ?? null
+    },
+    retry: 0,
+    staleTime: 60_000,
+  })
+  const cameras = useQuery({
+    queryKey: ['cameras'],
+    queryFn: async () => {
+      const { data } = await apiService.getCameras()
+      const list = Array.isArray(data) ? data : (data as { cameras?: unknown } | null)?.cameras
+      return (Array.isArray(list) ? list : []) as { id: number; name: string }[]
+    },
+    retry: 0,
+  })
+  if (found.isPending) {
+    return (
+      <Modal open title={alert.title} onClose={onClose} widthClassName="w-[720px]">
+        <Skeleton className="h-48 w-full" />
+      </Modal>
+    )
+  }
+  // Not recorded (yet, or by an older core): the alarm's own view.
+  if (!found.data) return <GenericAlarmReviewer alert={alert} onClose={onClose} />
+  return (
+    <ScreeningReview
+      screening={found.data}
+      position={0}
+      total={0}
+      onClose={onClose}
+      cameraName={(id) => id == null ? '—'
+        : cameras.data?.find((c) => c.id === id)?.name ?? `cam${id}`}
+    />
+  )
+}
+
+function GenericAlarmReviewer({ alert, onClose }: { alert: InboxAlert; onClose: () => void }) {
   if (alert.images?.length) return onTop(<AlarmEvidenceViewer alert={alert} onClose={onClose} />)
   return onTop(
     <Modal open title={alert.title} onClose={onClose} widthClassName="w-[720px]">

@@ -121,6 +121,8 @@ def apply_screening_event(envelope: object, db=None) -> str:
             order_score=_maybe_float(payload.get("order_score")),
             steps_done=_json(payload.get("steps_done")),
             steps_missing=_json(payload.get("steps_missing")),
+            step_times=_json(_step_times(payload.get("step_times"))),
+            rule=_json(_rule(payload.get("rule"))),
             flagged=bool(payload.get("flagged")),
             ended_by=str(payload.get("ended_by") or "")[:30] or None,
             duration_s=_maybe_float(duration),
@@ -147,6 +149,52 @@ def _maybe_float(value: object) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
     return None
+
+
+def _step_times(value: object) -> dict | None:
+    """``{surface: seconds after start}``, keeping only sane entries.
+
+    It comes off the bus from an app, and the review screen seeks the
+    footage by it, so anything that is not a short name and a time inside
+    a day is dropped rather than stored.
+    """
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for name, secs in list(value.items())[:16]:
+        if (isinstance(name, str) and 0 < len(name) <= 40
+                and isinstance(secs, (int, float)) and not isinstance(secs, bool)
+                and 0 <= secs <= 86_400):
+            out[name] = round(float(secs), 2)
+    return out or None
+
+
+def _rule(value: object) -> dict | None:
+    """The app's verdict rule, kept only as plain short data.
+
+    Shown to reviewers as "judged by", so it is held to names, numbers,
+    flags and short strings; a bigger or odder payload is dropped rather
+    than stored as something the page would have to defend against.
+    """
+    if not isinstance(value, dict):
+        return None
+    out: dict = {}
+    for key, v in list(value.items())[:32]:
+        if not isinstance(key, str) or not 0 < len(key) <= 40:
+            continue
+        if isinstance(v, bool) or v is None:
+            out[key] = v
+        elif isinstance(v, (int, float)):
+            out[key] = round(float(v), 4) if isinstance(v, float) else v
+        elif isinstance(v, str):
+            out[key] = v[:60]
+        elif isinstance(v, list):
+            out[key] = [x[:40] for x in v[:16] if isinstance(x, str)]
+        elif isinstance(v, dict):
+            out[key] = {k[:40]: float(x) for k, x in list(v.items())[:16]
+                        if isinstance(k, str) and isinstance(x, (int, float))
+                        and not isinstance(x, bool)}
+    return out or None
 
 
 def _json(value: object) -> str | None:

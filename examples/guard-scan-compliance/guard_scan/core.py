@@ -65,7 +65,8 @@ ALERT_KIND = {
     "no_scan": "no_scan",
 }
 
-STEPS = ("left_arm", "right_arm", "front", "back", "body")
+STEPS = ("left_arm", "right_arm", "front", "back", "body",
+         "front_upper", "front_legs", "back_upper", "back_legs")
 STEP_LABEL = {
     "left_arm": "Left arm",
     "right_arm": "Right arm",
@@ -76,7 +77,27 @@ STEP_LABEL = {
     # that is often not knowable; a site that cannot trust the split
     # asks for "body" instead, and a skipped body is then still caught.
     "body": "Body",
+    # The same surfaces split at the hips (settings.split_legs): guards
+    # are seen doing the upper body and the legs as separate passes, and
+    # the shortcut worth catching is the pass that stops at the waist.
+    "front_upper": "Front, upper body",
+    "front_legs": "Front, legs",
+    "back_upper": "Back, upper body",
+    "back_legs": "Back, legs",
 }
+
+#: guard_side: shoulders closer together on screen than this share of
+#: their usual width mean the person is side-on to the camera, and
+#: their facing cannot be read from them.
+SIDE_ON_FRACTION = 0.45
+#: guard_side: how far round from straight in front (or behind) the
+#: guard may stand and still be on that side (cosine; 0.3 ≈ 72°).
+SIDE_COS = 0.3
+
+#: The two halves of each side, for split_legs: a side counts as done
+#: once both of its halves are.
+SIDE_PARTS = {"front": ("front_upper", "front_legs"),
+              "back": ("back_upper", "back_legs")}
 
 
 def _iso(ts):
@@ -241,7 +262,7 @@ class Body:
         # to clear 0.9 outright; anything less has to also beat the ears.
         return face_conf >= 0.9 or (face_conf >= 0.5 and face_conf > ear_conf)
 
-    def regions(self, scale=None, arm_width=0.55, torso_width=0.65):
+    def regions(self, scale=None, arm_width=0.55, torso_width=0.65, split=False):
         """The surfaces a wand has to cover, shaped like the body parts.
 
         These were three circles — one at each elbow, one at the chest —
@@ -289,7 +310,14 @@ class Body:
             # which is where the person's feet are anyway.
             ((self.box[0] + self.box[2]) / 2.0, self.box[3]),
         )
-        if top and bottom:
+        hips = (_mid(self.l_hip, self.r_hip) if self.l_hip and self.r_hip
+                else _first(self.l_hip, self.r_hip))
+        if split and top and bottom and hips:
+            # Upper body and legs as two bands meeting at the hips, so a
+            # pass that stops at the waist leaves the legs uncredited.
+            out["upper"] = ((top, hips), s * torso_width)
+            out["legs"] = ((hips, bottom), s * torso_width)
+        elif top and bottom:
             out["torso"] = ((top, bottom), s * torso_width)
         else:
             # A single point stands in for the whole body here, so it
@@ -1265,7 +1293,15 @@ class ScanEngine:
             "duration_s": round(now - session.started_at, 2),
             "engaged_s": round(session.engaged_s, 1),
             "steps_done": [STEP_LABEL[x] for x in session.order],
+            # When each was credited, in seconds from the start, so the
+            # review screen can stop the footage on that moment.
+            "step_times": {STEP_LABEL[x]: round(session.done[x] - session.started_at, 2)
+                           for x in session.order if x in session.done},
             "steps_missing": res["missing"],
+            # The rule this was judged by. The rule is a setting and will
+            # change; a reviewer reading an old screening, and anyone
+            # tuning the rule from reviews, has to know which one it was.
+            "rule": self.rule_snapshot(),
             "flagged": session.flagged,
             "ended_by": reason,
             "images": images,
@@ -1576,7 +1612,7 @@ class ScanEngine:
                     self._remember_guard_face(session, frame, guard)
                 if target is not None and sub.track_id == target.track_id:
                     engaged_now = sub.track_id
-                self._check_steps(session, sub, wrist, now)
+                self._check_steps(session, sub, wrist, now, guard)
                 # Only the person the wand is actually on: `lit` is one
                 # reading from one hand, not a property of the frame.
                 if (lit and not session.flagged
@@ -1710,7 +1746,74 @@ class ScanEngine:
             return "timeout"
         return None
 
-    def _check_steps(self, session, sub, wrist, now):
+    #: The settings that decide a verdict, as opposed to tracking and
+    #: identity: what a screening's "judged by" line shows.
+    RULE_SETTINGS = ("front_back", "split_legs", "nearest_by", "arm_width",
+                     "torso_width", "dwell_s", "dwell_decay", "step_hold_s",
+                     "steady_scale", "facing_hold_s", "hand_hold_s",
+                     "min_screen")
+
+    def rule_snapshot(self) -> dict:
+        """The rule in force, small enough to ride on every screening."""
+        r = self.rules
+        out = {"surfaces": list(r.steps),
+               "order_weight": r.order_weight}
+        weights = {k: v for k, v in r.weights.items() if v != 1.0}
+        if weights:
+            out["weights"] = weights
+        for name in self.RULE_SETTINGS:
+            if hasattr(self.args, name):
+                out[name] = getattr(self.args, name)
+        return out
+
+    def _side(self, session, sub, guard, facing):
+        """Which side of the person the wand is on: "front", "back" or None.
+
+        "face" (the default) is the old reading: front while the camera
+        can see their face. "guard_side" asks where the GUARD stands,
+        which is what a guard changes to do the other side: the person
+        faces along the perpendicular of their shoulder line, and the
+        guard is in front when they stand that way from the person and
+        behind when the other way. Roughly beside them is neither. When
+        the shoulders overlap on screen (the person side-on to the
+        camera) the facing cannot be read from them, and the face rule
+        stands in.
+        """
+        mode = getattr(self.args, "front_back", "face")
+        if mode != "guard_side" or guard is None or not (sub.l_sho and sub.r_sho):
+            return "front" if facing else "back"
+        vx, vy = sub.l_sho[0] - sub.r_sho[0], sub.l_sho[1] - sub.r_sho[1]
+        across = math.hypot(vx, vy)
+        typical = session.steady_scale() or across
+        if across < SIDE_ON_FRACTION * typical:
+            return "front" if facing else "back"
+        # Facing direction on screen: the shoulder line turned a quarter.
+        # Someone facing the camera has their LEFT shoulder on the
+        # picture's right, so (vx, vy) points right and this points down,
+        # towards the camera.
+        fx, fy = -vy / across, vx / across
+        gx = guard.stand_point[0] - sub.stand_point[0]
+        gy = guard.stand_point[1] - sub.stand_point[1]
+        dist = math.hypot(gx, gy)
+        if dist < 1e-6:
+            return None
+        cos = (fx * gx + fy * gy) / dist
+        if cos > SIDE_COS:
+            return "front"
+        if cos < -SIDE_COS:
+            return "back"
+        return None
+
+    def _complete_side(self, session, step, now):
+        """Credit "front" / "back" once both of its halves are done."""
+        for side, parts in SIDE_PARTS.items():
+            if step in parts and side not in session.done and all(
+                    p in session.done for p in parts):
+                session.done[side] = now
+                session.seen_at[side] = now
+                session.order.append(side)
+
+    def _check_steps(self, session, sub, wrist, now, guard=None):
         """Tick off a step once the scanning hand has stayed in its area.
 
         The arm circles and the torso circle overlap, so the hand counts
@@ -1721,14 +1824,25 @@ class ScanEngine:
         a = self.args
         scale = (session.steady_scale()
                  if getattr(a, "steady_scale", False) else None)
+        split = bool(getattr(a, "split_legs", False))
         regions = sub.regions(scale, float(getattr(a, "arm_width", 0.55)),
-                              float(getattr(a, "torso_width", 0.65)))
+                              float(getattr(a, "torso_width", 0.65)), split)
         body_mode = "body" in session.rules.weights
         facing = (session.facing if session.facing is not None
                   else sub.facing_camera)
-        ranked = sorted((_seg_dist(wrist, shape) / width, name)
-                        for name, (shape, width) in regions.items())
-        nearest = ranked[0][1] if ranked and ranked[0][0] <= 1.0 else None
+        if getattr(a, "nearest_by", "band") == "distance":
+            # Among the bands the hand is inside, the one whose centre
+            # line is closest. Measured in band widths instead, a wide
+            # arm band (arm_width 2.0) beat the body over the whole chest,
+            # and the upper body could hardly ever be credited.
+            inside = sorted((_seg_dist(wrist, shape), name)
+                            for name, (shape, width) in regions.items()
+                            if _seg_dist(wrist, shape) <= width)
+            nearest = inside[0][1] if inside else None
+        else:
+            ranked = sorted((_seg_dist(wrist, shape) / width, name)
+                            for name, (shape, width) in regions.items())
+            nearest = ranked[0][1] if ranked and ranked[0][0] <= 1.0 else None
 
         # Dwell is measured in SECONDS, not frames. Counting frames made
         # the rule mean different things on different hardware: three
@@ -1738,15 +1852,25 @@ class ScanEngine:
         dt = max(0.0, min(now - (session.last_tick or now), 1.0))
         session.last_tick = now
 
+        side = self._side(session, sub, guard, facing)
+        hit = None
         for name in regions:
-            if name == "torso":
+            if name in ("torso", "upper", "legs"):
                 if body_mode:
                     step = "body"
+                elif side is None:
+                    # The guard is beside the person, or it cannot be
+                    # told which side they are on: credit neither side
+                    # rather than guess.
+                    continue
+                elif name == "torso":
+                    step = side
                 else:
-                    step = "front" if facing else "back"
+                    step = f"{side}_{name}"
             else:
                 step = name
             if name == nearest:
+                hit = step
                 if step in session.done:
                     session.seen_at[step] = now
                     continue
@@ -1757,6 +1881,7 @@ class ScanEngine:
                     session.order.append(step)
                     log.info("step %s done (person %s)",
                              STEP_LABEL[step], session.subject_id)
+                    self._complete_side(session, step, now)
             elif step not in session.done:
                 # Decay SLOWLY. A wand being swept is never still: on
                 # real footage the torso is the nearest region in bursts
@@ -1773,8 +1898,10 @@ class ScanEngine:
                 session.dwell[step] = max(
                     0.0, session.dwell.get(step, 0.0)
                     - dt * self.args.dwell_decay)
-
         self._expire_steps(session, now)
+        # The surface this frame's hand counted towards (None: none), for
+        # tools that check the attribution against people's judgements.
+        return hit
 
     def _expire_steps(self, session, now):
         """Un-tick a step the hand has long since left.

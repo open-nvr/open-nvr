@@ -297,6 +297,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     const afterDropRef = useRef(false)
     // WebRTC reached `connected` at least once on this mount.
     const everConnectedRef = useRef(false)
+    // Someone paused on purpose (the pause button, or pause() on the
+    // handle). Recorded playback resumes itself whenever a fragment
+    // lands, to get past stalls; without this it also undid a pause, as
+    // hls.js keeps buffering ahead of a paused video.
+    const heldRef = useRef(false)
     const [isPlaying, setIsPlaying] = useState(false)
     const [isMuted, setIsMuted] = useState(muted)
     const [volume, setVolume] = useState(muted ? 0 : 1)
@@ -422,9 +427,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       ref,
       () => ({
         play: async () => {
+          heldRef.current = false
           if (videoRef.current) await videoRef.current.play().catch(() => {})
         },
         pause: () => {
+          heldRef.current = true
           if (videoRef.current) videoRef.current.pause()
         },
         snapshot: captureSnapshot,
@@ -983,7 +990,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           setError(null) // Clear error on successful fragment load
           setIsReconnecting(false)
           retryCountRef.current = 0
-          if (el.paused && autoPlay) el.play().catch(() => {})
+          if (el.paused && autoPlay && !heldRef.current) el.play().catch(() => {})
         })
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -1135,7 +1142,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
 
         hls.on(Hls.Events.FRAG_LOADED, () => {
           setError(null)
-          if (el.paused && autoPlay) el.play().catch(() => {})
+          if (el.paused && autoPlay && !heldRef.current) el.play().catch(() => {})
         })
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -1410,8 +1417,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     }, [isPlaying])
 
     // Control handlers
-    const handlePlay = () => videoRef.current?.play().catch(() => {})
-    const handlePause = () => videoRef.current?.pause()
+    const handlePlay = () => {
+      heldRef.current = false
+      videoRef.current?.play().catch(() => {})
+    }
+    const handlePause = () => {
+      heldRef.current = true
+      videoRef.current?.pause()
+    }
     const handleMute = () => {
       if (videoRef.current) videoRef.current.muted = true
     }

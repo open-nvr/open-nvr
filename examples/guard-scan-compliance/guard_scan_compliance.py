@@ -157,11 +157,30 @@ MANIFEST = AppManifest(
         Param("required_surfaces", list, default=[],
               label="Surfaces that must be covered",
               group="What counts as a proper scan",
-              suggestions=["left_arm", "right_arm", "front", "back", "body"],
+              suggestions=["left_arm", "right_arm", "front", "back", "body",
+                           "front_upper", "front_legs", "back_upper", "back_legs"],
               description="Leave empty for all four: left arm, right arm, front, "
                           "back. 'body' stands for front and back together, for "
                           "a camera that cannot tell which way the person faces; "
-                          "use it instead of front and back, not with them."),
+                          "use it instead of front and back, not with them. "
+                          "The upper body / legs halves need 'Check the upper "
+                          "body and the legs separately' turned on."),
+        Param("front_back", str, default="face",
+              label="How front is told from back",
+              group="What counts as a proper scan",
+              choices=[("face", "By the person's face - front while the camera sees it"),
+                       ("guard_side", "By where the guard stands - in front of or behind them")],
+              description="The face reading flips whenever the person looks down "
+                          "or turns their head, so one pass can credit both sides. "
+                          "Where the guard stands is what changes when they go "
+                          "round to do the back. Replay a day of the site's own "
+                          "screenings (tools/replay.py --compare) before switching."),
+        Param("split_legs", bool, default=False,
+              label="Check the upper body and the legs separately",
+              group="What counts as a proper scan",
+              description="Front and back each need two passes, shoulders to "
+                          "hips and hips to feet. A plain 'front' or 'back' "
+                          "then counts only when both halves were done."),
         Param("order_weight", float, default=0.0,
               label="Does the ORDER of the scan count?",
               group="What counts as a proper scan",
@@ -230,6 +249,14 @@ MANIFEST = AppManifest(
               description="How long a change in which way the person faces must "
                           "last before front and back swap. 0 decides it afresh "
                           "every frame."),
+        Param("nearest_by", str, default="band", advanced=True,
+              label="Where surfaces overlap, which one the wand counts for",
+              group="Surface shapes",
+              choices=[("band", "The one it is deepest inside (relative to its width)"),
+                       ("distance", "The one whose centre line is nearest")],
+              description="With wide arms (arm width above 1) the arms reach over "
+                          "the chest; 'nearest' stops them swallowing the upper "
+                          "body when it is checked separately."),
         Param("hand_hold_s", float, default=0.0, advanced=True,
               label="Follow the hand that holds the detector",
               group="Surface shapes",
@@ -598,6 +625,9 @@ class GuardScanConfig(BaseAppConfig):
     steady_scale: bool = False
     facing_hold_s: float = 0.0
     hand_hold_s: float = 0.0
+    front_back: str = "face"
+    split_legs: bool = False
+    nearest_by: str = "band"
     # Per camera, keyed by camera id: {"3": {"low": [h,s,v], "high": [h,s,v]}},
     # h on OpenCV's 0-179 scale. camera_config() hands each camera its own.
     uniform_hsv: dict = field(default_factory=dict)

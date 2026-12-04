@@ -1240,6 +1240,19 @@ class GuardScreening(Base):
     #: Which surfaces were covered, and which were not (JSON lists).
     steps_done = Column(Text, nullable=True)
     steps_missing = Column(Text, nullable=True)
+    #: When each covered surface was credited (JSON {label: seconds
+    #: after started_at}), so a reviewer can jump the footage to it.
+    step_times = Column(Text, nullable=True)
+    #: The rule that judged it (JSON, as the app sent it): surfaces, how
+    #: front was told from back, widths, dwell. The rule is a setting and
+    #: changes; an old screening has to say which one ruled on it.
+    rule = Column(Text, nullable=True)
+    #: What a person saw on the recording (JSON): whether it was a real
+    #: screening, each part scanned / not / can't tell, the moment they
+    #: saw each, a note, and who. The field's answer to "was the system
+    #: right", and what the rule is tuned against. See routers/guardscan.
+    review = Column(Text, nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True, index=True)
     #: Whether the wand's indicator lit during this screening.
     flagged = Column(Boolean, nullable=False, default=False)
     #: How the screening ended — left, complete, timeout, feed_lost.

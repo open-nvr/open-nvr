@@ -67,6 +67,20 @@ class ScanSettings:
     #: guard's wrist nearest the person, which while an outstretched arm
     #: is scanned is often the FREE hand.
     hand_hold_s: float = 0.0
+    #: How front is told from back. "face": front while the camera sees
+    #: the person's face (the old rule; it flips whenever they look down
+    #: or turn their head). "guard_side": by which side of the person the
+    #: guard is standing, as a guard moves round to do the back.
+    front_back: str = "face"
+    #: Split front and back at the hips into upper body and legs, each
+    #: needing its own pass. A rule asking for plain "front" / "back"
+    #: then credits a side only when both of its halves are done.
+    split_legs: bool = False
+    #: Where bands overlap, which one the hand counts for. "band": the
+    #: one it is deepest inside, in band widths (the old rule). "distance":
+    #: the one whose centre line is closest, so a wide arm band does not
+    #: swallow the chest.
+    nearest_by: str = "band"
 
     # ── who is being scanned ──
     #: How close the wand must be, in shoulder-widths.

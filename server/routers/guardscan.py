@@ -14,6 +14,9 @@ Three surfaces, one table:
 * ``GET /guardscan/report``     — day, week or month buckets, per guard
   and per camera, in the operator's local time.
 * ``GET /guardscan/export``     — the same rows as CSV.
+* ``PUT /guardscan/screenings/{id}/review`` — what a person saw on the
+  recording, part by part; ``GET /guardscan/reviews/export`` hands those
+  back as the labels the rule is tuned against (tools/replay.py).
 
 Scope: an operator sees screenings on cameras they may view
 (``services.camera_scope``), exactly like alerts and events.
@@ -27,8 +30,11 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user
@@ -52,6 +58,46 @@ router = APIRouter(prefix="/guardscan", tags=["guard-scan"],
 
 VERDICTS = ("compliant", "partial", "incomplete", "no_scan")
 _MAX_LIMIT = 200
+
+#: The parts a reviewer judges on the recording: the procedure as guards
+#: are seen doing it (both arms, then front and back, each from the
+#: shoulders to the hips and from the hips to the feet). FIXED, not the
+#: app's configured surfaces: the review records what happened, and the
+#: same answers have to be comparable across every rule tried against
+#: them. Feet are recorded but are not part of "complete".
+REVIEW_PARTS = ("left_arm", "right_arm", "front_upper", "front_legs",
+                "back_upper", "back_legs", "feet")
+_SOP_PARTS = REVIEW_PARTS[:6]
+Answer = Literal["yes", "no", "unsure"]
+
+
+def review_outcome(verdict: str, review: dict | None) -> str | None:
+    """How the system's verdict compares with what the reviewer saw.
+
+    agrees            both say complete, or both say not
+    too_strict        the reviewer saw every part scanned; the system did not
+    missed_skip       the reviewer saw a part skipped; the system passed it
+    not_a_screening   nobody was being screened; the system thought so
+    unsure            the reviewer could not tell every part
+    """
+    if not review:
+        return None
+    if review.get("real") == "no":
+        return "not_a_screening"
+    if review.get("real") != "yes":
+        return "unsure"
+    parts = review.get("parts") or {}
+    answers = [parts.get(p) for p in _SOP_PARTS]
+    if "no" in answers:
+        people_complete = False
+    elif all(a == "yes" for a in answers):
+        people_complete = True
+    else:
+        return "unsure"
+    system_complete = verdict == "compliant"
+    if people_complete == system_complete:
+        return "agrees"
+    return "too_strict" if people_complete else "missed_skip"
 
 
 def _scope(q, scope: set[int] | None):
@@ -89,6 +135,15 @@ def _row_out(row: GuardScreening) -> dict:
         "order_score": row.order_score,
         "steps_done": _load(row.steps_done) or [],
         "steps_missing": _load(row.steps_missing) or [],
+        # Seconds after started_at at which each surface was credited;
+        # {} for screenings recorded before the app sent them.
+        "step_times": _load(row.step_times) or {},
+        # The rule that judged it; null for screenings from before the
+        # app sent one.
+        "rule": _load(row.rule),
+        "review": _load(row.review),
+        "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+        "review_outcome": review_outcome(row.verdict, _load(row.review)),
         "flagged": bool(row.flagged),
         "ended_by": row.ended_by,
         "duration_s": row.duration_s,
@@ -124,6 +179,10 @@ async def list_screenings(
                           "scan, 'compliant' for the clean ones"),
     guard: str | None = Query(None, description="Guard name or key"),
     flagged: bool | None = Query(None, description="Only scanner-flagged"),
+    alert_id: str | None = Query(None, max_length=64,
+                                 description="The screening that raised this alarm"),
+    reviewed: bool | None = Query(None, description="Only reviewed (true) "
+                                  "or only waiting for a review (false)"),
     from_: str | None = Query(None, alias="from"),
     to: str | None = Query(None),
     skip: int = Query(0, ge=0, le=100_000),
@@ -152,6 +211,14 @@ async def list_screenings(
                      | GuardScreening.guard_key.ilike(like))
     if flagged is not None:
         q = q.filter(GuardScreening.flagged.is_(flagged))
+    # The alarm bell opens the screening an alarm is about, not a
+    # generic photo viewer; the alarm only knows its own id.
+    if alert_id:
+        q = q.filter(GuardScreening.alert_id == alert_id)
+    if reviewed is True:
+        q = q.filter(GuardScreening.reviewed_at.isnot(None))
+    elif reviewed is False:
+        q = q.filter(GuardScreening.reviewed_at.is_(None))
     if (lower := _parse_bound(from_)) is not None:
         q = q.filter(GuardScreening.ended_at >= lower)
     if (upper := _parse_bound(to)) is not None:
@@ -197,6 +264,8 @@ async def compliance_report(
     hours: dict[int, dict] = {}
     missed: dict[str, int] = {}
     totals = _tally()
+    reviews = {"reviewed": 0, "agrees": 0, "too_strict": 0, "missed_skip": 0,
+               "not_a_screening": 0, "unsure": 0}
 
     for row in rows:
         when = row.ended_at
@@ -226,6 +295,13 @@ async def compliance_report(
         for step in _steps(row.steps_missing):
             missed[step] = missed.get(step, 0) + 1
         _count(totals, row)
+        # How often the field agrees with the system: the measure of the
+        # rule itself, where compliance is the measure of the guards.
+        if row.reviewed_at is not None:
+            outcome = review_outcome(row.verdict, _load_json(row.review))
+            if outcome:
+                reviews["reviewed"] += 1
+                reviews[outcome] += 1
 
     return {
         "days": days,
@@ -247,7 +323,23 @@ async def compliance_report(
         # twenty-four rows, twenty of them zero, hides the four that matter.
         "hours": [_finish(h) for h in
                   sorted(hours.values(), key=lambda h: h["hour"])],
+        "reviews": reviews,
     }
+
+
+def _cell(text: str) -> str:
+    """Free text bound for a spreadsheet: a leading = + - @ would be run
+    as a formula when the file is opened, so it is quoted off."""
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def _load_json(text: str | None):
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
 
 
 def _utc(when: datetime) -> datetime:
@@ -402,3 +494,127 @@ async def get_screening_image(
     release(db)
     return FileResponse(path, media_type="image/jpeg",
                         headers={"Cache-Control": "max-age=86400"})
+
+
+class ReviewIn(BaseModel):
+    """What a reviewer saw on the recording."""
+
+    real: Answer = Field(description="Was somebody being screened at all")
+    parts: dict[str, Answer] = Field(default_factory=dict)
+    #: Seconds after the screening started at which the reviewer saw the
+    #: wand on each part: what tells a rule that credited the right part
+    #: from one that credited it by accident.
+    at: dict[str, float] = Field(default_factory=dict)
+    note: str = Field("", max_length=500)
+
+    @field_validator("parts", "at")
+    @classmethod
+    def _known_parts(cls, value: dict) -> dict:
+        unknown = sorted(set(value) - set(REVIEW_PARTS))
+        if unknown:
+            raise ValueError(f"unknown part(s): {', '.join(unknown)}")
+        return value
+
+    @field_validator("at")
+    @classmethod
+    def _sane_times(cls, value: dict) -> dict:
+        for part, secs in value.items():
+            if not 0 <= secs <= 86_400:
+                raise ValueError(f"{part}: time out of range")
+        return {k: round(float(v), 1) for k, v in value.items()}
+
+
+@router.put("/screenings/{screening_id}/review")
+async def review_screening(
+    screening_id: int,
+    body: ReviewIn,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Record what a person saw on the recording of a screening.
+
+    Saving again replaces the earlier review; the audit log keeps who
+    said what, and when. Same permission as acknowledging the alarm the
+    screening raised: whoever may act on the alarm may say whether the
+    alarm was right.
+    """
+    from services.camera_scope import visible_camera_ids
+
+    row = (_scope(db.query(GuardScreening), visible_camera_ids(db, current_user))
+           .filter(GuardScreening.id == screening_id).first())
+    if row is None:
+        raise HTTPException(status_code=404, detail="no such screening")
+    now = datetime.now(UTC)
+    review = {
+        "real": body.real,
+        "parts": {p: body.parts[p] for p in REVIEW_PARTS if p in body.parts},
+        "at": {p: body.at[p] for p in REVIEW_PARTS if p in body.at},
+        "note": body.note.strip(),
+        "by": current_user.username,
+        "by_id": current_user.id,
+    }
+    row.review = json.dumps(review)
+    row.reviewed_at = now
+    db.commit()
+
+    from services.audit_service import audit_request
+
+    audit_request(
+        db, request, action="guardscan.review", user_id=current_user.id,
+        entity_type="guard_screening", entity_id=str(row.id),
+        details={"session": row.session_id, "verdict": row.verdict,
+                 "outcome": review_outcome(row.verdict, review),
+                 "real": body.real, "parts": review["parts"]},
+    )
+    return _row_out(row)
+
+
+@router.get("/reviews/export")
+async def export_reviews(
+    days: int = Query(92, ge=1, le=92),
+    camera_id: int | None = Query(None),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Every reviewed screening as CSV: the labels the rule is tuned with.
+
+    One row per screening, in the shape ``tools/replay.py --labels``
+    reads: the session, the system's verdict, and the reviewer's answer
+    and moment for each part (seconds after the screening started).
+    """
+    from services.camera_scope import visible_camera_ids
+
+    q = _scope(db.query(GuardScreening), visible_camera_ids(db, current_user))
+    q = q.filter(GuardScreening.reviewed_at.isnot(None),
+                 GuardScreening.ended_at >= datetime.now(UTC) - timedelta(days=days))
+    if camera_id is not None:
+        q = q.filter(GuardScreening.camera_id == camera_id)
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["session", "camera_id", "started_at", "ended_at", "verdict",
+                     "steps_done", "outcome", "real_screening", *REVIEW_PARTS,
+                     *(f"{p}_at_s" for p in REVIEW_PARTS), "notes", "labeller",
+                     "reviewed_at", "rule"])
+    for row in q.order_by(GuardScreening.ended_at.desc()).limit(20_000):
+        review = _load_json(row.review) or {}
+        parts, at = review.get("parts") or {}, review.get("at") or {}
+        writer.writerow([
+            row.session_id, row.camera_id or "",
+            row.started_at.isoformat() if row.started_at else "",
+            row.ended_at.isoformat() if row.ended_at else "",
+            row.verdict, " ".join(_steps(row.steps_done)),
+            review_outcome(row.verdict, review) or "",
+            review.get("real", ""),
+            *(parts.get(p, "") for p in REVIEW_PARTS),
+            *(at.get(p, "") for p in REVIEW_PARTS),
+            _cell(review.get("note", "")), _cell(review.get("by", "")),
+            row.reviewed_at.isoformat() if row.reviewed_at else "",
+            row.rule or "",
+        ])
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    return Response(
+        content=buf.getvalue(), media_type="text/csv",
+        headers={"Content-Disposition":
+                 f'attachment; filename="screening-reviews-{stamp}.csv"'})

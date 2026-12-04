@@ -19,6 +19,7 @@ seconds, because that is what the port changed.
 """
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -1051,3 +1052,79 @@ def test_the_session_log_carries_what_a_replay_needs():
     start = datetime.fromisoformat(rec["started_at"])
     end = datetime.fromisoformat(rec["ended_at"])
     assert (end - start).total_seconds() == pytest.approx(rec["duration_s"], abs=1)
+
+
+# ── Front and back by where the guard stands; upper body and legs ──
+
+def _facing_camera(tid, cx, cy, sw=60.0, wrists=None):
+    """A person facing the camera: their LEFT shoulder on the picture's
+    right. (person() draws it the other way round, as seen from behind.)"""
+    p = person(tid, cx, cy, sw, wrists)
+    kp = p.kps.copy() if hasattr(p, "kps") else p.kp.copy()
+    kp[[G.L_SHO, G.R_SHO]] = kp[[G.R_SHO, G.L_SHO]]
+    return G.Body(tid, p.box, kp, 0.35)
+
+
+def test_guard_side_reads_front_and_back_from_where_the_guard_stands():
+    e = Engine(front_back="guard_side")
+    s = G.ScanSession(2, 0.0, e.engine.rules)
+    sub = _facing_camera(2, 400, 300)
+    # Facing the camera means facing DOWN the picture: a guard nearer
+    # the camera is in front, one further back is behind, whatever the
+    # face detector makes of it.
+    assert e.engine._side(s, sub, person(1, 400, 420), facing=False) == "front"
+    assert e.engine._side(s, sub, person(1, 400, 180), facing=True) == "back"
+    # Beside them: neither, rather than a guess.
+    assert e.engine._side(s, sub, person(1, 560, 300), facing=True) is None
+
+
+def test_face_rule_ignores_the_guard():
+    e = Engine()
+    s = G.ScanSession(2, 0.0, e.engine.rules)
+    sub = _facing_camera(2, 400, 300)
+    assert e.engine._side(s, sub, person(1, 400, 180), facing=True) == "front"
+    assert e.engine._side(s, sub, person(1, 400, 180), facing=False) == "back"
+
+
+def test_a_side_counts_only_once_both_halves_are_done():
+    e = Engine(split_legs=True)
+    s = G.ScanSession(2, 0.0, e.engine.rules)
+    s.done["front_legs"] = 1.0
+    e.engine._complete_side(s, "front_legs", 1.0)
+    assert "front" not in s.done
+    s.done["front_upper"] = 2.0
+    e.engine._complete_side(s, "front_upper", 2.0)
+    assert s.done["front"] == 2.0 and s.order[-1] == "front"
+
+
+def test_split_legs_credits_the_half_the_hand_is_on():
+    e = Engine(split_legs=True)
+    s = G.ScanSession(2, 0.0, e.engine.rules)
+    sub = person(2, 400, 300)
+    hit = e.engine._check_steps(s, sub, (400, 380), 0.1)   # below the hips
+    assert hit == "front_legs"
+
+
+def test_by_distance_a_wide_arm_band_no_longer_swallows_the_chest():
+    """At arm_width 2.0, measured in band widths, the arm won over the
+    middle of the chest; by distance to the centre line the body does."""
+    chest = (388, 280)          # chest, a little off the middle
+    band = Engine(split_legs=True, arm_width=2.0)
+    dist = Engine(split_legs=True, arm_width=2.0, nearest_by="distance")
+    sub = person(2, 400, 300)
+    got_band = band.engine._check_steps(
+        G.ScanSession(2, 0.0, band.engine.rules), sub, chest, 0.1)
+    got_dist = dist.engine._check_steps(
+        G.ScanSession(2, 0.0, dist.engine.rules), sub, chest, 0.1)
+    assert got_band in ("left_arm", "right_arm")
+    assert got_dist == "front_upper"
+
+
+def test_every_screening_says_which_rule_judged_it():
+    e = Engine(front_back="guard_side", split_legs=True)
+    e.run(FULL)
+    rule = e.screenings[0]["rule"]
+    assert rule["surfaces"] == ["left_arm", "right_arm", "front", "back"]
+    assert rule["front_back"] == "guard_side" and rule["split_legs"] is True
+    assert rule["dwell_s"] == 0.6
+    json.dumps(rule)            # it goes on the bus

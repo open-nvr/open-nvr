@@ -23,6 +23,15 @@ export type Screening = {
   order_score: number | null
   steps_done: string[]
   steps_missing: string[]
+  /** Seconds after started_at at which each covered surface was
+   *  credited. Empty for screenings recorded before the app sent it. */
+  step_times?: Record<string, number>
+  /** The rule the app judged it by; null before apps sent one. */
+  rule?: ScreeningRule | null
+  /** What a person saw on the recording, once someone has looked. */
+  review?: ScreeningReviewRecord | null
+  reviewed_at?: string | null
+  review_outcome?: ReviewOutcome | null
   flagged: boolean
   ended_by: string | null
   duration_s: number | null
@@ -35,6 +44,42 @@ export type Screening = {
   // 'guard_face'); the bytes come from screeningImage() below.
   images: string[]
 }
+
+export type ScreeningRule = {
+  surfaces?: string[]
+  order_weight?: number
+  weights?: Record<string, number>
+  front_back?: 'face' | 'guard_side' | string
+  split_legs?: boolean
+  nearest_by?: string
+  arm_width?: number
+  torso_width?: number
+  dwell_s?: number
+  [key: string]: unknown
+}
+
+/** The parts a reviewer judges: the procedure as guards are seen doing
+ *  it. Fixed, so answers compare across every rule tried against them.
+ *  Feet are recorded but are not part of "complete". */
+export const REVIEW_PARTS = [
+  'left_arm', 'right_arm', 'front_upper', 'front_legs', 'back_upper', 'back_legs', 'feet',
+] as const
+export type ReviewPart = (typeof REVIEW_PARTS)[number]
+export type ReviewAnswer = 'yes' | 'no' | 'unsure'
+
+export type ScreeningReviewInput = {
+  real: ReviewAnswer
+  parts: Partial<Record<ReviewPart, ReviewAnswer>>
+  /** Seconds after the screening started that the wand was seen on it. */
+  at: Partial<Record<ReviewPart, number>>
+  note: string
+}
+export type ScreeningReviewRecord = ScreeningReviewInput & { by?: string; by_id?: number }
+
+/** The system's verdict set beside the reviewer's. */
+export type ReviewOutcome = 'agrees' | 'too_strict' | 'missed_skip' | 'not_a_screening' | 'unsure'
+
+export type ReviewTally = Record<ReviewOutcome | 'reviewed', number>
 
 export type Tally = {
   label?: string
@@ -68,6 +113,8 @@ export type ComplianceReport = {
   missed: { step: string; count: number }[]
   /** Hour of the operator's local day; only hours that saw somebody. */
   hours: (Tally & { hour: number })[]
+  /** How often reviewers agreed with the system, in this period. */
+  reviews?: ReviewTally
 }
 
 export const VERDICT_LABEL: Record<string, string> = {
@@ -94,6 +141,10 @@ export const guardScanService = {
 
     guard?: string
     flagged?: boolean
+    /** The screening an alarm is about (the alarm's evidence.session). */
+    alert_id?: string
+    /** true: reviewed ones; false: waiting for a review. */
+    reviewed?: boolean
     from?: string
     to?: string
     skip?: number
@@ -106,6 +157,13 @@ export const guardScanService = {
   screeningImage: (id: number, name: string, signal?: AbortSignal) =>
     api.get(`/api/v1/guardscan/screenings/${id}/images/${encodeURIComponent(name)}`,
             { responseType: 'blob', signal }),
+
+  saveReview: (id: number, review: ScreeningReviewInput) =>
+    api.put(`/api/v1/guardscan/screenings/${id}/review`, review),
+
+  // The reviews as labels, for tuning the rule (tools/replay.py --labels).
+  exportReviews: (days: number) =>
+    api.get(`/api/v1/guardscan/reviews/export`, { params: { days }, responseType: 'blob' }),
 
   exportUrl: (days: number) => `/api/v1/guardscan/export?days=${days}`,
   exportCsv: (days: number, cameraId?: number) =>
