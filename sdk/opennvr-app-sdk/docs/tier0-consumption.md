@@ -81,12 +81,32 @@ false for the gate record, and for any other schema true only when it carries
 a `tracks` list. Subscribing to `opennvr.inference.tier0.*.completed` avoids
 receiving gate records at all.
 
-A `Detector` does that for you: a `subject_pattern` of
-`opennvr.inference.tier0.>` is subscribed as `opennvr.inference.tier0.*.completed`,
-so the gate records are never delivered. It keeps the wide subject when the app
-replaces `handle_event`, or when the config sets `tier0_frames_only: false` (for a
-detect-pipeline run outside core whose camera ids contain dots; `*` matches one
-token).
+A stock `Detector` does that for you. A `subject_pattern` of
+`opennvr.inference.tier0.>` is subscribed as two subjects:
+
+* `opennvr.inference.tier0.*.completed`, the detection frames;
+* `opennvr.inference.tier0.*.*.>`, every longer Tier-0 subject: a camera id
+  with a dot in it (a detect-pipeline run outside core), or a subject shape a
+  later pipeline adds.
+
+Together they are everything on the wide subject except `<camera>.gate`, and no
+message matches both. So nothing changes for the app but the traffic: about
+half as many Tier-0 messages.
+
+Conditions, so you know when gate records still arrive:
+
+* Only the exact subject `opennvr.inference.tier0.>` is narrowed. On
+  `opennvr.inference.>`, `opennvr.inference.tier0.cam1.>` or anything else, the
+  app gets what it asked for.
+* An app that replaces `handle_event`, `_handle_raw` or `_note_skipped_tier0`
+  (including one that calls `super()`) keeps the wide subject: it reads events
+  itself and may want the gate records. It still needs `is_tier0_frame`.
+* A gate record for a dotted camera id (`front.door.gate`) is still delivered,
+  and dropped in `handle_event` as before.
+
+`/manifest` and `cfg.subject_pattern` keep saying `opennvr.inference.tier0.>`:
+they are what the app asked for. The log line at startup names the subjects
+actually subscribed, which is what to use with `nats sub` when debugging.
 
 ## Using the SDK helpers
 

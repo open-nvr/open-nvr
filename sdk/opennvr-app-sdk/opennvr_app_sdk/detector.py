@@ -67,7 +67,8 @@ from .nats_loop import NatsSubscriberMixin
 from .state import KeyedState
 from .state import keyed_state as _keyed_state
 from .tier0 import (
-    TIER0_FRAMES_SUBJECT, TIER0_GATE_SCHEMA, TIER0_SUBJECT, is_tier0_event,
+    TIER0_FRAMES_SUBJECT, TIER0_GATE_SCHEMA, TIER0_LONG_SUBJECT, TIER0_SUBJECT,
+    is_tier0_event,
     is_tier0_frame, tier0_to_detections,
 )
 
@@ -171,32 +172,40 @@ class Detector(ContractMixin, NatsSubscriberMixin):
 
     def _nats_subjects(self) -> list[str]:
         """The subjects to subscribe to. A config that names all of Tier-0
-        (``opennvr.inference.tier0.>``) is narrowed to its detection frames
-        (``opennvr.inference.tier0.*.completed``).
+        (``opennvr.inference.tier0.>``) is subscribed as two narrower
+        subjects that leave out one thing: the gate's decision records on
+        ``<camera>.gate``.
 
-        The wide subject also delivers the gate's decision record, one per
-        processed frame with tracks. :meth:`handle_event` drops it, so
-        receiving it only costs a delivery and a JSON decode: about half of
-        an app's Tier-0 traffic. Narrowed here, in one place, so every app
-        gains it with the config and manifest it already has.
+        * ``opennvr.inference.tier0.*.completed``: the detection frames.
+        * ``opennvr.inference.tier0.*.*.>``: every longer Tier-0 subject.
+          A camera id with a dot in it (a detect-pipeline run outside
+          core) publishes there, and so would a subject shape a later
+          pipeline adds. Nothing is lost for those: they arrive as before,
+          and an unknown schema still gets its one warning.
 
-        Not narrowed when the app replaces :meth:`handle_event` or
-        :meth:`_handle_raw` (it may want the gate records), or sets
-        ``tier0_frames_only: false`` in its config. That switch is for a
-        detect-pipeline run outside core with dots in its camera ids, which
-        the one-token ``*`` does not match."""
+        The two never overlap, so nothing arrives twice. The gate record is
+        published once per processed frame with tracks, and
+        :meth:`handle_event` drops it, so receiving it only cost a delivery
+        and a JSON decode: about half of an app's Tier-0 traffic. Done
+        here, in one place, so every app gains it with the config and
+        manifest it already has. ``cfg.subject_pattern`` and the manifest's
+        ``subscribes`` keep the wide subject: they say what the app asked
+        for, and this is how it is asked of the bus.
+
+        Not narrowed when the app replaces :meth:`handle_event`,
+        :meth:`_handle_raw` or :meth:`_note_skipped_tier0`, on the class or
+        on the instance: it reads events itself and may want the gate
+        records. Any other subject is left exactly as configured."""
         subjects = super()._nats_subjects()
         if subjects != [TIER0_SUBJECT]:
             return subjects
-        if getattr(self.cfg, "tier0_frames_only", True) is False:
-            return subjects
-        cls = type(self)
-        if (cls.handle_event is not Detector.handle_event
-                or cls._handle_raw is not Detector._handle_raw):
-            return subjects
-        logger.info("subject %r narrowed to %r: detection frames only, the "
-                    "gate records on it are never used", TIER0_SUBJECT, TIER0_FRAMES_SUBJECT)
-        return [TIER0_FRAMES_SUBJECT]
+        for name in ("handle_event", "_handle_raw", "_note_skipped_tier0"):
+            if getattr(getattr(self, name), "__func__", None) is not getattr(Detector, name):
+                return subjects
+        logger.info("subject %r subscribed as %r and %r: everything on it but "
+                    "the gate records, which are never used",
+                    TIER0_SUBJECT, TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT)
+        return [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT]
 
     def _note_skipped_tier0(self, schema: Any) -> None:
         """Log, once per schema, a Tier-0 record skipped for not being a

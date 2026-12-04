@@ -116,6 +116,7 @@ from .event_types import (
 )
 from .tier0 import (
     TIER0_FRAMES_SUBJECT,
+    TIER0_LONG_SUBJECT,
     TIER0_SUBJECT,
     BestFrameClient,
     Tier0Snapshot,
@@ -276,6 +277,7 @@ EVENTS: tuple[str, ...] = (
     "is_tier0_event",
     "TIER0_SUBJECT",
     "TIER0_FRAMES_SUBJECT",
+    "TIER0_LONG_SUBJECT",
     "describe_counts",
     "BestFrameClient",
     "make_best_frame_fetch",
