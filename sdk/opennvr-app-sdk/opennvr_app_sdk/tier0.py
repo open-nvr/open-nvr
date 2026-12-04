@@ -36,6 +36,12 @@ from typing import Any, Awaitable, Callable
 
 TIER0_ADAPTER = "tier0"
 TIER0_SUBJECT_PREFIX = "opennvr.inference.tier0."
+#: Everything Tier-0 publishes: detection frames and gate decision records.
+TIER0_SUBJECT = "opennvr.inference.tier0.>"
+#: Detection frames alone (``<camera>.completed``). The camera id is one
+#: subject token: core issues ``cam<N>``, and its own Tier-0 consumer
+#: subscribes to this same pattern.
+TIER0_FRAMES_SUBJECT = "opennvr.inference.tier0.*.completed"
 #: The gate's decision record: published on ``<camera>.gate``, in the same
 #: subject tree and with the same ``adapter`` as detection frames, but it is
 #: an audit of what the gate decided and carries no ``tracks``.

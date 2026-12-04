@@ -1014,3 +1014,94 @@ def test_tier0_stream_through_the_raw_handler_frame_gate_interleaved():
         det._handle_raw(_json.dumps(payload).encode(), subject=subject)
     assert [len(f) for f in det.frames] == [2, 2, 1]     # never a 0 in between
     assert det._events_seen == 3
+
+
+# ── Tier-0: frames-only subscription ───────────────────────────────
+
+def _subjects(det_cls=_EchoDetector, **cfg):
+    return det_cls(_cfg(**cfg), AlertDispatcher([_RecorderChannel()]))._nats_subjects()
+
+
+def test_wide_tier0_subject_is_narrowed_to_frames():
+    """The shipped configs name opennvr.inference.tier0.>; the gate records
+    on it are dropped anyway, so the app subscribes to frames alone."""
+    assert _subjects(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True) == [
+        "opennvr.inference.tier0.*.completed"]
+    # Whatever consume_tier0 says: with it off every Tier-0 record is dropped.
+    assert _subjects(subject_pattern="opennvr.inference.tier0.>") == [
+        "opennvr.inference.tier0.*.completed"]
+
+
+@_pytest.mark.parametrize("pattern", [
+    "opennvr.inference.>",                       # adapters too: left alone
+    "opennvr.inference.tier0.cam1.completed",    # already specific
+    "opennvr.inference.tier0.cam1.>",
+    "opennvr.inference.tier0.*.completed",
+    "opennvr.inference.tier0.*.gate",            # someone who wants gate records
+    "opennvr.inference.yolov8.>",
+])
+def test_other_subjects_are_left_as_configured(pattern):
+    assert _subjects(subject_pattern=pattern, consume_tier0=True) == [pattern]
+
+
+def test_frames_only_can_be_switched_off_in_config():
+    assert _subjects(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True,
+                     tier0_frames_only=False) == ["opennvr.inference.tier0.>"]
+
+
+def test_an_app_that_reads_events_itself_keeps_the_wide_subject():
+    """It replaced handle_event (an indexer, a relay): it may want the gate
+    records, so what it asked for is what it gets."""
+    class _Whole(_EchoDetector):
+        def handle_event(self, event):
+            return []
+
+    class _Raw(_EchoDetector):
+        def _handle_raw(self, data, *, subject=""):
+            return []
+
+    for cls in (_Whole, _Raw):
+        assert _subjects(cls, subject_pattern="opennvr.inference.tier0.>",
+                         consume_tier0=True) == ["opennvr.inference.tier0.>"]
+
+
+def test_narrowed_subject_matches_frames_and_not_gate_records():
+    """NATS matching, token by token: what the narrowed subscription is
+    delivered, for the subjects the detect-pipeline publishes on."""
+    def matches(pattern, subject):
+        p, s = pattern.split("."), subject.split(".")
+        for i, tok in enumerate(p):
+            if tok == ">":
+                return len(s) > i
+            if i >= len(s) or (tok != "*" and tok != s[i]):
+                return False
+        return len(p) == len(s)
+
+    narrowed = _subjects(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True)[0]
+    assert matches(narrowed, "opennvr.inference.tier0.cam1.completed")
+    assert matches(narrowed, "opennvr.inference.tier0.cam-dock.completed")
+    assert not matches(narrowed, "opennvr.inference.tier0.cam1.gate")
+    assert not matches(narrowed, "opennvr.inference.yolov8.cam1.completed")
+    # The documented limit: a camera id with a dot is two tokens.
+    assert not matches(narrowed, "opennvr.inference.tier0.front.door.completed")
+    assert matches("opennvr.inference.tier0.>", "opennvr.inference.tier0.front.door.completed")
+
+
+def test_the_narrowed_subject_is_the_one_the_pipeline_publishes_frames_on():
+    """Read from the publisher's source (not a dependency of the SDK)."""
+    import pathlib
+    import re
+
+    from opennvr_app_sdk import TIER0_FRAMES_SUBJECT
+    root = pathlib.Path(__file__).resolve().parents[3]
+    bus = root / "detect-pipeline/detect_pipeline/bus.py"
+    if not bus.is_file():
+        _pytest.skip("detect-pipeline is not next to the SDK here")
+    src = bus.read_text()
+    frame = re.search(r'def subject_for\(camera_id: str\) -> str:\n    return f"([^"]+)"', src).group(1)
+    gate = re.search(r'def gate_subject_for\(camera_id: str\) -> str:\n    return f"([^"]+)"', src).group(1)
+    assert frame.replace("{ADAPTER}", "tier0").replace("{camera_id}", "*") == TIER0_FRAMES_SUBJECT
+    assert gate.endswith(".gate")
+    # Core's own consumer of the same stream uses the same pattern.
+    consumer = (root / "server/services/tier0_track_consumer.py").read_text()
+    assert f'SUBJECT = "{TIER0_FRAMES_SUBJECT}"' in consumer

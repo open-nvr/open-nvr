@@ -67,7 +67,8 @@ from .nats_loop import NatsSubscriberMixin
 from .state import KeyedState
 from .state import keyed_state as _keyed_state
 from .tier0 import (
-    TIER0_GATE_SCHEMA, is_tier0_event, is_tier0_frame, tier0_to_detections,
+    TIER0_FRAMES_SUBJECT, TIER0_GATE_SCHEMA, TIER0_SUBJECT, is_tier0_event,
+    is_tier0_frame, tier0_to_detections,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,35 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         except Exception:
             logger.exception("handle_event failed for subject=%s", subject)
             return []
+
+    def _nats_subjects(self) -> list[str]:
+        """The subjects to subscribe to. A config that names all of Tier-0
+        (``opennvr.inference.tier0.>``) is narrowed to its detection frames
+        (``opennvr.inference.tier0.*.completed``).
+
+        The wide subject also delivers the gate's decision record, one per
+        processed frame with tracks. :meth:`handle_event` drops it, so
+        receiving it only costs a delivery and a JSON decode: about half of
+        an app's Tier-0 traffic. Narrowed here, in one place, so every app
+        gains it with the config and manifest it already has.
+
+        Not narrowed when the app replaces :meth:`handle_event` or
+        :meth:`_handle_raw` (it may want the gate records), or sets
+        ``tier0_frames_only: false`` in its config. That switch is for a
+        detect-pipeline run outside core with dots in its camera ids, which
+        the one-token ``*`` does not match."""
+        subjects = super()._nats_subjects()
+        if subjects != [TIER0_SUBJECT]:
+            return subjects
+        if getattr(self.cfg, "tier0_frames_only", True) is False:
+            return subjects
+        cls = type(self)
+        if (cls.handle_event is not Detector.handle_event
+                or cls._handle_raw is not Detector._handle_raw):
+            return subjects
+        logger.info("subject %r narrowed to %r: detection frames only, the "
+                    "gate records on it are never used", TIER0_SUBJECT, TIER0_FRAMES_SUBJECT)
+        return [TIER0_FRAMES_SUBJECT]
 
     def _note_skipped_tier0(self, schema: Any) -> None:
         """Log, once per schema, a Tier-0 record skipped for not being a

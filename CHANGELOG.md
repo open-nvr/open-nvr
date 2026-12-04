@@ -31,6 +31,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **App SDK 0.15.0: `is_tier0_frame` and `is_tier0_event`.** One test for
   "is this Tier-0 record a detection frame", used by `Detector`, the cookbook
   and the camera agent. See *Fixed* below for what it corrects.
+  - An app that subscribes to all of Tier-0 (`opennvr.inference.tier0.>`)
+    now receives its detection frames only
+    (`opennvr.inference.tier0.*.completed`). The gate records on the wide
+    subject were decoded and dropped: about half of each app's Tier-0
+    messages. No config or manifest changes; `tier0_frames_only: false`
+    in an app's config keeps the wide subject.
 
 - **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
   - *Start a N-day trial*, with the app's own terms;

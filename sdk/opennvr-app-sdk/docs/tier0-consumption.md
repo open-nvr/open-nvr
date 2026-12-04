@@ -81,6 +81,13 @@ false for the gate record, and for any other schema true only when it carries
 a `tracks` list. Subscribing to `opennvr.inference.tier0.*.completed` avoids
 receiving gate records at all.
 
+A `Detector` does that for you: a `subject_pattern` of
+`opennvr.inference.tier0.>` is subscribed as `opennvr.inference.tier0.*.completed`,
+so the gate records are never delivered. It keeps the wide subject when the app
+replaces `handle_event`, or when the config sets `tier0_frames_only: false` (for a
+detect-pipeline run outside core whose camera ids contain dots; `*` matches one
+token).
+
 ## Using the SDK helpers
 
 The App SDK provides both primitives so you don't re-implement them:

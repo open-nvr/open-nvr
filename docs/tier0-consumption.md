@@ -47,7 +47,10 @@ and no `tracks`, so code that reads every Tier-0 message as a frame sees
 an empty scene between real frames.
 
 * A `Detector` with `consume_tier0` skips them: they never reach
-  `on_detections` and do not refresh `/health`.
+  `on_detections` and do not refresh `/health`. It also never receives
+  them: it subscribes `opennvr.inference.tier0.>` as
+  `opennvr.inference.tier0.*.completed` (set `tier0_frames_only: false`
+  to keep the wide subject, for camera ids that contain dots).
 * A whole-event app checks `opennvr_app_sdk.is_tier0_frame(event)` before
   reading `tracks`, or subscribes to `opennvr.inference.tier0.*.completed`.
 
