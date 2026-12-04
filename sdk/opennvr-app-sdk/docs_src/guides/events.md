@@ -46,7 +46,7 @@ app's result. A `Detector` takes them on one bus connection, in arrival
 order, so there is no second connection to write by hand:
 
 ```python
---8<-- "cookbook/20_detections_and_events.py:48:79"
+--8<-- "cookbook/20_detections_and_events.py:47:78"
 ```
 
 On the facade it is a decorator, and the scope is added to the manifest:
@@ -67,7 +67,7 @@ things from the same base, so its bus side is not hand-written:
 
 | Need | How |
 |---|---|
-| Handlers that block (a row written, a photo fetched) | `handlers_in_thread: true` in the config. Handlers run in a worker thread, one at a time, in arrival order; the bus connection keeps answering its server. |
+| Handlers that block (a row written, a photo fetched) | `handlers_in_thread: true` in the config. Handlers run in one worker thread of the app's own (the same thread every time, so a database connection can live there), one at a time, in arrival order; the bus connection keeps answering its server. |
 | The main thread belongs to the web server | `detector.start_in_thread()` at startup, `detector.stop_in_thread()` at shutdown. |
 | A status page that says whether the feed is alive | `detector.bus_status()`: `connected`, `subjects`, `messages`, `last_message_age_s`, `last_error`. The same block is in `GET /health` as `bus`. |
 

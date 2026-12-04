@@ -222,7 +222,35 @@ def test_a_full_subject_passes_through_and_repeats_are_dropped():
                                "plate.recognized.v1"]
 
     det, _ = _make(_D)
-    assert det._nats_subjects() == TIER0_NARROWED + [PLATE, "opennvr.events.plate.recognized.v1.cam1"]
+    # The cam1 subject is inside the schema's: subscribing to both would
+    # deliver every cam1 read twice.
+    assert det._nats_subjects() == TIER0_NARROWED + [PLATE]
+
+
+def test_event_subjects_that_do_not_overlap_are_all_kept():
+    class _D(GateAndYard):
+        event_subscriptions = ["opennvr.events.plate.recognized.v1.cam1",
+                               "opennvr.events.plate.recognized.v1.cam2", "access.decided.v1"]
+
+    det, _ = _make(_D)
+    assert det._nats_subjects() == TIER0_NARROWED + [
+        "opennvr.events.plate.recognized.v1.cam1", "opennvr.events.plate.recognized.v1.cam2", ACCESS]
+
+
+@pytest.mark.parametrize("wide, narrow, covers", [
+    ("opennvr.events.plate.recognized.v1.>", "opennvr.events.plate.recognized.v1.cam1", True),
+    ("opennvr.events.plate.recognized.v1.>", "opennvr.events.plate.recognized.v1.a.b", True),
+    ("opennvr.events.plate.recognized.v1.*", "opennvr.events.plate.recognized.v1.cam1", True),
+    ("opennvr.events.>", "opennvr.events.plate.recognized.v1.>", True),
+    ("opennvr.events.plate.recognized.v1.cam1", "opennvr.events.plate.recognized.v1.>", False),
+    ("opennvr.events.plate.recognized.v1.*", "opennvr.events.plate.recognized.v1.>", False),
+    ("opennvr.events.plate.recognized.v1.cam1", "opennvr.events.plate.recognized.v1.cam2", False),
+    ("opennvr.events.plate.recognized.v1.>", "opennvr.events.access.decided.v1.>", False),
+    ("opennvr.events.plate.recognized.v1.>", "opennvr.events.plate.recognized.v1", False),
+])
+def test_subject_covers(wide, narrow, covers):
+    from opennvr_app_sdk.domain_subscriber import subject_covers
+    assert subject_covers(wide, narrow) is covers
 
 
 def test_an_app_with_no_event_subscriptions_is_unchanged():
@@ -836,3 +864,259 @@ def test_a_full_app_gate_and_watches_beside_its_own_server(broker):
     assert det.other_deciders == {"cam1"}
     assert status["connected"] and status["messages"] == 8   # 6 frames + 2 events, no gate record
     assert status["subjects"] == TIER0_NARROWED + [PLATE, ACCESS]
+
+
+# ── review findings, each reproduced before it was fixed ───────────
+
+def test_an_app_that_reads_domain_events_in_handle_event_still_gets_them():
+    """license-plate-recognition and gate-controller: a Detector on a
+    domain-event subject that overrides handle_event and declares no
+    event_subscriptions. The event must reach handle_event as it always
+    did, not the new (empty) on_domain_event."""
+    got = []
+
+    class PlateAlerter(Detector):
+        manifest = MANIFEST
+
+        def handle_event(self, event):
+            got.append(event.get("schema"))
+            return []
+
+    det, _ = _make(PlateAlerter, subject_pattern="opennvr.events.plate.recognized.v1.>")
+    assert det._nats_subjects() == ["opennvr.events.plate.recognized.v1.>"]
+    det._handle_raw(json.dumps(plate("cam1", "KA01")).encode(),
+                    subject="opennvr.events.plate.recognized.v1.cam1")
+    assert got == ["plate.recognized.v1"]
+
+
+def test_the_shipped_plate_and_gate_apps_get_their_events_through_the_raw_handler(monkeypatch):
+    """The two example apps themselves, through _handle_raw (bytes in, as
+    from NATS). Their own tests call handle_event directly, which is how a
+    change to the raw route went unseen."""
+    import importlib.util
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[3] / "examples"
+    for folder, module_name in (("license-plate-recognition", "license_plate_recognition"),
+                                ("gate-controller", "gate_controller")):
+        path = root / folder / f"{module_name}.py"
+        if not path.is_file():
+            pytest.skip("the example apps are not next to the SDK here")
+        # Each example imports its own sibling modules by bare name.
+        monkeypatch.syspath_prepend(str(path.parent))
+        for sibling in path.parent.glob("*.py"):
+            monkeypatch.delitem(sys.modules, sibling.stem, raising=False)
+        spec = importlib.util.spec_from_file_location(f"_example_{module_name}", path)
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, spec.name, module)
+        spec.loader.exec_module(module)
+        for sibling in path.parent.glob("*.py"):
+            monkeypatch.delitem(sys.modules, sibling.stem, raising=False)
+        classes = [c for c in vars(module).values()
+                   if isinstance(c, type) and issubclass(c, Detector) and c is not Detector
+                   and "handle_event" in vars(c)]
+        assert classes, f"{folder}: no Detector that overrides handle_event"
+        for cls in classes:
+            calls = []
+            original = cls.handle_event
+
+            def spy(self, event, _o=original, _c=calls):
+                _c.append(event)
+                return []
+
+            patched = type(cls.__name__, (cls,), {"handle_event": spy, "__init__": lambda self: None})
+            det = patched()
+            det.consume_tier0 = False
+            det._handle_raw(json.dumps(plate("cam1", "KA01")).encode(),
+                            subject="opennvr.events.plate.recognized.v1.cam1")
+            assert len(calls) == 1, f"{folder}.{cls.__name__}: handle_event was not called"
+
+
+def test_overlapping_event_subscriptions_deliver_each_event_once(broker):
+    class _D(GateAndYard):
+        event_subscriptions = ["plate.recognized.v1", "opennvr.events.plate.recognized.v1.cam1"]
+
+    det, _ = _make(_D)
+    _drive(det, broker, [("opennvr.events.plate.recognized.v1.cam1", plate("cam1", "KA01"))], expect=1)
+    assert det.log == [("plate.recognized.v1", "cam1", "KA01")]
+
+
+def test_facade_schema_and_subject_handlers_for_one_event_each_run_once(broker, tmp_path):
+    app = App("yard", name="Yard")
+    calls = []
+
+    @app.on_domain_event("plate.recognized.v1")
+    def any_camera(event):
+        calls.append(("any", event.camera_id))
+
+    @app.on_domain_event("opennvr.events.plate.recognized.v1.cam1")
+    def gate_camera(event):
+        calls.append(("gate", event.camera_id))
+
+    det, _ = _facade_detector(app, tmp_path)
+    det.log = calls
+    _drive(det, broker, [("opennvr.events.plate.recognized.v1.cam1", plate("cam1", "KA01")),
+                         ("opennvr.events.plate.recognized.v1.cam2", plate("cam2", "KA02"))], expect=3)
+    assert calls == [("any", "cam1"), ("gate", "cam1"), ("any", "cam2")]
+
+
+def test_an_app_stopped_in_a_thread_can_be_started_again(broker):
+    det, _ = _make()
+    for round_no in (1, 2, 3):
+        det.start_in_thread()
+        assert _wait(lambda: det.bus_status()["connected"]), f"round {round_no}: never joined"
+        _publish_from_outside(det, broker, "opennvr.inference.tier0.cam1.completed", frame("cam1", round_no))
+        assert _wait(lambda: len(det.log) == round_no), f"round {round_no}: nothing handled"
+        assert det.stop_in_thread(5.0)
+        broker.subs.clear()
+    assert [n for _, _, n in det.log] == [1, 2, 3]
+
+
+def test_handlers_in_thread_all_run_on_one_and_the_same_thread(broker):
+    """sqlite3 connections and threading.local state belong to one thread:
+    'a worker thread' has to mean the same one every time."""
+    idents = []
+
+    class _D(GateAndYard):
+        def on_detections(self, camera_id, detections, event):
+            idents.append(threading.get_ident())
+            time.sleep(0.003)
+            return super().on_detections(camera_id, detections, event)
+
+    det, _ = _make(_D, handlers_in_thread=True)
+
+    async def scenario():
+        task = asyncio.create_task(det._run_nats_loop(once=False))
+        assert await _until(lambda: bool(broker.subs))
+        # Keep the default pool busy, so it would hand out other threads.
+        blockers = [asyncio.to_thread(time.sleep, 0.05) for _ in range(6)]
+        pool = asyncio.gather(*blockers)
+        for n in range(1, 31):
+            await broker.publish("opennvr.inference.tier0.cam1.completed", frame("cam1", n))
+            if n % 5 == 0:
+                await asyncio.sleep(0.01)
+        assert await _until(lambda: len(det.log) >= 30)
+        await pool
+        det.stop()
+        await asyncio.wait_for(task, 3.0)
+
+    asyncio.run(scenario())
+    assert len(set(idents)) == 1, f"handlers ran on {len(set(idents))} threads"
+    assert idents[0] != threading.get_ident()
+
+
+def test_handlers_in_thread_leaves_no_worker_thread_behind(broker):
+    before = {t.ident for t in threading.enumerate()}
+    det, _ = _make(handlers_in_thread=True)
+    det.start_in_thread()
+    assert _wait(lambda: det.bus_status()["connected"])
+    _publish_from_outside(det, broker, "opennvr.inference.tier0.cam1.completed", frame("cam1", 1))
+    assert _wait(lambda: len(det.log) == 1)
+    assert det.stop_in_thread(5.0)
+    assert _wait(lambda: not [t for t in threading.enumerate() if t.ident not in before], 3.0), (
+        [t.name for t in threading.enumerate() if t.ident not in before])
+
+
+@pytest.mark.parametrize("name", ["plate.recognized", "plate", "Plate.Recognized.v1",
+                                  "opennvr.alerts.>", "opennvr.inference.tier0.>", "plate.recognized.v1.>"])
+def test_facade_refuses_an_event_name_it_could_never_deliver(name):
+    """A name that subscribes but never matches a schema is silence: say so
+    when the app is written."""
+    app = App("yard", name="Yard")
+    with pytest.raises(ValueError):
+        app.on_domain_event(name)
+
+
+@pytest.mark.parametrize("name", ["plate.recognized.v1", "access.decided.v12", "occupancy.changed.v1",
+                                  "opennvr.events.plate.recognized.v1.cam1",
+                                  "opennvr.events.plate.recognized.v1.>"])
+def test_facade_accepts_a_versioned_schema_or_an_event_subject(name):
+    App("yard", name="Yard").on_domain_event(name)(lambda event: None)
+
+
+def test_a_detector_refuses_an_event_subscription_outside_the_event_tree():
+    class _D(GateAndYard):
+        event_subscriptions = ["opennvr.alerts.>"]
+
+    det, _ = _make(_D)
+    with pytest.raises(ValueError):
+        det._nats_subjects()
+
+
+def test_a_cancelled_loop_leaves_nothing_pending(broker, recwarn):
+    det, _ = _make()
+
+    async def scenario():
+        task = asyncio.create_task(det._run_nats_loop(once=False))
+        assert await _until(lambda: bool(broker.subs))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0)
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+
+    assert asyncio.run(scenario()) == []
+
+
+def test_the_events_guide_sample_starts_at_the_class_line():
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    guide = (root / "docs_src/guides/events.md").read_text()
+    start, end = map(int, re.search(r'cookbook/20_detections_and_events\.py:(\d+):(\d+)', guide).groups())
+    lines = (root / "cookbook/20_detections_and_events.py").read_text().splitlines()
+    assert lines[start - 1].startswith("class GateAndYard(Detector):")
+    assert lines[end - 1].strip() and not lines[end - 1].startswith("def ")
+
+
+def test_a_sqlite_connection_opened_in_a_handler_works_for_every_message(broker, tmp_path):
+    """The concrete case for 'the same thread every time': sqlite3 refuses
+    a connection used from a thread other than the one that opened it."""
+    import sqlite3
+
+    class _Db(GateAndYard):
+        def setup(self):
+            super().setup()
+            self.db = None
+            self.errors: list = []
+
+        def on_detections(self, camera_id, detections, event):
+            try:
+                if self.db is None:
+                    self.db = sqlite3.connect(str(tmp_path / "app.db"))
+                    self.db.execute("create table frames (camera text, n integer)")
+                self.db.execute("insert into frames values (?, ?)", (camera_id, len(detections)))
+                self.db.commit()
+            except sqlite3.Error as exc:
+                self.errors.append(str(exc))
+            return super().on_detections(camera_id, detections, event)
+
+        def on_domain_event(self, event):
+            try:
+                self.db.execute("insert into frames values (?, ?)", (event.camera_id, -1))
+                self.db.commit()
+            except sqlite3.Error as exc:
+                self.errors.append(str(exc))
+            return super().on_domain_event(event)
+
+    det, _ = _make(_Db, handlers_in_thread=True)
+
+    async def scenario():
+        task = asyncio.create_task(det._run_nats_loop(once=False))
+        assert await _until(lambda: bool(broker.subs))
+        pool = asyncio.gather(*[asyncio.to_thread(time.sleep, 0.05) for _ in range(6)])
+        for n in range(1, 21):
+            await broker.publish("opennvr.inference.tier0.cam1.completed", frame("cam1", n))
+            await broker.publish("opennvr.events.plate.recognized.v1.cam1", plate("cam1", f"KA{n}"))
+            if n % 4 == 0:
+                await asyncio.sleep(0.01)
+        assert await _until(lambda: len(det.log) >= 40)
+        await pool
+        det.stop()
+        await asyncio.wait_for(task, 3.0)
+
+    asyncio.run(scenario())
+    assert det.errors == []
+    rows = sqlite3.connect(str(tmp_path / "app.db")).execute("select count(*) from frames").fetchone()[0]
+    assert rows == 40

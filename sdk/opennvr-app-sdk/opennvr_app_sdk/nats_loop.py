@@ -26,8 +26,8 @@ Three things every archetype gets from here:
 
 * :meth:`NatsSubscriberMixin.bus_status` — is the app on the bus, what did
   it subscribe to, how many messages, the last error. Also in ``/health``.
-* ``cfg.handlers_in_thread`` — handlers run in a worker thread, in order,
-  so one that blocks does not stall the bus connection.
+* ``cfg.handlers_in_thread`` — handlers run in one worker thread of the
+  app's own, in order, so one that blocks does not stall the bus connection.
 * :meth:`NatsSubscriberMixin.start_in_thread` — run the app beside another
   server (a FastAPI process that owns the main thread).
 """
@@ -38,6 +38,7 @@ import inspect
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -105,6 +106,10 @@ class NatsSubscriberMixin:
         existing = self.__dict__.get("_bg_thread")
         if existing is not None and existing.is_alive():
             return existing
+        # A fresh stop flag: after stop_in_thread() the old one is still
+        # set (and tied to the loop that is gone), and a run started on it
+        # would join the bus and leave at once.
+        self._stop_event = asyncio.Event()
         ready = threading.Event()
 
         def _main() -> None:
@@ -119,6 +124,11 @@ class NatsSubscriberMixin:
             finally:
                 self._bus_state()["connected"] = False
                 self.__dict__["_bg_loop"] = None
+                try:
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                    loop.run_until_complete(loop.shutdown_default_executor())
+                except Exception:  # noqa: BLE001
+                    pass
                 loop.close()
 
         label = name or f"{getattr(getattr(self, 'manifest', None), 'id', None) or type(self).__name__}-bus"
@@ -219,8 +229,16 @@ class NatsSubscriberMixin:
         # A handler that blocks (a database write, an HTTP call) run on
         # this loop stalls the connection's own traffic with the server.
         # In a thread, awaited one at a time: same order, loop left free.
+        # ONE thread of the app's own, the same for every message: the
+        # shared pool would hand out a different one each time, and a
+        # sqlite3 connection or thread-local state belongs to one thread.
         in_thread = bool(getattr(self.cfg, "handlers_in_thread", False)) and not (
             inspect.iscoroutinefunction(self._handle_raw))
+        worker: ThreadPoolExecutor | None = None
+        if in_thread:
+            app_name = getattr(getattr(self, "manifest", None), "id", None) or type(self).__name__
+            worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"{app_name}-handler")
+        getter: asyncio.Future | None = None
         logger.info(
             "%s started: subject=%r",
             self.manifest.id if self.manifest else type(self).__name__,
@@ -249,9 +267,9 @@ class NatsSubscriberMixin:
                 # publishers are awaitable) may override it as a
                 # coroutine — await it so per-message ordering and
                 # backpressure are preserved either way.
-                if in_thread:
-                    result = await asyncio.to_thread(
-                        self._handle_raw, msg.data, subject=msg.subject)
+                if worker is not None:
+                    result = await asyncio.get_running_loop().run_in_executor(
+                        worker, lambda m=msg: self._handle_raw(m.data, subject=m.subject))
                 else:
                     result = self._handle_raw(msg.data, subject=msg.subject)
                 if inspect.isawaitable(result):
@@ -262,9 +280,14 @@ class NatsSubscriberMixin:
                     break
         finally:
             bus["connected"] = False
-            pending = locals().get("stopped")
-            if pending is not None and not pending.done():
-                pending.cancel()
+            # Nothing left pending when the loop is cancelled from outside.
+            for pending in (locals().get("stopped"), getter):
+                if pending is not None and not pending.done():
+                    pending.cancel()
+            if worker is not None:
+                # wait=False: a handler still running must not hold up the
+                # close of the bus connection; the thread ends with it.
+                worker.shutdown(wait=False)
             for sub in locals().get("subs", []) or []:
                 try:
                     await sub.unsubscribe()

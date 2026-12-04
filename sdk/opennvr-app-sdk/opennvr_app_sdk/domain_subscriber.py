@@ -95,6 +95,31 @@ def subscription_subject(name: str) -> str:
     return f"{DOMAIN_SUBJECT_PREFIX}{name}.>"
 
 
+def subject_matches(pattern: str, subject: str) -> bool:
+    """NATS subject matching: ``*`` is one token, ``>`` is one or more."""
+    p, s = pattern.split("."), subject.split(".")
+    for i, tok in enumerate(p):
+        if tok == ">":
+            return len(s) > i
+        if i >= len(s) or (tok != "*" and tok != s[i]):
+            return False
+    return len(p) == len(s)
+
+
+def subject_covers(wide: str, narrow: str) -> bool:
+    """True when every subject ``narrow`` can deliver, ``wide`` delivers
+    too. Two subscriptions like that hand the app each message twice."""
+    w, n = wide.split("."), narrow.split(".")
+    for i, tok in enumerate(w):
+        if tok == ">":
+            return len(n) > i
+        if i >= len(n) or n[i] == ">":
+            return False
+        if tok != "*" and tok != n[i]:
+            return False
+    return len(w) == len(n)
+
+
 class DomainEventSubscriber(ContractMixin, NatsSubscriberMixin):
     """Base class for apps that react to contracted domain events.
 

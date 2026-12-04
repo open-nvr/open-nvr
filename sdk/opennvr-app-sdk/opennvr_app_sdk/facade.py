@@ -527,6 +527,8 @@ class _Resolved:
 
 
 _EVENT_VERSION_RE = re.compile(r"\.v\d+$")
+#: A contracted schema name: <domain>.<event>.v<N>
+_EVENT_SCHEMA_RE = re.compile(r"^[a-z0-9_]+(?:\.[a-z0-9_]+)+\.v\d+$")
 
 
 def _event_scope(name: str) -> str | None:
@@ -544,14 +546,9 @@ def _event_matches(name: str, event: Any) -> bool:
     this event?"""
     if not name.startswith("opennvr."):
         return getattr(event, "schema", None) == name
-    subject = getattr(event, "subject", "") or ""
-    pattern, parts = name.split("."), subject.split(".")
-    for i, tok in enumerate(pattern):
-        if tok == ">":
-            return len(parts) > i
-        if i >= len(parts) or (tok != "*" and tok != parts[i]):
-            return False
-    return len(pattern) == len(parts)
+    from .domain_subscriber import subject_matches
+
+    return subject_matches(name, getattr(event, "subject", "") or "")
 
 
 # ── The app ─────────────────────────────────────────────────────────
@@ -822,6 +819,12 @@ class App:
         name = str(schema or "").strip()
         if not name:
             raise ValueError("app.on_domain_event(schema): name the event, e.g. 'plate.recognized.v1'")
+        if not (_EVENT_SCHEMA_RE.match(name) or name.startswith("opennvr.events.")):
+            # Anything else subscribes and then never matches an event's
+            # schema: a handler that is silent for good.
+            raise ValueError(
+                f"app.on_domain_event({name!r}): name a versioned schema "
+                f"('plate.recognized.v1') or a subject under 'opennvr.events.'")
 
         def decorate(fn: Callable[..., Any]):
             self._domain_handlers.setdefault(name, []).append(fn)

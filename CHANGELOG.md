@@ -37,8 +37,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `on_domain_event(event)`, on the same connection and in arrival order
     with its detections. On the facade: `@app.on_domain_event(...)`, which
     also adds the event's scope to the manifest.
-  - `handlers_in_thread: true` in an app's config runs its handlers in a
-    worker thread, in order, so one that blocks does not stall the bus.
+  - `handlers_in_thread: true` in an app's config runs its handlers in one
+    worker thread of its own, in order, so one that blocks does not stall the bus.
   - `start_in_thread()` / `stop_in_thread()` run the bus side beside a web
     server that owns the main thread.
   - `bus_status()` says whether the app is on the bus, what it subscribed

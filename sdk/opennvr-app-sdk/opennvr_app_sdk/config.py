@@ -117,8 +117,9 @@ class BaseAppConfig:
     #: so an app that leaves this off can see nothing at all; the
     #: ``App`` facade turns it on by default.
     consume_tier0: bool = False
-    #: Run each message's handler in a worker thread, one at a time and in
-    #: arrival order, instead of on the bus loop. For an app whose handlers
+    #: Run each message's handler in one worker thread of the app's own
+    #: (the same thread every time), one at a time and in arrival order,
+    #: instead of on the bus loop. For an app whose handlers
     #: block (a database write, an HTTP call): the bus connection keeps
     #: answering the server while the handler works.
     handlers_in_thread: bool = False

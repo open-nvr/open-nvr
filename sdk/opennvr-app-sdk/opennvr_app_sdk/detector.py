@@ -186,7 +186,7 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         payloads are logged + skipped; a raising ``on_detections`` is
         logged + swallowed. A long-lived subscriber never dies to one
         bad message. Returns the alerts fired for this message."""
-        if subject.startswith(_DOMAIN_SUBJECT_PREFIX):
+        if subject.startswith(_DOMAIN_SUBJECT_PREFIX) and self._is_subscribed_event(subject):
             return self._handle_domain_raw(data, subject=subject)
         try:
             payload = json.loads(data)
@@ -255,15 +255,39 @@ class Detector(ContractMixin, NatsSubscriberMixin):
 
     def _event_subjects(self) -> list[str]:
         """The domain-event subjects for :attr:`event_subscriptions`, in
-        order, without repeats."""
-        from .domain_subscriber import subscription_subject
+        order. A subject another one in the list already covers is left
+        out: two overlapping subscriptions would deliver each event twice.
+        A name outside the event tree is refused: it would be subscribed
+        and then read as something it is not."""
+        from .domain_subscriber import DOMAIN_SUBJECT_PREFIX, subject_covers, subscription_subject
 
-        out: list[str] = []
+        subjects: list[str] = []
         for name in self.event_subscriptions or ():
             subject = subscription_subject(str(name).strip())
-            if subject and subject not in out:
-                out.append(subject)
-        return out
+            if not subject.startswith(DOMAIN_SUBJECT_PREFIX):
+                raise ValueError(
+                    f"{type(self).__name__}.event_subscriptions: {name!r} is not a domain "
+                    f"event. Name a schema ('plate.recognized.v1') or a subject under "
+                    f"'{DOMAIN_SUBJECT_PREFIX}'; inference subjects go in subject_pattern")
+            if subject not in subjects:
+                subjects.append(subject)
+        return [s for s in subjects
+                if not any(o != s and subject_covers(o, s) for o in subjects)]
+
+    def _is_subscribed_event(self, subject: str) -> bool:
+        """Is this message one of the app's ``event_subscriptions``? Only
+        those take the domain-event route. A Detector whose own
+        ``subject_pattern`` is a domain-event subject, read in an
+        overridden ``handle_event`` (license-plate-recognition,
+        gate-controller), declared none and is untouched."""
+        subjects = self.__dict__.get("_event_subject_cache")
+        if subjects is None:
+            subjects = self.__dict__["_event_subject_cache"] = self._event_subjects()
+        if not subjects:
+            return False
+        from .domain_subscriber import subject_matches
+
+        return any(subject_matches(pattern, subject) for pattern in subjects)
 
     def _handle_domain_raw(self, data: bytes, *, subject: str) -> list[Alert]:
         """One message from the domain-event tree: decode, check the
