@@ -21,12 +21,23 @@ Host requirements (duck-typed, set by the archetype ``__init__``):
 * ``_stop_event`` — an ``asyncio.Event``;
 * ``_handle_raw(data, *, subject)`` — the per-message entry point;
 * ``manifest`` — optional, used only for the startup log line.
+
+Three things every archetype gets from here:
+
+* :meth:`NatsSubscriberMixin.bus_status` — is the app on the bus, what did
+  it subscribe to, how many messages, the last error. Also in ``/health``.
+* ``cfg.handlers_in_thread`` — handlers run in a worker thread, in order,
+  so one that blocks does not stall the bus connection.
+* :meth:`NatsSubscriberMixin.start_in_thread` — run the app beside another
+  server (a FastAPI process that owns the main thread).
 """
 from __future__ import annotations
 
 import asyncio
 import inspect
 import logging
+import threading
+import time
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -44,6 +55,93 @@ class NatsSubscriberMixin:
 
     def stop(self) -> None:
         self._stop_event.set()
+
+    # ── Bus status ─────────────────────────────────────────────────
+
+    def _bus_state(self) -> dict[str, Any]:
+        """The loop's own bookkeeping, made on first use so no archetype's
+        ``__init__`` has to know about it."""
+        state = self.__dict__.get("_bus")
+        if state is None:
+            state = self.__dict__["_bus"] = {
+                "connected": False, "subjects": [], "messages": 0,
+                "last_message_at": None, "last_error": None,
+            }
+        return state
+
+    def bus_status(self) -> dict[str, Any]:
+        """Where the app stands on the bus, for a status page or a check.
+
+        * ``connected`` — joined, and not in a reconnect.
+        * ``subjects`` — what it is subscribed to (the real subscriptions,
+          which for Tier-0 are narrower than ``cfg.subject_pattern``).
+        * ``messages`` — delivered since start, of any kind.
+        * ``last_message_age_s`` — seconds since the last one, or ``None``.
+        * ``last_error`` — the last connection error, or ``None`` once
+          reconnected.
+
+        ``messages`` counts every delivery, readable or not; ``/health``'s
+        ``events_seen`` counts the ones that decoded into an event."""
+        state = self._bus_state()
+        at = state["last_message_at"]
+        return {
+            "connected": bool(state["connected"]),
+            "subjects": list(state["subjects"]),
+            "messages": int(state["messages"]),
+            "last_message_age_s": None if at is None else round(time.monotonic() - at, 3),
+            "last_error": state["last_error"],
+        }
+
+    # ── Beside another server ──────────────────────────────────────
+
+    def start_in_thread(self, *, name: str | None = None) -> threading.Thread:
+        """Run the app (``run()``: bus loop, contract server, registration,
+        config poll) on its own event loop in a daemon thread, and return.
+
+        For an app whose main thread belongs to something else, a web
+        server for instance. Stop it with :meth:`stop_in_thread`. A crash
+        of the loop is logged and shows in :meth:`bus_status`
+        (``last_error``); it does not take the process down."""
+        existing = self.__dict__.get("_bg_thread")
+        if existing is not None and existing.is_alive():
+            return existing
+        ready = threading.Event()
+
+        def _main() -> None:
+            loop = asyncio.new_event_loop()
+            self.__dict__["_bg_loop"] = loop
+            ready.set()
+            try:
+                loop.run_until_complete(self.run())  # type: ignore[attr-defined]
+            except Exception as exc:  # noqa: BLE001
+                self._bus_state().update(connected=False, last_error=f"{type(exc).__name__}: {exc}")
+                logger.exception("%s: the bus loop stopped", type(self).__name__)
+            finally:
+                self._bus_state()["connected"] = False
+                self.__dict__["_bg_loop"] = None
+                loop.close()
+
+        label = name or f"{getattr(getattr(self, 'manifest', None), 'id', None) or type(self).__name__}-bus"
+        thread = threading.Thread(target=_main, name=label, daemon=True)
+        self.__dict__["_bg_thread"] = thread
+        thread.start()
+        ready.wait(5.0)
+        return thread
+
+    def stop_in_thread(self, timeout: float = 10.0) -> bool:
+        """Stop an app started with :meth:`start_in_thread` and wait for
+        it. True when the thread has ended."""
+        thread = self.__dict__.get("_bg_thread")
+        loop = self.__dict__.get("_bg_loop")
+        if thread is None:
+            return True
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self.stop)
+            except RuntimeError:        # closed between the check and the call
+                pass
+        thread.join(timeout)
+        return not thread.is_alive()
 
     def _nats_subjects(self) -> list[str]:
         """The subjects to subscribe to. Archetypes with one pattern use
@@ -65,9 +163,11 @@ class NatsSubscriberMixin:
         retries on its own, so each distinct cause is one WARNING, and the
         recovery is one INFO."""
         seen: set[str] = set()
+        bus = self._bus_state()
 
         async def error_cb(exc: Exception) -> None:
             cause = f"{type(exc).__name__}: {exc}"
+            bus["last_error"] = cause
             if cause in seen:
                 return
             seen.add(cause)
@@ -75,11 +175,13 @@ class NatsSubscriberMixin:
                            "after it registers; a cold stack may still be resolving names)", exc)
 
         async def reconnected_cb() -> None:
+            bus.update(connected=True, last_error=None)
             if seen:
                 logger.info("NATS: connected after retry")
             seen.clear()
 
         async def disconnected_cb() -> None:
+            bus["connected"] = False
             logger.warning("NATS: disconnected — reconnecting")
 
         return {"error_cb": error_cb, "reconnected_cb": reconnected_cb,
@@ -106,8 +208,19 @@ class NatsSubscriberMixin:
         logger.info("joining NATS at %s as %s",
                     connect_kwargs.get("servers"),
                     connect_kwargs.get("user") or ("site token" if connect_kwargs.get("token") else "anonymous"))
-        self._nc = await nats.connect(**connect_kwargs)
+        bus = self._bus_state()
+        try:
+            self._nc = await nats.connect(**connect_kwargs)
+        except Exception as exc:
+            bus.update(connected=False, last_error=f"{type(exc).__name__}: {exc}")
+            raise
         subjects = self._nats_subjects()
+        bus.update(connected=True, last_error=None, subjects=list(subjects))
+        # A handler that blocks (a database write, an HTTP call) run on
+        # this loop stalls the connection's own traffic with the server.
+        # In a thread, awaited one at a time: same order, loop left free.
+        in_thread = bool(getattr(self.cfg, "handlers_in_thread", False)) and not (
+            inspect.iscoroutinefunction(self._handle_raw))
         logger.info(
             "%s started: subject=%r",
             self.manifest.id if self.manifest else type(self).__name__,
@@ -119,14 +232,28 @@ class NatsSubscriberMixin:
             queue: asyncio.Queue = asyncio.Queue()
             subs = [await self._nc.subscribe(subject, cb=queue.put)
                     for subject in subjects]
+            # stop() must end the loop on a quiet bus too, not at the
+            # next message: wait for whichever comes first.
+            stopped = asyncio.ensure_future(self._stop_event.wait())
             while True:
-                msg = await queue.get()
+                getter = asyncio.ensure_future(queue.get())
+                await asyncio.wait({getter, stopped}, return_when=asyncio.FIRST_COMPLETED)
+                if not getter.done():
+                    getter.cancel()
+                    break
+                msg = getter.result()
+                bus["messages"] += 1
+                bus["last_message_at"] = time.monotonic()
                 # ``_handle_raw`` is sync on the stock archetypes, but
                 # apps with async sinks (the home-assistant-relay's
                 # publishers are awaitable) may override it as a
                 # coroutine — await it so per-message ordering and
                 # backpressure are preserved either way.
-                result = self._handle_raw(msg.data, subject=msg.subject)
+                if in_thread:
+                    result = await asyncio.to_thread(
+                        self._handle_raw, msg.data, subject=msg.subject)
+                else:
+                    result = self._handle_raw(msg.data, subject=msg.subject)
                 if inspect.isawaitable(result):
                     await result
                 if once:
@@ -134,6 +261,10 @@ class NatsSubscriberMixin:
                 if self._stop_event.is_set():
                     break
         finally:
+            bus["connected"] = False
+            pending = locals().get("stopped")
+            if pending is not None and not pending.done():
+                pending.cancel()
             for sub in locals().get("subs", []) or []:
                 try:
                     await sub.unsubscribe()

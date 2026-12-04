@@ -273,6 +273,41 @@ def test_tier0_example_reads_a_snapshot():
     assert module.read_the_snapshot("opennvr.inference.yolov8", event) is None
 
 
+def test_detections_and_events_example_takes_both_inputs():
+    import json
+    from types import SimpleNamespace
+
+    from opennvr_app_sdk import AlertDispatcher
+    from opennvr_app_sdk.testing import tier0_event, tier0_track
+
+    module = load(COOKBOOK / "20_detections_and_events.py")
+    cfg = SimpleNamespace(contract_port=0, contract_bind_host="127.0.0.1", consume_tier0=True,
+                          subject_pattern="opennvr.inference.tier0.>", crowd_limit=2)
+    sent: list = []
+    channel = SimpleNamespace(name="recorder", send=lambda alert: sent.append(alert) or True)
+    det = module.GateAndYard(cfg, AlertDispatcher([channel]))
+    assert det._nats_subjects() == [
+        "opennvr.inference.tier0.*.completed", "opennvr.inference.tier0.*.*.>",
+        "opennvr.events.plate.recognized.v1.>", "opennvr.events.access.decided.v1.>"]
+
+    crowd = tier0_event(tier0_track("person", track_id="a"), tier0_track("person", track_id="b"),
+                        camera_id="cam1", adapter="tier0")
+    fired = det._handle_raw(json.dumps(crowd).encode(), subject="opennvr.inference.tier0.cam1.completed")
+    assert [a.title for a in fired] == ["Crowd of 2"]
+
+    plate = {"id": "e1", "schema": "plate.recognized.v1", "camera_id": "cam1", "ts": "2026-12-04T10:00:00Z",
+             "producer": "app:lpr", "payload": {"plate_text": "KA01AB1234", "confidence": 0.9}}
+    det._handle_raw(json.dumps(plate).encode(), subject="opennvr.events.plate.recognized.v1.cam1")
+    decided = dict(plate, schema="access.decided.v1", payload={"decision": "allow"})
+    det._handle_raw(json.dumps(decided).encode(), subject="opennvr.events.access.decided.v1.cam1")
+    assert det.gate_log == [("cam1", "KA01AB1234")] and det.other_deciders == {"cam1"}
+    assert det.state_snapshot()["bus"]["connected"] is False       # not started in this test
+
+    # The facade twin declares the scope for the event it handles.
+    assert module.app.manifest().requires_scopes == ["events:plate.recognized"]
+    assert module.AppConfig().handlers_in_thread is True
+
+
 def test_credentials_example_builds_the_expected_header():
     module = load(COOKBOOK / "15_cameras_and_credentials.py")
     assert module.who_am_i("a-key")["X-Internal-Api-Key"] == "a-key"

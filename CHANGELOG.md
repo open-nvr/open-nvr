@@ -28,6 +28,25 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     decoded. Boxes are placed by that time, not by when the detector
     finished.
 
+- **App SDK 0.15.0: detections and domain events in one app.** An
+  application with two inputs (tracks, and another app's results such as a
+  plate read) had to open its own bus connection for the second one, and
+  then missed fixes made in the SDK's loop. Now:
+  - A `Detector` names the events it also consumes
+    (`event_subscriptions = ["plate.recognized.v1"]`) and gets them in
+    `on_domain_event(event)`, on the same connection and in arrival order
+    with its detections. On the facade: `@app.on_domain_event(...)`, which
+    also adds the event's scope to the manifest.
+  - `handlers_in_thread: true` in an app's config runs its handlers in a
+    worker thread, in order, so one that blocks does not stall the bus.
+  - `start_in_thread()` / `stop_in_thread()` run the bus side beside a web
+    server that owns the main thread.
+  - `bus_status()` says whether the app is on the bus, what it subscribed
+    to, how many messages and the last error. `GET /health` carries it as
+    `bus`.
+  - `stop()` now ends the loop on a quiet bus. It used to be noticed only
+    when the next message arrived.
+
 - **App SDK 0.15.0: `is_tier0_frame` and `is_tier0_event`.** One test for
   "is this Tier-0 record a detection frame", used by `Detector`, the cookbook
   and the camera agent. See *Fixed* below for what it corrects.

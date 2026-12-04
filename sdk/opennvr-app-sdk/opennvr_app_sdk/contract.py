@@ -559,6 +559,13 @@ class ContractMixin:
             "alerts_fired": self._alerts_fired,
             "last_event_age_s": last_age,
         }
+        bus_status = getattr(self, "bus_status", None)
+        if callable(bus_status):
+            # Additive: only the bus-riding archetypes have one.
+            try:
+                payload["bus"] = bus_status()
+            except Exception:  # noqa: BLE001
+                pass
         if problem is not None:
             # Additive: `ready` alone says something is wrong, and this
             # says what. Consumers that never learned the key still get

@@ -526,6 +526,34 @@ class _Resolved:
         return True
 
 
+_EVENT_VERSION_RE = re.compile(r"\.v\d+$")
+
+
+def _event_scope(name: str) -> str | None:
+    """The manifest scope for a schema: ``plate.recognized.v1`` →
+    ``events:plate.recognized``. ``None`` for a full subject, whose scope
+    the app declares itself."""
+    if name.startswith("opennvr."):
+        return None
+    family = _EVENT_VERSION_RE.sub("", name)
+    return f"events:{family}" if family else None
+
+
+def _event_matches(name: str, event: Any) -> bool:
+    """Does a handler registered for ``name`` (a schema or a subject) take
+    this event?"""
+    if not name.startswith("opennvr."):
+        return getattr(event, "schema", None) == name
+    subject = getattr(event, "subject", "") or ""
+    pattern, parts = name.split("."), subject.split(".")
+    for i, tok in enumerate(pattern):
+        if tok == ">":
+            return len(parts) > i
+        if i >= len(parts) or (tok != "*" and tok != parts[i]):
+            return False
+    return len(pattern) == len(parts)
+
+
 # ── The app ─────────────────────────────────────────────────────────
 
 
@@ -594,6 +622,8 @@ class App:
 
         self._rules: list[_Rule] = []
         self._raw_handlers: list[Callable[..., Any]] = []
+        #: schema or subject -> handlers, in the order declared.
+        self._domain_handlers: dict[str, list[Callable[..., Any]]] = {}
         self._setup_hooks: list[Callable[[Any], Any]] = []
         self._shutdown_hooks: list[Callable[[], Any]] = []
         self._config_hooks: list[Callable[[dict[str, Any]], Any]] = []
@@ -766,6 +796,35 @@ class App:
 
         def decorate(fn: Callable[..., Any]):
             self._raw_handlers.append(fn)
+            return fn
+
+        return decorate
+
+    def on_domain_event(self, schema: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """React to a contracted domain event (EVENT_CONTRACTS.md) beside
+        the app's detections::
+
+            @app.on_domain_event("plate.recognized.v1")
+            def plate(event):                      # a DomainEvent
+                read = event.typed()               # PlateRecognized
+                ...
+
+        The handler gets a :class:`~.domain_subscriber.DomainEvent` for a
+        camera selected for the app, and may return alerts to fire.
+        ``app.config``, ``app.store`` and ``app.publish`` work inside it as
+        in any handler. It runs on the same bus connection as the
+        detections, in arrival order with them.
+
+        The manifest's scope for the event (``events:plate.recognized``)
+        is added for you; the apps bus refuses a family the manifest does
+        not name. ``schema`` may also be a full subject, in which case the
+        scope is yours to declare with ``requires_scopes=``."""
+        name = str(schema or "").strip()
+        if not name:
+            raise ValueError("app.on_domain_event(schema): name the event, e.g. 'plate.recognized.v1'")
+
+        def decorate(fn: Callable[..., Any]):
+            self._domain_handlers.setdefault(name, []).append(fn)
             return fn
 
         return decorate
@@ -1012,6 +1071,15 @@ class App:
 
         kwargs = dict(self._manifest_kwargs)
         kwargs.setdefault("subscribes", self.default_subject())
+        # A domain event the app handles needs its scope: the apps bus
+        # enforces them, so a missing one is silence, not an error.
+        scopes = list(kwargs.get("requires_scopes") or [])
+        for name in self._domain_handlers:
+            scope = _event_scope(name)
+            if scope and scope not in scopes:
+                scopes.append(scope)
+        if scopes:
+            kwargs["requires_scopes"] = scopes
         return AppManifest(
             id=self.id,
             name=self._name,
@@ -1095,10 +1163,11 @@ class App:
             if __name__ == "__main__":
                 raise SystemExit(app.run())
         """
-        if not self._rules and not self._raw_handlers:
+        if not self._rules and not self._raw_handlers and not self._domain_handlers:
             raise RuntimeError(
                 f"App({self.id!r}).run(): no handlers registered — decorate "
-                f"at least one function with @app.on_detection(...)"
+                f"at least one function with @app.on_detection(...) or "
+                f"@app.on_domain_event(...)"
             )
         return AppRunner(
             self.detector_class(), load_config=self.load_config,
@@ -1117,6 +1186,27 @@ def _build_detector_class(owner: App, manifest: AppManifest) -> type[Detector]:
 
     class FacadeDetector(Detector):
         __doc__ = f"{manifest.name} — compiled from the App facade."
+
+        event_subscriptions = list(owner._domain_handlers)
+
+        def on_domain_event(self, event: Any) -> list[Alert]:
+            token = _ACTIVE.set(self)
+            try:
+                fired: list[Alert] = []
+                for name, handlers in owner._domain_handlers.items():
+                    if not _event_matches(name, event):
+                        continue
+                    for handler in handlers:
+                        try:
+                            produced = handler(event)
+                        except Exception:
+                            logger.exception("%s: on_domain_event handler failed for %s",
+                                             owner.id, event.schema)
+                            continue
+                        fired.extend(_as_alerts(produced))
+                return fired
+            finally:
+                _ACTIVE.reset(token)
 
         # ── Lifecycle ──────────────────────────────────────────────
 

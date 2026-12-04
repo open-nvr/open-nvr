@@ -52,7 +52,7 @@ import json
 import logging
 import signal
 import sys
-from typing import Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from .alerts import (
     DEFAULT_ALERT_SUBJECT_PREFIX,
@@ -73,7 +73,14 @@ from .tier0 import (
     is_tier0_frame, tier0_to_detections,
 )
 
+if TYPE_CHECKING:
+    from .domain_subscriber import DomainEvent
+
 logger = logging.getLogger(__name__)
+
+#: Subjects under this prefix carry contracted domain events
+#: (EVENT_CONTRACTS.md), not inference results.
+_DOMAIN_SUBJECT_PREFIX = "opennvr.events."
 
 
 class Detector(ContractMixin, NatsSubscriberMixin):
@@ -92,6 +99,15 @@ class Detector(ContractMixin, NatsSubscriberMixin):
     """
 
     manifest: AppManifest | None = None
+
+    #: Contracted domain events this app also consumes, beside its
+    #: detections: schemas (``"plate.recognized.v1"``, every camera) or
+    #: full subjects. Each arrives in :meth:`on_domain_event`, on the same
+    #: bus connection and in arrival order with the detections. The
+    #: manifest must ask for the matching scope
+    #: (``requires_scopes=["events:plate.recognized"]``): the apps bus
+    #: refuses an event family the manifest does not name.
+    event_subscriptions: list[str] = []
 
     def __init__(
         self,
@@ -143,6 +159,18 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         the :class:`Alert` objects to fire (or ``None`` / empty)."""
         raise NotImplementedError
 
+    def on_domain_event(self, event: "DomainEvent") -> Iterable[Alert] | None:
+        """Called once per contracted domain event named in
+        :attr:`event_subscriptions`, for a camera selected for the app.
+        Return or yield the :class:`Alert` objects to fire, like
+        :meth:`on_detections`. The default does nothing.
+
+        This is how one app holds detections and another app's results in
+        one place: a gate app that watches tracks for tailgating and acts
+        on ``plate.recognized.v1``, without a second process or a bus
+        connection of its own."""
+        return None
+
     def keyed_state(self, ttl: float, **kwargs: Any) -> KeyedState:
         """Convenience for ``setup()`` — see :func:`~.state.keyed_state`."""
         return _keyed_state(ttl, **kwargs)
@@ -158,6 +186,8 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         payloads are logged + skipped; a raising ``on_detections`` is
         logged + swallowed. A long-lived subscriber never dies to one
         bad message. Returns the alerts fired for this message."""
+        if subject.startswith(_DOMAIN_SUBJECT_PREFIX):
+            return self._handle_domain_raw(data, subject=subject)
         try:
             payload = json.loads(data)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -208,6 +238,9 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         be replaced before ``run()``; one swapped in later keeps the
         subscription the app started with. Any other subject is left
         exactly as configured."""
+        return self._inference_subjects() + self._event_subjects()
+
+    def _inference_subjects(self) -> list[str]:
         subjects = super()._nats_subjects()
         if subjects != [TIER0_SUBJECT]:
             return subjects
@@ -219,6 +252,51 @@ class Detector(ContractMixin, NatsSubscriberMixin):
             if inspect.getattr_static(self, name, None) is not stock:
                 return subjects
         return [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT]
+
+    def _event_subjects(self) -> list[str]:
+        """The domain-event subjects for :attr:`event_subscriptions`, in
+        order, without repeats."""
+        from .domain_subscriber import subscription_subject
+
+        out: list[str] = []
+        for name in self.event_subscriptions or ():
+            subject = subscription_subject(str(name).strip())
+            if subject and subject not in out:
+                out.append(subject)
+        return out
+
+    def _handle_domain_raw(self, data: bytes, *, subject: str) -> list[Alert]:
+        """One message from the domain-event tree: decode, check the
+        envelope, keep to the app's cameras, hand to
+        :meth:`on_domain_event`, fire what it returns. The same isolation
+        as detections: an off-contract message or a raising handler is
+        logged and skipped."""
+        from .domain_subscriber import parse_domain_event
+
+        event = parse_domain_event(data, subject=subject)
+        if event is None:
+            logger.warning("skipping off-contract message on %r", subject)
+            return []
+        # Counted before the camera check, as a detection is: "seen" says
+        # the pipe is delivering, not that the app acted.
+        self._contract_note_event()
+        if not self.camera_picked(event.camera_id):
+            return []
+        token = scoped_default_source(self._source_block) if self._source_block else None
+        try:
+            fired: list[Alert] = []
+            for alert in self.on_domain_event(event) or ():
+                self._dispatcher.fire(alert)
+                fired.append(alert)
+            if fired:
+                self._contract_note_alerts(len(fired))
+            return fired
+        except Exception:
+            logger.exception("on_domain_event failed for %s on %s", event.schema, subject)
+            return []
+        finally:
+            if token is not None:
+                reset_default_source(token)
 
     def _note_skipped_tier0(self, schema: Any) -> None:
         """Log, once per schema, a Tier-0 record skipped for not being a

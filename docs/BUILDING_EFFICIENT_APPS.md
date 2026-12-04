@@ -264,6 +264,15 @@ controller acts on the plate app's decision, and neither reads a frame.
 class. Publish with `DomainEventPublisher.publish_typed(...)`. A new
 event is added to EVENT_CONTRACTS.md first.
 
+An app that needs detections **and** domain events takes both on one
+bus connection: `event_subscriptions = [...]` and `on_domain_event(event)`
+on a `Detector`, or `@app.on_domain_event("plate.recognized.v1")` on the
+facade. It does not open a connection of its own for the second input.
+A full application (its own web server and database) sets
+`handlers_in_thread: true` so a handler that blocks does not stall the
+bus, starts the bus side with `start_in_thread()`, and reads
+`bus_status()` for its status page.
+
 **Reference.** [`examples/license-plate-recognition`](../examples/license-plate-recognition/)
 (consumes `plate.recognized.v1`, publishes `access.decided.v1`).
 [`examples/gate-controller`](../examples/gate-controller/) (acts on
