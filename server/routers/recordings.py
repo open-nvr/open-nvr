@@ -1145,6 +1145,24 @@ async def stream_playback_clip(
             detail="Clip not available for the requested range",
         )
 
+    disposition = "inline" if inline else "attachment"
+    headers = {
+        "Content-Disposition": f'{disposition}; filename="{filename}"',
+        "Cache-Control": "no-store",
+    }
+
+    if float(duration) <= CLIP_REMUX_MAX_S:
+        remuxed = await _whole_mp4(resp)
+        if remuxed is not None:
+            path_out, size, workdir = remuxed
+            return StreamingResponse(
+                _file_chunks(path_out, workdir),
+                media_type="video/mp4",
+                headers={**headers, "Content-Length": str(size)},
+            )
+        # _whole_mp4 consumed and closed the upstream; nothing left to send.
+        raise HTTPException(status_code=502, detail="Recording source unavailable")
+
     async def _stream():
         try:
             async for chunk in resp.aiter_bytes(chunk_size=256 * 1024):
@@ -1152,15 +1170,79 @@ async def stream_playback_clip(
         finally:
             await resp.aclose()
 
-    disposition = "inline" if inline else "attachment"
-    return StreamingResponse(
-        _stream(),
-        media_type="video/mp4",
-        headers={
-            "Content-Disposition": f'{disposition}; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
+    return StreamingResponse(_stream(), media_type="video/mp4", headers=headers)
+
+
+#: Clips up to this long are rewritten into an ordinary MP4 before they are
+#: sent. MediaMTX's /get answers with a FRAGMENTED MP4 whose header says the
+#: clip lasts 0 s: browsers cope, but Windows' players (and others) show the
+#: wrong length, refuse to seek, or stop early, so a downloaded screening
+#: looked cut short although every frame was in the file. The rewrite needs
+#: the whole clip on disk twice, which caps it; longer exports stream as
+#: before. Ten minutes of a 1080p camera is ~0.5 GB.
+CLIP_REMUX_MAX_S = 600.0
+
+
+async def _whole_mp4(resp) -> tuple[str, int, str] | None:
+    """Spool the upstream clip to disk and rewrite it as a plain MP4 with
+    its index first (``-c copy -movflags +faststart``: no re-encode).
+
+    Returns (path, size, workdir) for the file to send; if ffmpeg is
+    missing or fails, the clip as MediaMTX sent it. None only when the
+    upstream itself broke off. Always closes ``resp``.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    workdir = tempfile.mkdtemp(prefix="clip-export-")
+    raw = os.path.join(workdir, "raw.mp4")
+    out = os.path.join(workdir, "clip.mp4")
+    try:
+        with open(raw, "wb") as fh:
+            async for chunk in resp.aiter_bytes(chunk_size=256 * 1024):
+                fh.write(chunk)
+    except Exception as e:
+        recording_logger.warning(f"Clip export: upstream broke off: {e}")
+        shutil.rmtree(workdir, ignore_errors=True)
+        return None
+    finally:
+        await resp.aclose()
+
+    def _remux() -> bool:
+        try:
+            proc = subprocess.run(
+                ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", raw,
+                 "-map", "0", "-c", "copy", "-movflags", "+faststart", out],
+                capture_output=True, timeout=300,
+            )
+        except Exception as e:                      # no ffmpeg, timeout
+            recording_logger.warning(f"Clip export: remux skipped: {e}")
+            return False
+        if proc.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            recording_logger.warning(
+                f"Clip export: remux failed ({proc.returncode}): "
+                f"{proc.stderr.decode(errors='replace')[-300:]}")
+            return False
+        return True
+
+    send = out if await asyncio.to_thread(_remux) else raw
+    return send, os.path.getsize(send), workdir
+
+
+async def _file_chunks(path: str, workdir: str):
+    """Send a spooled clip, then delete it (also when the client leaves)."""
+    import shutil
+
+    try:
+        with open(path, "rb") as fh:
+            while True:
+                chunk = await asyncio.to_thread(fh.read, 256 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 # =============================================================================
