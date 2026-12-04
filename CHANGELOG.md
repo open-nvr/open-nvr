@@ -28,6 +28,26 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     decoded. Boxes are placed by that time, not by when the detector
     finished.
 
+- **App SDK 0.16.0: an app receives only its selected cameras' detections.**
+  A `Detector` was sent every camera's Tier-0 frames and dropped the ones
+  not selected for it after decoding them. It now subscribes one selected
+  camera at a time, and follows a change of selection within about a
+  second, without a restart.
+  - With one camera selected on a 16-camera site, an app receives 75
+    messages in 15 s where it received 1,200. It handles the same frames
+    as before.
+  - With nothing selected, or the app switched off, it subscribes to no
+    detections at all.
+  - `/health`'s `events_seen` and `last_event_age_s` now count the
+    selected cameras' frames, not every camera's.
+  - Unchanged, on every camera as before: a standalone run, an app with
+    no camera selection, an app that replaces `camera_picked` or reads
+    events itself, any `subject_pattern` other than
+    `opennvr.inference.tier0.>`, and domain events.
+  - `per_camera_subscriptions: false` in an app's config turns it off.
+  - This reduces traffic. It is not access control: the apps bus still
+    allows an app to subscribe to any camera.
+
 - **App SDK 0.15.0: detections and domain events in one app.** An
   application with two inputs (tracks, and another app's results such as a
   plate read) had to open its own bus connection for the second one, and

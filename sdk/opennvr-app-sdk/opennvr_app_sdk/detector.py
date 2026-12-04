@@ -70,7 +70,7 @@ from .state import keyed_state as _keyed_state
 from .tier0 import (
     TIER0_FRAMES_SUBJECT, TIER0_GATE_SCHEMA, TIER0_LONG_SUBJECT, TIER0_SUBJECT,
     is_tier0_event,
-    is_tier0_frame, tier0_to_detections,
+    is_tier0_frame, tier0_camera_subjects, tier0_to_detections,
 )
 
 if TYPE_CHECKING:
@@ -234,10 +234,18 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         Not narrowed when the app replaces :meth:`handle_event`,
         :meth:`_handle_raw` or :meth:`_note_skipped_tier0`, on the class or
         on the instance: it reads events itself and may want the gate
-        records. This is decided when the app starts, so a handler has to
-        be replaced before ``run()``; one swapped in later keeps the
-        subscription the app started with. Any other subject is left
-        exactly as configured."""
+        records. Any other subject is left exactly as configured.
+
+        **One camera at a time.** Once core has said which cameras are
+        selected for the app, the two subjects are subscribed per selected
+        camera (``...tier0.cam3.completed``, ``...tier0.cam3.*.>``) and not
+        for every camera: the frames of the others are not delivered at
+        all. Before, they were delivered, decoded and dropped by
+        :meth:`camera_picked`. See :meth:`_tier0_cameras` for when.
+
+        The bus loop asks again about once a second and subscribes or
+        unsubscribes the difference, so a camera selected in the catalog is
+        followed, and one taken away released, without a restart."""
         return self._inference_subjects() + self._event_subjects()
 
     def _inference_subjects(self) -> list[str]:
@@ -251,7 +259,41 @@ class Detector(ContractMixin, NatsSubscriberMixin):
             # wrapper that forwards attributes to the function it wraps.
             if inspect.getattr_static(self, name, None) is not stock:
                 return subjects
-        return [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT]
+        cameras = self._tier0_cameras()
+        if cameras is None:
+            return [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT]
+        return [s for camera in cameras for s in tier0_camera_subjects(camera)]
+
+    def _tier0_cameras(self) -> list[int] | None:
+        """The cameras to subscribe Tier-0 for, or ``None`` for "every
+        camera" (the wildcard subjects).
+
+        A list only where :meth:`camera_picked` would answer from core's
+        selection, so that what is subscribed is exactly what it would let
+        through. ``None``, and so no change from the wildcard:
+
+        * ``per_camera_subscriptions: false`` in the app's config;
+        * the app replaced :meth:`camera_picked`: it decides for itself,
+          and the SDK cannot know which cameras it will say yes to;
+        * the manifest says ``camera_picker=False``: the app works on no
+          cameras of its own, every camera is its business;
+        * no config poll is running (a standalone run, no core to ask).
+
+        Otherwise the selected cameras, in order. Empty when the app is
+        switched off in the catalog, when nothing is selected, and until
+        core has answered the first time: nothing is delivered, where
+        before everything was delivered and dropped."""
+        if getattr(self.cfg, "per_camera_subscriptions", True) is False:
+            return None
+        if inspect.getattr_static(self, "camera_picked", None) is not _STOCK_CAMERA_PICKED:
+            return None
+        if getattr(self.manifest, "camera_picker", True) is False:
+            return None
+        if self._config_poll_thread is None:
+            return None
+        if self.app_enabled is False or self.picked_cameras is None:
+            return []
+        return sorted(self.picked_cameras)
 
     def _event_subjects(self) -> list[str]:
         """The domain-event subjects for :attr:`event_subscriptions`, in
@@ -458,6 +500,12 @@ _STOCK_HANDLERS = {
     name: Detector.__dict__[name]
     for name in ("handle_event", "_handle_raw", "_note_skipped_tier0")
 }
+
+
+#: ``camera_picked`` as shipped. Tier-0 is subscribed per selected camera only
+#: for an app still running it: one that answers the question itself is given
+#: every camera's frames to answer it on.
+_STOCK_CAMERA_PICKED = ContractMixin.__dict__["camera_picked"]
 
 
 class AppRunner:

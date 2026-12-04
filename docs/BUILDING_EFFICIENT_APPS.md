@@ -95,7 +95,10 @@ consume_tier0: true
 `consume_tier0` must be a field of the app's config class as well as a
 line in the YAML; the SDK reads it from the object. The wide subject
 `opennvr.inference.>` with Tier-0 consumed delivers every object twice
-on the day a heavy detector runs on the same camera. Read `stationary`
+on the day a heavy detector runs on the same camera. On exactly this
+subject the SDK also subscribes for the selected cameras only (0.16):
+the frames of the site's other cameras are never delivered to the app,
+and a change of selection is followed without a restart. Read `stationary`
 instead of deriving it, and `track_id` instead of matching boxes
 between frames. A class Tier-0 does not track by default (a bag, a
 parcel) goes in the manifest as `tier0_labels`, and the platform

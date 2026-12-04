@@ -123,6 +123,12 @@ class BaseAppConfig:
     #: block (a database write, an HTTP call): the bus connection keeps
     #: answering the server while the handler works.
     handlers_in_thread: bool = False
+    #: Subscribe to Tier-0 one selected camera at a time, so the frames of
+    #: cameras not selected for the app are never delivered to it. Set
+    #: false to subscribe to every camera and drop the others in the app,
+    #: as before 0.16: for a site whose pipeline does not name its cameras
+    #: ``cam<N>`` on the bus.
+    per_camera_subscriptions: bool = True
 
     def __post_init__(self) -> None:
         """Fill anything the deployment already knows from the
@@ -171,6 +177,8 @@ def parse_base_config(raw: dict[str, Any], *, path: str = "config") -> dict[str,
         out["consume_tier0"] = bool(raw["consume_tier0"])
     if raw.get("handlers_in_thread") is not None:
         out["handlers_in_thread"] = bool(raw["handlers_in_thread"])
+    if raw.get("per_camera_subscriptions") is not None:
+        out["per_camera_subscriptions"] = bool(raw["per_camera_subscriptions"])
     return out
 
 
