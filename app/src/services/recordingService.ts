@@ -50,6 +50,19 @@ export const recordingService = {
   // (YYYY-MM-DD). Powers the DVR playback timeline (footage/gap blocks +
   // wall-clock seeking). The browser computes local midnight -> next local
   // midnight explicitly so the server never has to guess the day boundary.
+  // Footage stored per 2-minute bucket for a LOCAL day (bytes + seconds).
+  // Powers the playback page's hourly archive grid.
+  // Explicit day bounds, as getSegments sends: the browser's zone name may be
+  // unknown to the server ("Asia/Calcutta").
+  getFootage: (cameraId: number, date: string) =>
+    api.get(`/api/v1/recordings/footage/${cameraId}`, {
+      params: {
+        date,
+        tz: browserTz(),
+        start: new Date(localDayStart(date)).toISOString(),
+        end: new Date(localDayEnd(date)).toISOString(),
+      },
+    }),
   getSegments: (cameraId: number, date?: string) => {
     const params: Record<string, any> = { tz: browserTz() }
     if (date) {

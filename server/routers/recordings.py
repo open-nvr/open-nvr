@@ -2050,6 +2050,85 @@ async def get_day_segments(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/footage/{camera_id}")
+async def get_day_footage(
+    camera_id: int,
+    date: str | None = Query(
+        default=None,
+        description="Day in YYYY-MM-DD (interpreted in `tz`). Defaults to today.",
+    ),
+    start: str | None = Query(
+        default=None, description="Explicit day start (ISO 8601), overrides date"
+    ),
+    end: str | None = Query(
+        default=None, description="Explicit day end (ISO 8601), overrides date"
+    ),
+    tz: str | None = Query(
+        default=None,
+        description="IANA timezone for interpreting `date` (default: server local)",
+    ),
+    request: Request = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Footage stored for a camera on one LOCAL day, in fixed buckets.
+
+    Feeds the playback page's hourly archive grid: ``bytes[i]`` and
+    ``seconds[i]`` are the footage stored for the ``bucket_seconds`` slice
+    starting at ``start + i * bucket_seconds``. Served from the recordings DB
+    index only; an unindexed camera gets all-zero buckets and the grid falls
+    back to the day's segments for where footage exists.
+    """
+    user_obj = await _authenticate_request(request, db)
+    if not user_obj:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    _require_camera_view(user_obj, camera, db)
+
+    from services.recording_query_service import (
+        FOOTAGE_BUCKET_SECONDS,
+        footage_buckets,
+        local_day_bounds,
+        resolve_query_tz,
+    )
+
+    query_tz = resolve_query_tz(tz)
+    target_date = date or datetime.now(query_tz).strftime("%Y-%m-%d")
+    # The browser's own day bounds win: its zone name may be one the server's
+    # tz database lacks (Chrome reports "Asia/Calcutta"), which would shift
+    # every bucket by the UTC offset.
+    if start and end:
+        try:
+            range_start = datetime.fromisoformat(start.replace("Z", "+00:00"))
+            range_end = datetime.fromisoformat(end.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid start/end format")
+        if range_start.tzinfo is None or range_end.tzinfo is None:
+            raise HTTPException(status_code=400, detail="start/end need a UTC offset")
+        if not timedelta(hours=1) <= range_end - range_start <= timedelta(hours=26):
+            raise HTTPException(status_code=400, detail="start/end must span one day")
+    else:
+        try:
+            range_start, range_end = local_day_bounds(target_date, query_tz)
+        except (ValueError, IndexError):
+            raise HTTPException(status_code=400, detail="Invalid date format")
+
+    buckets = footage_buckets(
+        db, camera_id, range_start, range_end, FOOTAGE_BUCKET_SECONDS
+    )
+    return {
+        "camera_id": camera_id,
+        "date": target_date,
+        "start": range_start.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "bucket_seconds": FOOTAGE_BUCKET_SECONDS,
+        "bytes": [round(b) for b in buckets["bytes"]],
+        "seconds": [round(x, 1) for x in buckets["seconds"]],
+    }
+
+
 # =============================================================================
 # Date-Grouped Recordings - User-friendly aggregation
 # =============================================================================
