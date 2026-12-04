@@ -1014,3 +1014,498 @@ def test_tier0_stream_through_the_raw_handler_frame_gate_interleaved():
         det._handle_raw(_json.dumps(payload).encode(), subject=subject)
     assert [len(f) for f in det.frames] == [2, 2, 1]     # never a 0 in between
     assert det._events_seen == 3
+
+
+
+# ── Tier-0: subscribed without the gate records ────────────────────
+
+_NARROWED = ["opennvr.inference.tier0.*.completed", "opennvr.inference.tier0.*.*.>"]
+
+
+def _subjects(det_cls=_EchoDetector, **cfg):
+    return det_cls(_cfg(**cfg), AlertDispatcher([_RecorderChannel()]))._nats_subjects()
+
+
+def _nats_match(pattern: str, subject: str) -> bool:
+    """NATS subject matching, token by token."""
+    p, s = pattern.split("."), subject.split(".")
+    for i, tok in enumerate(p):
+        if tok == ">":
+            return len(s) > i
+        if i >= len(s) or (tok != "*" and tok != s[i]):
+            return False
+    return len(p) == len(s)
+
+
+def _deliveries(patterns, subject) -> int:
+    return sum(1 for p in patterns if _nats_match(p, subject))
+
+
+def test_wide_tier0_subject_is_subscribed_without_the_gate_records():
+    """The shipped configs name opennvr.inference.tier0.>; the gate records
+    on it are dropped anyway, so the app does not ask for them."""
+    assert _subjects(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True) == _NARROWED
+    # Whatever consume_tier0 says: with it off every Tier-0 record is dropped.
+    assert _subjects(subject_pattern="opennvr.inference.tier0.>") == _NARROWED
+
+
+def test_the_config_and_manifest_keep_what_the_app_asked_for():
+    det = _EchoDetector(_cfg(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True),
+                        AlertDispatcher([_RecorderChannel()]))
+    det._nats_subjects()
+    assert det.cfg.subject_pattern == "opennvr.inference.tier0.>"
+
+
+@_pytest.mark.parametrize("pattern", [
+    "opennvr.inference.>",                       # adapters too: left alone
+    "opennvr.inference.tier0.cam1.completed",    # already specific
+    "opennvr.inference.tier0.cam1.>",
+    "opennvr.inference.tier0.*.completed",
+    "opennvr.inference.tier0.*.gate",            # someone who wants gate records
+    "opennvr.inference.tier0.*.>",
+    "opennvr.inference.yolov8.>",
+])
+def test_other_subjects_are_left_as_configured(pattern):
+    assert _subjects(subject_pattern=pattern, consume_tier0=True) == [pattern]
+
+
+@_pytest.mark.parametrize("subject, wide, narrowed", [
+    # what the detect-pipeline publishes today
+    ("opennvr.inference.tier0.cam1.completed", 1, 1),
+    ("opennvr.inference.tier0.cam-dock.completed", 1, 1),
+    ("opennvr.inference.tier0.cam1.gate", 1, 0),              # the one thing left out
+    # a camera id with a dot (pipeline run outside core): still delivered, once
+    ("opennvr.inference.tier0.front.door.completed", 1, 1),
+    ("opennvr.inference.tier0.192.168.1.20.completed", 1, 1),
+    ("opennvr.inference.tier0.front.door.gate", 1, 1),        # dropped in handle_event, as before
+    # a subject shape a later pipeline might add: still delivered, once
+    ("opennvr.inference.tier0.cam1.sub.completed", 1, 1),
+    ("opennvr.inference.tier0.cam1.frame.v2", 1, 1),
+    # not Tier-0
+    ("opennvr.inference.yolov8.cam1.completed", 0, 0),
+])
+def test_what_the_narrowed_subscription_is_delivered(subject, wide, narrowed):
+    """Never twice, and nothing lost but <camera>.gate."""
+    assert _deliveries(["opennvr.inference.tier0.>"], subject) == wide
+    assert _deliveries(_NARROWED, subject) == narrowed
+
+
+def test_an_app_that_reads_events_itself_keeps_the_wide_subject():
+    """It replaced a handler (an indexer, a relay, a gate-record counter):
+    it may want the gate records, so what it asked for is what it gets."""
+    class _Whole(_EchoDetector):
+        def handle_event(self, event):
+            return []
+
+    class _CallsSuper(_EchoDetector):            # gate-controller, LPR do this
+        def handle_event(self, event):
+            return super().handle_event(event)
+
+    class _Raw(_EchoDetector):
+        def _handle_raw(self, data, *, subject=""):
+            return []
+
+    class _CountsSkipped(_EchoDetector):
+        def _note_skipped_tier0(self, schema):
+            pass
+
+    for cls in (_Whole, _CallsSuper, _Raw, _CountsSkipped):
+        assert _subjects(cls, subject_pattern="opennvr.inference.tier0.>",
+                         consume_tier0=True) == ["opennvr.inference.tier0.>"], cls.__name__
+
+
+def test_a_handler_wrapped_on_the_instance_also_keeps_the_wide_subject():
+    det = _EchoDetector(_cfg(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True),
+                        AlertDispatcher([_RecorderChannel()]))
+    assert det._nats_subjects() == _NARROWED
+    original = det.handle_event
+    det.handle_event = lambda event: original(event)
+    assert det._nats_subjects() == ["opennvr.inference.tier0.>"]
+
+
+def test_a_loaded_config_is_narrowed_like_a_hand_built_one(tmp_path):
+    """Through the real loader, not a SimpleNamespace: the path an app takes."""
+    from opennvr_app_sdk import BaseAppConfig, load_app_config
+    cfg_file = tmp_path / "config.yml"
+    cfg_file.write_text('nats_url: "nats://x:4222"\n'
+                        'subject_pattern: "opennvr.inference.tier0.>"\nconsume_tier0: true\n')
+    cfg = load_app_config(str(cfg_file), BaseAppConfig)
+    cfg.contract_port, cfg.contract_bind_host = 0, "127.0.0.1"
+    det = _EchoDetector(cfg, AlertDispatcher([_RecorderChannel()]))
+    assert det._nats_subjects() == _NARROWED
+
+
+def test_a_frame_from_a_dotted_camera_id_is_still_processed():
+    """Delivered on the second subject, then handled like any frame."""
+    import json as _json
+    det = _FrameRecorder(_cfg(consume_tier0=True, subject_pattern="opennvr.inference.tier0.>"),
+                         AlertDispatcher([_RecorderChannel()]))
+    ev = _tier0_ev()
+    ev["camera_id"] = "front.door"
+    subject = "opennvr.inference.tier0.front.door.completed"
+    assert _deliveries(det._nats_subjects(), subject) == 1
+    det._handle_raw(_json.dumps(ev).encode(), subject=subject)
+    assert [len(f) for f in det.frames] == [1]
+
+
+def test_a_handler_patched_onto_the_base_class_also_keeps_the_wide_subject(monkeypatch):
+    """A tracing wrapper or a test spy set on Detector itself: every
+    instance then runs a replaced handler, and none is narrowed."""
+    from opennvr_app_sdk import Detector
+    original = Detector.handle_event
+    monkeypatch.setattr(Detector, "handle_event", lambda self, event: original(self, event))
+    assert _subjects(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True) == [
+        "opennvr.inference.tier0.>"]
+
+
+def test_asking_for_the_subjects_is_quiet_and_repeatable(caplog):
+    """It is a getter: the loop logs what it subscribed to, once."""
+    det = _EchoDetector(_cfg(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True),
+                        AlertDispatcher([_RecorderChannel()]))
+    with caplog.at_level("DEBUG", logger="opennvr_app_sdk.detector"):
+        assert det._nats_subjects() == det._nats_subjects() == _NARROWED
+    assert caplog.records == []
+
+
+def test_what_the_narrowing_leaves_out_is_stated_exactly():
+    """One or two tokens after tier0, other than <camera>.completed: not
+    delivered. The docs say so; this pins it."""
+    for subject in ("opennvr.inference.tier0.cam1.gate",
+                    "opennvr.inference.tier0.cam1.audit",
+                    "opennvr.inference.tier0.cam1.completed_v2",
+                    "opennvr.inference.tier0.status"):
+        assert _deliveries(["opennvr.inference.tier0.>"], subject) == 1
+        assert _deliveries(_NARROWED, subject) == 0, subject
+
+
+def test_the_narrowed_subjects_fit_what_the_pipeline_and_core_use():
+    """The subjects the detect-pipeline publishes on, and the one core's own
+    consumer subscribes to, taken from their source (neither is a dependency
+    of the SDK, and the pipeline does not import without its model stack).
+
+    The pipeline's ``*subject_for`` functions are lifted out of bus.py and
+    CALLED, so renaming a parameter or building the string another way does
+    not fail this; only a different subject does. Skipped outside the repo."""
+    import ast
+    import pathlib
+
+    from opennvr_app_sdk import TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT, TIER0_SUBJECT
+    assert [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT] == _NARROWED
+    assert TIER0_SUBJECT == "opennvr.inference.tier0.>"
+
+    root = pathlib.Path(__file__).resolve().parents[3]
+    bus = root / "detect-pipeline/detect_pipeline/bus.py"
+    consumer = root / "server/services/tier0_track_consumer.py"
+    if not (bus.is_file() and consumer.is_file()):
+        _pytest.skip("detect-pipeline and server are not next to the SDK here")
+
+    # Module-level string constants and the subject functions, nothing else.
+    tree = ast.parse(bus.read_text())
+    keep = [node for node in tree.body
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str))
+            or (isinstance(node, ast.FunctionDef) and node.name.endswith("subject_for"))]
+    scope: dict = {}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), str(bus), "exec"), scope)  # noqa: S102
+    published = {name: fn("cam1") for name, fn in scope.items()
+                 if callable(fn) and name.endswith("subject_for")}
+    if "subject_for" not in published:
+        _pytest.skip("bus.py no longer has subject_for(): this check needs rewriting")
+
+    assert _deliveries(_NARROWED, published["subject_for"]) == 1, (
+        f"a stock Detector is not sent the pipeline's frames on {published['subject_for']}")
+    # Whatever else the pipeline publishes and a stock Detector is not sent
+    # may only be the gate record. A new subject there fails here, on
+    # purpose: decide whether apps need it, then update the SDK's subjects.
+    undelivered = {s for s in published.values() if _deliveries(_NARROWED, s) == 0}
+    assert undelivered <= {"opennvr.inference.tier0.cam1.gate"}, (
+        f"detect-pipeline publishes on {sorted(undelivered)}, which a stock Detector "
+        "does not subscribe to")
+    assert all(_deliveries(_NARROWED, s) <= 1 for s in published.values())
+    assert TIER0_FRAMES_SUBJECT in consumer.read_text(), (
+        "core's tier0_track_consumer no longer names the SDK's frames subject")
+
+
+# ── The stock-handler check against wrappers ───────────────────────
+
+class _Proxy:
+    """A transparent wrapper in the style of wrapt's FunctionWrapper (what
+    tracing libraries install): a descriptor whose bound form forwards every
+    attribute, ``__func__`` included, to the function it wraps."""
+
+    def __init__(self, wrapped, calls):
+        self._wrapped, self._calls = wrapped, calls
+
+    def __get__(self, instance, owner):
+        if instance is None:
+            return self
+        return _BoundProxy(self._wrapped.__get__(instance, owner), self._calls)
+
+    def __getattr__(self, name):
+        return getattr(self._wrapped, name)
+
+
+class _BoundProxy:
+    def __init__(self, bound, calls):
+        self._bound, self._calls = bound, calls
+
+    def __call__(self, *a, **kw):
+        self._calls.append(a)
+        return self._bound(*a, **kw)
+
+    def __getattr__(self, name):                 # __func__, __self__, __name__ ...
+        return getattr(self._bound, name)
+
+
+@_pytest.mark.parametrize("name", ["handle_event", "_handle_raw", "_note_skipped_tier0"])
+def test_a_transparent_proxy_on_the_base_class_keeps_the_wide_subject(monkeypatch, name):
+    """Its bound form's __func__ IS the stock function; the check must not
+    take that for an untouched handler."""
+    from opennvr_app_sdk import Detector
+    calls: list = []
+    monkeypatch.setattr(Detector, name, _Proxy(Detector.__dict__[name], calls))
+    det = _EchoDetector(_cfg(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True),
+                        AlertDispatcher([_RecorderChannel()]))
+    assert getattr(det, name).__func__ is not None          # the proxy does forward it
+    assert det._nats_subjects() == ["opennvr.inference.tier0.>"]
+
+
+def test_a_proxy_on_a_subclass_or_instance_keeps_the_wide_subject():
+    from opennvr_app_sdk import Detector
+
+    class _Traced(_EchoDetector):
+        handle_event = _Proxy(Detector.__dict__["handle_event"], [])
+
+    assert _subjects(_Traced, subject_pattern="opennvr.inference.tier0.>",
+                     consume_tier0=True) == ["opennvr.inference.tier0.>"]
+    det = _EchoDetector(_cfg(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True),
+                        AlertDispatcher([_RecorderChannel()]))
+    det._handle_raw = _BoundProxy(det._handle_raw, [])
+    assert det._nats_subjects() == ["opennvr.inference.tier0.>"]
+
+
+def test_an_ordinary_subclass_is_still_narrowed():
+    """on_detections, setup, state_snapshot, extra methods: none of them is
+    a handler, so every real detector app keeps the saving."""
+    class _App(_EchoDetector):
+        def setup(self):
+            self.n = 0
+
+        def on_detections(self, camera_id, detections, event):
+            return []
+
+        def helper(self):
+            return 1
+
+    class _Deeper(_App):
+        pass
+
+    for cls in (_App, _Deeper):
+        assert _subjects(cls, subject_pattern="opennvr.inference.tier0.>",
+                         consume_tier0=True) == _NARROWED
+
+
+def test_a_facade_app_is_narrowed(tmp_path):
+    """The App facade compiles to a Detector subclass; it is how most apps
+    are written, so it must get the narrowed subjects through its own
+    config loader and default subject."""
+    from opennvr_app_sdk import App
+    app = App("subject-check", name="Subject Check")
+
+    cfg_file = tmp_path / "config.yml"
+    cfg_file.write_text('nats_url: "nats://x:4222"\n')
+    cfg = app.load_config(str(cfg_file))
+    assert cfg.subject_pattern == "opennvr.inference.tier0.>"      # what it asks for
+    cfg.contract_port, cfg.contract_bind_host = 0, "127.0.0.1"
+    det = app.detector_class()(cfg, AlertDispatcher([_RecorderChannel()]))
+    assert det._nats_subjects() == _NARROWED
+    assert app.manifest().subscribes == "opennvr.inference.tier0.>"
+
+
+# ── Randomized: the two subjects against the wide one ──────────────
+
+def test_narrowed_delivery_equals_wide_minus_short_non_frame_subjects():
+    """For any subject: never delivered twice; delivered exactly when the
+    wide subject would deliver it and it is not a one- or two-token subject
+    other than <camera>.completed."""
+    import random
+    rng = random.Random(1136)
+    tokens = ["cam1", "cam22", "front", "door", "completed", "gate", "audit", "sub",
+              "v2", "192", "168", "completed_v2", "a-b", "x_y"]
+    prefixes = ["opennvr.inference.tier0", "opennvr.inference.yolov8", "opennvr.inference",
+                "opennvr.tier0", "opennvr.alerts.app"]
+    checked = 0
+    for _ in range(4000):
+        prefix = rng.choice(prefixes)
+        tail = [rng.choice(tokens) for _ in range(rng.randint(0, 5))]
+        subject = ".".join([prefix] + tail)
+        wide = _deliveries(["opennvr.inference.tier0.>"], subject)
+        narrowed = _deliveries(_NARROWED, subject)
+        assert narrowed <= 1, subject
+        after = subject.split(".")[3:] if subject.startswith("opennvr.inference.tier0.") else None
+        if not wide:
+            assert narrowed == 0, subject
+            continue
+        short_non_frame = len(after) <= 2 and not (len(after) == 2 and after[1] == "completed")
+        assert narrowed == (0 if short_non_frame else 1), subject
+        checked += 1
+    assert checked > 500
+
+
+# ── The real subscribe loop over a broker that matches like NATS ───
+
+class _Broker:
+    """An in-process stand-in for the NATS server: subscriptions, and
+    delivery by NATS subject matching. One message per matching
+    subscription, as the server does."""
+
+    def __init__(self):
+        self.subs: list = []
+        self.subscribed: list[str] = []
+
+    async def connect(self, **kwargs):
+        return _BrokerClient(self)
+
+    async def publish(self, subject: str, data: bytes):
+        for pattern, cb in list(self.subs):
+            if _nats_match(pattern, subject):
+                await cb(SimpleNamespace(subject=subject, data=data))
+
+
+class _BrokerClient:
+    def __init__(self, broker):
+        self._broker = broker
+        self.is_closed = False
+
+    async def subscribe(self, subject, cb=None, **kwargs):
+        self._broker.subs.append((subject, cb))
+        self._broker.subscribed.append(subject)
+        return SimpleNamespace(unsubscribe=lambda: None)
+
+    async def drain(self):
+        self.is_closed = True
+
+    async def close(self):
+        self.is_closed = True
+
+
+def _run_loop_over_broker(det_cls, stream, monkeypatch, **cfg):
+    """Run det_cls's real _run_nats_loop against a _Broker, publish
+    ``stream`` ([(subject, payload)]), return (detector, broker)."""
+    import asyncio
+    import json as _json
+    import sys as _sys
+
+    broker = _Broker()
+    monkeypatch.setitem(_sys.modules, "nats", SimpleNamespace(connect=broker.connect))
+    det = det_cls(_cfg(nats_url="nats://broker:4222", nats_token=None, **cfg),
+                  AlertDispatcher([_RecorderChannel()]))
+
+    async def scenario():
+        loop_task = asyncio.create_task(det._run_nats_loop(once=False))
+        for _ in range(200):                      # until the app has subscribed
+            if broker.subs:
+                break
+            await asyncio.sleep(0.005)
+        assert broker.subs, "the loop never subscribed"
+        for subject, payload in stream:
+            await broker.publish(subject, _json.dumps(payload).encode())
+        for _ in range(200):                      # let the loop drain its queue
+            await asyncio.sleep(0.005)
+            if getattr(det, "_drained", lambda: True)():
+                break
+        await asyncio.sleep(0.05)
+        det.stop()
+        loop_task.cancel()
+        try:
+            await loop_task
+        except BaseException:                     # noqa: BLE001
+            pass
+
+    asyncio.run(scenario())
+    return det, broker
+
+
+def _camera_stream():
+    """What three cameras put on the bus: a frame and a gate record per
+    processed frame. cam1 and cam2 as core names them, plus a dotted id."""
+    def frame(cam, n):
+        ev = _tier0_ev()
+        ev["camera_id"] = cam
+        ev["tracks"] = [dict(ev["tracks"][0], id=i) for i in range(n)]
+        return ev
+
+    def gate(cam):
+        ev = _gate_ev()
+        ev["camera_id"] = cam
+        return ev
+
+    stream = []
+    for cam, counts in (("cam1", [2, 2, 2, 1, 1]), ("cam2", [3, 3]), ("front.door", [1, 1, 1])):
+        for n in counts:
+            stream.append((f"opennvr.inference.tier0.{cam}.completed", frame(cam, n)))
+            stream.append((f"opennvr.inference.tier0.{cam}.gate", gate(cam)))
+    # Other traffic on the bus that a Tier-0-only app must not be sent.
+    stream.append(("opennvr.inference.yolov8.cam1.completed", _event(4)))
+    return stream
+
+
+class _PerCamera(_EchoDetector):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.series: dict = {}
+        self.delivered: list[str] = []
+
+    def on_detections(self, camera_id, detections, event):
+        self.series.setdefault(camera_id, []).append(len(detections))
+        return []
+
+
+def test_real_loop_narrowed_gets_every_frame_once_and_no_core_gate_record(monkeypatch):
+    stream = _camera_stream()
+    det, broker = _run_loop_over_broker(
+        _PerCamera, stream, monkeypatch,
+        subject_pattern="opennvr.inference.tier0.>", consume_tier0=True)
+    assert broker.subscribed == _NARROWED
+    # Every frame, in order, once; never an empty frame from a gate record.
+    assert det.series == {"cam1": [2, 2, 2, 1, 1], "cam2": [3, 3], "front.door": [1, 1, 1]}
+    assert det._events_seen == 10
+    # What the broker sent the app: 10 frames + the 3 gate records of the
+    # dotted camera id, out of 21 published.
+    sent = [s for s, _ in stream if _deliveries(broker.subscribed, s)]
+    assert len(sent) == 13
+    assert not [s for s in sent if s.endswith(".gate") and ".front.door." not in s]
+
+
+def test_real_loop_same_results_narrowed_and_wide(monkeypatch):
+    """An app that replaces handle_event (and calls the stock one) stays on
+    the wide subject: it is sent everything, and ends with the same counts."""
+    class _Wide(_PerCamera):
+        def handle_event(self, event):
+            return super().handle_event(event)
+
+    stream = _camera_stream()
+    narrowed, nb = _run_loop_over_broker(
+        _PerCamera, stream, monkeypatch,
+        subject_pattern="opennvr.inference.tier0.>", consume_tier0=True)
+    wide, wb = _run_loop_over_broker(
+        _Wide, stream, monkeypatch,
+        subject_pattern="opennvr.inference.tier0.>", consume_tier0=True)
+    assert wb.subscribed == ["opennvr.inference.tier0.>"]
+    assert narrowed.series == wide.series
+    assert narrowed._events_seen == wide._events_seen == 10
+    assert sum(_deliveries(wb.subscribed, s) for s, _ in stream) == 20     # all of Tier-0
+    assert sum(_deliveries(nb.subscribed, s) for s, _ in stream) == 13
+
+
+def test_real_loop_other_subjects_behave_as_before(monkeypatch):
+    """The wide inference subject is not touched: adapter events and Tier-0
+    both arrive, gate records are dropped in handle_event."""
+    stream = _camera_stream()
+    det, broker = _run_loop_over_broker(
+        _PerCamera, stream, monkeypatch,
+        subject_pattern="opennvr.inference.>", consume_tier0=True)
+    assert broker.subscribed == ["opennvr.inference.>"]
+    assert det.series["cam1"] == [2, 2, 2, 1, 1]
+    assert det.series["cam-1"] == [4]                        # the adapter event too
+    assert det._events_seen == 11

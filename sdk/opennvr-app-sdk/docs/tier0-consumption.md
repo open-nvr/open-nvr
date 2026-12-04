@@ -81,6 +81,40 @@ false for the gate record, and for any other schema true only when it carries
 a `tracks` list. Subscribing to `opennvr.inference.tier0.*.completed` avoids
 receiving gate records at all.
 
+A stock `Detector` does that for you. A `subject_pattern` of
+`opennvr.inference.tier0.>` is subscribed as two subjects:
+
+* `opennvr.inference.tier0.*.completed`, the detection frames;
+* `opennvr.inference.tier0.*.*.>`, every longer Tier-0 subject: a camera id
+  with a dot in it (a detect-pipeline run outside core), or a longer subject
+  shape a later pipeline adds.
+
+No message matches both. For the app, the only change is the traffic: about
+half as many Tier-0 messages.
+
+What the two leave out, exactly: `<camera>.gate`, and any other subject of the
+form `<camera>.<kind>` that is not `<camera>.completed`. Tier-0 publishes no
+such subject today. If a later pipeline adds one (say `<camera>.audit`), a stock
+`Detector` will not receive it, and will not log a warning about it, until the
+SDK's two subjects are updated.
+
+Conditions, so you know when gate records still arrive:
+
+* Only the exact subject `opennvr.inference.tier0.>` is narrowed. On
+  `opennvr.inference.>`, `opennvr.inference.tier0.cam1.>` or anything else, the
+  app gets what it asked for.
+* An app that replaces `handle_event`, `_handle_raw` or `_note_skipped_tier0`
+  (including one that calls `super()`) keeps the wide subject: it reads events
+  itself and may want the gate records. It still needs `is_tier0_frame`. This is
+  decided when the app starts, so replace the handler before `run()`.
+* A gate record for a dotted camera id (`front.door.gate`) is still delivered,
+  and dropped in `handle_event` as before.
+
+`/manifest` and `cfg.subject_pattern` keep saying `opennvr.inference.tier0.>`:
+they are what the app asked for. The `started: subject=` log line names the
+subjects actually subscribed, which is what to use with `nats sub` when
+debugging.
+
 ## Using the SDK helpers
 
 The App SDK provides both primitives so you don't re-implement them:

@@ -46,8 +46,23 @@ Three traps live in that payload:
 and no `tracks`, so code that reads every Tier-0 message as a frame sees
 an empty scene between real frames.
 
-* A `Detector` with `consume_tier0` skips them: they never reach
-  `on_detections` and do not refresh `/health`.
+* A stock `Detector` with `consume_tier0` skips them: they never reach
+  `on_detections` and do not refresh `/health`. On
+  `subject_pattern: opennvr.inference.tier0.>` it is not sent them
+  either: it subscribes to `opennvr.inference.tier0.*.completed` and
+  `opennvr.inference.tier0.*.*.>`. The second one keeps camera ids that
+  contain a dot working.
+  - What that leaves out is `<camera>.gate`, and any other subject of the
+    form `<camera>.<kind>` that is not `<camera>.completed`. Tier-0
+    publishes no such subject today. If a later pipeline adds one, a
+    stock `Detector` will not receive it until the SDK is updated.
+  - This holds only for that exact subject, and only while the app does
+    not replace `handle_event`, `_handle_raw` or `_note_skipped_tier0`
+    (before it starts). An app that does, even one that calls `super()`,
+    or one on `opennvr.inference.>`, still receives gate records.
+  - `/manifest` and the config still show `opennvr.inference.tier0.>`.
+    That is what the app asked for; the `started: subject=` log line
+    names the subjects actually subscribed.
 * A whole-event app checks `opennvr_app_sdk.is_tier0_frame(event)` before
   reading `tracks`, or subscribes to `opennvr.inference.tier0.*.completed`.
 

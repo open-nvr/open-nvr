@@ -30,6 +30,12 @@ ADAPTER = "tier0"
 SCHEMA = "opennvr.tier0.v1"
 
 
+# Subjects are a contract with subscribers. The App SDK subscribes a stock
+# Detector to "<camera>.completed" plus every subject three or more tokens
+# long after "tier0" (opennvr_app_sdk/tier0.py: TIER0_FRAMES_SUBJECT,
+# TIER0_LONG_SUBJECT), and core's track consumer to "*.completed". A new
+# record kind on "<camera>.<something>" reaches neither until those are
+# updated; the gate record below is left out on purpose.
 def subject_for(camera_id: str) -> str:
     return f"opennvr.inference.{ADAPTER}.{camera_id}.completed"
 

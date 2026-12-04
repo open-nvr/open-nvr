@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as _dt
+import inspect
 import json
 import logging
 import signal
@@ -67,7 +68,9 @@ from .nats_loop import NatsSubscriberMixin
 from .state import KeyedState
 from .state import keyed_state as _keyed_state
 from .tier0 import (
-    TIER0_GATE_SCHEMA, is_tier0_event, is_tier0_frame, tier0_to_detections,
+    TIER0_FRAMES_SUBJECT, TIER0_GATE_SCHEMA, TIER0_LONG_SUBJECT, TIER0_SUBJECT,
+    is_tier0_event,
+    is_tier0_frame, tier0_to_detections,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,6 +170,55 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         except Exception:
             logger.exception("handle_event failed for subject=%s", subject)
             return []
+
+    def _nats_subjects(self) -> list[str]:
+        """The subjects to subscribe to. A config that names all of Tier-0
+        (``opennvr.inference.tier0.>``) is subscribed as two narrower
+        subjects, so that the gate's decision records on ``<camera>.gate``
+        are not delivered.
+
+        * ``opennvr.inference.tier0.*.completed``: the detection frames.
+        * ``opennvr.inference.tier0.*.*.>``: every longer Tier-0 subject.
+          A camera id with a dot in it (a detect-pipeline run outside
+          core) publishes there, and so would a longer subject shape a
+          later pipeline adds. Those arrive as before, and an unknown
+          schema among them still gets its one warning.
+
+        What is left out, exactly: any subject of one or two tokens after
+        ``tier0`` other than ``<camera>.completed``. Today that is
+        ``<camera>.gate`` and nothing else. A later pipeline that adds a
+        record on, say, ``<camera>.audit`` would not reach a stock Detector,
+        and would not be warned about; adding one means updating the two
+        subjects here (detect-pipeline's bus.py says so next to its own).
+
+        The two never overlap, so nothing arrives twice. The gate record is
+        published once per processed frame with tracks, and
+        :meth:`handle_event` drops it, so receiving it only cost a delivery
+        and a JSON decode: about half of an app's Tier-0 traffic. Done
+        here, in one place, so every app gains it with the config and
+        manifest it already has. ``cfg.subject_pattern`` and the manifest's
+        ``subscribes`` keep the wide subject: they say what the app asked
+        for. The NATS loop's "started: subject=" line names what is
+        subscribed.
+
+        Not narrowed when the app replaces :meth:`handle_event`,
+        :meth:`_handle_raw` or :meth:`_note_skipped_tier0`, on the class or
+        on the instance: it reads events itself and may want the gate
+        records. This is decided when the app starts, so a handler has to
+        be replaced before ``run()``; one swapped in later keeps the
+        subscription the app started with. Any other subject is left
+        exactly as configured."""
+        subjects = super()._nats_subjects()
+        if subjects != [TIER0_SUBJECT]:
+            return subjects
+        for name, stock in _STOCK_HANDLERS.items():
+            # Looked up statically (no descriptors, no __getattr__): what is
+            # stored for the name must BE the shipped function. Reading
+            # ``.__func__`` off the bound method would be fooled by a proxy
+            # wrapper that forwards attributes to the function it wraps.
+            if inspect.getattr_static(self, name, None) is not stock:
+                return subjects
+        return [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT]
 
     def _note_skipped_tier0(self, schema: Any) -> None:
         """Log, once per schema, a Tier-0 record skipped for not being a
@@ -293,6 +345,17 @@ class Detector(ContractMixin, NatsSubscriberMixin):
 
 
 # ── CLI runner ──────────────────────────────────────────────────────
+
+
+#: Detector's own handlers as shipped, captured at import. ``_nats_subjects``
+#: narrows the Tier-0 subject only for an app still running all three: a
+#: comparison against ``Detector`` at call time would miss a handler patched
+#: onto the base class itself (a tracing wrapper, a test spy). The lookup
+#: there is static, so a proxy that imitates the function does not pass.
+_STOCK_HANDLERS = {
+    name: Detector.__dict__[name]
+    for name in ("handle_event", "_handle_raw", "_note_skipped_tier0")
+}
 
 
 class AppRunner:

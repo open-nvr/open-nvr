@@ -36,6 +36,25 @@ from typing import Any, Awaitable, Callable
 
 TIER0_ADAPTER = "tier0"
 TIER0_SUBJECT_PREFIX = "opennvr.inference.tier0."
+TIER0_SUBJECT = "opennvr.inference.tier0.>"
+"""Everything Tier-0 publishes: detection frames and gate decision records."""
+
+TIER0_FRAMES_SUBJECT = "opennvr.inference.tier0.*.completed"
+"""Detection frames alone (``<camera>.completed``), for a camera id that is one
+subject token. Core issues ``cam<N>``, and its own Tier-0 consumer subscribes
+to this same pattern."""
+
+TIER0_LONG_SUBJECT = "opennvr.inference.tier0.*.*.>"
+"""Every Tier-0 subject of three or more tokens after ``tier0``: a camera id
+that contains a dot (a detect-pipeline run outside core), or a longer subject
+shape a later pipeline adds. No subject matches both this and
+``TIER0_FRAMES_SUBJECT``.
+
+The two together are what a stock ``Detector`` subscribes to in place of
+``TIER0_SUBJECT``. What they leave out: ``<camera>.gate``, and any other
+subject of one or two tokens after ``tier0`` that is not ``<camera>.completed``.
+Today the pipeline publishes no such subject but ``<camera>.gate``."""
+
 #: The gate's decision record: published on ``<camera>.gate``, in the same
 #: subject tree and with the same ``adapter`` as detection frames, but it is
 #: an audit of what the gate decided and carries no ``tracks``.
