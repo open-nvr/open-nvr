@@ -26,6 +26,8 @@ install.
 """
 from __future__ import annotations
 
+import gzip
+import json
 import os
 import sys
 import textwrap
@@ -553,16 +555,17 @@ def test_a_departing_worker_is_popped_before_it_is_stopped(roster):
 # ── the app prunes its own session logs ────────────────────────────
 
 
-def _log_writer(tmp_path, days=90):
+def _log_writer(tmp_path, days=90, max_mb=1024):
     """``on_session_log`` + ``_prune_session_logs``, bound to a stub."""
-    ns = {"Path": Path, "log": _Log(), "time": _time,
-          "_json_dumps": lambda v: "{}"}
+    ns = {"Path": Path, "log": _Log(), "time": _time, "gzip": gzip,
+          "_json_dumps": lambda v: json.dumps(v)}
     exec(compile(_slice("def on_session_log(self, handle: str, record: dict)",
                         "# \u2500\u2500 inference \u2500\u2500"),
                  "<app>", "exec"), ns)  # noqa: S102
     app = SimpleNamespace(
         config=SimpleNamespace(session_log_dir=str(tmp_path),
-                               session_log_days=days),
+                               session_log_days=days,
+                               session_log_max_mb=max_mb),
         _session_logs_swept=0.0,
     )
     app.on_session_log = ns["on_session_log"].__get__(app)
@@ -587,7 +590,53 @@ def test_old_session_logs_are_deleted(tmp_path):
     app.on_session_log("cam1", {"session": "fresh"})
 
     assert not old.exists(), "a log past the retention window survived"
-    assert (tmp_path / "fresh.json").exists(), "the new log was not written"
+    assert (tmp_path / "fresh.json.gz").exists(), "the new log was not written"
+
+
+def test_the_log_is_written_compressed_and_reads_back(tmp_path):
+    """Compressed, because the volume shares a disk with the recordings."""
+    app = _log_writer(tmp_path)
+    app.on_session_log("cam1", {"session": "s1", "schema": 2})
+    with gzip.open(tmp_path / "s1.json.gz", "rt", encoding="utf-8") as fh:
+        assert json.load(fh) == {"session": "s1", "schema": 2}
+
+
+def test_old_compressed_logs_are_deleted_too(tmp_path):
+    """A sweep that only knew *.json let the new .json.gz files grow for
+    ever — the glob is the whole retention policy."""
+    old = tmp_path / "old.json.gz"
+    old.write_bytes(b"x")
+    os.utime(old, (_time.time() - 200 * 86400,) * 2)
+
+    _log_writer(tmp_path, days=90).on_session_log("cam1", {"session": "fresh"})
+
+    assert not old.exists()
+
+
+def test_the_size_cap_drops_the_oldest_first(tmp_path):
+    """On a board whose recordings sit at the disk floor, every megabyte
+    of logs is footage lost; the cap bounds it whatever the age."""
+    mb = 1024 * 1024
+    for i, name in enumerate(("a.json.gz", "b.json.gz", "c.json.gz")):
+        f = tmp_path / name
+        f.write_bytes(b"x" * mb)
+        os.utime(f, (_time.time() - (10 - i) * 3600,) * 2)   # a oldest
+
+    _log_writer(tmp_path, max_mb=2).on_session_log("cam1", {"session": "new"})
+
+    assert not (tmp_path / "a.json.gz").exists(), "the oldest log was kept"
+    assert (tmp_path / "c.json.gz").exists(), "a newer log was dropped first"
+    assert (tmp_path / "new.json.gz").exists()
+
+
+def test_the_size_cap_never_deletes_the_log_just_written(tmp_path):
+    app = _log_writer(tmp_path, max_mb=1)
+    # Random hex: incompressible enough that the file alone is over the cap.
+    big = {"session": "big", "pad": os.urandom(1024 * 1024).hex()}
+    app.on_session_log("cam1", big)
+    written = tmp_path / "big.json.gz"
+    assert written.exists()
+    assert written.stat().st_size > 1024 * 1024, "the test no longer exceeds the cap"
 
 
 def test_a_recent_session_log_is_kept(tmp_path):
