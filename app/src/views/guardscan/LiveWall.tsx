@@ -20,7 +20,7 @@
 // switch never shows "Connecting…"; and the stream info is cached under
 // the same key, so this page and the dashboard share one token.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 import {
@@ -40,13 +40,41 @@ const TOUR_OPTIONS = [8, 15, 30] as const
 /** How long before its turn the next camera starts, hidden. */
 const PRELOAD_LEAD_MS = 4_000
 const PREFS_KEY = 'opennvr.guardscan.wall'
-type Prefs = { mode: 'tour' | 'grid'; seconds: (typeof TOUR_OPTIONS)[number]; touring: boolean }
+/** single: the operator chose one camera at a time even where every
+ *  camera would fit; mode 'grid': all at once even where they do not. */
+type Prefs = { mode: 'tour' | 'grid'; seconds: (typeof TOUR_OPTIONS)[number]; touring: boolean; single?: boolean }
+
+/** The wall's title strip, above the pictures. */
+const HEADER_PX = 34
+/** Narrower than this a picture is too small to see a wand in. */
+const MIN_TILE_PX = 200
+
+export type Room = { width: number; height: number }
+
+/** Pictures as large as the room allows: every column count is tried and
+ *  the one giving the widest 16:9 picture wins. Null when showing every
+ *  camera would shrink each below MIN_TILE_PX or under half the room's
+ *  width, where touring one large picture serves better. */
+function fitTiles(count: number, room: Room | undefined):
+  { cols: number; rows: number; tileW: number } | null {
+  if (!room || count < 1 || room.width <= 0) return null
+  const h = room.height - HEADER_PX
+  if (h <= 0) return null
+  let best: { cols: number; rows: number; tileW: number } | null = null
+  for (let cols = 1; cols <= count; cols++) {
+    const rows = Math.ceil(count / cols)
+    const tileW = Math.floor(Math.min(room.width / cols, (h / rows) * 16 / 9))
+    if (!best || tileW > best.tileW) best = { cols, rows, tileW }
+  }
+  if (!best) return null
+  return count === 1 || best.tileW >= Math.max(MIN_TILE_PX, room.width * 0.45) ? best : null
+}
 
 function loadPrefs(): Prefs {
   try {
     const p = JSON.parse(window.localStorage.getItem(PREFS_KEY) || 'null')
     if (p && (p.mode === 'tour' || p.mode === 'grid')
-        && TOUR_OPTIONS.includes(p.seconds) && typeof p.touring === 'boolean') return p
+        && TOUR_OPTIONS.includes(p.seconds) && typeof p.touring === 'boolean') return { ...p, single: p.single === true }
   } catch { /* private mode: defaults */ }
   return { mode: 'tour', seconds: 15, touring: true }
 }
@@ -135,7 +163,8 @@ function Placeholder({ children }: { children: React.ReactNode }) {
 }
 
 export function LiveWall({
-  cameras, layerScope, overlayEnabled, emptyMessage, onPickCameras, onlyCameraId, fitRows = 1,
+  cameras, layerScope, overlayEnabled, emptyMessage, onPickCameras, onlyCameraId, room,
+  onHide, hideLabel = 'Hide the live view', hideIcon,
 }: {
   /** The app's picked cameras, in the order the tour visits them. */
   cameras: Cam[]
@@ -146,11 +175,16 @@ export function LiveWall({
   onPickCameras?: () => void
   /** The page is filtered to this camera: show it alone, no tour. */
   onlyCameraId?: number | null
-  /** How many full-width 16:9 pictures the space given to this fits,
-   *  one above the other. When every camera fits, they are all shown
-   *  stacked: a tour exists for want of room, and a tall column beside
-   *  the list otherwise sat empty under one picture. */
-  fitRows?: number
+  /** The space given to the wall. With it, the pictures are sized to fill
+   *  it, and every camera is shown at once when they all fit at a useful
+   *  size: a tour exists for want of room, and a tall column beside the
+   *  list otherwise sat empty under one picture. Without it, pictures
+   *  are full width and the operator chooses tour or grid. */
+  room?: Room
+  /** Close (or give back) the pane the wall sits in. */
+  onHide?: () => void
+  hideLabel?: string
+  hideIcon?: ReactNode
 }) {
   const visible = usePageVisible()
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs)
@@ -168,8 +202,8 @@ export function LiveWall({
   const count = shown.length
   const current = count ? Math.min(index, count - 1) : 0
   const cam = shown[current]
-  const stacked = count > 1 && fitRows >= count
-  const grid = stacked || (prefs.mode === 'grid' && count > 1)
+  const fitAll = count > 1 ? fitTiles(count, room) : null
+  const grid = count > 1 && (prefs.mode === 'grid' || (fitAll !== null && !prefs.single))
   const touring = !grid && prefs.touring && count > 1
   const held = hover || !visible
   const tourMs = prefs.seconds * 1000
@@ -189,11 +223,19 @@ export function LiveWall({
 
   const step = (d: number) => setIndex((i) => (Math.min(i, count - 1) + d + count) % count)
   const iconBtn = 'rounded p-1 text-[var(--text-dim)] hover:bg-[var(--panel)] hover:text-[var(--text)]'
-  const cols = stacked ? 1 : count <= 1 ? 1 : count <= 4 ? 2 : 3
-  // The grid is as tall as its tiles need, so two cameras sit side by
-  // side at 16:9 instead of in black bands inside one 16:9 frame.
+  // Sized to the room when there is one; otherwise full width, as tall
+  // as the tiles need, so two cameras sit side by side at 16:9 instead
+  // of in black bands inside one 16:9 frame.
+  const fitted = grid ? fitAll : fitTiles(1, room)
+  const cols = fitted ? fitted.cols : !grid ? 1 : count <= 4 ? 2 : 3
   const rows = grid ? Math.max(1, Math.ceil(count / cols)) : 1
-  const ratio = grid ? `${cols * 16} / ${rows * 9}` : '16 / 9'
+  const ratio = `${cols * 16} / ${rows * 9}`
+  const pictureStyle: CSSProperties = fitted
+    ? { width: fitted.tileW * cols, height: Math.round(fitted.tileW * 9 / 16) * rows }
+    : { aspectRatio: ratio }
+  const toggleLayout = () => setPrefs((p) => grid
+    ? { ...p, mode: 'tour', single: true }
+    : { ...p, mode: 'grid', single: false })
 
   return (
     <div className="flex min-h-0 flex-col overflow-hidden border border-[var(--border)] bg-[var(--panel-2)]">
@@ -258,23 +300,28 @@ export function LiveWall({
             </>
           )}
           {!grid && cam && <OverlayLayersButton cameraId={cam.id} scope={layerScope} />}
-          {count > 1 && !stacked && (
+          {count > 1 && (
             <button
               type="button"
               className={iconBtn}
-              onClick={() => setPrefs((p) => ({ ...p, mode: p.mode === 'grid' ? 'tour' : 'grid' }))}
+              onClick={toggleLayout}
               aria-label={grid ? 'One camera at a time' : 'All cameras at once'}
               title={grid ? 'One camera at a time' : 'All cameras at once'}
             >
               {grid ? <Square size={13} /> : <LayoutGrid size={13} />}
             </button>
           )}
+          {onHide && (
+            <button type="button" className={iconBtn} onClick={onHide} aria-label={hideLabel} title={hideLabel}>
+              {hideIcon}
+            </button>
+          )}
         </div>
       </div>
 
       <div
-        className="relative w-full shrink-0 bg-black"
-        style={{ aspectRatio: ratio }}
+        className={clsx('relative shrink-0 bg-black', fitted ? 'mx-auto max-w-full' : 'w-full')}
+        style={pictureStyle}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
       >
@@ -308,7 +355,7 @@ export function LiveWall({
             {shown.map((c, i) => (
               <div key={c.id} className="group relative min-h-0 min-w-0">
                 <Feed cam={c} layerScope={layerScope} playing={visible} controls={false}
-                      onDoubleClick={() => { setIndex(i); setPrefs((p) => ({ ...p, mode: 'tour', touring: false })) }} />
+                      onDoubleClick={() => { setIndex(i); setPrefs((p) => ({ ...p, mode: 'tour', touring: false, single: true })) }} />
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-7 bg-gradient-to-b from-black/70 to-transparent" />
                 <span className="pointer-events-none absolute left-1.5 top-1 max-w-[80%] truncate text-[10px]
                                  font-medium text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">

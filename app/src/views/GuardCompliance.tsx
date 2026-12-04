@@ -19,7 +19,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ChevronDown, ChevronUp, Download, FileText, Settings2, UserCheck } from 'lucide-react'
+import {
+  AlertTriangle, ChevronDown, ChevronUp, Download, FileText, GripVertical,
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Settings2, UserCheck,
+} from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
@@ -39,7 +42,7 @@ import { AppPageHeader } from './apps/AppSetup'
 import { AppCamerasCard } from './apps/AppCamerasCard'
 import { useDateFormat } from '../i18n'
 import { useAppCameras } from './apps/CameraPicker'
-import { LiveWall } from './guardscan/LiveWall'
+import { LiveWall, type Room } from './guardscan/LiveWall'
 import { ComplianceRing, HourChart, OutcomeBar } from './guardscan/Charts'
 import { ScreeningReview } from './guardscan/ScreeningReview'
 import {
@@ -79,6 +82,9 @@ const SPLIT_KEY = 'opennvr.guardscan.split2'
 // Whether the figures band is open. Someone working through screenings
 // wants the height for the list; someone reporting wants the charts.
 const FIGURES_KEY = 'opennvr.guardscan.figures'
+// Which panes are open: both, or one of them across the whole width.
+const PANES_KEY = 'opennvr.guardscan.panes'
+type Panes = 'both' | 'list' | 'live'
 
 /** Read a remembered setting. Private mode THROWS rather than
  *  returning null, so every read needs the guard. */
@@ -103,11 +109,13 @@ function recallNumber(key: string, fallback: number, lo: number, hi: number): nu
   return Number.isFinite(n) && n >= lo && n <= hi ? n : fallback
 }
 
-//: Neither pane may be squeezed to uselessness: a table under about
-//: half the row cannot show its columns, and a live column under a
-//: quarter is too small to see a wand.
-const SPLIT_MIN = 50
-const SPLIT_MAX = 78
+//: Neither pane may be squeezed to uselessness: the table scrolls
+//: sideways under about a third of the row, and a live column under
+//: about a seventh is too small to see a wand. Wanting either one
+//: smaller than that is closing it, which each pane offers.
+const SPLIT_MIN = 35
+const SPLIT_MAX = 85
+const SPLIT_DEFAULT = 66
 
 const RANGES = [
   { value: '1', label: 'Today' },
@@ -137,23 +145,30 @@ export default function GuardCompliance() {
   const queryClient = useQueryClient()
   const [days, setDays] = useState(7)
   const [figures, setFigures] = useState(() => recall(FIGURES_KEY) !== 'hidden')
-  // How many full-width live pictures the column beside the list can
-  // hold, so the cameras stack into the height instead of leaving it
-  // empty under one picture. 34px is the wall's title strip.
-  const liveColumn = useRef<HTMLDivElement>(null)
-  const [liveFit, setLiveFit] = useState(1)
-  useEffect(() => {
-    const el = liveColumn.current
+  // The space the live column has, so the pictures are sized to fill it
+  // (both cameras stacked in a tall column, side by side in a wide one)
+  // instead of one full-width picture over empty space. A callback ref:
+  // the column comes and goes as the panes are closed and reopened.
+  const [liveRoom, setLiveRoom] = useState<Room | undefined>(undefined)
+  const liveObserver = useRef<ResizeObserver | null>(null)
+  const liveColumn = useCallback((el: HTMLDivElement | null) => {
+    liveObserver.current?.disconnect()
+    liveObserver.current = null
     if (!el || typeof ResizeObserver === 'undefined') return
     const measure = () => {
       const { width, height } = el.getBoundingClientRect()
-      setLiveFit(width > 0 ? Math.max(1, Math.floor((height - 34) / (width * 9 / 16))) : 1)
+      setLiveRoom((was) => was && Math.abs(was.width - width) < 1 && Math.abs(was.height - height) < 1
+        ? was : { width, height })
     }
     measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
+    liveObserver.current = new ResizeObserver(measure)
+    liveObserver.current.observe(el)
   }, [])
+  const [panes, setPanesState] = useState<Panes>(() => {
+    const v = recall(PANES_KEY)
+    return v === 'list' || v === 'live' ? v : 'both'
+  })
+  const setPanes = (v: Panes) => { remember(PANES_KEY, v); setPanesState(v) }
   const toggleFigures = () => setFigures((open) => {
     remember(FIGURES_KEY, open ? 'hidden' : 'open')
     return !open
@@ -175,7 +190,20 @@ export default function GuardCompliance() {
   const [exporting, setExporting] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
-  const [split, setSplit] = useState(() => recallNumber(SPLIT_KEY, 66, SPLIT_MIN, SPLIT_MAX))
+  const [split, setSplit] = useState(() => recallNumber(SPLIT_KEY, SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX))
+  const setSplitKept = (at: number) => {
+    const v = Math.round(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, at)))
+    remember(SPLIT_KEY, String(v))
+    setSplit(v)
+  }
+  const splitKeys = (e: React.KeyboardEvent) => {
+    const by = e.shiftKey ? 10 : 2
+    const to = e.key === 'ArrowLeft' ? split - by : e.key === 'ArrowRight' ? split + by
+      : e.key === 'Home' ? SPLIT_MIN : e.key === 'End' ? SPLIT_MAX : null
+    if (to === null) return
+    e.preventDefault()
+    setSplitKept(to)
+  }
   const rowRef = useRef<HTMLDivElement>(null)
 
   const startDrag = useCallback((down: React.PointerEvent) => {
@@ -464,7 +492,11 @@ export default function GuardCompliance() {
       />
 
       <div ref={rowRef} className="flex min-h-0 flex-1">
-        <Card className="flex min-h-0 min-w-0 flex-col overflow-hidden" style={{ width: `${split}%` }}>
+        {panes === 'live' ? (
+          <PaneRail side="left" label="Screenings" onOpen={() => setPanes('both')} />
+        ) : (
+        <Card className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${panes === 'list' ? 'flex-1' : ''}`}
+              style={panes === 'both' ? { width: `${split}%` } : undefined}>
           <CardContent className="flex min-h-0 flex-1 flex-col p-0">
             <ScreeningTable
               rows={list}
@@ -506,22 +538,49 @@ export default function GuardCompliance() {
                       onPageSizeChange={rows.setPageSize}
                     />
                   </div>
+                  <PaneButton
+                    title={panes === 'list' ? 'Show the live view beside the list' : 'Hide the list: live view across the page'}
+                    onClick={() => setPanes(panes === 'list' ? 'both' : 'live')}
+                  >
+                    {panes === 'list' ? <PanelRightOpen size={15} /> : <PanelLeftClose size={15} />}
+                  </PaneButton>
                 </div>
               }
             />
           </CardContent>
         </Card>
+        )}
 
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the list and the live view"
-          onPointerDown={startDrag}
-          className="group flex w-3 shrink-0 cursor-col-resize items-center justify-center"
-        >
-          <div className="h-10 w-[3px] rounded bg-[var(--border)] group-hover:bg-[var(--accent)]" />
-        </div>
+        {panes === 'both' && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize the list and the live view"
+            aria-valuemin={SPLIT_MIN}
+            aria-valuemax={SPLIT_MAX}
+            aria-valuenow={split}
+            title="Drag to resize · double-click to reset"
+            onPointerDown={startDrag}
+            onDoubleClick={() => setSplitKept(SPLIT_DEFAULT)}
+            onKeyDown={splitKeys}
+            className="group flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center
+                       focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            <div className="flex h-full w-[3px] items-center justify-center rounded bg-transparent
+                            group-hover:bg-[var(--accent)]/30">
+              <span className="flex h-8 w-3.5 shrink-0 items-center justify-center rounded border
+                               border-[var(--border)] bg-[var(--panel)] text-[var(--text-dim)]
+                               group-hover:border-[var(--accent)] group-hover:text-[var(--accent)]">
+                <GripVertical size={12} />
+              </span>
+            </div>
+          </div>
+        )}
 
+        {panes === 'list' ? (
+          <PaneRail side="right" label="Live" onOpen={() => setPanes('both')} />
+        ) : (
         <div ref={liveColumn} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           {/* Outside any dimming: live video is not report data, and
               fading it whenever the range changes reads as a camera
@@ -533,7 +592,10 @@ export default function GuardCompliance() {
             emptyMessage={liveEmpty}
             onPickCameras={nothingPicked && canConfigure ? () => setConfigOpen(true) : undefined}
             onlyCameraId={cameraId === '' ? null : cameraId}
-            fitRows={guards.length > 0 ? 1 : liveFit}
+            room={guards.length > 0 ? undefined : liveRoom}
+            onHide={() => setPanes(panes === 'live' ? 'both' : 'list')}
+            hideLabel={panes === 'live' ? 'Show the list beside the live view' : 'Hide the live view: list across the page'}
+            hideIcon={panes === 'live' ? <PanelLeftOpen size={14} /> : <PanelRightClose size={14} />}
           />
           {/* Who screened how well, once a duty roster names the guards;
               until then every row would read "unidentified". */}
@@ -548,6 +610,7 @@ export default function GuardCompliance() {
             </Card>
           )}
         </div>
+        )}
       </div>
 
       {viewing && (
@@ -959,6 +1022,34 @@ function GuardTable({ guards }: { guards: Tally[] }) {
 }
 
 type Show = 'all' | 'problems' | 'flagged' | 'unreviewed'
+
+/** A small icon button that opens or closes a pane. */
+function PaneButton({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} title={title} aria-label={title}
+            className="mr-1 rounded p-1 text-[var(--text-dim)] hover:bg-[var(--panel)] hover:text-[var(--text)]">
+      {children}
+    </button>
+  )
+}
+
+/** What is left of a closed pane: a strip that opens it again. */
+function PaneRail({ side, label, onOpen }: { side: 'left' | 'right'; label: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={`Show ${label.toLowerCase()}`}
+      aria-label={`Show ${label.toLowerCase()}`}
+      className={`flex w-8 shrink-0 flex-col items-center gap-2 border border-[var(--border)] bg-[var(--panel-2)]
+                  py-2 text-[var(--text-dim)] hover:border-[var(--accent)] hover:text-[var(--accent)]
+                  ${side === 'left' ? 'mr-3' : 'ml-3'}`}
+    >
+      {side === 'left' ? <PanelLeftOpen size={15} /> : <PanelRightOpen size={15} />}
+      <span className="text-[11px] font-semibold uppercase tracking-wide [writing-mode:vertical-rl]">{label}</span>
+    </button>
+  )
+}
 
 /** A list row: a recorded screening, or one still under way. */
 type Row = Screening & { live?: LiveScreening }
