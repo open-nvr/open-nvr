@@ -86,12 +86,17 @@ A stock `Detector` does that for you. A `subject_pattern` of
 
 * `opennvr.inference.tier0.*.completed`, the detection frames;
 * `opennvr.inference.tier0.*.*.>`, every longer Tier-0 subject: a camera id
-  with a dot in it (a detect-pipeline run outside core), or a subject shape a
-  later pipeline adds.
+  with a dot in it (a detect-pipeline run outside core), or a longer subject
+  shape a later pipeline adds.
 
-Together they are everything on the wide subject except `<camera>.gate`, and no
-message matches both. So nothing changes for the app but the traffic: about
+No message matches both. For the app, the only change is the traffic: about
 half as many Tier-0 messages.
+
+What the two leave out, exactly: `<camera>.gate`, and any other subject of the
+form `<camera>.<kind>` that is not `<camera>.completed`. Tier-0 publishes no
+such subject today. If a later pipeline adds one (say `<camera>.audit`), a stock
+`Detector` will not receive it, and will not log a warning about it, until the
+SDK's two subjects are updated.
 
 Conditions, so you know when gate records still arrive:
 
@@ -100,13 +105,15 @@ Conditions, so you know when gate records still arrive:
   app gets what it asked for.
 * An app that replaces `handle_event`, `_handle_raw` or `_note_skipped_tier0`
   (including one that calls `super()`) keeps the wide subject: it reads events
-  itself and may want the gate records. It still needs `is_tier0_frame`.
+  itself and may want the gate records. It still needs `is_tier0_frame`. This is
+  decided when the app starts, so replace the handler before `run()`.
 * A gate record for a dotted camera id (`front.door.gate`) is still delivered,
   and dropped in `handle_event` as before.
 
 `/manifest` and `cfg.subject_pattern` keep saying `opennvr.inference.tier0.>`:
-they are what the app asked for. The log line at startup names the subjects
-actually subscribed, which is what to use with `nats sub` when debugging.
+they are what the app asked for. The `started: subject=` log line names the
+subjects actually subscribed, which is what to use with `nats sub` when
+debugging.
 
 ## Using the SDK helpers
 

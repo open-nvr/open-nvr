@@ -1148,9 +1148,42 @@ def test_a_frame_from_a_dotted_camera_id_is_still_processed():
     assert [len(f) for f in det.frames] == [1]
 
 
+def test_a_handler_patched_onto_the_base_class_also_keeps_the_wide_subject(monkeypatch):
+    """A tracing wrapper or a test spy set on Detector itself: every
+    instance then runs a replaced handler, and none is narrowed."""
+    from opennvr_app_sdk import Detector
+    original = Detector.handle_event
+    monkeypatch.setattr(Detector, "handle_event", lambda self, event: original(self, event))
+    assert _subjects(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True) == [
+        "opennvr.inference.tier0.>"]
+
+
+def test_asking_for_the_subjects_is_quiet_and_repeatable(caplog):
+    """It is a getter: the loop logs what it subscribed to, once."""
+    det = _EchoDetector(_cfg(subject_pattern="opennvr.inference.tier0.>", consume_tier0=True),
+                        AlertDispatcher([_RecorderChannel()]))
+    with caplog.at_level("DEBUG", logger="opennvr_app_sdk.detector"):
+        assert det._nats_subjects() == det._nats_subjects() == _NARROWED
+    assert caplog.records == []
+
+
+def test_what_the_narrowing_leaves_out_is_stated_exactly():
+    """One or two tokens after tier0, other than <camera>.completed: not
+    delivered. The docs say so; this pins it."""
+    for subject in ("opennvr.inference.tier0.cam1.gate",
+                    "opennvr.inference.tier0.cam1.audit",
+                    "opennvr.inference.tier0.cam1.completed_v2",
+                    "opennvr.inference.tier0.status"):
+        assert _deliveries(["opennvr.inference.tier0.>"], subject) == 1
+        assert _deliveries(_NARROWED, subject) == 0, subject
+
+
 def test_the_narrowed_subjects_fit_what_the_pipeline_and_core_use():
-    """Read from the publisher's and core's source (neither is a dependency
-    of the SDK). Skipped outside the repo."""
+    """The subjects the detect-pipeline publishes on, and the one core's own
+    consumer subscribes to, read from their source (neither is a dependency
+    of the SDK). Only the subject strings are looked for, wherever they
+    stand, so a rename or a reformat there does not fail this. Skipped
+    outside the repo."""
     import pathlib
     import re
 
@@ -1163,15 +1196,19 @@ def test_the_narrowed_subjects_fit_what_the_pipeline_and_core_use():
     consumer = root / "server/services/tier0_track_consumer.py"
     if not (bus.is_file() and consumer.is_file()):
         _pytest.skip("detect-pipeline and server are not next to the SDK here")
-    src = bus.read_text()
 
-    def subject_of(func: str) -> str:
-        found = re.search(rf'def {func}\(camera_id: str\) -> str:\s*\n(?:\s*"""[^"]*"""\s*\n)?\s*return f"([^"]+)"', src)
-        assert found, f"could not read the subject out of bus.py {func}(): has its shape changed?"
-        return found.group(1).replace("{ADAPTER}", "tier0").replace("{camera_id}", "cam1")
-
-    assert _deliveries(_NARROWED, subject_of("subject_for")) == 1
-    assert _deliveries(_NARROWED, subject_of("gate_subject_for")) == 0
-    # Core's own consumer of the same stream uses the frames pattern.
-    assert f'SUBJECT = "{TIER0_FRAMES_SUBJECT}"' in consumer.read_text(), (
-        "core's tier0_track_consumer no longer subscribes to the SDK's frames subject")
+    # Every subject template in bus.py, e.g. opennvr.inference.{ADAPTER}.{camera_id}.gate
+    templates = set(re.findall(r'"(opennvr\.inference\.\{ADAPTER\}\.\{camera_id\}\.[\w.{}]+)"',
+                               bus.read_text()))
+    assert templates, "no Tier-0 subject templates found in detect-pipeline's bus.py"
+    published = {t.replace("{ADAPTER}", "tier0").replace("{camera_id}", "cam1") for t in templates}
+    delivered = {s for s in published if _deliveries(_NARROWED, s) == 1}
+    assert "opennvr.inference.tier0.cam1.completed" in delivered
+    # Anything the pipeline publishes that a stock Detector is not sent must
+    # be the gate record. A new subject there fails here, on purpose: decide
+    # whether apps need it, then update the SDK's subjects or this set.
+    assert published - delivered == {"opennvr.inference.tier0.cam1.gate"}, (
+        f"detect-pipeline publishes on {sorted(published - delivered)}, which a stock "
+        "Detector does not subscribe to")
+    assert TIER0_FRAMES_SUBJECT in consumer.read_text(), (
+        "core's tier0_track_consumer no longer names the SDK's frames subject")

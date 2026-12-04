@@ -173,15 +173,22 @@ class Detector(ContractMixin, NatsSubscriberMixin):
     def _nats_subjects(self) -> list[str]:
         """The subjects to subscribe to. A config that names all of Tier-0
         (``opennvr.inference.tier0.>``) is subscribed as two narrower
-        subjects that leave out one thing: the gate's decision records on
-        ``<camera>.gate``.
+        subjects, so that the gate's decision records on ``<camera>.gate``
+        are not delivered.
 
         * ``opennvr.inference.tier0.*.completed``: the detection frames.
         * ``opennvr.inference.tier0.*.*.>``: every longer Tier-0 subject.
           A camera id with a dot in it (a detect-pipeline run outside
-          core) publishes there, and so would a subject shape a later
-          pipeline adds. Nothing is lost for those: they arrive as before,
-          and an unknown schema still gets its one warning.
+          core) publishes there, and so would a longer subject shape a
+          later pipeline adds. Those arrive as before, and an unknown
+          schema among them still gets its one warning.
+
+        What is left out, exactly: any subject of one or two tokens after
+        ``tier0`` other than ``<camera>.completed``. Today that is
+        ``<camera>.gate`` and nothing else. A later pipeline that adds a
+        record on, say, ``<camera>.audit`` would not reach a stock Detector,
+        and would not be warned about; adding one means updating the two
+        subjects here (detect-pipeline's bus.py says so next to its own).
 
         The two never overlap, so nothing arrives twice. The gate record is
         published once per processed frame with tracks, and
@@ -190,21 +197,22 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         here, in one place, so every app gains it with the config and
         manifest it already has. ``cfg.subject_pattern`` and the manifest's
         ``subscribes`` keep the wide subject: they say what the app asked
-        for, and this is how it is asked of the bus.
+        for. The NATS loop's "started: subject=" line names what is
+        subscribed.
 
         Not narrowed when the app replaces :meth:`handle_event`,
         :meth:`_handle_raw` or :meth:`_note_skipped_tier0`, on the class or
         on the instance: it reads events itself and may want the gate
-        records. Any other subject is left exactly as configured."""
+        records. This is decided when the app starts, so a handler has to
+        be replaced before ``run()``; one swapped in later keeps the
+        subscription the app started with. Any other subject is left
+        exactly as configured."""
         subjects = super()._nats_subjects()
         if subjects != [TIER0_SUBJECT]:
             return subjects
-        for name in ("handle_event", "_handle_raw", "_note_skipped_tier0"):
-            if getattr(getattr(self, name), "__func__", None) is not getattr(Detector, name):
+        for name, stock in _STOCK_HANDLERS.items():
+            if getattr(getattr(self, name), "__func__", None) is not stock:
                 return subjects
-        logger.info("subject %r subscribed as %r and %r: everything on it but "
-                    "the gate records, which are never used",
-                    TIER0_SUBJECT, TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT)
         return [TIER0_FRAMES_SUBJECT, TIER0_LONG_SUBJECT]
 
     def _note_skipped_tier0(self, schema: Any) -> None:
@@ -332,6 +340,16 @@ class Detector(ContractMixin, NatsSubscriberMixin):
 
 
 # ── CLI runner ──────────────────────────────────────────────────────
+
+
+#: Detector's own handlers as shipped, captured at import. ``_nats_subjects``
+#: narrows the Tier-0 subject only for an app still running all three: a
+#: comparison against ``Detector`` at call time would miss a handler patched
+#: onto the base class itself (a tracing wrapper, a test spy).
+_STOCK_HANDLERS = {
+    name: Detector.__dict__[name]
+    for name in ("handle_event", "_handle_raw", "_note_skipped_tier0")
+}
 
 
 class AppRunner:
