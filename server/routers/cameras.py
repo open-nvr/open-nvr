@@ -1610,6 +1610,16 @@ async def update_camera(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"An API token cannot change these camera fields: {refused}",
                 )
+        if "audio_enabled" in update_fields:
+            from services.camera_audio import is_audio_admin
+
+            if update_fields["audio_enabled"] is None:
+                update_fields.pop("audio_enabled")
+            elif not is_audio_admin(current_user):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only an administrator can turn camera audio on or off",
+                )
         was_detecting = camera.detection_enabled is not False
         # Skills follow apps. The camera page used to write skill rows of
         # its own; now a camera carries exactly the skills the enabled

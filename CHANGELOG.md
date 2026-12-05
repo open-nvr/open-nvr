@@ -8,6 +8,27 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Camera audio control.** An administrator can turn a camera's audio on or
+  off, and choose which users may hear camera audio.
+  - Cameras → Actions: *Turn audio on* / *Turn audio off* for the selected
+    cameras. Shown to administrators only; the API refuses anyone else (403).
+  - New permission *Listen to camera audio* (`live.audio`), granted per role.
+  - Players (live view, dashboard wall, tour, playback, sync playback, alert
+    and screening clips) stay muted, with no sound controls, for a camera whose
+    audio is off or for a user without the permission. Only the sound changes:
+    video, recording, playback, export and detection work as before.
+  - New endpoint `GET /api/v1/streams/audio-access` lists the cameras the
+    signed-in user may hear.
+  - **Behaviour change:** existing cameras keep their audio on, but hearing it
+    is no longer part of watching live. After upgrading, only administrators
+    hear camera audio until a role is given *Listen to camera audio*.
+  - **Known limitation:** the restriction is applied in the dashboard players.
+    The stream, recording and export URLs still carry the audio track, so a
+    user who opens a stream URL in another player can still hear it.
+    Removing audio on the server is a possible follow-up.
+  - Migration `c4e6a8b0d2f5` adds the nullable column `cameras.audio_enabled`
+    (NULL means on).
+
 - **Detection boxes in playback.** Recordings now play back with the boxes the
   live view drew: the detector's objects and the boxes of apps allowed to draw,
   over the frame they were detected on, as you play, pause or seek.

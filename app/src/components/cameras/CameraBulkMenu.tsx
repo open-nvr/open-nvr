@@ -10,6 +10,7 @@ import { useTranslation } from '../../i18n'
 export type BulkAction =
   | 'location'
   | 'detection-on' | 'detection-off'
+  | 'audio-on' | 'audio-off'
   | 'activate' | 'deactivate'
   | 'pause' | 'resume'
   | 'assign' | 'delete'
@@ -18,11 +19,13 @@ export type BulkAction =
  * "Actions" for the cameras ticked in the list: every bulk operation in one
  * menu. Each group shows only to someone allowed to do it: camera managers
  * edit, assign and delete, pausing needs recordings.pause, resuming either.
+ * Turning camera audio on or off is for administrators only.
  */
 export function CameraBulkMenu({
-  canManage, canPause, canResume, disabled, onPick,
+  canManage, canAudio = false, canPause, canResume, disabled, onPick,
 }: {
   canManage: boolean
+  canAudio?: boolean
   canPause: boolean
   canResume: boolean
   disabled?: boolean
@@ -43,8 +46,12 @@ export function CameraBulkMenu({
     ...(canPause ? [['pause', t('recordingPause.pause')] as Item] : []),
     ...(canResume ? [['resume', t('recordingPause.resume')] as Item] : []),
   ]
+  const audio: Item[] = canAudio
+    ? [['audio-on', t('cameraBulk.audioOn')], ['audio-off', t('cameraBulk.audioOff')]]
+    : []
   const groups = [
     ...manage,
+    ...(audio.length ? [audio] : []),
     ...(recording.length ? [recording] : []),
     ...(canManage ? [[['assign', t('cameraBulk.assignPermissions')]] as Item[]] : []),
     ...(canManage ? [[['delete', t('cameraBulk.delete')]] as Item[]] : []),
