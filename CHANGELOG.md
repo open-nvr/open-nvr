@@ -8,6 +8,21 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Prometheus metrics for the NVR itself.** `GET /api/v1/system/metrics`,
+  with the site key like search's metrics, reports what the dashboard, the
+  camera list and the bell show, for Prometheus to keep and alert on (#669):
+  - host CPU and memory, and the size, use and free space of the volume
+    recordings are written to;
+  - core's version and uptime, and whether core can read MediaMTX's path list;
+  - cameras registered, and per camera: online, the recording state the
+    camera list shows, when the newest segment started, and the footage of
+    the last 24 hours in bytes and seconds;
+  - unacknowledged alerts by severity.
+  - Per-camera series carry `camera="cam<id>"`, like the Tier-0 pipeline's.
+    A camera whose state is unknown (switched off, or core just restarted)
+    has no online sample rather than a 0.
+  - The scrape job and example alerts are in `docs/OBSERVABILITY.md`.
+
 - **Detection boxes in playback.** Recordings now play back with the boxes the
   live view drew: the detector's objects and the boxes of apps allowed to draw,
   over the frame they were detected on, as you play, pause or seek.
