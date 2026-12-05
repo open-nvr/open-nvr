@@ -19,14 +19,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, BellOff, Check, CheckCheck } from 'lucide-react'
+import { Bell, BellOff, Check, CheckCheck, Volume2, VolumeX } from 'lucide-react'
 import {
   alertsInboxService,
   type RingConfig,
   type RingMode,
 } from '../services/alertsInboxService'
 import { useClickOutside } from '../hooks/useClickOutside'
-import { useTranslation } from '../i18n'
+import { useDateFormat, useTranslation } from '../i18n'
 import { useConfirm } from './ui/ConfirmDialog'
 import { useUnackedAlerts } from '../lib/queries'
 import { AlarmReviewer } from './alarms/AlertReview'
@@ -136,6 +136,144 @@ export function playTestSound() {
   if (c) void c.resume()
   playSiren()
   window.setTimeout(playWail, 1000)
+}
+
+// ── Sound off (per browser) ────────────────────────────────────────
+//
+// An operator next to a ringing console needs to stop the noise without
+// acknowledging alarms they have not looked at yet. Muting is local to
+// this browser (a wall display in another room keeps ringing), never
+// touches the alarms themselves, and offers timed choices first so a
+// forgotten mute ends on its own. Stored in localStorage so a reload
+// does not quietly undo it, and shared by every tab of this browser.
+
+const MUTE_KEY = 'opennvr.alarmSoundMutedUntil'
+const MUTE_FOREVER = 'forever'
+const MUTE_EVENT = 'opennvr-alarm-mute'
+
+type MuteState = { muted: false } | { muted: true; until: number | null }
+
+function readMute(): MuteState {
+  try {
+    const v = window.localStorage.getItem(MUTE_KEY)
+    if (!v) return { muted: false }
+    if (v === MUTE_FOREVER) return { muted: true, until: null }
+    const until = Number(v)
+    return Number.isFinite(until) && until > Date.now()
+      ? { muted: true, until }
+      : { muted: false }
+  } catch {
+    return { muted: false }
+  }
+}
+
+/** Checked at the moment a ring would sound, so a timed mute ends on the
+ *  next siren tick with nothing else to wake up. */
+function isAlarmMuted(): boolean {
+  return readMute().muted
+}
+
+function setAlarmMute(minutes: number | null | false) {
+  try {
+    if (minutes === false) window.localStorage.removeItem(MUTE_KEY)
+    else
+      window.localStorage.setItem(
+        MUTE_KEY,
+        minutes === null ? MUTE_FOREVER : String(Date.now() + minutes * 60_000),
+      )
+  } catch {
+    /* storage blocked: nothing to persist, nothing muted */
+  }
+  // 'storage' fires only in OTHER tabs; this tab is told directly.
+  window.dispatchEvent(new Event(MUTE_EVENT))
+}
+
+function useAlarmMute(): MuteState {
+  const [state, setState] = useState<MuteState>(readMute)
+  useEffect(() => {
+    const sync = () => setState(readMute())
+    window.addEventListener(MUTE_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(MUTE_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
+  // Flip the button back when a timed mute runs out.
+  const until = state.muted ? state.until : null
+  useEffect(() => {
+    if (until === null) return
+    const t = window.setTimeout(
+      () => setState(readMute()),
+      Math.max(0, until - Date.now()) + 50,
+    )
+    return () => window.clearTimeout(t)
+  }, [until])
+  return state
+}
+
+const MUTE_CHOICES: { minutes: number | null; label: string }[] = [
+  { minutes: 15, label: 'alerts.mute15m' },
+  { minutes: 60, label: 'alerts.mute1h' },
+  { minutes: 480, label: 'alerts.mute8h' },
+  { minutes: null, label: 'alerts.muteUntilOn' },
+]
+
+/** Header button beside the bell: one click opens the "off for…" choices;
+ *  when muted, one click turns sound straight back on. */
+function AlarmSoundToggle() {
+  const { t } = useTranslation()
+  const fmt = useDateFormat()
+  const mute = useAlarmMute()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useClickOutside(ref, open, () => setOpen(false))
+
+  const mutedLabel = mute.muted
+    ? mute.until === null
+      ? t('alerts.mutedIndefinitely')
+      : t('alerts.mutedUntil', { time: fmt.time(mute.until) })
+    : ''
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
+          mute.muted
+            ? 'bg-[var(--warn)] text-black'
+            : 'text-[var(--text-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--text)]'
+        }`}
+        onClick={() => (mute.muted ? setAlarmMute(false) : setOpen((s) => !s))}
+        title={mute.muted ? `${mutedLabel} — ${t('alerts.unmute')}` : t('alerts.soundOn')}
+        aria-label={mute.muted ? t('alerts.unmute') : t('alerts.muteFor')}
+        aria-pressed={mute.muted}
+      >
+        {mute.muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+      </button>
+      {open && !mute.muted && (
+        <div className="absolute right-0 mt-2 w-60 border border-[var(--border)] bg-[var(--panel)] text-sm z-50 shadow-2xl">
+          <div className="px-3 py-2 border-b border-[var(--border)] font-semibold">
+            {t('alerts.muteFor')}
+          </div>
+          {MUTE_CHOICES.map((c) => (
+            <button
+              key={c.label}
+              className="block w-full text-left px-3 py-1.5 hover:bg-[var(--panel-2)]"
+              onClick={() => {
+                setAlarmMute(c.minutes)
+                setOpen(false)
+              }}
+            >
+              {t(c.label)}
+            </button>
+          ))}
+          <div className="px-3 py-2 border-t border-[var(--border)] text-[11px] text-[var(--text-dim)]">
+            {t('alerts.muteScope')}
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** Resume the shared AudioContext on user gestures until it is RUNNING.
@@ -250,7 +388,7 @@ export function AlertBell() {
     if (top > maxSeenId.current) {
       const fresh = alerts.filter((a) => a.id > (maxSeenId.current as number))
       maxSeenId.current = top
-      if (ring && fresh.some((a) => ring[a.severity] === 'ping')) playPing()
+      if (ring && fresh.some((a) => ring[a.severity] === 'ping') && !isAlarmMuted()) playPing()
     }
   }, [inbox.data]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -278,13 +416,17 @@ export function AlertBell() {
   }
   useEffect(() => {
     if (!sirenMode) return
-    const play = sirenMode === 'wail' ? playWail : playSiren
+    const sound = sirenMode === 'wail' ? playWail : playSiren
+    // Mute is read per tick, not captured: muting silences the very next
+    // cycle and a timed mute running out resumes the siren by itself.
+    const play = () => { if (!isAlarmMuted()) sound() }
     play()
     const t = window.setInterval(play, 1600)
     return () => window.clearInterval(t)
   }, [sirenMode])
 
   return (
+    <>
     <div className="relative" ref={panelRef}>
       <button
         aria-label={t('alerts.alarms')}
@@ -402,5 +544,7 @@ export function AlertBell() {
       )}
       {reviewing && <AlarmReviewer alert={reviewing} onClose={() => setReviewing(null)} />}
     </div>
+    <AlarmSoundToggle />
+    </>
   )
 }
