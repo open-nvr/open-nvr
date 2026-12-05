@@ -8,7 +8,7 @@ database itself, and the startup column backfill (core.database) may add it
 first, so it is added only when missing. An older core ignores the column.
 
 Revision ID: c4e6a8b0d2f5
-Revises: a4c8e2f6b1d9
+Revises: b7d1f3a5c9e2
 Create Date: 2026-12-05
 """
 import sqlalchemy as sa
