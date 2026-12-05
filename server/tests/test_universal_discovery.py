@@ -92,6 +92,86 @@ async def test_resolve_control_endpoint_trusts_hint_first(monkeypatch):
     assert tried[0] == ("https", 8088)
 
 
+_ONVIF_ANSWER = (
+    '<?xml version="1.0"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
+    "<s:Body><tds:GetSystemDateAndTimeResponse "
+    'xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><tds:SystemDateAndTime/>'
+    "</tds:GetSystemDateAndTimeResponse></s:Body></s:Envelope>"
+)
+
+
+def _force_https_camera(monkeypatch, location: str) -> list[str]:
+    """A camera whose HTTP port answers only with a redirect to *location*,
+    and that answers ONVIF on HTTPS. Returns every URL the probe asked for."""
+    import httpx
+
+    from services import onvif_service as osvc
+
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        if request.url.scheme == "http":
+            return httpx.Response(302, headers={"location": location})
+        return httpx.Response(200, text=_ONVIF_ANSWER)
+
+    real = httpx.AsyncClient
+
+    def client(*args, **kwargs):
+        return real(*args, transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(osvc.httpx, "AsyncClient", client)
+    return asked
+
+
+@pytest.mark.asyncio
+async def test_probe_follows_a_cameras_redirect_to_its_own_https(monkeypatch):
+    """CP Plus/Dahua with "force HTTPS": the camera is still discovered, on
+    the port it redirected to."""
+    from services.onvif_service import probe_onvif_device
+
+    asked = _force_https_camera(monkeypatch, "https://10.0.0.9:8443/doc/page/login.asp")
+    dev = await probe_onvif_device("10.0.0.9", 80)
+
+    assert asked == ["http://10.0.0.9/onvif/device_service",
+                     "https://10.0.0.9:8443/onvif/device_service"]
+    assert dev == {"ip": "10.0.0.9", "port": 8443, "scheme": "https",
+                   "service_urls": ["https://10.0.0.9:8443/onvif/device_service"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", [
+    "https://203.0.113.7/",                    # outside every private range
+    "https://10.0.0.90:8443/",                 # a neighbour the scan may exclude
+    "https://10.0.0.9.attacker.example/",      # starts with the camera's address
+    "https://10.0.0.9@attacker.example/",      # the camera's address as userinfo
+    "https://attacker.example#@10.0.0.9/",     # ... and as a fragment
+])
+async def test_probe_does_not_follow_a_redirect_to_another_host(monkeypatch, location):
+    """#302: the Location header is the device's to write. A redirect off the
+    probed address is not followed, so a device on the camera LAN cannot aim
+    the server at a host outside the scan scope, nor be recorded with a
+    service URL on one."""
+    from services.onvif_service import probe_onvif_device
+
+    asked = _force_https_camera(monkeypatch, location)
+    dev = await probe_onvif_device("10.0.0.9", 80)
+
+    assert asked == ["http://10.0.0.9/onvif/device_service"]
+    assert dev is None
+
+
+def test_same_host_compares_addresses_by_value():
+    from services.onvif_service import _same_host
+
+    assert _same_host("10.0.0.9", "10.0.0.9")
+    assert _same_host("fe80::1", "fe80:0:0::1")
+    assert _same_host("cam.local", "CAM.local")
+    assert not _same_host("10.0.0.9", "10.0.0.90")
+    assert not _same_host("10.0.0.9", None)
+    assert not _same_host("10.0.0.9", "")
+
+
 @pytest.mark.asyncio
 async def test_subnet_scan_liveness_first_and_probe_only_open_ports(monkeypatch):
     """Regression: the /24 scan must be liveness-first — dead IPs get ONLY the
