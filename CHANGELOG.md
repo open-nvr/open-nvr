@@ -8,6 +8,25 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Alarm sound per user.** An administrator can turn the alarm sound off for
+  one account, under Access Control → Users (*Alarm sound* column, on by
+  default for every existing and new account).
+  - With it off, that account hears no alarm sound on any page, in any
+    browser: no ping, beep or siren wail, and no Alarms page test sound. The
+    bell, badges, alert list and popups still show, and the speaker button
+    beside the bell says the sound was turned off by an administrator.
+  - Stored on the account (`users.alarm_sound_enabled`, migration
+    `b7d1f3a5c9e2`), so it follows the person to any PC. A change applies at
+    the account's next page load; an administrator changing their own
+    setting hears the change at once.
+  - Only a superuser can change it: `PUT /users/{id}` as before, and
+    `PUT /users/me` answers 403 to anyone else who sends the field. It is
+    read back on `GET /auth/me` and `GET /users/me`.
+  - Apps receive it as `alarm_sound` in the `X-OpenNVR-User` context, so an
+    app with its own alarm UI can stay silent for that user too.
+  - The per-browser *sound off* button beside the bell is unchanged: it still
+    mutes one browser for a while, for anyone.
+
 - **Detection boxes in playback.** Recordings now play back with the boxes the
   live view drew: the detector's objects and the boxes of apps allowed to draw,
   over the frame they were detected on, as you play, pause or seek.

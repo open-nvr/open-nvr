@@ -54,6 +54,9 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
         "is_superuser": bool(getattr(user, "is_superuser", False)),
         "cameras": None if view is None else sorted(view),
         "manage": None if manage is None else sorted(manage),
+        # False when an administrator turned this user's alarm sounds off:
+        # an app with its own alarm should stay silent (and keep its visuals).
+        "alarm_sound": getattr(user, "alarm_sound_enabled", True) is not False,
         "purpose": purpose,
         "iat": now,
         "exp": now + timedelta(seconds=USER_CONTEXT_TTL_SECONDS),

@@ -30,6 +30,8 @@ import { useDateFormat, useTranslation } from '../i18n'
 import { useConfirm } from './ui/ConfirmDialog'
 import { useUnackedAlerts } from '../lib/queries'
 import { AlarmReviewer } from './alarms/AlertReview'
+import { useAuth } from '../auth/AuthContext'
+import { audioCtx, playPing, playSiren, playWail } from '../lib/alarmSound'
 import type { InboxAlert } from '../services/alertsInboxService'
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low'] as const
@@ -40,102 +42,6 @@ const SEVERITY_STYLE: Record<string, string> = {
   high: 'bg-[var(--danger)] text-white',
   medium: 'bg-[var(--warn)] text-black',
   low: 'bg-[var(--badge-neutral-bg)] text-[var(--badge-neutral-text)]',
-}
-
-// ── Web Audio ring engine ──────────────────────────────────────────
-//
-// Same annunciation model as the camera-agent's alarm UI, driven by the
-// site-wide ring-config:
-//   none       — badge only
-//   ping       — one chime when a NEW alert of that severity arrives
-//   continuous — repeats until every alert of that severity is
-//                acknowledged. The SOUND escalates with severity: a
-//                critical alert wails like a real siren (sweeping
-//                pitch); anything else rings the two-tone beep — an
-//                operator can tell "critical" from "high" across the
-//                room without looking.
-//
-// Browsers block audio before the first user gesture; the engine
-// resumes its AudioContext on the first click/keypress and the siren
-// loop simply starts sounding from that moment — the visual badge and
-// red banner are the fallback until then.
-
-let _ctx: AudioContext | null = null
-
-function audioCtx(): AudioContext | null {
-  try {
-    if (!_ctx) {
-      const Ctor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext
-      if (!Ctor) return null
-      _ctx = new Ctor()
-    }
-    if (_ctx.state === 'suspended') void _ctx.resume()
-    return _ctx
-  } catch {
-    return null
-  }
-}
-
-function tone(freq: number, at: number, dur: number, gainValue = 0.08) {
-  const ctx = audioCtx()
-  if (!ctx || ctx.state !== 'running') return
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'sine'
-  osc.frequency.value = freq
-  gain.gain.setValueAtTime(gainValue, ctx.currentTime + at)
-  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + dur)
-  osc.connect(gain).connect(ctx.destination)
-  osc.start(ctx.currentTime + at)
-  osc.stop(ctx.currentTime + at + dur)
-}
-
-function playPing() {
-  tone(880, 0, 0.25)
-}
-
-/** Two-tone beep — the continuous ring for high/medium/low. */
-function playSiren() {
-  tone(660, 0, 0.35, 0.1)
-  tone(880, 0.4, 0.35, 0.1)
-}
-
-/** CRITICAL only: a proper siren wail — one sawtooth oscillator whose
- *  pitch sweeps 600→1250→600 Hz over 1.4s. Looped every 1600ms this
- *  sounds like an actual alarm siren, unmistakably more urgent than
- *  the beep. Synthesized (no audio asset): nothing to load, works on
- *  an air-gapped NVR. */
-function playWail() {
-  const ctx = audioCtx()
-  if (!ctx || ctx.state !== 'running') return
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'sawtooth'
-  const t = ctx.currentTime
-  osc.frequency.setValueAtTime(600, t)
-  osc.frequency.linearRampToValueAtTime(1250, t + 0.7)
-  osc.frequency.linearRampToValueAtTime(600, t + 1.4)
-  gain.gain.setValueAtTime(0.1, t)
-  gain.gain.setValueAtTime(0.1, t + 1.3)
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.5)
-  osc.connect(gain).connect(ctx.destination)
-  osc.start(t)
-  osc.stop(t + 1.5)
-}
-
-/** Direct, in-gesture sound check (exported for the Alarms page).
- *  Runs inside the caller's click handler, so the browser cannot block
- *  it — separating "is audio working at all" from the alert chain.
- *  Plays the two-tone beep, then the critical wail, so the operator
- *  hears BOTH alarm sounds they may need to recognize. */
-export function playTestSound() {
-  const c = audioCtx()
-  if (c) void c.resume()
-  playSiren()
-  window.setTimeout(playWail, 1000)
 }
 
 // ── Sound off (per browser) ────────────────────────────────────────
@@ -221,13 +127,28 @@ const MUTE_CHOICES: { minutes: number | null; label: string }[] = [
 
 /** Header button beside the bell: one click opens the "off for…" choices;
  *  when muted, one click turns sound straight back on. */
-function AlarmSoundToggle() {
+function AlarmSoundToggle({ accountSound }: { accountSound: boolean }) {
   const { t } = useTranslation()
   const fmt = useDateFormat()
   const mute = useAlarmMute()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useClickOutside(ref, open, () => setOpen(false))
+
+  // An administrator turned this account's alarm sound off: nothing here
+  // can turn it back on, so say so instead of offering a mute.
+  if (!accountSound) {
+    return (
+      <span
+        className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-dim)]"
+        title={t('alerts.soundOffForAccount')}
+        aria-label={t('alerts.soundOffForAccount')}
+        role="img"
+      >
+        <VolumeX size={17} />
+      </span>
+    )
+  }
 
   const mutedLabel = mute.muted
     ? mute.until === null
@@ -343,6 +264,10 @@ export function AlertBell() {
   useClickOutside(panelRef, open, () => setOpen(false))
   useAudioUnlock()
   const qc = useQueryClient()
+  // Off when an administrator turned this account's alarm sound off
+  // (lib/alarmSound silences every sound); the alerts still show.
+  const { user } = useAuth()
+  const accountSound = user?.alarm_sound_enabled !== false
 
   // Shared with the dashboard's alarm feed (lib/queries), which is also
   // where the keep-polling-in-a-background-tab rationale lives.
@@ -406,7 +331,7 @@ export function AlertBell() {
       : 'beep'
   }, [alerts, ring])
   const sirenActive = sirenMode !== null
-  const audioBlocked = useAudioBlocked(sirenActive || unackedCount > 0)
+  const audioBlocked = useAudioBlocked(accountSound && (sirenActive || unackedCount > 0))
   const enableSound = () => {
     const c = audioCtx()
     if (c) void c.resume()
@@ -544,7 +469,7 @@ export function AlertBell() {
       )}
       {reviewing && <AlarmReviewer alert={reviewing} onClose={() => setReviewing(null)} />}
     </div>
-    <AlarmSoundToggle />
+    <AlarmSoundToggle accountSound={accountSound} />
     </>
   )
 }

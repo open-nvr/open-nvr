@@ -442,6 +442,17 @@ class UserUpdate(BaseModel):
     # the caller's TOTP code (X-MFA-Code) like promote/demote. The site
     # password policy applies.
     password: str | None = Field(None, min_length=8, max_length=128)
+    # Alarm sounds on this account's dashboard. Administrators only:
+    # ``PUT /users/{id}`` is superuser-only and ``PUT /users/me`` refuses it.
+    alarm_sound_enabled: bool | None = None
+
+    @field_validator("alarm_sound_enabled")
+    @classmethod
+    def _alarm_sound_not_null(cls, v: bool | None) -> bool:
+        """An explicit null is refused: the column is NOT NULL."""
+        if v is None:
+            raise ValueError("alarm_sound_enabled must be true or false")
+        return v
 
 
 class CameraAssignment(BaseModel):
@@ -839,8 +850,17 @@ class UserResponse(UserBase):
     # second factor (services.mfa_policy).
     mfa_required: bool = True
     auth_provider: str | None = None
+    # Whether this account's dashboard plays alarm sounds (visual alerts
+    # always show). Only an administrator can change it.
+    alarm_sound_enabled: bool = True
     created_at: datetime
     updated_at: datetime | None = None
+
+    @field_validator("alarm_sound_enabled", mode="before")
+    @classmethod
+    def _alarm_sound_default_on(cls, v: object) -> object:
+        """A NULL column (added by the startup backfill) reads as on."""
+        return True if v is None else v
 
     class Config:
         from_attributes = True
