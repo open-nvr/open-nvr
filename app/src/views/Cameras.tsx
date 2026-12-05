@@ -117,6 +117,8 @@ type Camera = {
   // Tier-0 object detection; false = off (e.g. switched off from Home
   // Assistant). The camera keeps streaming and recording either way.
   detection_enabled?: boolean
+  // Camera audio; false = off for everyone. Only the sound is affected.
+  audio_enabled?: boolean
   deleted_at?: string | null
   mediamtx_provisioned?: boolean | null
   // Live connectivity as tracked by the recorder (MediaMTX path ready AND
@@ -208,6 +210,8 @@ export function Cameras() {
   const { t } = useTranslation()
   const { hasPermission, isSuperuser } = usePermissions()
   const canManageCameras = hasPermission('cameras.manage')
+  // Administrators only (the server refuses everyone else).
+  const canSwitchAudio = hasPermission('full_access')
   // Pausing needs recordings.pause AND the site's opt-in; resuming is open
   // to camera managers too, so nobody is stuck with a paused camera.
   const canPause = hasPermission('recordings.pause')
@@ -674,6 +678,7 @@ export function Cameras() {
         {(canManageCameras || canPause || canResume) && selected.size > 0 && (
           <CameraBulkMenu
             canManage={canManageCameras}
+            canAudio={canSwitchAudio}
             canPause={showPause}
             canResume={canResume}
             disabled={mutating}
@@ -1027,6 +1032,17 @@ export function Cameras() {
           t(on ? 'cameraBulk.detectionOnDone' : 'cameraBulk.detectionOffDone', { count }),
           (c) => (c.detection_enabled !== false) === on,
         )
+      }
+      case 'audio-on':
+      case 'audio-off': {
+        const on = action === 'audio-on'
+        await runBulk(
+          (c) => apiService.updateCamera(c.id, { audio_enabled: on }),
+          t(on ? 'cameraBulk.audioOnDone' : 'cameraBulk.audioOffDone', { count }),
+          (c) => (c.audio_enabled !== false) === on,
+        )
+        queryClient.invalidateQueries({ queryKey: ['camera-audio-access'] })
+        return
       }
       case 'activate':
         return runBulk(

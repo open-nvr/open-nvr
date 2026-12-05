@@ -32,6 +32,7 @@ import { WebcamList, WebcamOption, webcamLabel } from './WebcamOption'
 import { Badge } from './ui'
 import { Input, Select } from './ui/form'
 import { Switch } from './ui/Switch'
+import { useCameraAudio } from '../lib/queries'
 
 const RESOLUTIONS = [
   { label: '480p', width: 854, height: 480 },
@@ -73,6 +74,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 /** The camera's real stream through OpenNVR, once it exists. */
 function LivePreview({ cameraId, offlineLabel, version }: { cameraId: number; offlineLabel: string; version: number }) {
   const [info, setInfo] = useState<{ whep?: string; hls?: string; token?: string } | null>(null)
+  const canHear = useCameraAudio()
   const load = useCallback(async () => {
     try {
       const { data } = await apiService.getStreamInfo(cameraId)
@@ -87,6 +89,7 @@ function LivePreview({ cameraId, offlineLabel, version }: { cameraId: number; of
   }
   return (
     <VideoPlayer
+      noAudio={!canHear(cameraId)}
       key={version}
       mode="live"
       chrome="none"

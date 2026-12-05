@@ -96,6 +96,8 @@ export const cameraService = {
   getHlsUrl: (cameraId: number) => api.get(`/api/v1/streams/hls/${cameraId}`),
   getStreamInfo: (cameraId: number) => api.get(`/api/v1/streams/${cameraId}/info`),
   getStreamUrls: (cameraId: number) => api.get(`/api/v1/streams/${cameraId}/info`), // Alias
+  /** Ids of the cameras this user may hear (lib/cameraAudio.ts). */
+  getAudioAccess: () => api.get('/api/v1/streams/audio-access'),
 
   // Webcam cameras (source_type "publisher"): the browser publisher page
   // asks for a short-lived WHIP session on every (re)connect.

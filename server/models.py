@@ -385,6 +385,11 @@ class Camera(Base):
     # roster's ``analyze``). NULL = on: nullable so the additive column
     # self-heal can add it, and so every existing camera keeps detecting.
     detection_enabled = Column(Boolean, nullable=True, default=True)
+    # Camera audio on or off for everyone (services/camera_audio). Only the
+    # sound: video, recording and detection are unaffected. NULL = on, so
+    # every existing camera keeps its audio and the additive self-heal can
+    # add the column.
+    audio_enabled = Column(Boolean, nullable=True, default=True)
     # This camera's overrides of the pipeline's global DETECT_* knobs
     # (services/detection_settings.py): analysis fps, motion gate, spawn
     # score, stationary interval and per-label object filters. NULL / {} =

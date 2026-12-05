@@ -50,6 +50,8 @@ export interface VideoControlsProps {
   /** Present only when the camera supports PTZ; toggles the PTZ pad */
   onTogglePtz?: () => void
   ptzActive?: boolean
+  /** The viewer may not hear this camera: no mute/volume controls. */
+  noAudio?: boolean
 }
 
 export function VideoControls({
@@ -77,6 +79,7 @@ export function VideoControls({
   availableStreamTypes = [],
   onTogglePtz,
   ptzActive = false,
+  noAudio = false,
 }: VideoControlsProps) {
   const { t } = useTranslation()
   const [showVolumeSlider, setShowVolumeSlider] = useState(false)
@@ -246,7 +249,7 @@ export function VideoControls({
         )}
 
         {/* Volume */}
-        <div
+        {!noAudio && <div
           className="relative flex items-center"
           onMouseEnter={() => {
             if (volumeTimeoutRef.current) clearTimeout(volumeTimeoutRef.current)
@@ -274,7 +277,7 @@ export function VideoControls({
               className="w-full h-1 bg-white/30 rounded-full appearance-none cursor-pointer accent-[var(--accent)]"
             />
           </div>
-        </div>
+        </div>}
 
         {/* Time display (playback only — live state is shown by the corner badge) */}
         {!isLive && (

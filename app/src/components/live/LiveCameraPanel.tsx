@@ -34,6 +34,7 @@ import { rebaseToCurrentOrigin } from '../../lib/streamUrl'
 import { useCameraStatus } from '../../hooks/useCameraStatus'
 import { VideoPlayer } from '../VideoPlayer'
 import { Card, CardContent } from '../ui'
+import { useCameraAudio } from '../../lib/queries'
 
 type Urls = { whep?: string; hls?: string; token?: string }
 
@@ -185,6 +186,7 @@ export function LiveCameraPanel({
 
   // Throttled: a burst of 401s must not become a burst of token mints.
   const lastRefreshRef = useRef(0)
+  const canHear = useCameraAudio()
   const handleAuthExpired = useCallback(() => {
     const now = Date.now()
     if (now - lastRefreshRef.current < 10_000) return
@@ -319,6 +321,7 @@ export function LiveCameraPanel({
             <Empty><VideoOff size={20} className="mb-1" />This camera is offline.</Empty>
           ) : hasLink ? (
             <VideoPlayer
+              noAudio={!canHear(cameraId)}
               key={`${cameraId}-${streamVersion}-${tokenVersion}`}
               mode="live"
               keepWarm

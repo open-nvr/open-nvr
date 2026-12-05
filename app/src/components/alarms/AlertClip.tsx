@@ -20,6 +20,7 @@ import { Button, Skeleton } from '../ui'
 import { VideoPlayer } from '../VideoPlayer'
 import type { InboxAlert } from '../../services/alertsInboxService'
 import { alarmSeenIso } from '../../services/alertsInboxService'
+import { useCameraAudio } from '../../lib/queries'
 
 /** Seconds before the alarm: most alarms fire AFTER what caused them
  *  (a missing bar is raised 25 s after it was last seen), so the lead
@@ -64,6 +65,7 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
     staleTime: Infinity,
   })
 
+  const canHear = useCameraAudio()
   const sessionIdRef = useRef<string | null>(null)
   sessionIdRef.current = session.data?.session_id ?? sessionIdRef.current
   useEffect(() => () => {
@@ -128,10 +130,10 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
       ) : session.isError ? (
         <Note>{extractApiError(session.error, 'Could not open the footage.')}</Note>
       ) : session.data?.needs_remux && session.data.browser_mp4_url ? (
-        <VideoPlayer mode="playback" mp4Url={session.data.browser_mp4_url}
+        <VideoPlayer noAudio={!canHear(cameraId)} mode="playback" mp4Url={session.data.browser_mp4_url}
                      preferredPlaybackType="mp4" className="h-64 w-full" />
       ) : session.data?.manifest_url ? (
-        <VideoPlayer mode="playback" hlsPlaybackUrl={session.data.manifest_url}
+        <VideoPlayer noAudio={!canHear(cameraId)} mode="playback" hlsPlaybackUrl={session.data.manifest_url}
                      className="h-64 w-full" />
       ) : (
         <Note>No playable footage was returned for this moment.</Note>

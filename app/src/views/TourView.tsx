@@ -30,7 +30,7 @@ import { clsx } from 'clsx'
 import { useDateFormat, useTranslation } from '../i18n'
 import { apiService } from '../lib/apiService'
 import { rebaseToCurrentOrigin } from '../lib/streamUrl'
-import { useCameras, type CameraItem } from '../lib/queries'
+import { useCameras, type CameraItem, useCameraAudio } from '../lib/queries'
 import { resolveLayout, type LayoutDefinition, type WindowLayoutSettings } from '../lib/liveLayouts'
 import { autoGrid, buildPages, camerasOf, formatDuration, wrapIndex, type TourPage } from '../lib/tourPlan'
 import type { ActiveAlert } from '../lib/tourAlerts'
@@ -666,6 +666,7 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
 
   // Backstop for a substream that neither plays nor errors: give it a
   // while, then use the main stream.
+  const canHear = useCameraAudio()
   const boxRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const box = boxRef.current
@@ -689,6 +690,7 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
     <div ref={boxRef} className="group absolute inset-0 bg-black overflow-hidden" data-testid={shown ? 'tour-tile' : undefined} data-camera-id={cameraId}>
       {live && playing && (whep || hls) ? (
         <VideoPlayer
+          noAudio={!canHear(cameraId)}
           key={`${cameraId}-${version}-${usingSub ? 's' : 'm'}`}
           mode="live"
           chrome="none"

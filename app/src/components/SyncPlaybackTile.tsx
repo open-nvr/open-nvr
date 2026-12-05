@@ -26,6 +26,7 @@ import { useVideoSize } from '../hooks/useVideoAspect'
 import { AspectFrame } from './VideoPlayer'
 import { ZoomSurface } from './ZoomSurface'
 import { useTranslation } from '../i18n'
+import { useCameraAudio } from '../lib/queries'
 import { loadHls } from '../lib/loadHls'
 import type { TimelineSegment } from './PlaybackTimeline'
 import { DetectionOverlay } from './VideoPlayer/DetectionOverlay'
@@ -72,12 +73,15 @@ export function SyncPlaybackTile({
   masterMs,
   playing,
   rate,
-  muted,
+  muted: mutedProp,
   active,
   onActivate,
   displayAspectOverride,
   showDetections = false,
 }: SyncPlaybackTileProps) {
+  // Kept silent when this viewer may not hear the camera (lib/cameraAudio.ts).
+  const canHear = useCameraAudio()
+  const muted = mutedProp || !canHear(cameraId)
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)

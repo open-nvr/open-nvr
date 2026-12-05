@@ -78,6 +78,7 @@ developer or integrator usually needs:
 | `cameras.view` / `cameras.manage` | Read cameras / create, update, delete cameras and their assignments |
 | `recordings.view` / `recordings.manage` | Playback / retention and deletion |
 | `live.view` | Live streams |
+| `live.audio` | Hearing camera audio in the dashboard players (`GET /streams/audio-access` lists the cameras the caller may hear). Turning a camera's audio on or off (`audio_enabled`) is for administrators only |
 | `alerts.view` / `alerts.manage` | The inbox / acknowledging and policy |
 | `ai.view` / `ai.manage` | Adapters and models / configuring them, granting adapter permissions |
 | `byom.manage` | Uploading and managing custom models |
