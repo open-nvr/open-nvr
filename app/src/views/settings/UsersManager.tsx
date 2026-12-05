@@ -23,6 +23,8 @@ import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
 import { useTranslation } from '../../i18n'
 import { Modal } from '../../components/Modal'
+import { Switch } from '../../components/ui/Switch'
+import { InfoTip } from '../../components/ui/InfoTip'
 import { UserMfaDialog } from './UserMfaDialog'
 import { StepUpCode, stepUpReady, usePasswordStepUp, useSsoStepUp } from '../../components/StepUpCode'
 
@@ -40,6 +42,8 @@ type User = {
   // The site's two-step sign-in policy requires this account to have MFA.
   mfa_required?: boolean
   auth_provider?: string | null
+  // Alarm sounds on this user's dashboard (absent from an older server: on).
+  alarm_sound_enabled?: boolean
 }
 
 // A single sign-on account's identity provider owns its MFA: nothing to reset here.
@@ -64,7 +68,7 @@ type Role = {
 
 export function UsersManager() {
   const { t } = useTranslation()
-  const { user: me } = useAuth()
+  const { user: me, refreshUser } = useAuth()
   // SSO accounts and password-only accounts confirm without a code.
   const ssoOnly = useSsoStepUp()
   const passwordOnly = usePasswordStepUp()
@@ -213,6 +217,20 @@ export function UsersManager() {
       setError(extractApiError(e, fallback))
     } finally {
       setLoading(false)
+    }
+  }
+
+  // One click, no dialog: it only changes what this user hears.
+  const setAlarmSound = async (u: User, on: boolean) => {
+    setError(null)
+    setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, alarm_sound_enabled: on } : x)))
+    try {
+      await apiService.updateUser(u.id, { alarm_sound_enabled: on })
+      // Your own setting applies in this browser right away.
+      if (me?.id === u.id) await refreshUser()
+    } catch (e: unknown) {
+      setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, alarm_sound_enabled: u.alarm_sound_enabled } : x)))
+      setError(extractApiError(e, 'Failed to change the alarm sound'))
     }
   }
 
@@ -477,6 +495,12 @@ export function UsersManager() {
               <th className="p-2">{t('admin.active')}</th>
               <th className="p-2">{t('admin.superuser')}</th>
               <th className="p-2">2FA</th>
+              <th className="p-2">
+                <span className="inline-flex items-center gap-1">
+                  {t('admin.alarmSound')}
+                  <InfoTip>{t('admin.alarmSoundHelp')}</InfoTip>
+                </span>
+              </th>
               <th className="p-2">{t('admin.actions')}</th>
             </tr>
           </thead>
@@ -493,6 +517,13 @@ export function UsersManager() {
                 </td>
                 <td className="p-2">{u.is_superuser ? t('common.yes') : t('common.no')}</td>
                 <td className="p-2 text-xs">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
+                <td className="p-2">
+                  <Switch
+                    checked={u.alarm_sound_enabled !== false}
+                    onChange={(on) => void setAlarmSound(u, on)}
+                    label={t('admin.alarmSoundFor', { user: u.username })}
+                  />
+                </td>
                 <td className="p-2 space-x-2">
                   <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>
                   {isActiveView ? (
@@ -513,7 +544,7 @@ export function UsersManager() {
             ))}
             {users.length === 0 && (
               <tr>
-                <td colSpan={7} className="p-3 text-center text-[var(--text-dim)]">{t('admin.noUsers')}</td>
+                <td colSpan={8} className="p-3 text-center text-[var(--text-dim)]">{t('admin.noUsers')}</td>
               </tr>
             )}
           </tbody>
