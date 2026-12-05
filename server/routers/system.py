@@ -26,7 +26,7 @@ import subprocess
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,7 @@ from core.config import settings
 from core.database import get_db
 from core.policy import current_posture
 from models import Camera, CameraEvent, SecuritySetting, SystemEvent
+from routers.internal_camera_agent import _platform_only, _require_internal_key
 from schemas import SystemMonitoringSettings
 
 router = APIRouter(prefix="/system", tags=["system"])  # mounted at /api/v1
@@ -60,15 +61,10 @@ async def get_system_info(
     from services.api_tokens import PASSTHROUGH_ALLOWLIST, describe_caller
     from services.update_check import latest_version
 
-    try:
-        from main import __version__ as server_version  # noqa: PLC0415
-    except Exception:  # noqa: BLE001 — tests import the router alone
-        server_version = "unknown"
-
     return {
         "site_id": site_settings.get_site_id(db),
         "name": site_settings.get_site_name(db),
-        "version": server_version,
+        "version": _server_version(),
         "contract_version": CONTRACT_VERSION,
         "features": list(FEATURES),
         "recording_pause_enabled": site_settings.recording_pause_enabled(db),
@@ -92,6 +88,14 @@ async def get_system_info(
         # (running both shows every alert twice).
         "relay_installed": _relay_installed(db),
     }
+
+
+def _server_version() -> str:
+    try:
+        from main import __version__  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 — tests import the router alone
+        return "unknown"
+    return __version__
 
 
 def _clock_status() -> dict:
@@ -153,6 +157,32 @@ async def get_security_posture(current_user=Depends(get_current_active_user)):
     Mirrors the boot-time audit entry written by core.policy.audit_boot_posture.
     """
     return current_posture()
+
+
+@router.get("/metrics")
+def get_system_metrics(
+    db: Session = Depends(get_db),
+    principal=Depends(_require_internal_key),
+):
+    """Prometheus exposition for the NVR itself: host resources, camera
+    connectivity and recording health, footage, open alerts
+    (services/nvr_metrics.py, docs/OBSERVABILITY.md).
+
+    Site key, like /search/metrics: these are numbers about the whole
+    deployment, not about the caller's cameras, and a scraper is a
+    platform component rather than a person. A plain ``def`` because the
+    scrape reads the database: FastAPI runs it in the threadpool, off the
+    event loop.
+    """
+    _platform_only(principal)
+    from services import nvr_metrics
+
+    body = nvr_metrics.render(
+        db,
+        version=_server_version(),
+        uptime_seconds=time.monotonic() - _STARTED_MONOTONIC,
+    )
+    return Response(content=body, media_type="text/plain; version=0.0.4")
 
 
 # =============================================================================
