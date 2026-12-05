@@ -229,6 +229,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Hardware decode on older Intel iGPUs (Haswell and earlier) in `detect-pipeline`.**
+  Added Debian's `i965-va-driver` alongside `intel-media-va-driver` for `amd64`
+  images in `detect-pipeline/Dockerfile`, so `DETECT_HWACCEL=vaapi` works on
+  pre-Broadwell Intel GPUs as well as newer ones. (#1130)
+
 - **Apps counting from Tier-0 no longer drop to zero between frames.** The
   detector publishes a gate decision record next to each detection frame, on
   the same subjects. Apps read it as a frame with nothing in it:
