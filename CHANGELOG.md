@@ -482,6 +482,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   container name already keeps it to one. The host agent on Docker
   Desktop keeps its lock.
 
+### Security
+
+- **Camera discovery follows a camera's HTTPS redirect only to that
+  camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
+  to HTTPS, the scan followed the redirect to whatever host the device
+  named, without the Camera LAN and internal-range checks the scanned
+  address had passed, and returned that host's URL as the camera's ONVIF
+  service. A device on the camera network could make the server send a
+  request to any host. The redirect is now followed only to the scanned
+  address, on the port it names; force-HTTPS cameras are found as before.
+
 ## [0.1.12] — 2026-11-16
 
 Setup, updates and apps without hand edits. `./start.sh uninstall` gives a clean slate; a new site installs releases by itself; first-time setup confirms the authenticator before it finishes; the installers offer one-click app install, search by meaning and voice search, none of which needs the Camera Agent any more. A recorder's channels are added in one go from discovery. A search result opens paused. The storage floor is 5 % of the disk (5 to 20 GB) and a full disk that rotates is not Degraded. WebRTC addresses are applied at core startup. Apps subscribe to the always-on detector by default, and the rules for building an efficient app are one guide, read by people, coding assistants and `opennvr-app validate --strict`. Adapter pins at `0.1.12`: the same adapters as `0.1.11`, renumbered so both repositories match. App SDK 0.13.0 (`sdk-v0.13.0`).
