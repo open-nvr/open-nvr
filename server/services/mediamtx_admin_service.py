@@ -1652,6 +1652,18 @@ class MediaMtxAdminService:
         url = MediaMtxAdminService._base() + f"/config/paths/delete/{name}"
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.delete(url, headers=MediaMtxAdminService._headers())
+            # Verify the path is actually gone; if MediaMTX still reports it on
+            # GET /config/paths/get/{name}, retry DELETE once (#926).
+            if resp.status_code != 404:
+                try:
+                    check_resp = await client.get(
+                        MediaMtxAdminService._base() + f"/config/paths/get/{name}",
+                        headers=MediaMtxAdminService._headers(),
+                    )
+                    if check_resp.status_code == 200:
+                        resp = await client.delete(url, headers=MediaMtxAdminService._headers())
+                except Exception:  # pragma: no cover - best effort
+                    pass
             # Tear down the agent substream path too (best-effort; harmless if
             # it was never provisioned). UNCONDITIONAL: provision_path and
             # replace_path create the sub whenever a sub source exists,

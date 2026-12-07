@@ -82,3 +82,27 @@ def test_unprovision_path_other_404_stays_error(admin_api):
     result = asyncio.run(MediaMtxAdminService.unprovision_path(9, "0.0.0.0"))
     assert result["http_status"] == 404
     assert result["status"] == "error", f"expected error, got {result['status']!r}"
+
+
+def test_unprovision_path_verifies_and_retries_when_path_persists(admin_api):
+    import asyncio
+
+    calls = []
+
+    def persistent_until_retry(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "DELETE" and request.url.path.endswith("/cam-9"):
+            delete_count = sum(1 for m, p in calls if m == "DELETE" and p.endswith("/cam-9"))
+            if delete_count == 1:
+                return httpx.Response(500, json={"error": "transient reload error"})
+            return httpx.Response(200, json={"status": "ok"})
+        if request.method == "GET" and request.url.path.endswith("/config/paths/get/cam-9"):
+            return httpx.Response(200, json={"name": "cam-9"})
+        return httpx.Response(404, json={"error": "path configuration not found"})
+
+    _client_with(admin_api, persistent_until_retry)
+    result = asyncio.run(MediaMtxAdminService.unprovision_path(9, "0.0.0.0"))
+    assert result["status"] == "ok"
+    assert result["http_status"] == 200
+    main_deletes = [p for m, p in calls if m == "DELETE" and p.endswith("/cam-9")]
+    assert len(main_deletes) == 2
