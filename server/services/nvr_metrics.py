@@ -99,10 +99,11 @@ def _recorder() -> list[Gauge]:
     up = Gauge(
         "opennvr_mediamtx_up",
         "1 if core's last camera-status pass (every 30 s) could read "
-        "MediaMTX's path list, 0 if it could not. While it is 0 nothing "
-        "is recorded and every opennvr_camera_online value is the last "
-        "one seen. Absent before the first pass, and when MediaMTX's "
-        "admin API is not configured.",
+        "MediaMTX's path list, 0 if it could not. While it is 0 core "
+        "cannot see stream state: every opennvr_camera_online value is "
+        "the last one seen, and recording may or may not be continuing. "
+        "Absent before the first pass, and when MediaMTX's admin API is "
+        "not configured.",
     )
     reachable = get_camera_status_service().mediamtx_reachable()
     if reachable is not None:

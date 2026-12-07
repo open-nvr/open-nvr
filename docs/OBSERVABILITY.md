@@ -112,12 +112,12 @@ at scrape time. A scrape never probes a camera or MediaMTX.
 | Series | What it says |
 |---|---|
 | `opennvr_build_info{version}`, `opennvr_uptime_seconds` | which core, and since when. Uptime runs on the monotonic clock, so a drop is a restart, never a clock step |
-| `opennvr_mediamtx_up` | whether core's last camera-status pass (every 30 s) could read MediaMTX's path list. At 0 nothing is recorded, and the online values below are the last ones seen |
+| `opennvr_mediamtx_up` | whether core's last camera-status pass (every 30 s) could read MediaMTX's path list. At 0 core cannot see stream state: the online values below are the last ones seen, and recording may or may not be continuing (check `opennvr_camera_last_recording_timestamp_seconds`) |
 | `opennvr_host_cpu_percent`, `opennvr_host_memory_total_bytes`, `opennvr_host_memory_used_bytes` | the dashboard's CPU and memory. Measured by the [host agent](HOST_AGENT.md) when it runs; otherwise by core, which on Docker Desktop sees Docker's VM rather than the machine |
 | `opennvr_recordings_disk_total_bytes`, `…_used_bytes`, `…_free_bytes` | the volume recordings are written to |
 | `opennvr_host_sample_age_seconds` | how old the host numbers are. They are sampled every 15 s, so much more than that means the monitor has stopped |
 | `opennvr_cameras{state}` | cameras registered, `active` (switched on) or `inactive` |
-| `opennvr_camera_info{camera, name, ip_address}` | one series per camera, value 1: join it onto the others for names |
+| `opennvr_camera_info{camera, name, ip_address}` | one series per camera, value 1: join it onto the others for names. This puts camera names and addresses into Prometheus, so treat that store as you treat the camera list |
 | `opennvr_camera_online{camera}` | 1 when the stream is up, 0 when it is down, and **absent** when unknown: a camera switched off, or core restarted less than 30 s ago. A restart never reads as the whole site going offline |
 | `opennvr_camera_recording_state{camera, state}` | the camera list's recording badge, as one series per state with 1 on the current one: `recording`, `degraded` (segments arrive but hold no playable video), `not_recording`, `stalled` (the recording watchdog's alarm), `never`, `off` |
 | `opennvr_camera_last_recording_timestamp_seconds{camera}` | when the newest indexed segment started |
@@ -130,7 +130,7 @@ the two join without relabelling.
 ```promql
 # Cameras online, and cameras recording right now
 sum(opennvr_camera_online)
-count(opennvr_camera_recording_state{state="recording"} == 1)
+sum(opennvr_camera_recording_state{state="recording"})
 
 # Alert: a camera that should be recording is not
 opennvr_camera_recording_state{state=~"stalled|never"} == 1
