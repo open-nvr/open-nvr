@@ -691,7 +691,7 @@
   # the version and the entry gains `updates: registry` and `signing`, as
   # Attendly's has.
   image: ghcr.io/open-nvr/stockwise:main
-  image_digest: sha256:e96e7af43bf150a18d391d2a252b52e86dc1b1d8cdfa249e9947e7fe41133c1b
+  image_digest: sha256:61299b4b1a22179238a00513a0546a04d7da4db3327ff6e4fc85f5d6b40b90cd
   # First-party, closed source (docs/APP_LISTING_TERMS.md §1): no
   # build_context and no source — the image is built and signed by
   # OpenNVR's CI in a private open-nvr repository.
