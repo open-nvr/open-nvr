@@ -2,9 +2,10 @@
 # OpenNVR Accelerate — Qualcomm hardware video decode (opt-in)
 # ==========================================
 # start.sh adds this overlay, on top of docker-compose.accel-qualcomm.yml,
-# when .env says DETECT_HWACCEL=qualcomm and the board shows its decoder at
-# /dev/video32 and /dev/video33. It passes those two nodes to detect-pipeline
-# and adds the group that owns them.
+# when .env says DETECT_HWACCEL=qualcomm and the board shows its decoder
+# (/dev/video32 and /dev/video33 on a Ventuno Q; QCOM_VIDEO_DECODER and
+# QCOM_VIDEO_ENCODER name them on another board). It passes those two nodes
+# to detect-pipeline and adds the group that owns them.
 #
 # It is a separate file because compose refuses to start a container when a
 # listed device is absent.
@@ -26,7 +27,10 @@
 services:
   detect-pipeline:
     devices:
-      - /dev/video32:/dev/video32
-      - /dev/video33:/dev/video33
+      # The decoder and its companion node. /dev/video32 and /dev/video33 on
+      # a Ventuno Q; set QCOM_VIDEO_DECODER / QCOM_VIDEO_ENCODER in .env for
+      # a board that shows them elsewhere.
+      - ${QCOM_VIDEO_DECODER:-/dev/video32}:${QCOM_VIDEO_DECODER:-/dev/video32}
+      - ${QCOM_VIDEO_ENCODER:-/dev/video33}:${QCOM_VIDEO_ENCODER:-/dev/video33}
     group_add:
       - "${VIDEO_GID:-44}"

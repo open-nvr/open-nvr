@@ -353,3 +353,237 @@ def test_other_backends_never_probe_the_codec_or_touch_the_budget():
                      _probe_codec=lambda u: probes.append(u), _sleep=lambda s: None)
     list(fs.stream())
     assert probes == [] and budget.held == 0
+
+
+# ── review fixes, each one reproduced before it was fixed ──────────
+
+def test_keyframes_only_evidence_stays_on_software(caplog):
+    """The evidence stream in its default mode asks for keyframes only
+    (fps=0, no rate limit). The hardware has no such mode: it would write
+    every full-size frame to the pipe, 15 to 25 a second, and take one of
+    the two sessions to do it."""
+    budget = qd.SessionBudget(2)
+    fs, spawned, probes = _source(budget, decode_skip="nokey")
+    fs.fps = 0
+    with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
+        list(fs.stream())
+    assert spawned[0][0] == "ffmpeg" and "-skip_frame" in spawned[0] and fs.hwaccel is HwAccel.CPU
+    assert probes == [] and budget.held == 0
+    assert any("keyframes only" in r.message for r in caplog.records)
+    assert "keyframes only" in qd.stream_reason(1920, 1080, fps=0)
+    assert qd.stream_reason(1920, 1080, fps=5) is None           # evidence at a fixed rate may use it
+
+
+def test_the_cheap_checks_come_first_so_most_streams_never_probe():
+    """A sub stream is refused on its size; a probe of it would add an
+    ffprobe to every camera's start for nothing."""
+    budget = qd.SessionBudget(1)
+    small, _, probes_small = _source(budget, width=640, height=360)
+    list(small.stream())
+    assert probes_small == []
+    holder, _, _ = _source(budget)
+    it = holder.stream()
+    next(it)                                                      # the only session is taken
+    late, _, probes_late = _source(budget)
+    list(late.stream())
+    assert probes_late == [] and late.hwaccel is HwAccel.CPU      # no session, so no probe either
+    list(it)
+
+
+def test_a_refused_codec_gives_the_session_back():
+    budget = qd.SessionBudget(1)
+    fs, _, probes = _source(budget, codec="mjpeg")
+    list(fs.stream())
+    assert probes == [URL] and budget.held == 0 and fs.hwaccel is HwAccel.CPU
+    nxt, spawned, _ = _source(budget)                             # so the next stream can have it
+    list(nxt.stream())
+    assert _is_hw(spawned[0])
+
+
+def _failing_hw_source(budget, *, hw_frames=0, max_restarts=6, max_fruitless=5):
+    """Hardware sessions give ``hw_frames`` frames; software ones give two."""
+    spawned: list[list[str]] = []
+    size = frame_size_bytes(W, H)
+
+    def spawn(argv):
+        spawned.append(argv)
+        return _Proc(b"\x01" * size * (hw_frames if _is_hw(argv) else 2))
+
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM, spawn=spawn,
+                     max_restarts=max_restarts, max_fruitless_restarts=max_fruitless,
+                     hw_sessions=budget, _probe_codec=lambda u: "h264",
+                     _sleep=lambda s: None, min_healthy_seconds=0.0)
+    return fs, spawned
+
+
+def test_a_stream_the_hardware_cannot_decode_moves_to_software(caplog):
+    """10-bit or interlaced video, an rtsps:// address, a decoder that is
+    not there: every hardware session ends with nothing. Before, the source
+    gave up, its worker was rebuilt, and it tried the hardware again, for
+    ever. The camera stayed dark where software would have worked."""
+    budget = qd.SessionBudget(1)
+    fs, spawned = _failing_hw_source(budget, max_restarts=3)
+    with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
+        frames = list(fs.stream())
+    kinds = ["hw" if _is_hw(a) else "sw" for a in spawned]
+    assert kinds == ["hw", "hw", "sw", "sw"]                      # two tries, then software
+    assert len(frames) == 4 and fs.hwaccel is HwAccel.CPU
+    assert budget.held == 0                                       # the session went back at once
+    assert any("moving this stream to software decode" in r.message for r in caplog.records)
+
+
+def test_the_hardware_s_failures_do_not_use_up_the_stream_s_own_give_up_budget():
+    """With a give-up limit of 3, two hardware failures used to leave
+    software one try. The counter starts again on software."""
+    budget = qd.SessionBudget(1)
+    spawned = []
+
+    def spawn(argv):
+        spawned.append(argv)
+        return _Proc(b"")                                         # nothing decodes anywhere: a dead camera
+
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM, spawn=spawn,
+                     max_fruitless_restarts=3, hw_sessions=budget, _probe_codec=lambda u: "h264",
+                     _sleep=lambda s: None, min_healthy_seconds=0.0)
+    assert list(fs.stream()) == []
+    kinds = ["hw" if _is_hw(a) else "sw" for a in spawned]
+    assert kinds == ["hw", "hw", "sw", "sw", "sw"]                # software gets its full three
+
+
+def test_one_bad_hardware_session_is_not_a_reason_to_leave_it():
+    """A camera that drops once and comes back stays on the hardware."""
+    budget = qd.SessionBudget(1)
+    spawned = []
+    size = frame_size_bytes(W, H)
+    plan = iter([0, 2, 0, 2])                                     # bad, good, bad, good
+
+    def spawn(argv):
+        spawned.append(argv)
+        return _Proc(b"\x01" * size * next(plan))
+
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM, spawn=spawn,
+                     max_restarts=3, hw_sessions=budget, _probe_codec=lambda u: "h264",
+                     _sleep=lambda s: None, min_healthy_seconds=0.0)
+    list(fs.stream())
+    assert all(_is_hw(a) for a in spawned) and len(spawned) == 4
+
+
+def test_prepare_settles_the_backend_before_the_first_frame_and_close_gives_it_back():
+    budget = qd.SessionBudget(1)
+    fs, spawned, probes = _source(budget)
+    fs.prepare()
+    assert fs.hwaccel is HwAccel.QUALCOMM and budget.held == 1 and spawned == []
+    fs.prepare()                                                  # again: nothing new
+    assert probes == [URL] and budget.held == 1
+    fs.close()                                                    # prepared, never streamed
+    assert budget.held == 0
+    fs.close()
+    assert budget.held == 0
+
+    declined, _, _ = _source(budget, width=640, height=360)
+    declined.prepare()
+    assert declined.hwaccel is HwAccel.CPU and budget.held == 0
+
+
+def test_the_worker_records_the_backend_the_stream_really_got(monkeypatch):
+    """The decode metric and the log said "qualcomm" for every camera,
+    though at most two streams are on the hardware."""
+    import threading
+
+    from detect_pipeline import service as svc
+    from detect_pipeline.service import CameraSpec, CameraWorker
+
+    recorded = {}
+    done = threading.Event()
+
+    def record(camera_id, **kw):
+        recorded.update(kw)
+        done.set()
+
+    monkeypatch.setattr(svc, "record_decode_config", record)
+    monkeypatch.setattr(svc, "resolve_hwaccel", lambda requested, device=None: (HwAccel.QUALCOMM, None))
+
+    class _Source:
+        width, height = 320, 240
+        prepared = False
+
+        def __init__(self, got):
+            self.hwaccel = HwAccel.QUALCOMM                       # asked for
+            self._got = got
+
+        def prepare(self):
+            self.prepared = True
+            self.hwaccel = self._got                              # what it got
+
+        def stream(self):
+            return iter(())
+
+        def close(self):
+            pass
+
+    class _Sink:
+        def publish(self, *a): return True
+
+    for got in (HwAccel.CPU, HwAccel.QUALCOMM):
+        recorded.clear(); done.clear()
+        src = _Source(got)
+        worker = CameraWorker(CameraSpec(camera_id="cam9", name="c", substream_url="rtsp://x/y"),
+                              _Sink(), frame_source=src, hwaccel="qualcomm")
+        worker.start()
+        assert done.wait(5.0), "the decode config was never recorded"
+        worker.stop(timeout=5.0)
+        assert src.prepared and recorded["hwaccel"] == got.value
+
+
+def test_the_worker_does_not_announce_hardware_decode_for_every_camera(monkeypatch, caplog):
+    from detect_pipeline import service as svc
+    from detect_pipeline.service import CameraSpec, CameraWorker
+
+    monkeypatch.setattr(svc, "resolve_hwaccel", lambda requested, device=None: (HwAccel.QUALCOMM, None))
+
+    class _Sink:
+        def publish(self, *a): return True
+
+    worker = CameraWorker(CameraSpec(camera_id="cam9", name="c", substream_url="rtsp://x/y"),
+                          _Sink(), hwaccel="qualcomm")
+    with caplog.at_level("INFO", logger="detect_pipeline.service"):
+        assert worker._effective_hwaccel() is HwAccel.QUALCOMM
+    assert not any("hardware decode via" in r.getMessage() for r in caplog.records)
+
+
+# ── the codec probe ────────────────────────────────────────────────
+
+@pytest.mark.parametrize("stdout, rc, expected", [
+    ("hevc\n", 0, "hevc"),
+    ("h264\n", 0, "h264"),
+    ("H264\n\n", 0, "h264"),
+    ("mjpeg\n", 0, "mjpeg"),
+    ("", 0, None),
+    ("h264\n", 1, None),
+])
+def test_probe_codec_reads_ffprobes_answer(monkeypatch, stdout, rc, expected):
+    from types import SimpleNamespace
+
+    from detect_pipeline import frame_source as fsm
+
+    seen = {}
+
+    def run(cmd, **kw):
+        seen["cmd"] = cmd
+        return SimpleNamespace(returncode=rc, stdout=stdout, stderr="boom")
+
+    monkeypatch.setattr(fsm.subprocess, "run", run)
+    assert fsm.probe_codec(URL) == expected
+    assert seen["cmd"][0] == "ffprobe" and "stream=codec_name" in seen["cmd"] and seen["cmd"][-1] == URL
+
+
+def test_probe_codec_survives_a_timeout_and_keeps_the_token_out_of_the_log(monkeypatch, caplog):
+    from detect_pipeline import frame_source as fsm
+
+    def run(cmd, **kw):
+        raise fsm.subprocess.TimeoutExpired(cmd, 15)
+
+    monkeypatch.setattr(fsm.subprocess, "run", run)
+    with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
+        assert fsm.probe_codec(URL) is None
+    assert caplog.records and not any("aaa.bbb-ccc_ddd" in r.getMessage() for r in caplog.records)

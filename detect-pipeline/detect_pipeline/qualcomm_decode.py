@@ -34,6 +34,12 @@ Limits, all of them enforced here:
   stream saves most of one. Sources under ``DETECT_HWACCEL_MIN_PIXELS``
   (default 1280x720) stay on software so the few sessions go where they pay.
 * **H.264 and H.265.** Anything else decodes in software.
+* **Not the keyframes-only evidence stream.** The hardware has no
+  keyframes-only mode: it would write every full-size frame to the pipe.
+  Evidence at a fixed rate may use it.
+* **Software after two failed tries.** A stream the hardware cannot
+  decode would otherwise fail for ever; after two hardware sessions with
+  no healthy stream the source moves to software and says so.
 * **Feed width a multiple of 8, height even.** GStreamer pads each plane's
   rows to 4 bytes, so any other size puts padding on the pipe and the
   reader's fixed-size frames drift (measured: 558 wide gives 1.0036 frames
@@ -79,16 +85,19 @@ def unavailable_reason(*, gst_home: str | None = None, _exists=None, _glob=None)
                 f"only in the -qualcomm detect-pipeline image")
     if not nodes("/dev/video[0-9]*"):
         return ("this container sees no /dev/video* node: pass the decoder in with "
-                "docker-compose.accel-qualcomm.yml (devices /dev/video32 and /dev/video33)")
+                "docker-compose.accel-qualcomm-decode.yml (on a Ventuno Q, /dev/video32 "
+                "and /dev/video33)")
     return None
 
 
-def unsupported_reason(width: int, height: int, codec: str | None, *,
-                       min_pixels: int = DEFAULT_MIN_PIXELS) -> str | None:
-    """Why this one stream stays on software decode, or None."""
-    if normalise_codec(codec) is None:
-        return (f"the stream's codec is {codec or 'unknown'}; the hardware path decodes "
-                f"H.264 and H.265")
+def stream_reason(width: int, height: int, *, fps: int = 1,
+                  min_pixels: int = DEFAULT_MIN_PIXELS) -> str | None:
+    """Why a stream of this shape stays on software decode, or None. Asked
+    first: it costs nothing, and most streams (every sub stream) stop here
+    without a probe or a session."""
+    if fps <= 0:
+        return ("it is read keyframes only (no rate limit): the hardware decodes every "
+                "frame and would put all of them on the pipe at full size")
     if width * height < min_pixels:
         return (f"{width}x{height} is under the {min_pixels} pixel floor "
                 f"(DETECT_HWACCEL_MIN_PIXELS): a small stream saves little and the "
@@ -97,6 +106,28 @@ def unsupported_reason(width: int, height: int, codec: str | None, *,
         return (f"{width}x{height}: the hardware path needs a width that is a multiple "
                 f"of 8 and an even height (GStreamer pads other sizes on the pipe)")
     return None
+
+
+def codec_reason(codec: str | None) -> str | None:
+    """Why a stream of this codec stays on software decode, or None."""
+    if normalise_codec(codec) is None:
+        return (f"the stream's codec is {codec or 'unknown'}; the hardware path decodes "
+                f"H.264 and H.265")
+    return None
+
+
+def unsupported_reason(width: int, height: int, codec: str | None, *, fps: int = 1,
+                       min_pixels: int = DEFAULT_MIN_PIXELS) -> str | None:
+    """Both of the above: why this one stream stays on software, or None."""
+    return (stream_reason(width, height, fps=fps, min_pixels=min_pixels)
+            or codec_reason(codec))
+
+
+#: Hardware sessions in a row that give no healthy stream before a source
+#: moves to software for good. One could be the camera being away; two say
+#: the hardware cannot take this stream (10-bit or interlaced video, an
+#: rtsps:// address the bundle has no TLS for, a decoder that is not there).
+HW_FRUITLESS_LIMIT = 2
 
 
 def _quote(value: str) -> str:

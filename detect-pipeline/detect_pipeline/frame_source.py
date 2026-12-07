@@ -345,6 +345,8 @@ class FrameSource:
         self._hw_sessions = hw_sessions if hw_sessions is not None else qualcomm_decode.sessions
         self._probe_codec = _probe_codec or probe_codec
         self._hw_slot = False
+        self._hw_lock = threading.Lock()
+        self._hw_fruitless = 0
         # The decoder is drained on its own thread and the consumer takes the
         # newest frame; a frame the consumer did not get to is dropped — the
         # worker counts those exactly from the gaps in Frame.seq (see
@@ -415,41 +417,79 @@ class FrameSource:
             fast_decode=self.fast_decode,
         )
 
+    def prepare(self) -> None:
+        """Settle the decode backend now, before the first frame is asked
+        for. The worker calls it once the source exists, so that what it
+        reports (the decode metric, the log) is the backend this stream
+        really got. ``stream()`` does the same if nobody did."""
+        self._prepare_hardware()
+
     def _prepare_hardware(self) -> None:
-        """Before a spawn on the Qualcomm backend: settle, once, whether
-        this stream can use the board's decoder, and take one of its few
-        sessions. Any "no" moves this source to software decode for good
-        and says why; a later source may still get the session."""
+        """On the Qualcomm backend: settle, once, whether this stream may
+        use the board's decoder, and take one of its few sessions. Any "no"
+        moves this source to software decode for good and says why.
+
+        In order of cost: the stream's shape (free), a session (a counter),
+        then the codec (an ffprobe). Most streams stop at the first."""
         if self.hwaccel is not HwAccel.QUALCOMM or self._hw_slot:
             return
-        # Reached once per source: after it, the source either holds a
-        # session (the early return above) or is on software for good.
-        try:
-            codec = self._probe_codec(self.rtsp_url)
-        except Exception as exc:  # noqa: BLE001 — a failed probe is a "no", not a crash
-            codec = None
-            log.debug("frame source: codec probe failed: %s", scrub_secrets(str(exc)))
-        reason = qualcomm_decode.unsupported_reason(
-            self.width, self.height, codec, min_pixels=qualcomm_decode.min_pixels())
+        reason = qualcomm_decode.stream_reason(
+            self.width, self.height, fps=self.fps, min_pixels=qualcomm_decode.min_pixels())
+        if reason is None and not self._hw_sessions.acquire():
+            reason = (f"all {self._hw_sessions.limit} hardware decode sessions are in use "
+                      f"(DETECT_HWACCEL_MAX_SESSIONS)")
         if reason is None:
-            self.codec = qualcomm_decode.normalise_codec(codec) or self.codec
-            if self._hw_sessions.acquire():
-                self._hw_slot = True
+            try:
+                codec = self._probe_codec(self.rtsp_url)
+            except Exception as exc:  # noqa: BLE001 — a failed probe is a "no", not a crash
+                codec = None
+                log.debug("frame source: codec probe failed: %s", scrub_secrets(str(exc)))
+            reason = qualcomm_decode.codec_reason(codec)
+            if reason is None:
+                self.codec = qualcomm_decode.normalise_codec(codec) or self.codec
+                with self._hw_lock:
+                    self._hw_slot = True
+                self._hw_fruitless = 0
                 log.info("frame source for %s: decoding on the Qualcomm video hardware "
                          "(%s, %dx%d; %d of %d sessions in use)", redact_url(self.rtsp_url),
                          self.codec, self.width, self.height,
                          self._hw_sessions.held, self._hw_sessions.limit)
                 return
-            reason = (f"all {self._hw_sessions.limit} hardware decode sessions are in use "
-                      f"(DETECT_HWACCEL_MAX_SESSIONS)")
+            self._hw_sessions.release()
         log.warning("frame source for %s: software decode — %s",
                     redact_url(self.rtsp_url), reason)
         self.hwaccel = HwAccel.CPU
 
     def _release_hardware(self) -> None:
-        if self._hw_slot:
-            self._hw_slot = False
+        """Give the session back. From the stream's own end, and from
+        close() for a source that was prepared and never streamed; whichever
+        comes first, once."""
+        with self._hw_lock:
+            held, self._hw_slot = self._hw_slot, False
+        if held:
             self._hw_sessions.release()
+
+    def _hardware_session_ended(self, healthy: bool, reason: str) -> bool:
+        """After a session on the hardware. True when this source has just
+        been moved to software: two hardware sessions in a row gave no
+        healthy stream, which restarting on the hardware cannot fix."""
+        if not self._hw_slot:
+            return False
+        if healthy:
+            self._hw_fruitless = 0
+            return False
+        self._hw_fruitless += 1
+        if self._hw_fruitless < qualcomm_decode.HW_FRUITLESS_LIMIT:
+            return False
+        log.warning(
+            "frame source for %s: %d hardware decode sessions in a row gave no healthy "
+            "stream — moving this stream to software decode%s",
+            redact_url(self.rtsp_url), self._hw_fruitless,
+            f"; the decoder said: {reason}" if reason else "",
+        )
+        self._release_hardware()
+        self.hwaccel = HwAccel.CPU
+        return True
 
     def set_decode_skip(self, mode: str) -> None:
         """Adaptive decode: change the skip mode for the NEXT ffmpeg spawn and
@@ -504,6 +544,10 @@ class FrameSource:
         self._closing = True
         self._wake.set()
         proc = self._current_proc
+        if proc is None:
+            # Prepared and never streamed (or between sessions): nothing
+            # else will give the hardware session back.
+            self._release_hardware()
         if proc is not None:
             try:
                 if proc.poll() is None:
@@ -640,6 +684,10 @@ class FrameSource:
                     and (time.monotonic() - started) >= self.min_healthy_seconds
                 )
                 fruitless = 0 if healthy else fruitless + 1
+                if self._hardware_session_ended(healthy, reason):
+                    # A fresh start on software: the hardware's failures
+                    # are not the stream's.
+                    fruitless = 0
                 if fruitless >= self.max_fruitless_restarts:
                     log.error(
                         "frame source for %s: %d consecutive restarts with no "

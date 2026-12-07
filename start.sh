@@ -333,10 +333,13 @@ accel_args() {
             # listed device is absent, and not every Qualcomm board shows
             # its decoder at these nodes.
             if [[ "$(get_env_var "DETECT_HWACCEL" | tr '[:upper:]' '[:lower:]')" == qualcomm ]]; then
-                if [[ -e /dev/video32 && -e /dev/video33 && -f docker-compose.accel-qualcomm-decode.yml ]]; then
+                local vdec venc
+                vdec=$(get_env_var "QCOM_VIDEO_DECODER"); vdec="${vdec:-/dev/video32}"
+                venc=$(get_env_var "QCOM_VIDEO_ENCODER"); venc="${venc:-/dev/video33}"
+                if [[ -e "$vdec" && -e "$venc" && -f docker-compose.accel-qualcomm-decode.yml ]]; then
                     args="$args -f docker-compose.accel-qualcomm-decode.yml"
                 else
-                    echo -e "${YELLOW}Accelerate:${NC} DETECT_HWACCEL=qualcomm but /dev/video32 and /dev/video33 are not both here — video decode stays on the CPU." >&2
+                    echo -e "${YELLOW}Accelerate:${NC} DETECT_HWACCEL=qualcomm but $vdec and $venc are not both here — video decode stays on the CPU. (QCOM_VIDEO_DECODER / QCOM_VIDEO_ENCODER in .env name them on a board that shows them elsewhere.)" >&2
                 fi
             fi
             ;;

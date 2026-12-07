@@ -48,6 +48,16 @@ for f in "$OUT"/bin/* "$OUT"/libexec/* "$OUT"/plugins/*; do
 done | sort -u | grep -v -E '/(libc|libm|libdl|libpthread|librt|libresolv|ld-linux-[a-z0-9_-]+|libgcc_s|libstdc\+\+)\.so' \
   | while read -r lib; do cp -L "$lib" "$OUT/lib/"; done
 
+# Proof that this is Qualcomm's build and not stock GStreamer under the same
+# package names: only Qualcomm's knows the decoder's compressed frame format,
+# and only a build that knows it can ask the decoder for plain NV12. The PPA
+# is not pinned, so a change there must stop the build here, not show up on
+# a board as "unsupported pixel format".
+if ! grep -q -a "NV12_Q08C" "$OUT"/lib/libgstvideo-1.0.so.* "$OUT/plugins/libgstvideo4linux2.so" 2>/dev/null; then
+    echo "bundle-qcom-gst: the packages installed are not Qualcomm's GStreamer build (no NV12_Q08C format in them)" >&2
+    exit 1
+fi
+
 # What was bundled, for the record and for a licence request.
 dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Version}\n' 2>/dev/null \
     | awk '$1 == "ii" && $2 ~ /gst/ {print $2, $3}' | sort > "$OUT/VERSIONS"
