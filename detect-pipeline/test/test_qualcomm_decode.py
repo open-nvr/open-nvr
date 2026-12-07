@@ -1,0 +1,355 @@
+# Copyright (c) 2026 OpenNVR
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Hardware decode on Qualcomm boards: the GStreamer command, when a stream
+may use it, the session limit, and what core is told.
+
+No GStreamer and no board here: the command is checked as text, and the
+reader runs over fake processes. The pipeline itself was run on a Ventuno Q
+(see qualcomm_decode's module docstring for what was measured).
+"""
+from __future__ import annotations
+
+import io
+
+import pytest
+
+from detect_pipeline import qualcomm_decode as qd
+from detect_pipeline.ffmpeg_presets import HwAccel, build_decode_command, frame_size_bytes, resolve_hwaccel
+from detect_pipeline.frame_source import FrameSource
+
+URL = "rtsp://mediamtx:8554/cam-3?jwt=aaa.bbb-ccc_ddd"
+W, H = 1920, 1080
+
+
+# ── the command ────────────────────────────────────────────────────
+
+def test_h265_command_is_qualcomms_gstreamer_writing_i420_to_stdout():
+    argv = qd.build_gst_decode_command(URL, width=1280, height=720, fps=5, codec="h265")
+    assert argv[0] == "env" and "LD_LIBRARY_PATH=/opt/qcom-gst/lib" in argv
+    assert "GST_PLUGIN_SYSTEM_PATH=/opt/qcom-gst/plugins" in argv and "GST_PLUGIN_PATH=" in argv
+    launcher = argv.index("/opt/qcom-gst/bin/gst-launch-1.0")
+    assert argv[launcher + 1] == "-q"                    # its progress lines would land in the frame pipe
+    pipeline = " ".join(argv[launcher + 2:])
+    assert pipeline == (
+        f'rtspsrc location="{URL}" protocols=tcp latency=0 tcp-timeout=10000000 '
+        "! rtph265depay ! h265parse ! v4l2h265dec ! video/x-raw,format=NV12 "
+        "! videorate drop-only=true ! video/x-raw,framerate=5/1 "
+        "! videoscale ! videoconvert ! video/x-raw,format=I420,width=1280,height=720 "
+        "! fdsink fd=1")
+
+
+def test_h264_names_its_own_elements_and_hevc_is_h265():
+    h264 = " ".join(qd.build_gst_decode_command(URL, width=W, height=H, fps=5, codec="h264"))
+    assert "rtph264depay ! h264parse ! v4l2h264dec" in h264 and "h265" not in h264
+    hevc = " ".join(qd.build_gst_decode_command(URL, width=W, height=H, fps=5, codec="HEVC"))
+    assert "rtph265depay ! h265parse ! v4l2h265dec" in hevc
+
+
+def test_the_decoder_is_asked_for_nv12_by_name():
+    """Left to itself the decoder offers its compressed format first."""
+    argv = qd.build_gst_decode_command(URL, width=W, height=H, fps=5, codec="h264")
+    assert argv[argv.index("v4l2h264dec") + 1: argv.index("v4l2h264dec") + 3] == ["!", "video/x-raw,format=NV12"]
+
+
+def test_fps_zero_writes_every_decoded_frame():
+    argv = qd.build_gst_decode_command(URL, width=W, height=H, fps=0, codec="h264")
+    assert "videorate" not in argv and not any("framerate" in a for a in argv)
+
+
+def test_timeout_and_transport():
+    off = qd.build_gst_decode_command(URL, width=W, height=H, fps=5, codec="h264", rtsp_timeout_s=0)
+    assert not any(a.startswith("tcp-timeout") for a in off)
+    udp = qd.build_gst_decode_command(URL, width=W, height=H, fps=5, codec="h264", rtsp_transport="udp")
+    assert "protocols=udp" in udp
+
+
+def test_a_url_with_quotes_cannot_break_out_of_its_property():
+    argv = qd.build_gst_decode_command('rtsp://h/p?x="a b" ! fakesink', width=W, height=H, fps=5, codec="h264")
+    location = next(a for a in argv if a.startswith("location="))
+    assert location == 'location="rtsp://h/p?x=\\"a b\\" ! fakesink"'
+    assert argv.count("fdsink") == 1 and "fakesink" not in argv
+
+
+def test_another_home_is_used_throughout():
+    argv = qd.build_gst_decode_command(URL, width=W, height=H, fps=5, codec="h264", gst_home="/x")
+    assert "/x/bin/gst-launch-1.0" in argv and "LD_LIBRARY_PATH=/x/lib" in argv
+    assert not any("/opt/qcom-gst" in a for a in argv)
+
+
+@pytest.mark.parametrize("w, h, codec", [
+    (558, 360, "h264"),      # width not a multiple of 8: 1.0036 frames per frame on the pipe, measured
+    (636, 358, "h264"),      # a multiple of 4 is not enough: the chroma rows are padded
+    (1280, 721, "h264"),
+    (0, 720, "h264"),
+    (1280, 720, "mjpeg"),
+    (1280, 720, None),
+])
+def test_the_command_refuses_what_would_corrupt_the_pipe(w, h, codec):
+    with pytest.raises(ValueError):
+        qd.build_gst_decode_command(URL, width=w, height=h, fps=5, codec=codec)
+
+
+def test_refuses_a_non_rtsp_url_and_a_negative_rate():
+    with pytest.raises(ValueError):
+        qd.build_gst_decode_command("/tmp/a.mp4", width=W, height=H, fps=5, codec="h264")
+    with pytest.raises(ValueError):
+        qd.build_gst_decode_command(URL, width=W, height=H, fps=-1, codec="h264")
+
+
+def test_build_decode_command_hands_qualcomm_to_gstreamer_and_leaves_the_rest():
+    hw = build_decode_command(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM, codec="h265",
+                              decode_skip="nokey", decode_threads=2, fast_decode=True)
+    assert "/opt/qcom-gst/bin/gst-launch-1.0" in hw and "ffmpeg" not in hw
+    assert "-skip_frame" not in hw and "-threads" not in hw       # software-decoder options
+    cpu = build_decode_command(URL, width=W, height=H, fps=5, hwaccel=HwAccel.CPU)
+    assert cpu[0] == "ffmpeg" and "gst-launch-1.0" not in " ".join(cpu)
+
+
+# ── may this container, and this stream, use it ────────────────────
+
+def test_unavailable_without_the_bundle_or_without_a_video_device():
+    no_bundle = qd.unavailable_reason(_exists=lambda p: False, _glob=lambda p: ["/dev/video32"])
+    assert "-qualcomm" in no_bundle and "gst-launch-1.0" in no_bundle
+    no_device = qd.unavailable_reason(_exists=lambda p: True, _glob=lambda p: [])
+    assert "/dev/video32" in no_device
+    assert qd.unavailable_reason(_exists=lambda p: True, _glob=lambda p: ["/dev/video32"]) is None
+
+
+def test_resolve_hwaccel_degrades_qualcomm_to_cpu_with_the_reason(monkeypatch):
+    monkeypatch.setattr(qd.glob, "glob", lambda p: ["/dev/video32"])
+    accel, why = resolve_hwaccel("qualcomm", _exists=lambda p: False)
+    assert accel is HwAccel.CPU and "gst-launch-1.0" in why
+    accel, why = resolve_hwaccel("qualcomm", _exists=lambda p: True)
+    assert accel is HwAccel.QUALCOMM and why is None
+    accel, why = resolve_hwaccel("QUALCOMM ", _exists=lambda p: True)
+    assert accel is HwAccel.QUALCOMM
+
+
+@pytest.mark.parametrize("w, h, codec, word", [
+    (1920, 1080, "h264", None),
+    (1920, 1080, "hevc", None),
+    (2560, 1440, "h265", None),
+    (640, 360, "h264", "pixel floor"),          # a sub stream: little to save
+    (1114, 720, "h264", "pixel floor"),
+    (1284, 720, "h264", "multiple of 8"),
+    (1920, 1080, "mjpeg", "codec"),
+    (1920, 1080, None, "codec"),
+])
+def test_which_streams_stay_on_software(w, h, codec, word):
+    reason = qd.unsupported_reason(w, h, codec)
+    assert (reason is None) if word is None else (word in reason)
+
+
+def test_the_pixel_floor_is_a_setting(monkeypatch):
+    assert qd.unsupported_reason(640, 360, "h264", min_pixels=0) is None
+    monkeypatch.setenv("DETECT_HWACCEL_MIN_PIXELS", "100")
+    assert qd.min_pixels() == 100
+    monkeypatch.setenv("DETECT_HWACCEL_MIN_PIXELS", "nonsense")
+    assert qd.min_pixels() == qd.DEFAULT_MIN_PIXELS
+
+
+# ── the session limit ──────────────────────────────────────────────
+
+def test_the_budget_counts_and_refuses_past_its_limit():
+    b = qd.SessionBudget(2)
+    assert b.acquire() and b.acquire() and not b.acquire() and b.held == 2
+    b.release()
+    assert b.held == 1 and b.acquire() and not b.acquire()
+    b.release(); b.release(); b.release()                # one too many is not a negative count
+    assert b.held == 0
+    assert not qd.SessionBudget(0).acquire()
+
+
+def test_the_default_limit_is_two():
+    assert qd.DEFAULT_MAX_SESSIONS == 2 and qd.SessionBudget().limit == 2
+
+
+# ── what core is told ──────────────────────────────────────────────
+
+def test_core_is_told_cpu_so_cameras_keep_their_sub_stream():
+    """Core gives every camera's MAIN stream to a reader that reports
+    hardware decode. With two sessions, the third camera on would decode
+    full-resolution video in software."""
+    assert qd.reported_to_core("qualcomm") == "cpu"
+    assert qd.reported_to_core("vaapi") == "vaapi" and qd.reported_to_core("cpu") == "cpu"
+
+
+def test_the_service_reports_cpu_to_core_when_it_runs_on_qualcomm(monkeypatch):
+    """Through the service's own start-up: the backend resolves to
+    qualcomm, and the discovery requests still say cpu."""
+    from detect_pipeline import run as run_mod
+    from detect_pipeline.run import build_manager, config_from_env
+
+    class _Sink:
+        def publish(self, *a): return True
+
+    monkeypatch.setattr(run_mod, "resolve_hwaccel", lambda requested, device=None: (HwAccel.QUALCOMM, None))
+    mgr = build_manager(config_from_env({"DETECT_HWACCEL": "qualcomm"}), _Sink())
+    assert mgr.provider.hwaccel == "cpu"
+    monkeypatch.setattr(run_mod, "resolve_hwaccel", lambda requested, device=None: (HwAccel.VAAPI, None))
+    assert build_manager(config_from_env({"DETECT_HWACCEL": "vaapi"}), _Sink()).provider.hwaccel == "vaapi"
+
+
+def test_without_the_bundle_the_service_runs_on_cpu_and_says_so(caplog):
+    """DETECT_HWACCEL=qualcomm on an image with no bundle (any image but
+    -qualcomm): every camera decodes in software, nothing crash-loops."""
+    from detect_pipeline.run import build_manager, config_from_env
+
+    class _Sink:
+        def publish(self, *a): return True
+
+    with caplog.at_level("WARNING"):
+        mgr = build_manager(config_from_env({"DETECT_HWACCEL": "qualcomm"}), _Sink())
+    assert mgr.provider.hwaccel == "cpu"
+    assert any("gst-launch-1.0" in r.message or "gst-launch-1.0" in str(r.args) for r in caplog.records)
+
+
+# ── the reader ─────────────────────────────────────────────────────
+
+class _Proc:
+    def __init__(self, payload: bytes = b"") -> None:
+        self.stdout, self.stderr = io.BytesIO(payload), None
+        self.terminated = 0
+        self._done = False
+
+    def poll(self):
+        return 0 if self._done else None
+
+    def terminate(self):
+        self.terminated += 1
+        self._done = True
+
+    def wait(self, timeout=None):
+        self._done = True
+        return 0
+
+
+def _source(budget, *, width=W, height=H, codec="hevc", frames=2, max_restarts=0, **kw):
+    spawned: list[list[str]] = []
+    probes: list[str] = []
+    size = frame_size_bytes(width, height)
+
+    def spawn(argv):
+        spawned.append(argv)
+        return _Proc(b"\x01" * size * frames)
+
+    def probe(url):
+        probes.append(url)
+        if isinstance(codec, Exception):
+            raise codec
+        return codec
+
+    fs = FrameSource(URL, width=width, height=height, fps=5, hwaccel=HwAccel.QUALCOMM, spawn=spawn,
+                     max_restarts=max_restarts, hw_sessions=budget, _probe_codec=probe,
+                     _sleep=lambda s: None, min_healthy_seconds=0.0, **kw)
+    return fs, spawned, probes
+
+
+def _is_hw(argv) -> bool:
+    return "/opt/qcom-gst/bin/gst-launch-1.0" in argv
+
+
+def test_a_large_h265_stream_decodes_on_the_hardware_and_gives_its_session_back():
+    budget = qd.SessionBudget(2)
+    fs, spawned, probes = _source(budget)
+    frames = list(fs.stream())
+    assert len(frames) == 2 and len(spawned) == 1 and _is_hw(spawned[0])
+    assert "v4l2h265dec" in spawned[0] and probes == [URL]
+    assert budget.held == 0                               # released when the stream ended
+
+
+def test_the_session_is_held_while_the_stream_runs_and_across_restarts():
+    budget = qd.SessionBudget(1)
+    fs, spawned, probes = _source(budget, max_restarts=2)
+    it = fs.stream()
+    next(it)
+    assert budget.held == 1
+    rest = list(it)
+    assert len(spawned) == 3 and all(_is_hw(a) for a in spawned)   # every respawn on the hardware
+    assert probes == [URL]                                         # the codec is read once
+    assert len(rest) == 5 and budget.held == 0
+
+
+def test_past_the_limit_the_next_source_decodes_in_software(caplog):
+    budget = qd.SessionBudget(1)
+    first, spawned_1, _ = _source(budget)
+    it = first.stream()
+    next(it)                                               # the first source holds the only session
+    second, spawned_2, _ = _source(budget)
+    with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
+        list(second.stream())
+    assert spawned_2[0][0] == "ffmpeg" and second.hwaccel is HwAccel.CPU
+    assert any("hardware decode sessions are in use" in r.message for r in caplog.records)
+    assert budget.held == 1
+    list(it)
+    assert budget.held == 0
+    third, spawned_3, _ = _source(budget)                  # the session is free again
+    list(third.stream())
+    assert _is_hw(spawned_3[0])
+
+
+@pytest.mark.parametrize("kw, word", [
+    ({"width": 640, "height": 360}, "pixel floor"),
+    ({"width": 1284, "height": 720}, "multiple of 8"),
+    ({"codec": "mjpeg"}, "codec"),
+    ({"codec": None}, "codec"),
+    ({"codec": RuntimeError("ffprobe blew up")}, "codec"),
+])
+def test_a_stream_the_hardware_cannot_take_decodes_in_software_and_takes_no_session(kw, word, caplog):
+    budget = qd.SessionBudget(2)
+    fs, spawned, _ = _source(budget, **kw)
+    with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
+        list(fs.stream())
+    assert spawned[0][0] == "ffmpeg" and fs.hwaccel is HwAccel.CPU and budget.held == 0
+    assert any(word in r.message for r in caplog.records)
+
+
+def test_closing_the_consumer_early_still_gives_the_session_back():
+    budget = qd.SessionBudget(1)
+    fs, _, _ = _source(budget, frames=5)
+    it = fs.stream()
+    next(it)
+    assert budget.held == 1
+    it.close()                                             # the worker stops reading
+    assert budget.held == 0
+
+
+def test_an_idle_or_active_flip_does_not_end_a_hardware_session():
+    """Adaptive decode flips the software decoder's skip mode by ending the
+    process. On the hardware that would open and close a session on every
+    change of scene, for nothing: it decodes every frame either way."""
+    budget = qd.SessionBudget(1)
+    fs, spawned, _ = _source(budget, frames=3)
+    it = fs.stream()
+    next(it)
+    proc = fs._current_proc
+    fs.set_decode_skip("nokey")
+    assert proc.terminated == 0 and fs.decode_skip == "nokey" and fs._skip_backoff_once is False
+    list(it)
+    assert len(spawned) == 1
+
+
+def test_a_software_source_still_flips_as_before():
+    spawned = []
+
+    def spawn(argv):
+        spawned.append(argv)
+        return _Proc(b"\x01" * frame_size_bytes(8, 6) * 2)
+
+    fs = FrameSource(URL, width=8, height=6, fps=5, spawn=spawn, max_restarts=0, _sleep=lambda s: None)
+    it = fs.stream()
+    next(it)
+    proc = fs._current_proc
+    fs.set_decode_skip("nokey")
+    assert proc.terminated == 1 and fs._skip_backoff_once is True
+    list(it)
+
+
+def test_other_backends_never_probe_the_codec_or_touch_the_budget():
+    budget = qd.SessionBudget(1)
+    probes = []
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.VAAPI, max_restarts=0,
+                     spawn=lambda argv: _Proc(b""), hw_sessions=budget,
+                     _probe_codec=lambda u: probes.append(u), _sleep=lambda s: None)
+    list(fs.stream())
+    assert probes == [] and budget.held == 0

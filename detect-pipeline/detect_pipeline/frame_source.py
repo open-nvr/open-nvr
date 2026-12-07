@@ -24,6 +24,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
+from . import qualcomm_decode
 from .ffmpeg_presets import (
     DEFAULT_RTSP_TIMEOUT_S,
     HwAccel,
@@ -330,10 +331,20 @@ class FrameSource:
         min_healthy_seconds: float = 5.0,
         stall_seconds: float | None = DEFAULT_STALL_SECONDS,
         drop_late_frames: bool = True,
+        hw_sessions: "qualcomm_decode.SessionBudget | None" = None,
+        _probe_codec: Callable[[str], str | None] | None = None,
         _sleep: Callable[[float], None] | None = None,
         _rand: Callable[[], float] | None = None,
     ) -> None:
         self.rtsp_url = rtsp_url
+        # Qualcomm hardware decode (qualcomm_decode): the board has few
+        # sessions, so a source asks for one at its first spawn and keeps it
+        # until it is closed. The stream's codec is read once, then: the
+        # hardware path names its decoder by codec, and nothing upstream
+        # knows it.
+        self._hw_sessions = hw_sessions if hw_sessions is not None else qualcomm_decode.sessions
+        self._probe_codec = _probe_codec or probe_codec
+        self._hw_slot = False
         # The decoder is drained on its own thread and the consumer takes the
         # newest frame; a frame the consumer did not get to is dropped — the
         # worker counts those exactly from the gaps in Frame.seq (see
@@ -404,12 +415,55 @@ class FrameSource:
             fast_decode=self.fast_decode,
         )
 
+    def _prepare_hardware(self) -> None:
+        """Before a spawn on the Qualcomm backend: settle, once, whether
+        this stream can use the board's decoder, and take one of its few
+        sessions. Any "no" moves this source to software decode for good
+        and says why; a later source may still get the session."""
+        if self.hwaccel is not HwAccel.QUALCOMM or self._hw_slot:
+            return
+        # Reached once per source: after it, the source either holds a
+        # session (the early return above) or is on software for good.
+        try:
+            codec = self._probe_codec(self.rtsp_url)
+        except Exception as exc:  # noqa: BLE001 — a failed probe is a "no", not a crash
+            codec = None
+            log.debug("frame source: codec probe failed: %s", scrub_secrets(str(exc)))
+        reason = qualcomm_decode.unsupported_reason(
+            self.width, self.height, codec, min_pixels=qualcomm_decode.min_pixels())
+        if reason is None:
+            self.codec = qualcomm_decode.normalise_codec(codec) or self.codec
+            if self._hw_sessions.acquire():
+                self._hw_slot = True
+                log.info("frame source for %s: decoding on the Qualcomm video hardware "
+                         "(%s, %dx%d; %d of %d sessions in use)", redact_url(self.rtsp_url),
+                         self.codec, self.width, self.height,
+                         self._hw_sessions.held, self._hw_sessions.limit)
+                return
+            reason = (f"all {self._hw_sessions.limit} hardware decode sessions are in use "
+                      f"(DETECT_HWACCEL_MAX_SESSIONS)")
+        log.warning("frame source for %s: software decode — %s",
+                    redact_url(self.rtsp_url), reason)
+        self.hwaccel = HwAccel.CPU
+
+    def _release_hardware(self) -> None:
+        if self._hw_slot:
+            self._hw_slot = False
+            self._hw_sessions.release()
+
     def set_decode_skip(self, mode: str) -> None:
         """Adaptive decode: change the skip mode for the NEXT ffmpeg spawn and
         terminate the current process so the built-in restart loop picks the
         new mode up immediately (without the restart backoff — this is a
         deliberate flip, not a stream failure). Called from the same worker
         thread that consumes ``stream()``, between frames."""
+        if self.hwaccel is HwAccel.QUALCOMM and self._hw_slot:
+            # The hardware decodes every frame whatever the mode, so a flip
+            # changes nothing but would end and reopen a hardware session on
+            # every idle<->active change. Remember the mode (a later fall
+            # back to software uses it) and leave the session running.
+            self.decode_skip = mode
+            return
         self.decode_skip = mode
         self._skip_backoff_once = True
         proc = self._current_proc
@@ -502,12 +556,21 @@ class FrameSource:
         # unmarked and the worker counts every idle<->active flip as a feed
         # restart (the metric operators are told to alert on).
         flipped = False
+        try:
+            yield from self._sessions(restarts, fruitless, flipped)
+        finally:
+            # Whatever ended the stream (closed, gave up, the consumer went
+            # away), the hardware session goes back to the budget.
+            self._release_hardware()
+
+    def _sessions(self, restarts: int, fruitless: int, flipped: bool) -> Iterator[Frame]:
         while True:
             if self._closing:
                 return
             self._refresh_url()
             was_deliberate = flipped or self._skip_backoff_once
             flipped = False
+            self._prepare_hardware()
             proc = self._spawn(self.command())
             self._current_proc = proc
             stderr_tail = _StderrTail(getattr(proc, "stderr", None))
@@ -675,6 +738,40 @@ def _parse_ffprobe(text: str) -> tuple[int, int, float]:
     num, _, den = rate.partition("/")
     fps = float(num) / float(den) if den and float(den) != 0 else 0.0
     return w, h, fps
+
+
+def probe_codec(
+    url: str,
+    *,
+    rtsp_transport: str = "tcp",
+    timeout: float = 15.0,
+    rtsp_timeout_s: float = DEFAULT_RTSP_TIMEOUT_S,
+) -> str | None:
+    """The first video stream's codec as ffprobe names it (``h264``,
+    ``hevc``, ...), or None when it cannot be read. Only the Qualcomm
+    hardware path asks: it names its decoder by codec."""
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-rtsp_transport", rtsp_transport,
+        *rtsp_timeout_args(rtsp_timeout_s),
+        "-select_streams", "v:0",
+        "-show_entries", "stream=codec_name",
+        "-of", "default=noprint_wrappers=1:nokey=1", url,
+    ]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        log.warning("ffprobe (codec) timed out after %.0fs for %s", timeout, redact_url(url))
+        return None
+    except Exception as e:  # noqa: BLE001
+        log.warning("ffprobe (codec) error for %s: %s", redact_url(url), scrub_secrets(str(e)))
+        return None
+    name = (out.stdout or "").strip().splitlines()[0].strip().lower() if (out.stdout or "").strip() else ""
+    if out.returncode != 0 or not name:
+        log.warning("ffprobe (codec) failed for %s (rc=%s): %s", redact_url(url), out.returncode,
+                    scrub_secrets((out.stderr or "").strip()) or "no output")
+        return None
+    return name
 
 
 def probe_stream(

@@ -14,6 +14,18 @@
 #                    (Hexagon NPU on Dragonwing / Snapdragon); arm64 only
 #   docker build --build-arg ACCEL=intel -t detect-pipeline:intel .
 ARG BASE=python:3.11-slim
+
+# Qualcomm flavour only: the part of Qualcomm's GStreamer build that hardware
+# video decode needs (DETECT_HWACCEL=qualcomm, detect_pipeline/qualcomm_decode.py).
+# ffmpeg cannot drive the board's decoder and stock GStreamer cannot either,
+# so the pieces come from Qualcomm's Ubuntu PPA, gathered in this stage and
+# copied below as one private folder. Every other flavour gets an empty one.
+FROM ubuntu:24.04 AS qcom-gst
+ARG ACCEL=cpu
+COPY scripts/bundle-qcom-gst.sh /bundle-qcom-gst.sh
+RUN mkdir -p /opt/qcom-gst \
+    && if [ "${ACCEL}" = "qualcomm" ]; then sh /bundle-qcom-gst.sh /opt/qcom-gst; fi
+
 FROM ${BASE}
 ARG ACCEL=cpu
 
@@ -57,6 +69,10 @@ RUN case "${ACCEL}" in \
       *) echo "unknown ACCEL=${ACCEL} (cpu|intel|qualcomm)" >&2; exit 1 ;; \
     esac
 ENV OPENNVR_ACCEL_FLAVOUR=${ACCEL}
+
+# Qualcomm's GStreamer (empty unless ACCEL=qualcomm). Kept apart from the
+# image's own libraries: only the decode process is pointed at it.
+COPY --from=qcom-gst /opt/qcom-gst /opt/qcom-gst
 
 # On by default; set DETECT_PIPELINE_ENABLED=false to disable without redeploy.
 ENV DETECT_PIPELINE_ENABLED=true

@@ -328,6 +328,17 @@ accel_args() {
         qualcomm)
             [[ -f docker-compose.accel-qualcomm.yml ]] || { echo "docker-compose.accel-qualcomm.yml not found" >&2; return 1; }
             args="-f docker-compose.accel-qualcomm.yml"
+            # Hardware video decode is opt-in (DETECT_HWACCEL=qualcomm in
+            # .env) and its own overlay: compose refuses to start when a
+            # listed device is absent, and not every Qualcomm board shows
+            # its decoder at these nodes.
+            if [[ "$(get_env_var "DETECT_HWACCEL" | tr '[:upper:]' '[:lower:]')" == qualcomm ]]; then
+                if [[ -e /dev/video32 && -e /dev/video33 && -f docker-compose.accel-qualcomm-decode.yml ]]; then
+                    args="$args -f docker-compose.accel-qualcomm-decode.yml"
+                else
+                    echo -e "${YELLOW}Accelerate:${NC} DETECT_HWACCEL=qualcomm but /dev/video32 and /dev/video33 are not both here — video decode stays on the CPU." >&2
+                fi
+            fi
             ;;
     esac
     echo "$args"

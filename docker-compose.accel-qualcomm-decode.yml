@@ -1,0 +1,35 @@
+# ==========================================
+# OpenNVR Accelerate — Qualcomm hardware video decode (opt-in)
+# ==========================================
+# start.sh adds this overlay, on top of docker-compose.accel-qualcomm.yml,
+# when .env says DETECT_HWACCEL=qualcomm and the board shows its decoder at
+# /dev/video32 and /dev/video33. It passes those two nodes to detect-pipeline
+# and adds the group that owns them.
+#
+# It is a separate file because compose refuses to start a container when a
+# listed device is absent.
+#
+# What it buys, measured on an Arduino Ventuno Q (share of one core for one
+# camera's detect feed): H.265 1080p 8 % against 68 % in software; H.264
+# 1080p 12 % against 82 %.
+#
+# What limits it: a board reset itself in a test that ran several hardware
+# decodes at once, and the cause is not known. So detect-pipeline uses the
+# hardware for at most DETECT_HWACCEL_MAX_SESSIONS streams (default 2), and
+# only for streams of 1280x720 or more (DETECT_HWACCEL_MIN_PIXELS). Every
+# other stream decodes in software as before. Raise the limit only on a
+# board you can afford to have reset.
+#
+# By hand:
+#   docker compose -f docker-compose.yml -f docker-compose.accel-qualcomm.yml \
+#       -f docker-compose.accel-qualcomm-decode.yml up -d
+services:
+  detect-pipeline:
+    devices:
+      - /dev/video32:/dev/video32
+      - /dev/video33:/dev/video33
+    group_add:
+      - "${VIDEO_GID:-44}"
+    environment:
+      - DETECT_HWACCEL_MAX_SESSIONS=${DETECT_HWACCEL_MAX_SESSIONS:-2}
+      - DETECT_HWACCEL_MIN_PIXELS=${DETECT_HWACCEL_MIN_PIXELS:-921600}
