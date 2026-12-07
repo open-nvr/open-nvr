@@ -8,6 +8,28 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Hardware video decoding on Qualcomm boards (opt-in).** On an Arduino
+  Ventuno Q, `DETECT_HWACCEL=qualcomm` decodes video on the board's own
+  decoder. One camera's detect feed from an H.265 1080p stream costs 8 % of
+  a core where software costs 68 %; H.264 1080p costs 12 % against 82 %.
+  - The decoder cannot be driven by ffmpeg or by stock GStreamer, so the
+    `-qualcomm` detector image now carries the needed part of Qualcomm's
+    GStreamer build (18 MB) and uses it for these streams only.
+  - It is limited on purpose. At most eight streams use the hardware at
+    once (`DETECT_HWACCEL_MAX_SESSIONS`), and only streams of 1280x720 or
+    more (`DETECT_HWACCEL_MIN_PIXELS`). Every other stream decodes in
+    software as before. In a test, 4, 8 and 12 hardware decodes at once ran
+    cleanly and the board reset itself as 16 started; the cause is not
+    known yet.
+  - A stream the hardware cannot decode moves to software by itself.
+  - Cameras keep detecting on their sub stream. The hardware takes the main
+    streams that are left: a camera with no sub stream, and evidence.
+  - `./start.sh` adds the new `docker-compose.accel-qualcomm-decode.yml`
+    when `.env` says `DETECT_HWACCEL=qualcomm` and the board has
+    `/dev/video32` and `/dev/video33`.
+  - Other boards are unaffected: Intel, NVIDIA, Jetson, Rockchip and
+    Raspberry Pi keep their existing settings.
+
 - **Detection boxes in playback.** Recordings now play back with the boxes the
   live view drew: the detector's objects and the boxes of apps allowed to draw,
   over the frame they were detected on, as you play, pause or seek.

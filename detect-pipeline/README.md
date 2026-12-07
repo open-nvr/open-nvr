@@ -486,6 +486,9 @@ DETECT_DETECTOR=onnx              # onnx (YOLOv8, default) | hog | blob | stub
 DETECT_ONNX_BACKEND=auto          # auto (default: ort if installed, else cvdnn) | cvdnn | ort
 DETECT_ONNX_PROVIDERS=            # ort EPs, e.g. OpenVINOExecutionProvider (Intel N100)
 DETECT_HWACCEL=vaapi              # + uncomment devices: /dev/dri in compose
+                                  # qualcomm: the board's own decoder, see "Qualcomm hardware decode" below
+DETECT_HWACCEL_MAX_SESSIONS=8     # qualcomm only: streams on the hardware at once
+DETECT_HWACCEL_MIN_PIXELS=921600  # qualcomm only: smaller streams stay on software
 DETECT_GATE_MODE=shadow           # shadow (default: measure only) | off | enforce (act) — see ENABLEMENT.md
 DETECT_GATE_HEARTBEAT_S=0         # >0: force a periodic escalate even on static scenes
 DETECT_GATE_CRITICAL_CLASSES=     # e.g. person,weapon — always escalate, bypass suppression
@@ -748,3 +751,61 @@ to enable; it still only fires in `enforce` (`shadow`/`off` dispatch nothing).
 OpenCV 4.x **and** 5.x are supported (the suite passes on both). Real
 inference of the shipped model on 5.x's new DNN engine is verified by hand
 with the smoke test under "Manual verification" above, not in CI.
+
+## Qualcomm hardware decode
+
+`DETECT_HWACCEL=qualcomm` decodes video on a Qualcomm board's own decoder
+(Arduino Ventuno Q, QCS8275). It is opt-in.
+
+ffmpeg cannot drive this decoder, and stock GStreamer cannot either. Only
+Qualcomm's GStreamer build can, so on this backend the frame source runs
+`gst-launch-1.0` from a bundle of that build in the `-qualcomm` image
+(`/opt/qcom-gst`, 18 MB) in place of `ffmpeg`. Frames reach the pipeline
+the same way: raw I420 on stdout.
+
+Measured on a Ventuno Q, live RTSP, share of one core for one camera's
+detect feed (5 fps, 640x360):
+
+| Stream | Hardware | Software, every frame | Software, keyframes only |
+|---|---|---|---|
+| H.265 1080p, 15 fps | 8 % | 68 % | 19 % |
+| H.264 1080p, 25 fps | 12 % | 82 % | 16 % |
+| H.265 1440p, 20 fps | 11 % | 117 % | 22 % |
+| H.264 360p, 15 fps | 3 % | 13 % | 4 % |
+
+Keyframes only gives the detector one new picture per GOP (every 1 to 2 s
+on these streams). The hardware gives it the full rate.
+
+To switch it on: `DETECT_HWACCEL=qualcomm` in `.env`, then `./start.sh`.
+start.sh adds `docker-compose.accel-qualcomm-decode.yml`, which passes
+`/dev/video32` and `/dev/video33` to the container.
+
+What it does and does not use the hardware for:
+
+- **At most eight streams at once** (`DETECT_HWACCEL_MAX_SESSIONS`). A test
+  stepped through 4, 8 and 12 live hardware decodes at once (about 10 % of
+  a core per stream, no errors) and the board reset itself as the 16-stream
+  step started; the cause is not known. Raise the limit past 12 only on a
+  board you can afford to have reset.
+- **Streams of 1280x720 or more** (`DETECT_HWACCEL_MIN_PIXELS`). A sub
+  stream saves a tenth of a core, so the sessions go to main streams.
+- **Not keyframes-only evidence.** The hardware has no keyframes-only mode,
+  so that stream stays on software; evidence at a fixed rate may use it.
+- **Software when the hardware cannot decode a stream.** After two hardware
+  sessions in a row with no healthy stream, and only if the stream itself
+  can still be read, the stream moves to software and the log says so. A
+  camera that is switched off stays on the hardware path for its return.
+- **H.264 and H.265,** with a feed width that is a multiple of 8 and an
+  even height. Other sizes put padding on the pipe.
+- **Cameras keep their sub stream.** The service reports `cpu` to core, so
+  core does not move every camera to its main stream. The hardware serves
+  the main-stream decodes that remain: a camera with no sub stream, and
+  the evidence stream.
+
+Every stream the hardware does not take decodes in software as before,
+and the log says which and why (`software decode — ...`). The adaptive
+idle/active decode flip does not apply to a stream on the hardware.
+
+Not yet measured: the pipeline end to end on a board with this image
+(the decode command was run by hand in the image), and detection quality
+at the full frame rate.

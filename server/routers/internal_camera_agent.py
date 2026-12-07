@@ -53,6 +53,11 @@ from services.stream_service import _build_stream_name
 
 logger = logging.getLogger(__name__)
 
+#: Decode backends under which a camera with a sub stream keeps it on the
+#: "auto" tap policy. Every other value means a decoder that can take
+#: full-resolution video from every camera.
+_SUB_STREAM_BACKENDS = frozenset({"", "cpu", "qualcomm"})
+
 router = APIRouter(prefix="/internal/camera-agent", tags=["internal-camera-agent"])
 
 
@@ -1267,7 +1272,12 @@ def list_camera_agent_sources(
                     if x_detect_hwaccel is not None
                     else (settings.detect_hwaccel or "cpu")
                 ).strip().lower()
-                use_sub = has_sub and hw in ("", "cpu")
+                # "qualcomm" decodes a couple of streams on the board's
+                # video hardware and the rest in software (detect-pipeline's
+                # qualcomm_decode), so it is not a licence to hand every
+                # caller of this endpoint full-resolution video: the camera
+                # agent and the apps decode what they are given themselves.
+                use_sub = has_sub and hw in _SUB_STREAM_BACKENDS
             tap_name = substream_name(stream_name) if use_sub else stream_name
             frame_url = f"{base}/{tap_name}"
             # Append JWT so the camera-agent can authenticate with MediaMTX.
