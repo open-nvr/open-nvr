@@ -114,7 +114,7 @@ services:
   # only. See docs/APP_NETWORK.md.
   # ──────────────────────────────────────────────────────────────
   egress-proxy:
-    profiles: [apps, default-apps, loitering-detection, occupancy-counting, line-crossing, abandoned-object, intrusion-detection, guard-scan-compliance, license-plate-recognition, gate-controller, alert-notifier, smart-doorbell, package-delivery, footage-search, home-assistant-relay, camera-tamper, gate-watch, garbage-dumping, ppe-check, attendly]
+    profiles: [apps, default-apps, loitering-detection, occupancy-counting, line-crossing, abandoned-object, intrusion-detection, guard-scan-compliance, license-plate-recognition, gate-controller, alert-notifier, smart-doorbell, package-delivery, footage-search, home-assistant-relay, camera-tamper, gate-watch, garbage-dumping, ppe-check, attendly, stockwise]
     build:
       context: .
       dockerfile: scripts/egress-proxy/Dockerfile
@@ -1739,6 +1739,75 @@ services:
       start_period: 30s
       retries: 10
 
+  # Stockwise (docs/apps/stockwise.md): cartons and sacks counted in, out
+  # and between areas of a godown, from the person tracks core already
+  # makes. First-party and closed source, like Attendly: no build section.
+  #
+  # The tag is the build of the private repository's main branch, pinned
+  # by digest in apps_index.yml. Stockwise has had no release yet: when it
+  # has one, this default and the index entry name that version, and the
+  # entry gains `updates: registry`.
+  stockwise:
+    profiles: [apps, stockwise]
+    image: ${STOCKWISE_IMAGE:-ghcr.io/open-nvr/stockwise:main}
+    # `missing`, as for Attendly: `build` with no build section is an error.
+    pull_policy: missing
+    container_name: opennvr_stockwise
+    hostname: stockwise
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      nats:
+        condition: service_healthy
+      opennvr-core:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_started
+      # The certificate the HTTPS listener serves: OpenNVR's own.
+      nginx-certs-init:
+        condition: service_completed_successfully
+    ports:
+      # LAN edge — bind host follows nginx; auth: OpenNVR login. HTTPS on
+      # container :9361; plain HTTP stays on :9360 inside the Docker
+      # network, for the healthcheck.
+      - "${NGINX_BIND_HOST:-0.0.0.0}:9360:9361"
+    environment:
+      # Opening hours and the day's totals are local times; match core's TZ.
+      - TZ=${TZ:-Asia/Kolkata}
+      - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
+      - NATS_URL=nats://nats:4222
+      - OPENNVR_URL=http://opennvr-core:8000
+      - KAIC_URL=http://opennvr-core:8100
+      - OPENNVR_APP_KEY_FILE=/data/app.key
+      - STOCKWISE_PORT=9360
+      - STOCKWISE_TLS_PORT=9361
+      - STOCKWISE_TLS_CERT_FILE=/certs/server.crt
+      - STOCKWISE_TLS_KEY_FILE=/certs/server.key
+      # Where the catalog's "Open app" sends the browser. Blank =
+      # https://{host}:9360/ (the catalog fills {host}); set for a reverse
+      # proxy or a public hostname.
+      - STOCKWISE_PUBLIC_URL=${STOCKWISE_PUBLIC_URL:-}
+      # Loads are counted by an open-vocabulary detector through KAI-C
+      # (the open-vocab profile). On a CPU one picture takes most of a
+      # minute, so the app waits longer than the SDK's 5 s; KAI-C's own
+      # limit (KAI_C_INFER_TIMEOUT_S) still stands above this.
+      - STOCKWISE_LOAD_TIMEOUT_S=${STOCKWISE_LOAD_TIMEOUT_S:-85}
+      - HTTP_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
+      - HTTPS_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
+      - NO_PROXY=opennvr-core,nats,nats-apps,egress-proxy,mediamtx,detect-pipeline,ollama,localhost,127.0.0.1
+    volumes:
+      - opennvr_stockwise_data:/data
+      - ./nginx-certs:/certs:ro
+    networks:
+      - opennvr_internal
+      - opennvr_apps
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx, sys; sys.exit(0 if httpx.get('http://127.0.0.1:9360/health', timeout=3).status_code == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
   # Remote sites (docs/PLUGIN_FEATURES.md): a plugin that provides the
   # "sites" feature. Core's gateway forwards /api/v1/sites and
   # /api/v1/site-agent to it, at the address core's feature table names
@@ -2925,6 +2994,7 @@ volumes:
   # Attendly's own SQLite (students, rooms, classes, gates, bookings),
   # and its own InsightFace face database and model cache.
   opennvr_attendly_data:
+  opennvr_stockwise_data:
   opennvr_insightface_attendly_faces:
   opennvr_insightface_attendly_cache:
   # Generated config.yml files (mounted read-only by each app).
