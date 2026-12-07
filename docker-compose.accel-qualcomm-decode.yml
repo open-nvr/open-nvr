@@ -30,6 +30,3 @@ services:
       - /dev/video33:/dev/video33
     group_add:
       - "${VIDEO_GID:-44}"
-    environment:
-      - DETECT_HWACCEL_MAX_SESSIONS=${DETECT_HWACCEL_MAX_SESSIONS:-2}
-      - DETECT_HWACCEL_MIN_PIXELS=${DETECT_HWACCEL_MIN_PIXELS:-921600}
