@@ -426,7 +426,7 @@ class FrameSource:
 
     def _prepare_hardware(self) -> None:
         """On the Qualcomm backend: settle, once, whether this stream may
-        use the board's decoder, and take one of its few sessions. Any "no"
+        use the board's decoder, and take one of its sessions. Any "no"
         moves this source to software decode for good and says why.
 
         In order of cost: the stream's shape (free), a session (a counter),
@@ -481,9 +481,21 @@ class FrameSource:
         self._hw_fruitless += 1
         if self._hw_fruitless < qualcomm_decode.HW_FRUITLESS_LIMIT:
             return False
+        # Is it the hardware, or is the camera away? Both look the same from
+        # here: sessions with no frame. A probe tells them apart. A camera
+        # that is off cannot be read by anything, and moving it to software
+        # would leave it there when it comes back: full-resolution video
+        # decoded in software for the rest of the run.
+        try:
+            readable = self._probe_codec(self.rtsp_url) is not None
+        except Exception:  # noqa: BLE001
+            readable = False
+        if not readable:
+            self._hw_fruitless = 0
+            return False
         log.warning(
             "frame source for %s: %d hardware decode sessions in a row gave no healthy "
-            "stream — moving this stream to software decode%s",
+            "stream, and the stream itself can be read — moving it to software decode%s",
             redact_url(self.rtsp_url), self._hw_fruitless,
             f"; the decoder said: {reason}" if reason else "",
         )
@@ -615,6 +627,11 @@ class FrameSource:
             was_deliberate = flipped or self._skip_backoff_once
             flipped = False
             self._prepare_hardware()
+            # The probe in there can take seconds; a close() that arrived
+            # meanwhile found no process to end, so look again before
+            # starting one that nothing would stop.
+            if self._closing:
+                return
             proc = self._spawn(self.command())
             self._current_proc = proc
             stderr_tail = _StderrTail(getattr(proc, "stderr", None))

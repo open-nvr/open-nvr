@@ -26,20 +26,26 @@ feed (5 fps, 640x360):
 
 Limits, all of them enforced here:
 
-* **A few sessions only.** A board reset itself during a test that ran
-  several live hardware decodes at once. The cause is not known. Until it
-  is, at most ``DETECT_HWACCEL_MAX_SESSIONS`` (default 2) decodes use the
-  hardware at a time and every other source decodes in software.
+* **A limited number of sessions.** A test stepped through 4, 8 and 12 live
+  hardware decodes at once (1080p15 H.265, each producing the detect feed,
+  about 10 % of a core per stream, no errors) and the board reset itself as
+  the 16-stream step started. The cause is not known: the count, or the
+  fourth burst of opening and closing sessions. At most
+  ``DETECT_HWACCEL_MAX_SESSIONS`` (default 8) decodes use the hardware at a
+  time and every other source decodes in software.
 * **Large streams only.** A sub stream saves a tenth of a core; a main
   stream saves most of one. Sources under ``DETECT_HWACCEL_MIN_PIXELS``
-  (default 1280x720) stay on software so the few sessions go where they pay.
+  (default 1280x720) stay on software so the sessions go where they pay.
 * **H.264 and H.265.** Anything else decodes in software.
 * **Not the keyframes-only evidence stream.** The hardware has no
   keyframes-only mode: it would write every full-size frame to the pipe.
   Evidence at a fixed rate may use it.
-* **Software after two failed tries.** A stream the hardware cannot
-  decode would otherwise fail for ever; after two hardware sessions with
-  no healthy stream the source moves to software and says so.
+* **Software after two failed tries, if the camera is there.** A stream
+  the hardware cannot decode would otherwise fail for ever; after two
+  hardware sessions with no healthy stream the source moves to software
+  and says so. Only when the stream itself can still be read: a camera
+  that is switched off fails the same way, and it must come back on the
+  hardware, not on software for the rest of the run.
 * **Feed width a multiple of 8, height even.** GStreamer pads each plane's
   rows to 4 bytes, so any other size puts padding on the pipe and the
   reader's fixed-size frames drift (measured: 558 wide gives 1.0036 frames
@@ -52,7 +58,7 @@ import os
 import threading
 
 DEFAULT_HOME = "/opt/qcom-gst"
-DEFAULT_MAX_SESSIONS = 2
+DEFAULT_MAX_SESSIONS = 8
 DEFAULT_MIN_PIXELS = 1280 * 720
 
 #: Stream codec (as ffprobe names it) -> (RTP depayloader, parser, decoder).
@@ -244,7 +250,7 @@ def reported_to_core(accel_value: str) -> str:
     """What the service tells core its decode backend is.
 
     Core hands every camera's MAIN stream to a reader that reports hardware
-    decode. Here only a few sessions exist, so the rest of the cameras would
+    decode. Here the sessions are limited, so past the limit a camera would
     decode full-resolution video in software. Reporting ``cpu`` keeps each
     camera on its sub stream where it has one; the hardware then serves the
     main-stream decodes that remain (a camera with no sub stream, and the

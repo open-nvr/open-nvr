@@ -14,12 +14,13 @@
 # camera's detect feed): H.265 1080p 8 % against 68 % in software; H.264
 # 1080p 12 % against 82 %.
 #
-# What limits it: a board reset itself in a test that ran several hardware
-# decodes at once, and the cause is not known. So detect-pipeline uses the
-# hardware for at most DETECT_HWACCEL_MAX_SESSIONS streams (default 2), and
-# only for streams of 1280x720 or more (DETECT_HWACCEL_MIN_PIXELS). Every
-# other stream decodes in software as before. Raise the limit only on a
-# board you can afford to have reset.
+# What limits it: a test ran 4, 8 and 12 hardware decodes at once cleanly,
+# and the board reset itself as 16 started; the cause is not known. So
+# detect-pipeline uses the hardware for at most DETECT_HWACCEL_MAX_SESSIONS
+# streams (default 8), and only for streams of 1280x720 or more
+# (DETECT_HWACCEL_MIN_PIXELS). Every other stream decodes in software as
+# before. Raise the limit past 12 only on a board you can afford to have
+# reset.
 #
 # By hand:
 #   docker compose -f docker-compose.yml -f docker-compose.accel-qualcomm.yml \

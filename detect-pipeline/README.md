@@ -487,7 +487,7 @@ DETECT_ONNX_BACKEND=auto          # auto (default: ort if installed, else cvdnn)
 DETECT_ONNX_PROVIDERS=            # ort EPs, e.g. OpenVINOExecutionProvider (Intel N100)
 DETECT_HWACCEL=vaapi              # + uncomment devices: /dev/dri in compose
                                   # qualcomm: the board's own decoder, see "Qualcomm hardware decode" below
-DETECT_HWACCEL_MAX_SESSIONS=2     # qualcomm only: streams on the hardware at once
+DETECT_HWACCEL_MAX_SESSIONS=8     # qualcomm only: streams on the hardware at once
 DETECT_HWACCEL_MIN_PIXELS=921600  # qualcomm only: smaller streams stay on software
 DETECT_GATE_MODE=shadow           # shadow (default: measure only) | off | enforce (act) — see ENABLEMENT.md
 DETECT_GATE_HEARTBEAT_S=0         # >0: force a periodic escalate even on static scenes
@@ -782,12 +782,19 @@ start.sh adds `docker-compose.accel-qualcomm-decode.yml`, which passes
 
 What it does and does not use the hardware for:
 
-- **At most two streams at once** (`DETECT_HWACCEL_MAX_SESSIONS`). A board
-  reset itself during a test that ran several live hardware decodes at
-  once; the cause is not known. Raise the limit only on a board you can
-  afford to have reset.
+- **At most eight streams at once** (`DETECT_HWACCEL_MAX_SESSIONS`). A test
+  stepped through 4, 8 and 12 live hardware decodes at once (about 10 % of
+  a core per stream, no errors) and the board reset itself as the 16-stream
+  step started; the cause is not known. Raise the limit past 12 only on a
+  board you can afford to have reset.
 - **Streams of 1280x720 or more** (`DETECT_HWACCEL_MIN_PIXELS`). A sub
   stream saves a tenth of a core, so the sessions go to main streams.
+- **Not keyframes-only evidence.** The hardware has no keyframes-only mode,
+  so that stream stays on software; evidence at a fixed rate may use it.
+- **Software when the hardware cannot decode a stream.** After two hardware
+  sessions in a row with no healthy stream, and only if the stream itself
+  can still be read, the stream moves to software and the log says so. A
+  camera that is switched off stays on the hardware path for its return.
 - **H.264 and H.265,** with a feed width that is a multiple of 8 and an
   even height. Other sizes put padding on the pipe.
 - **Cameras keep their sub stream.** The service reports `cpu` to core, so

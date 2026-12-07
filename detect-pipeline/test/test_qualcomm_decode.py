@@ -160,15 +160,16 @@ def test_the_budget_counts_and_refuses_past_its_limit():
     assert not qd.SessionBudget(0).acquire()
 
 
-def test_the_default_limit_is_two():
-    assert qd.DEFAULT_MAX_SESSIONS == 2 and qd.SessionBudget().limit == 2
+def test_the_default_limit_is_eight():
+    """Twelve at once ran cleanly on the board; sixteen reset it."""
+    assert qd.DEFAULT_MAX_SESSIONS == 8 and qd.SessionBudget().limit == 8
 
 
 # ── what core is told ──────────────────────────────────────────────
 
 def test_core_is_told_cpu_so_cameras_keep_their_sub_stream():
     """Core gives every camera's MAIN stream to a reader that reports
-    hardware decode. With two sessions, the third camera on would decode
+    hardware decode. With eight sessions, the ninth camera on would decode
     full-resolution video in software."""
     assert qd.reported_to_core("qualcomm") == "cpu"
     assert qd.reported_to_core("vaapi") == "vaapi" and qd.reported_to_core("cpu") == "cpu"
@@ -361,7 +362,7 @@ def test_keyframes_only_evidence_stays_on_software(caplog):
     """The evidence stream in its default mode asks for keyframes only
     (fps=0, no rate limit). The hardware has no such mode: it would write
     every full-size frame to the pipe, 15 to 25 a second, and take one of
-    the two sessions to do it."""
+    the sessions to do it."""
     budget = qd.SessionBudget(2)
     fs, spawned, probes = _source(budget, decode_skip="nokey")
     fs.fps = 0
@@ -429,7 +430,72 @@ def test_a_stream_the_hardware_cannot_decode_moves_to_software(caplog):
     assert kinds == ["hw", "hw", "sw", "sw"]                      # two tries, then software
     assert len(frames) == 4 and fs.hwaccel is HwAccel.CPU
     assert budget.held == 0                                       # the session went back at once
-    assert any("moving this stream to software decode" in r.message for r in caplog.records)
+    assert any("moving it to software decode" in r.message and "can be read" in r.message
+               for r in caplog.records)
+
+
+def test_a_camera_that_is_switched_off_is_not_blamed_on_the_hardware(caplog):
+    """Sessions with no frame look the same whether the hardware cannot
+    decode the stream or the camera is away. Moved to software, a camera
+    that reboots came back on software for the rest of the run:
+    full-resolution video decoded on the CPU. A probe tells the two apart."""
+    budget = qd.SessionBudget(1)
+    spawned, probes = [], []
+
+    def spawn(argv):
+        spawned.append(argv)
+        return _Proc(b"")                                         # nothing decodes: the camera is off
+
+    def probe(url):
+        probes.append(url)
+        return "h264" if len(probes) == 1 else None               # readable at start, then gone
+
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM, spawn=spawn,
+                     max_fruitless_restarts=5, hw_sessions=budget, _probe_codec=probe,
+                     _sleep=lambda s: None, min_healthy_seconds=0.0)
+    with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
+        assert list(fs.stream()) == []
+    assert all(_is_hw(a) for a in spawned) and len(spawned) == 5  # the ordinary give-up, on the hardware
+    assert fs.hwaccel is HwAccel.QUALCOMM
+    assert not any("software decode" in r.message for r in caplog.records)
+    assert budget.held == 0
+
+
+def test_a_probe_that_raises_counts_as_a_camera_that_is_away():
+    budget = qd.SessionBudget(1)
+    spawned, calls = [], []
+
+    def probe(url):
+        calls.append(url)
+        if len(calls) > 1:
+            raise OSError("ffprobe is gone")
+        return "h264"
+
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM,
+                     spawn=lambda argv: (spawned.append(argv), _Proc(b""))[1],
+                     max_fruitless_restarts=4, hw_sessions=budget, _probe_codec=probe,
+                     _sleep=lambda s: None, min_healthy_seconds=0.0)
+    assert list(fs.stream()) == []
+    assert all(_is_hw(a) for a in spawned) and fs.hwaccel is HwAccel.QUALCOMM
+
+
+def test_a_stop_that_arrives_during_the_codec_probe_starts_no_decoder():
+    """close() ends the running process. During the probe there is none
+    yet, so the source has to look again before it starts one."""
+    budget = qd.SessionBudget(1)
+    spawned = []
+    holder = {}
+
+    def probe(url):
+        holder["fs"].close()                                      # the worker is told to stop, mid-probe
+        return "h264"
+
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM,
+                     spawn=lambda argv: (spawned.append(argv), _Proc(b"\x01" * frame_size_bytes(W, H)))[1],
+                     hw_sessions=budget, _probe_codec=probe, _sleep=lambda s: None)
+    holder["fs"] = fs
+    assert list(fs.stream()) == []
+    assert spawned == [] and budget.held == 0
 
 
 def test_the_hardware_s_failures_do_not_use_up_the_stream_s_own_give_up_budget():
@@ -487,7 +553,7 @@ def test_prepare_settles_the_backend_before_the_first_frame_and_close_gives_it_b
 
 def test_the_worker_records_the_backend_the_stream_really_got(monkeypatch):
     """The decode metric and the log said "qualcomm" for every camera,
-    though at most two streams are on the hardware."""
+    though only some streams are on the hardware."""
     import threading
 
     from detect_pipeline import service as svc

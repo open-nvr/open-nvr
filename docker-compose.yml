@@ -478,7 +478,7 @@ services:
       - DETECT_HWACCEL_DEVICE=${DETECT_HWACCEL_DEVICE:-}
       # DETECT_HWACCEL=qualcomm only: how many streams decode on the
       # board's video hardware at once, and the smallest stream that may.
-      # Empty = the code's defaults (2 and 1280x720). See .env.example.
+      # Empty = the code's defaults (8 and 1280x720). See .env.example.
       - DETECT_HWACCEL_MAX_SESSIONS=${DETECT_HWACCEL_MAX_SESSIONS:-}
       - DETECT_HWACCEL_MIN_PIXELS=${DETECT_HWACCEL_MIN_PIXELS:-}
       - DETECT_REFRESH_SECONDS=${DETECT_REFRESH_SECONDS:-}
