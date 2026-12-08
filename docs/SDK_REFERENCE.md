@@ -114,7 +114,7 @@ alarm actions without any further code.
 | `DomainEventSubscriber`, `domain_event_app`, `parse_domain_event` | The consuming archetype (above) |
 | `DomainEvent.typed()` | The payload as its contract class, or `None` when the SDK does not type the schema / the payload is off-contract (logged) |
 | `DomainEventPublisher.publish_typed(payload, camera_id=…)` | Publish a typed payload; the schema is the class's |
-| `PlateRecognized`, `AccessDecided`, `OccupancyChanged`, `OccupancyHeatmap`, `OccupancyFootfall`, `VisitRecorded`, `DetectionObserved` | The v1 contracts as frozen dataclasses: required fields enforced, additive fields kept in `.extra`, `to_payload()` / `from_payload()` round-trip; `AccessDecided.allow` fails closed on unknown decisions |
+| `PlateRecognized`, `AccessDecided`, `OccupancyChanged`, `OccupancyHeatmap`, `OccupancyFootfall`, `VisitRecorded`, `DetectionObserved`, `VehiclePose` | The v1 contracts as frozen dataclasses: required fields enforced, additive fields kept in `.extra`, `to_payload()` / `from_payload()` round-trip; `AccessDecided.allow` fails closed on unknown decisions |
 | `EVENT_TYPES`, `typed_payload(schema, payload)` | schema → class, and the tolerant parser behind `typed()` |
 
 Schemas and their payloads: [EVENT_CONTRACTS.md](EVENT_CONTRACTS.md).

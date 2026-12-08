@@ -1,0 +1,34 @@
+# Copyright (c) 2026 OpenNVR
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# MAVLink bridge — config template. Copy to config.yml and run:
+#
+#   python mavlink_bridge.py --config config.yml
+
+# The apps bus, where vehicle.pose.v1 is published.
+nats_url: "nats://nats-apps:4222"
+nats_token: null
+
+# One entry per vehicle. `camera` is the vehicle's camera in OpenNVR (its
+# video added like any camera, e.g. over RTSP): its poses go on that
+# camera's timeline. `connection` is as pymavlink names it:
+#   udpin:0.0.0.0:14550   the vehicle or its ground station sends here
+#   tcp:192.168.2.2:5760  a simulator or a companion computer
+#   /dev/ttyUSB0          a telemetry radio (set `baud`)
+# `system_id` picks the vehicle when several share a link; without it,
+# the first autopilot heard. `kind` overrides what the autopilot says
+# (air, ground, surface, underwater).
+vehicles:
+  - name: survey-drone
+    connection: "udpin:0.0.0.0:14550"
+    camera: 7
+  - name: hull-rov
+    connection: "udpin:0.0.0.0:14551"
+    camera: 8
+    kind: underwater
+
+# Poses a second per vehicle, plus one at once on arm, disarm or a mode change.
+rate_hz: 1.0
+
+# Log the poses instead of publishing them.
+dry_run: false

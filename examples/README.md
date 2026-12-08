@@ -443,6 +443,30 @@ python home_assistant_relay.py --config config.yml
 
 ---
 
+### [`mavlink-bridge/`](mavlink-bridge)
+
+**Drones and ROVs report where they are.** Listens to PX4, ArduPilot and
+ArduSub vehicles over MAVLink (UDP, TCP or a telemetry radio) and
+publishes each one's position, depth, heading, speed, mode and battery as
+`vehicle.pose.v1` on the vehicle camera's subject. Read-only: it never
+commands a vehicle.
+
+| | |
+|---|---|
+| Pattern | MAVLink reader → contracted domain event |
+| Adapters | (none) |
+| Difficulty | ⭐⭐ intermediate |
+| Best for learning | Publishing a contracted event; folding a telemetry stream into one fact |
+| Tests | 23 (real MAVLink messages; no vehicle needed) |
+
+```bash
+cd examples/mavlink-bridge && uv sync --extra dev
+cp config.example.yml config.yml      # vehicles: name, connection, camera
+python mavlink_bridge.py --config config.yml
+```
+
+---
+
 ### [`ros2-bridge/`](ros2-bridge)
 
 **OpenNVR's events on ROS 2 topics, for robots and fleet managers.**

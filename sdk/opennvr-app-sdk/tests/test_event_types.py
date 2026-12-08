@@ -10,7 +10,7 @@ import pytest
 
 from opennvr_app_sdk import (
     EVENT_TYPES, AccessDecided, DetectionObserved, FaceRecognized, OccupancyChanged, OccupancyFootfall,
-    OccupancyHeatmap, OverlayBoxes, PlateRecognized, ScreeningCompleted, VisitEnriched, VisitRecorded,
+    OccupancyHeatmap, OverlayBoxes, PlateRecognized, ScreeningCompleted, VehiclePose, VisitEnriched, VisitRecorded,
     typed_payload,
 )
 from opennvr_app_sdk.domain_events import DomainEventPublisher
@@ -50,6 +50,11 @@ def test_every_v1_contract_is_typed_and_round_trips():
                              "duration_s": 108.4, "engaged_s": 38.2, "ended_by": "left",
                              "guard_key": "g1", "guard_name": "Ravi",
                              "images": {"face": "ab/0.jpg"}, "alert_id": None},
+        VehiclePose: {"vehicle": "rov1", "kind": "underwater", "frame": "wgs84",
+                      "observed_at": "2026-12-08T10:00:00+00:00", "lat": 51.5, "lon": -0.12,
+                      "alt_m": -4.2, "rel_alt_m": -4.2, "depth_m": 4.2, "heading_deg": 271.5,
+                      "ground_speed_mps": 0.4, "fix": "3d", "armed": True, "mode": "ALT_HOLD",
+                      "battery_pct": 81},
     }
     assert set(EVENT_TYPES) == {c.SCHEMA for c in samples}
     for cls, payload in samples.items():
