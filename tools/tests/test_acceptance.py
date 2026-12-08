@@ -293,3 +293,12 @@ def test_camera_markdown_header_names_the_camera_not_the_host():
     md = acc.render_markdown(report)
     assert "# OpenNVR camera acceptance — lobby" in md and "pipeline camera `cam23`" in md
     assert "--quiet" in md
+
+
+def test_keep_up_ratio_is_against_what_the_camera_delivered():
+    """A camera slower than the target, or idling on keyframes, is not a
+    camera the box fails to keep up with (the pipeline repeats no frame)."""
+    assert acc.fps_ratio(4.0, 5.0, 4.0) == 1.0
+    assert acc.fps_ratio(2.0, 5.0, 5.0) == 0.4
+    assert acc.fps_ratio(2.0, 5.0, 9.0) == 0.4
+    assert acc.fps_ratio(2.0, 5.0) == 0.4 and acc.fps_ratio(2.0, 5.0, 0.0) == 0.4

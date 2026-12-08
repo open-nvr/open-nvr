@@ -368,6 +368,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The detector passes each frame on at once, and repeats none (#1168).**
+  The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
+  which holds every frame until the next one arrives. Frames are stamped
+  on arrival and apps read the recording at that stamp, so each looked-up
+  picture came from after the moment detected: 0.12 s at 2 fps on a 15 fps
+  camera, and a whole GOP for the keyframe that wakes an idle camera.
+  - A frame is now due every `1/fps` of stream time and the first one at
+    or just before each due time passes immediately. The rate is the same.
+  - A camera slower than `DETECT_FPS` is no longer padded with copies.
+    "Keeping up" on AI Adapters and in the acceptance suite is therefore
+    taken against the frames the camera delivered (new
+    `tier0_arrival_fps{camera}`) when that is fewer than the target, so a
+    slow camera, or one idling on keyframes, does not read as overloaded.
+  - `tier0_frames_idle_duplicates_total` stays at zero.
 - **Loitering page, redesigned.**
   - The headline tiles carry a second line (how many are over the threshold, the average stay, the alert policy, the longest stay as a multiple of the threshold).
   - *Dwelling now* bars run to twice the threshold with a marker at it, so a stay well past the line no longer looks the same as one that only just crossed it. The longest stay is listed first.

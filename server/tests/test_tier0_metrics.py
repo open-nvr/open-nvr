@@ -179,6 +179,29 @@ def test_reduce_enforce_rollup():
     assert r["frames"]["motion_latched_cameras"] == ["cam2"]
 
 
+def test_keeping_up_is_judged_against_what_the_camera_delivered():
+    """The pipeline repeats no frame to fill the rate, so a camera slower
+    than the target (a 4 fps sub stream at DETECT_FPS=5), or one idling on
+    one keyframe a second, processes fewer frames than the target with
+    nothing lost. Only frames that arrived and were not processed count."""
+    from services.tier0_metrics import fps_ratio
+
+    assert fps_ratio(4.0, 5.0, 4.0) == 1.0          # slow camera, all processed
+    assert fps_ratio(1.0, 2.0, 1.0) == 1.0          # idle on keyframes
+    assert fps_ratio(2.0, 5.0, 5.0) == 0.4          # a full feed, behind
+    assert fps_ratio(2.0, 5.0, 9.0) == 0.4          # never against more than the target
+    assert fps_ratio(2.0, 5.0) == 0.4               # a pipeline that reports no arrivals
+    assert fps_ratio(2.0, 5.0, 0.0) == 0.4
+    text = "\n".join([
+        'tier0_worker_up{camera="slow"} 1', 'tier0_worker_up{camera="behind"} 1',
+        'tier0_target_fps{camera="slow"} 5', 'tier0_target_fps{camera="behind"} 5',
+        'tier0_processing_fps{camera="slow"} 4', 'tier0_arrival_fps{camera="slow"} 4',
+        'tier0_processing_fps{camera="behind"} 4', 'tier0_arrival_fps{camera="behind"} 5',
+    ])
+    health = reduce_metrics(parse_prometheus_text(text))["health"]
+    assert health["worst_camera"] == "behind" and abs(health["min_fps_ratio"] - 0.8) < 1e-9
+
+
 def test_mode_off_when_no_gate_metrics():
     text = "\n".join([
         'tier0_frames_total{camera="c"} 100',
