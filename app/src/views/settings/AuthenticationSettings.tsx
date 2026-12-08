@@ -274,6 +274,9 @@ function MailSection() {
           <span className={label}>{t('authSettings.siteUrl')}</span>
           <input className={input} type="url" placeholder="https://nvr.example.com" value={cfg.site_url} onChange={(e) => setCfg({ ...cfg, site_url: e.target.value })} />
           <span className="text-xs text-[var(--text-dim)]">{t('authSettings.siteUrlHelp')}</span>
+          {cfg.configured && !cfg.link_origin && (
+            <span className="text-xs text-[var(--warn)]">{t('authSettings.siteUrlNotSaved')}</span>
+          )}
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2">

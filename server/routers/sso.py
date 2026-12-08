@@ -67,42 +67,20 @@ def _public_origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
-def _mail_link_origin(request: Request, db: Session) -> str | None:
+def _mail_link_origin(db: Session) -> str | None:
     """The address a link in a MAIL starts with, or None when the site has
     none it can trust.
 
     A reset link carries a token that sets the account's password, and the
     request that asks for it is anonymous, so the link is never built on
-    that request's Host or X-Forwarded-Host: whoever sends the request
-    chooses those, and the token would be mailed to the account's owner
-    inside a link to the sender's own server. In order:
-
-    1. ``PUBLIC_HOSTNAME``, the name the site's certificate is issued for;
-    2. the site address an administrator saved with the mail settings;
-    3. the request's own host when it is a private or loopback IP address
-       written as a number, which is how a site on a LAN with neither of
-       the above is reached (100.64.0.0/10 counts: it is not routed on the
-       internet, and it is where a site reached over a Tailscale-style
-       tunnel lives). A name is not accepted here: it can resolve to one
-       address for this check and to another for the reader.
+    that request's Host, X-Forwarded-Host or Origin: whoever sends the
+    request chooses those, and the token would be mailed to the account's
+    owner inside a link to the sender's own server. That holds for a
+    private address too: someone on the same network can name a machine of
+    theirs. The address is ``PUBLIC_HOSTNAME`` or the site address an
+    administrator saved with the mail settings (``mailer.link_origin``).
     """
-    if settings.public_hostname.strip():
-        return f"https://{settings.public_hostname.strip()}"
-    saved = mailer.load(db).get("site_url")
-    if saved:
-        return str(saved)
-    import ipaddress
-    from urllib.parse import urlsplit
-
-    origin = _public_origin(request)
-    try:
-        address = ipaddress.ip_address(urlsplit(origin).hostname or "")
-    except ValueError:
-        return None
-    if address.is_unspecified:
-        return None
-    local = address.is_private or address.is_loopback or address in ipaddress.ip_network("100.64.0.0/10")
-    return origin if local else None
+    return mailer.link_origin(db) or None
 
 
 def _token_pair(db: Session, request: Request, response: Response, user: User, method: str) -> dict[str, Any]:
@@ -194,7 +172,7 @@ async def forgot_password(body: ForgotBody, request: Request, db: Session = Depe
     user = db.query(User).filter(User.email == str(body.email).lower()).first() \
         or db.query(User).filter(User.email == str(body.email)).first()
     if user is not None and user.is_active and (user.auth_provider or "local") == "local":
-        origin = _mail_link_origin(request, db)
+        origin = _mail_link_origin(db)
         if origin is None:
             logger.warning(
                 "password reset mail not sent: this site has no address to put in the link. "

@@ -97,11 +97,26 @@ def save(db, patch: dict[str, Any]) -> dict[str, Any]:
     return public(db)
 
 
+def link_origin(db) -> str:
+    """What a link in a mail starts with: ``PUBLIC_HOSTNAME``, the name the
+    site's certificate is issued for, else the saved site address, else
+    "" (no link can be written). Never anything a request says."""
+    from core.config import settings
+
+    name = (settings.public_hostname or "").strip()
+    if name:
+        return f"https://{name}"
+    return load(db)["site_url"]
+
+
 def public(db) -> dict[str, Any]:
-    """The settings as the UI shows them: no password, only whether one is set."""
+    """The settings as the UI shows them: no password, only whether one is
+    set. ``link_origin`` is what links in mail start with ("" = none, and
+    no reset mail is sent)."""
     cfg = load(db)
     return {**{k: v for k, v in cfg.items() if k != "password"},
-            "has_password": bool(cfg["password"]), "configured": is_configured(cfg)}
+            "has_password": bool(cfg["password"]), "configured": is_configured(cfg),
+            "link_origin": link_origin(db)}
 
 
 def is_configured(cfg: dict[str, Any]) -> bool:

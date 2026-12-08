@@ -234,21 +234,29 @@ def test_the_reset_link_is_not_built_on_what_the_request_says_its_host_is(env, m
         assert "https://nvr.example.test/reset-password?token=" in text
 
 
-def test_with_no_site_address_a_named_host_gets_no_link_and_a_lan_address_does(env, monkeypatch):
+def test_with_no_site_address_no_reset_mail_is_sent_whatever_the_request_says(env, monkeypatch):
+    """With nothing saved there is no address to trust, so no mail, and the
+    answer does not say so. A private address is no exception: someone on
+    the site's own network (or its tunnel) can name a machine of theirs,
+    and the account's owner would be mailed a token inside a link to it."""
     sent = _mail_on(env, monkeypatch)
-    # A name is the sender's word and nothing else: no mail at all, and the
-    # answer does not say so.
     _forgot(env, Host="attacker.example")
     _forgot(env, **{"X-Forwarded-Host": "attacker.example"})
     _forgot(env, Host="8.8.8.8")
     _forgot(env, Host="0.0.0.0")
-    assert sent == []
-    # A site opened by its LAN address, with nothing configured, still works.
-    _forgot(env, Host="192.168.1.20:8443", **{"X-Forwarded-Proto": "https"})
-    assert len(sent) == 1 and "https://192.168.1.20:8443/reset-password?token=" in sent[0]
-    # So does one reached over a tunnel's 100.64.0.0/10 address.
+    _forgot(env, Host="192.168.1.66:8443", **{"X-Forwarded-Proto": "https"})
+    _forgot(env, **{"X-Forwarded-Host": "10.0.0.66"})
     _forgot(env, Host="100.115.30.123")
-    assert len(sent) == 2 and "://100.115.30.123/reset-password?token=" in sent[1]
+    _forgot(env, Host="127.0.0.1:9000")
+    assert sent == []
+    shown = env.client.get("/api/v1/auth-settings/mail", headers=_auth("root")).json()
+    assert shown["link_origin"] == ""
+    # Saved by an administrator, it is the address, and the settings say so.
+    r = env.client.put("/api/v1/auth-settings/mail", json={"site_url": "http://192.168.1.20:8080"},
+                       headers=_auth("root"))
+    assert r.json()["link_origin"] == "http://192.168.1.20:8080"
+    _forgot(env, Host="192.168.1.66")
+    assert len(sent) == 1 and "http://192.168.1.20:8080/reset-password?token=" in sent[0]
 
 
 def test_public_hostname_decides_the_reset_link_before_anything_else(env, monkeypatch):

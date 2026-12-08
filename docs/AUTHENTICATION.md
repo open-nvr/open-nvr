@@ -135,10 +135,9 @@ lockout. Single sign-on accounts have no password to reset.
 
 The link starts with the site's own address, never with what the request
 for it says: `PUBLIC_HOSTNAME` when it is set, else the *Site address*
-saved with the mail server, else the address the site was opened at when
-that is a private IP address written as a number. A site that people open
-by a name, with neither of the first two set, sends no reset mail and
-says so in the log: set the Site address.
+saved with the mail server. A site with neither sends no reset mail and
+says so in the log and on the Mail server form: save the Site address
+there (the form fills it in with the address you are using).
 
 ## Administrator reset
 

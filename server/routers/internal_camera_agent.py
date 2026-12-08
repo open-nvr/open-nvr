@@ -1429,6 +1429,7 @@ async def camera_description(
     max_age_s: float = 30.0,
     prefer_store: bool = False,
     principal=Depends(_require_internal_key),
+    db: Session = Depends(get_db),
 ) -> dict[str, object]:
     """What is on this camera now, from one shared path (RFC-0004 step 3,
     ``services/camera_description.py``): one gated caption of the
@@ -1443,6 +1444,12 @@ async def camera_description(
     """
     from services.camera_description import describe
 
+    # An APP key asks only about a camera it was given, as on the apps'
+    # own door (app_platform): the answer is what the camera sees, and
+    # asking can make the caption model run.
+    roster = _app_roster(db, principal)
+    if roster is not None and int(camera_id) not in roster:
+        raise HTTPException(status_code=404, detail="unknown camera")
     max_age_s = max(0.0, min(3600.0, float(max_age_s)))
     return await describe(int(camera_id), max_age_s, prefer_store=bool(prefer_store))
 

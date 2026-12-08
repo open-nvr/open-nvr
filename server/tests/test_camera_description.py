@@ -197,3 +197,30 @@ def test_the_internal_route_serves_it(box, monkeypatch):
     assert r.status_code == 200 and r2.status_code == 200
     assert r.json()["source"] == "visit" and r.json()["camera_id"] == 23
     assert r2.json()["source"] == "fresh" and r2.json()["model_called"] and state["captions"] == 1
+
+
+def test_an_app_key_is_answered_only_for_a_camera_it_was_given(box, monkeypatch):
+    """This door takes an app key too, and the answer is what a camera
+    sees: an app must not read it, or make the caption model run, for a
+    camera outside its own (the apps' door already refuses)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from core.database import get_db
+    from routers import internal_camera_agent as internal_router
+    from services.app_keys import AppPrincipal
+
+    db, state = box
+    app = FastAPI()
+    app.include_router(internal_router.router)
+    app.dependency_overrides[internal_router._require_internal_key] = (
+        lambda: AppPrincipal(app_id="door-app"))
+    app.dependency_overrides[get_db] = lambda: db
+    roster = {"ids": {7}}
+    monkeypatch.setattr(internal_router, "_app_roster", lambda _db, _p: roster["ids"])
+    with TestClient(app) as c:
+        refused = c.get("/internal/camera-agent/cameras/23/description", params={"max_age_s": 30})
+        assert refused.status_code == 404 and state["captions"] == 0
+        roster["ids"] = {23}
+        given = c.get("/internal/camera-agent/cameras/23/description", params={"max_age_s": 30})
+    assert given.status_code == 200 and given.json()["camera_id"] == 23

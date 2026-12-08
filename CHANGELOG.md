@@ -700,14 +700,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   could have OpenNVR mail that user a working reset link pointing at a
   server of their choice; one click handed over the account. The link now
   starts with `PUBLIC_HOSTNAME` when it is set, else with the new **Site
-  address** under Access Control → Authentication → Mail server, else with
-  the address the site was opened at when that is a private IP address
-  written as a number.
-  - **On upgrade:** a site that people open by a name, with mail
-    configured and no `PUBLIC_HOSTNAME`, sends no reset mail until an
-    administrator opens Mail server and saves the Site address (it is
-    filled in with the address they are using). The log says so each time
-    a reset is asked for. Sites opened by a LAN IP address need nothing.
+  address** under Access Control → Authentication → Mail server, and with
+  nothing else: a private address in the request is not trusted either,
+  because someone on the same network can name a machine of theirs.
+  - **On upgrade:** a site with mail configured and no `PUBLIC_HOSTNAME`
+    sends no reset mail until an administrator opens Mail server and
+    saves the Site address (it is filled in with the address they are
+    using, and the form says the address is not saved yet). The log says
+    so each time a reset is asked for.
 - **An app is no longer handed the admin media token
   (GHSA-mj57-gphx-hr4j).** For a camera with a sub stream, the camera
   listing an app reads carried a `playback_url` with a MediaMTX token that

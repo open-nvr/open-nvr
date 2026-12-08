@@ -359,6 +359,7 @@ export const translations: TranslationCatalog = {
   'authSettings.fromAddress': 'From address',
   'authSettings.fromName': 'From name',
   'authSettings.siteUrl': 'Site address',
+  'authSettings.siteUrlNotSaved': 'Not saved yet. Password reset mail is not sent until you save this address.',
   'authSettings.siteUrlHelp': 'Links in mail, such as a password reset link, start with this address. Use the address people open OpenNVR at.',
   'authSettings.testTo': 'Send a test to…',
   'authSettings.sendTest': 'Send test',
