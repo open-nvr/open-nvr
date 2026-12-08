@@ -276,6 +276,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Deleting a camera checks that its stream really stopped (part of #926).**
+  A delete could leave the camera's MediaMTX path running and recording,
+  with nothing recorded about why.
+  - After the delete, core asks MediaMTX whether the path is still there.
+    If it is, or the delete got no answer (a timeout while MediaMTX
+    reloads), core waits half a second and tries once more.
+  - A path that is still there after both tries is reported as a failed
+    teardown, whatever MediaMTX answered to the delete itself.
+  - The `camera.delete` audit entry keeps the HTTP status of the main and
+    sub-stream deletes and MediaMTX's own message.
+  - Not in this change: removing leftover paths when MediaMTX starts, and
+    telling the operator in the UI.
+
 - **Hardware decode on older Intel iGPUs (Haswell and earlier) in `detect-pipeline`.**
   Added Debian's `i965-va-driver` alongside `intel-media-va-driver` for `amd64`
   images in `detect-pipeline/Dockerfile`, so `DETECT_HWACCEL=vaapi` works on
