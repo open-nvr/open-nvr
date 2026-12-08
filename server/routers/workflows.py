@@ -148,7 +148,11 @@ def _ai_steps(doc: Any) -> list[Any]:
 
 
 def _is_admin(user: User) -> bool:
-    return user_has_permission(user, "full_access")
+    """Who turns On a workflow that moves things: an administrator who also
+    holds workflows.approve, so a per-user deny on it bites (#1154) while no
+    one who isn't an administrator gains the right."""
+    return (user_has_permission(user, "full_access")
+            and user_has_permission(user, "workflows.approve"))
 
 
 # ── routes ─────────────────────────────────────────────────────────────

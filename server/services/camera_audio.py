@@ -36,12 +36,14 @@ LISTEN_PERMISSION = "live.audio"
 
 def is_audio_admin(user) -> bool:
     """Who may turn a camera's audio on or off: superusers and full_access
-    roles. An API token never may (it is limited to its camera fields)."""
+    roles that also hold cameras.manage, so a per-user deny on it bites
+    (#1154). An API token never may (it is limited to its camera fields)."""
     from services.api_tokens import is_token_principal
 
     if user is None or is_token_principal(user):
         return False
-    return user_has_permission(user, "full_access")
+    return (user_has_permission(user, "full_access")
+            and user_has_permission(user, "cameras.manage"))
 
 
 def camera_audio_on(camera) -> bool:
