@@ -458,6 +458,11 @@ rate), and at once when the vehicle arms, disarms or changes mode.
 The ROS 2 RFC's `robot.pose.v1` (#985), generalised to anything that
 moves: one contract for robots, drones and ROVs.
 
+Core persists the poses as the vehicle camera's track (30-day
+retention) and places that camera's detections by the nearest pose:
+`GET /api/v1/vehicles`, `/vehicles/{camera_id}/track` and
+`/vehicles/{camera_id}/findings` (`server/routers/vehicles.py`).
+
 `payload`:
 
 | Field | Type | Meaning |
