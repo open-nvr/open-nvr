@@ -185,9 +185,11 @@ def test_list_camera_permissions(env):
     current["user"] = users["operator"]
     rows = tc.get(f"/api/v1/cameras/{cam_id}/permissions").json()
     assert rows[0] == {"user_id": users["operator"].id, "username": "operator",
-                       "can_view": True, "can_manage": True, "is_owner": True}
+                       "can_view": True, "can_manage": True, "can_hear": True,
+                       "is_owner": True}
     assert rows[1] == {"user_id": users["viewer"].id, "username": "viewer",
-                       "can_view": True, "can_manage": False, "is_owner": False}
+                       "can_view": True, "can_manage": False, "can_hear": True,
+                       "is_owner": False}
 
     current["user"] = users["admin"]
     assert len(tc.get(f"/api/v1/cameras/{cam_id}/permissions").json()) == 2
