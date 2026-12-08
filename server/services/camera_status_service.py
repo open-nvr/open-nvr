@@ -87,9 +87,20 @@ class CameraStatusService:
         self._online_since: dict[int, datetime] = {}
         self._pending_offline: dict[int, asyncio.Task] = {}
         self._seeded = False
+        self._mediamtx_reachable: bool | None = None
 
     def is_online(self, camera_id: int) -> bool | None:
         return self._status.get(camera_id)
+
+    def mediamtx_reachable(self) -> bool | None:
+        """Whether the last reconcile pass could read MediaMTX's path list.
+
+        None before the first pass, and when MediaMTX's admin API is not
+        configured: nothing was asked, so nothing is known. While it is
+        False the tracker holds every camera at its last known state (see
+        reconcile_once), so a reader of the snapshot should say so.
+        """
+        return self._mediamtx_reachable
 
     def online_since(self, camera_ids: list[int]) -> dict[int, datetime | None]:
         """When each camera's source last came up; None if it is not up.
@@ -256,12 +267,14 @@ class CameraStatusService:
         from services.stream_service import _build_stream_name
 
         result = await MediaMtxAdminService.list_active_paths()
-        if result.get("status") != "ok":
+        status = result.get("status")
+        self._mediamtx_reachable = None if status == "no_admin_api" else status == "ok"
+        if status != "ok":
             # MediaMTX down or restarting. Its view of the world is gone, not
             # the cameras — skipping avoids mass-flapping the fleet offline.
             main_logger.debug(
                 "Skipping camera status reconcile: MediaMTX paths/list -> %s",
-                result.get("status"),
+                status,
             )
             return
 

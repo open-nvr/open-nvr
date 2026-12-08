@@ -2145,6 +2145,8 @@ async def delete_camera(
                     "deleted_at": camera.deleted_at.isoformat(),
                     "stream_teardown": (teardown or {}).get("status", "failed"),
                     "stream_teardown_http_status": (teardown or {}).get("http_status"),
+                    "stream_teardown_sub_http_status": (teardown or {}).get("sub_http_status"),
+                    "stream_teardown_details": (teardown or {}).get("details"),
                     "skill_claims_released": released_claims,
                 },
                 ip=request.client.host if request and request.client else None,

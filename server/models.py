@@ -148,6 +148,10 @@ class User(Base):
     # Bumped on every password change or reset; tokens carry it as ``ver``
     # and stop working when it moves, so a reset ends the old sessions.
     token_version = Column(Integer, default=0, nullable=False, server_default="0")
+    # Whether this account's dashboard plays the alarm sounds. Set by an
+    # administrator only; the visual alerts are unaffected. NULL (a column
+    # added by the startup backfill, without its default) reads as on.
+    alarm_sound_enabled = Column(Boolean, default=True, nullable=False, server_default=sa_true())
     # "local" (NULL) or "oidc": an account that signs in through the
     # site's identity provider has no usable password here and skips the
     # TOTP wall (the provider owns MFA).

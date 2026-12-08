@@ -241,6 +241,22 @@ def test_absent_header_preserves_the_pre_handshake_behaviour(client, monkeypatch
     assert _cams_hw(client, None)["cam1"]["source"] == "mediamtx-sub"
 
 
+def test_qualcomm_keeps_every_caller_on_the_substream(client, monkeypatch):
+    """DETECT_HWACCEL=qualcomm puts two streams on the board's decoder and
+    the rest in software. Core reads the same setting, and this endpoint
+    also serves the camera agent and the apps, which send no header: they
+    were handed the MAIN stream of every camera to decode themselves."""
+    monkeypatch.setattr(settings, "detect_hwaccel", "qualcomm")
+    assert _cams_hw(client, None)["cam1"]["source"] == "mediamtx-sub"        # the agent, an app
+    assert _cams_hw(client, "qualcomm")["cam1"]["source"] == "mediamtx-sub"  # a reader that says so itself
+    assert _cams_hw(client, " Qualcomm ")["cam1"]["source"] == "mediamtx-sub"
+    assert _cams_hw(client, "cpu")["cam1"]["source"] == "mediamtx-sub"       # what detect-pipeline reports
+    # a camera with no stored sub stream still gets its main stream
+    assert _cams_hw(client, None)["cam2"]["source"] == "mediamtx"
+    # and a real GPU backend still earns the main stream
+    assert _cams_hw(client, "vaapi")["cam1"]["source"] == "mediamtx"
+
+
 def test_forced_tap_modes_still_override_the_report(client, monkeypatch):
     """An explicit operator choice outranks the negotiation entirely."""
     monkeypatch.setattr(settings, "inference_tap_stream", "sub")

@@ -80,6 +80,9 @@ export type AlarmsTableProps = {
   footer?: ReactNode
   toolbar?: ReactNode
   fillHeight?: boolean
+  /** Fill an already-bounded parent and scroll inside it (DataTable's
+   *  `fillParent`), for a table below other content on a page. */
+  fillParent?: boolean
 }
 
 export function AlarmsTable({
@@ -87,7 +90,7 @@ export function AlarmsTable({
   selected, onToggle, onToggleAll,
   emptyTitle, emptyDescription, emptyAction, caption,
   isPending, isFetching, isError, error, onRetry, footer, toolbar,
-  fillHeight = true,
+  fillHeight = true, fillParent = false,
 }: AlarmsTableProps) {
   const fmt = useDateFormat()
   const { t } = useTranslation()
@@ -280,6 +283,7 @@ export function AlarmsTable({
       footer={footer}
       toolbar={toolbar}
       fillHeight={fillHeight}
+      fillParent={fillParent}
       fixed
       dense
       minWidth="min-w-[640px]"

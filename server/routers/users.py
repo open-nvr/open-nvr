@@ -148,6 +148,13 @@ def update_current_user(
     request: Request = None,
 ):
     """Update current user information (profile fields only)."""
+    # The alarm sound is an administrator's choice for the account, not a
+    # profile preference: refuse it outright rather than drop it silently.
+    if "alarm_sound_enabled" in user_update.model_fields_set and not current_user.is_superuser:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an administrator can change the alarm sound setting.",
+        )
     # Drop the fields only an administrator may set — role, active flag,
     # superuser — rather than nulling them: a nulled field is still "set"
     # to Pydantic, so the old ``x = None`` dance wrote NULL into the row
