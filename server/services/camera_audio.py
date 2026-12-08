@@ -7,14 +7,18 @@ change):
 
 * ``cameras.audio_enabled``: an administrator turns a camera's audio off for
   everyone. NULL means on (cameras from before the column).
-* ``camera_permissions.can_hear``: per user and per camera, next to
-  ``can_view`` and ``can_manage``. A user granted a camera hears it unless
-  the grant says ``can_hear = false``. NULL means yes (grants from before
-  the column), so nobody loses audio on upgrade.
+* who may hear, in two layers, like managing a camera:
+  - the ``live.audio`` permission ("Hear camera audio") says whether the
+    user may hear camera audio at all. On upgrade every role with
+    ``live.view`` gets it, so nobody loses sound.
+  - ``camera_permissions.can_hear`` says on which cameras: per user and per
+    camera, next to ``can_view`` and ``can_manage``. A grant allows hearing
+    unless it says ``can_hear = false``; NULL means yes (grants from before
+    the column).
 
-Superusers and ``full_access`` roles hear every camera they can see, and a
-camera's owner always hears it. An API token hears what its owner hears,
-narrowed to the cameras the token may see.
+A user hears a camera only when both say yes. A camera's owner and
+``full_access`` roles pass the second layer on every camera they can see;
+superusers and ``full_access`` roles hold ``live.audio`` implicitly.
 
 The dashboard mutes its players and hides their sound controls for a camera
 this module says the user may not hear.
@@ -26,6 +30,8 @@ from sqlalchemy.orm import Session
 
 from core.permissions import user_has_permission
 from models import Camera, CameraPermission
+
+LISTEN_PERMISSION = "live.audio"
 
 
 def is_audio_admin(user) -> bool:
@@ -63,7 +69,7 @@ def audible_camera_ids(db: Session, user) -> list[int]:
     from services.api_tokens import is_token_principal
     from services.camera_scope import visible_camera_ids
 
-    if user is None:
+    if user is None or not user_has_permission(user, LISTEN_PERMISSION):
         return []
     person = user.user if is_token_principal(user) else user
     hearable = _hearable_ids(db, person)

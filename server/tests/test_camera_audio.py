@@ -1,7 +1,8 @@
 # Copyright (c) 2026 OpenNVR
 # Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
-"""Camera audio control: a per-camera audio switch (administrators only) and
-a per-user, per-camera ``can_hear`` on camera grants.
+"""Camera audio control: a per-camera audio switch (administrators only),
+the ``live.audio`` permission (may hear at all) and ``can_hear`` on camera
+grants (on which cameras). A user hears a camera only when both allow it.
 
 Only the sound is controlled: these tests also check that the switch leaves
 the rest of the camera alone.
@@ -158,16 +159,34 @@ def test_superuser_hears_every_camera_with_audio_on(env):
     assert _audio_ids(env, "admin") == [1, 3]
 
 
-def test_a_grant_hears_by_default(env):
-    # vera is granted camera 3 from before can_hear existed: she keeps its
-    # sound, as watching a camera always included it.
+def _give_role_perm(env, username, perm):
+    m = env.models
+    s = env.Session()
+    try:
+        user = s.query(m.User).filter_by(username=username).one()
+        p = s.query(m.Permission).filter_by(name=perm).first()
+        if p is None:
+            p = m.Permission(name=perm, description=perm)
+            s.add(p)
+            s.flush()
+        s.add(m.RolePermission(role_id=user.role_id, permission_id=p.id))
+        s.commit()
+    finally:
+        s.close()
+
+
+def test_hearing_needs_the_permission_and_the_grant(env):
+    # vera is granted camera 3 (a grant from before can_hear: yes) but her
+    # role lacks live.audio, so she hears nothing until it is given.
     _with_streams(env)
+    assert _audio_ids(env, "vera") == []
+    _give_role_perm(env, "vera", "live.audio")
     assert _audio_ids(env, "vera") == [3]
 
 
 def test_can_hear_is_set_per_camera(env):
     _with_streams(env)
-    _add_user(env, "lena", ["cameras.view", "live.view"], hear={2: False})
+    _add_user(env, "lena", ["cameras.view", "live.view", "live.audio"], hear={2: False})
     assert _audio_ids(env, "lena") == [1, 3]
     env.client.put("/api/v1/cameras/3", json={"audio_enabled": False},
                    headers=env.jwt("admin"))
@@ -183,13 +202,20 @@ def test_can_hear_is_set_per_camera(env):
 
 def test_null_can_hear_reads_as_yes(env):
     _with_streams(env)
-    _add_user(env, "nina", ["cameras.view"], hear={1: None, 2: None, 3: None})
+    _add_user(env, "nina", ["cameras.view", "live.audio"], hear={1: None, 2: None, 3: None})
     assert _audio_ids(env, "nina") == [1, 2, 3]
+
+
+def test_owner_without_the_permission_hears_nothing(env):
+    _with_streams(env)
+    _add_user(env, "pia", ["cameras.view"])
+    _give_camera(env, "pia", 1)
+    assert _audio_ids(env, "pia") == []
 
 
 def test_owner_hears_own_camera_whatever_the_grant(env):
     _with_streams(env)
-    _add_user(env, "omar", ["cameras.view"], hear={1: False, 2: False, 3: False})
+    _add_user(env, "omar", ["cameras.view", "live.audio"], hear={1: False, 2: False, 3: False})
     assert _audio_ids(env, "omar") == []
     _give_camera(env, "omar", 2)
     assert _audio_ids(env, "omar") == [2]
@@ -203,7 +229,7 @@ def test_full_access_role_hears_whatever_the_grant(env):
 
 def test_assigning_a_grant_sets_can_hear(env):
     _with_streams(env)
-    _add_user(env, "gus", ["cameras.view"])
+    _add_user(env, "gus", ["cameras.view", "live.audio"])
     uid = _user_id(env, "gus")
     r = env.client.post("/api/v1/cameras/1/permissions",
                         json={"user_id": uid, "can_view": True, "can_hear": False},
@@ -240,9 +266,11 @@ def test_audio_access_needs_sign_in(env):
     assert env.client.get("/api/v1/streams/audio-access").status_code == 401
 
 
-def test_no_role_permission_is_added():
-    # Hearing is per camera grant, not a role permission: an upgrade adds
-    # nothing to the role catalogue and takes no audio from anyone.
+def test_permission_follows_live_view_on_upgrade():
+    # Hearing came with watching live: on upgrade every role that can watch
+    # live gets live.audio, so nobody loses sound.
     from services.permission_catalog import UPGRADE_PATH_PERMISSIONS
 
-    assert "live.audio" not in {p.name for p in UPGRADE_PATH_PERMISSIONS}
+    audio = {p.name: p for p in UPGRADE_PATH_PERMISSIONS}["live.audio"]
+    assert audio.backfill_from == "live.view"
+    assert audio.description == "Hear camera audio"

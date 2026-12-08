@@ -12,18 +12,21 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   off, and choose per camera which users may hear it.
   - Cameras → Actions: *Turn audio on* / *Turn audio off* for the selected
     cameras. Shown to administrators only; the API refuses anyone else (403).
-  - Camera grants gain *Can hear audio* next to *Can view* and *Can manage*
-    (Cameras → Actions → Assign permissions; `can_hear` on
-    `POST /api/v1/cameras/{id}/permissions`). It is on by default, so a user
-    can be given a camera's picture without its sound by unticking it. A
-    camera's owner and administrators always hear it.
+  - Who may hear works in two layers, like managing a camera: the new
+    permission *Hear camera audio* (`live.audio`) says whether a user may
+    hear camera audio at all, and *Can hear audio* on a camera grant says on
+    which cameras (Cameras → Actions → Assign permissions; `can_hear` on
+    `POST /api/v1/cameras/{id}/permissions`, on by default). A user hears a
+    camera only when both allow it. A camera's owner and administrators pass
+    the per-camera check on every camera they can see.
   - Players (live view, dashboard wall, tour, playback, sync playback, alert
     and screening clips) stay muted, with no sound controls, for a camera whose
     audio is off or that the user may not hear. Only the sound changes:
     video, recording, playback, export and detection work as before.
   - New endpoint `GET /api/v1/streams/audio-access` lists the cameras the
     signed-in user may hear.
-  - Nobody loses audio on upgrade: every camera and every existing grant
+  - Nobody loses audio on upgrade: every role that can watch live
+    (`live.view`) is given `live.audio`, and every camera and existing grant
     keeps its sound.
   - **Known limitation:** the restriction is applied in the dashboard players.
     The stream, recording and export URLs still carry the audio track, so a

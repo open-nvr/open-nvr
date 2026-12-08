@@ -74,11 +74,20 @@ NEW_PERMISSIONS_WORKFLOWS: tuple[NewPermission, ...] = (
                   backfill_from="cameras.manage"),
 )
 
+#: Camera audio (#1149). Hearing a camera used to come with watching it, so
+#: every role that can watch live keeps hearing: nobody loses sound on
+#: upgrade. A user hears a camera only with this AND the camera grant's
+#: can_hear (services/camera_audio).
+NEW_PERMISSIONS_AUDIO: tuple[NewPermission, ...] = (
+    NewPermission("live.audio", "Hear camera audio", backfill_from="live.view"),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
     *NEW_PERMISSIONS_UPDATE,
     *NEW_PERMISSIONS_WORKFLOWS,
+    *NEW_PERMISSIONS_AUDIO,
 )
 
 
