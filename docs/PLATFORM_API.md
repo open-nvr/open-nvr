@@ -47,7 +47,7 @@ superusers by that path.
 |---|---|---|
 | Create | `POST /users/` | superuser (`users.manage`) |
 | List / read | `GET /users/`, `GET /users/{id}` | `users.view` |
-| Update | `PUT /users/{id}` | superuser; `PUT /users/me` for yourself |
+| Update | `PUT /users/{id}` | superuser; `PUT /users/me` for yourself (a new `password` or `email` needs `current_password` and, with an authenticator, `X-MFA-Code`; the username is changed by an administrator) |
 | Deactivate / reactivate | `DELETE /users/{id}`, `POST /users/{id}/activate` | superuser |
 | Permissions, with why | `GET /users/{id}/permissions` — each permission's `effective`, `source` (`superuser`, `override:allow`, `override:deny`, `role:<name>`, `none`) and `override`; `roles` lists every role held | superuser |
 | Per-user permissions | `PUT /users/{id}/permission-overrides` — `{"<permission>": "allow" \| "deny" \| "inherit"}`; all entries are checked before any is applied | superuser |

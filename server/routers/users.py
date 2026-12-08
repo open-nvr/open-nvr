@@ -28,11 +28,19 @@ from core.database import get_db
 from core.logging_config import main_logger
 from models import Camera, CameraPermission, Permission, User
 from routers.mfa import factor_out
-from schemas import MfaAdminFactorPatch, MfaFactorList, UserCreate, UserList, UserResponse, UserUpdate
+from schemas import (
+    MfaAdminFactorPatch,
+    MfaFactorList,
+    SelfUserUpdate,
+    UserCreate,
+    UserList,
+    UserResponse,
+    UserUpdate,
+)
 from services import mailer, mfa_policy, mfa_service
 from services.audit_service import write_audit_log
 from services.user_service import UserService
-from utils.mfa_guard import require_mfa_code
+from utils.mfa_guard import require_mfa_code, require_reauth
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -164,14 +172,42 @@ def get_assignable_users(
                       for u in rows]}
 
 
+def _check_self_credentials_change(db: Session, user: User, update: SelfUserUpdate,
+                                   mfa_code: str | None) -> None:
+    """Refuse a self-service change of what identifies or unlocks the
+    account unless the caller proves they are its owner."""
+    fields = update.model_fields_set
+    if "username" in fields and update.username not in (None, user.username):
+        # Sessions and stream tokens name the user by username; until they
+        # carry the account id a rename is an administrator's change.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Ask an administrator to change your username.")
+    changes = []
+    if "password" in fields and update.password:
+        changes.append("password")
+    if "email" in fields and update.email and             str(update.email).lower() != (user.email or "").lower():
+        changes.append("email")
+    if not changes:
+        return
+    if mfa_service.is_sso_account(user):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Your password and e-mail address are managed by your "
+                                   "identity provider.")
+    require_reauth(user, mfa_code, password=update.current_password, need_password=True)
+
+
 @router.put("/me", response_model=UserResponse)
 def update_current_user(
-    user_update: UserUpdate,
+    user_update: SelfUserUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     request: Request = None,
+    mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
-    """Update current user information (profile fields only)."""
+    """Update the caller's own account. Names change freely; a new password
+    or e-mail address needs ``current_password`` and, once the account has
+    an authenticator, ``X-MFA-Code``. The username is not changed here."""
+    _check_self_credentials_change(db, current_user, user_update, mfa_code)
     # The alarm sound is an administrator's choice for the account, not a
     # profile preference: refuse it outright rather than drop it silently.
     if "alarm_sound_enabled" in user_update.model_fields_set:
@@ -189,7 +225,8 @@ def update_current_user(
     # (``{"is_active": false}`` locked the caller out of their own
     # account, ``{"role_id": 1}`` hit the NOT NULL constraint).
     user_update = UserUpdate(**user_update.model_dump(
-        exclude_unset=True, exclude={"role_id", "is_active", "is_superuser", "alarm_sound_enabled"}))
+        exclude_unset=True,
+        exclude={"role_id", "is_active", "is_superuser", "alarm_sound_enabled", "current_password"}))
 
     user = UserService.update_user(
         db=db, user_id=current_user.id, user_update=user_update
