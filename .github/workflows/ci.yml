@@ -199,6 +199,7 @@ jobs:
           - license-plate-recognition
           - line-crossing
           - loitering-detection
+          - mavlink-bridge
           - occupancy-counting
           - package-delivery
           - ros2-bridge

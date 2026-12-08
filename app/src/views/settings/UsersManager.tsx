@@ -43,6 +43,9 @@ type User = {
   mfa_factor_count?: number
   /** Per-user permission overrides over the role (#1154). */
   permission_override_count?: number
+  /** Roles held besides the primary one (#1154 step 6). */
+  extra_role_ids?: number[]
+  extra_role_names?: string[]
   // The site's two-step sign-in policy requires this account to have MFA.
   mfa_required?: boolean
   auth_provider?: string | null
@@ -60,6 +63,7 @@ type UserForm = {
   last_name?: string
   password?: string
   role_id: number
+  extra_role_ids?: number[]
   is_active?: boolean
   is_superuser?: boolean
 }
@@ -72,7 +76,7 @@ type Role = {
 
 export function UsersManager() {
   const { t } = useTranslation()
-  const { user: me, refreshUser } = useAuth()
+  const { user: me } = useAuth()
   // SSO accounts and password-only accounts confirm without a code.
   const ssoOnly = useSsoStepUp()
   const passwordOnly = usePasswordStepUp()
@@ -179,6 +183,10 @@ export function UsersManager() {
       // Remove undefined fields
       Object.keys(payload).forEach((k) => payload[k] === undefined && delete payload[k])
       await apiService.updateUser(editing.id, payload, superuserChanged || passwordReset ? formMfaCode.trim() : undefined)
+      // Extra roles have their own call; only sent when they changed.
+      const wantExtra = (form.extra_role_ids ?? []).filter((id) => id !== Number(form.role_id)).sort((a, b) => a - b)
+      const hadExtra = [...(editing.extra_role_ids ?? [])].sort((a, b) => a - b)
+      if (wantExtra.join(',') !== hadExtra.join(',')) await apiService.setUserExtraRoles(editing.id, wantExtra)
       setShowEditDialog(false)
       setEditing(null)
       resetForm()
@@ -231,9 +239,10 @@ export function UsersManager() {
     setError(null)
     setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, alarm_sound_enabled: on } : x)))
     try {
-      await apiService.updateUser(u.id, { alarm_sound_enabled: on })
-      // Your own setting applies in this browser right away.
-      if (me?.id === u.id) await refreshUser()
+      // A shortcut over the alerts.sound permission: the server writes or
+      // clears the override, so the row's own-permissions badge changes too.
+      const { data } = await apiService.updateUser(u.id, { alarm_sound_enabled: on })
+      setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, ...data } : x)))
     } catch (e: unknown) {
       setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, alarm_sound_enabled: u.alarm_sound_enabled } : x)))
       setError(extractApiError(e, 'Failed to change the alarm sound'))
@@ -250,6 +259,7 @@ export function UsersManager() {
       first_name: u.first_name || '',
       last_name: u.last_name || '',
       role_id: u.role_id,
+      extra_role_ids: u.extra_role_ids ?? [],
       is_active: u.is_active,
       is_superuser: u.is_superuser,
     })
@@ -394,6 +404,30 @@ export function UsersManager() {
                   {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                 </select>
               </label>
+              {!form.is_superuser && roles.length > 1 && (
+                <fieldset className="col-span-full flex flex-col gap-1" data-testid="user-extra-roles">
+                  <legend className="text-xs text-[var(--text-dim)]">{t('userRoles.extra')}</legend>
+                  <span className="text-[11px] text-[var(--text-dim)]">{t('userRoles.extraHelp')}</span>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1">
+                    {roles.filter(r => r.id !== Number(form.role_id)).map(r => (
+                      <label key={r.id} className="inline-flex items-center gap-1.5 text-sm">
+                        <input
+                          type="checkbox"
+                          className="accent-[var(--accent)]"
+                          checked={(form.extra_role_ids ?? []).includes(r.id)}
+                          onChange={(e) => setForm({
+                            ...form,
+                            extra_role_ids: e.target.checked
+                              ? [...(form.extra_role_ids ?? []), r.id]
+                              : (form.extra_role_ids ?? []).filter(id => id !== r.id),
+                          })}
+                        />
+                        {r.name}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
               <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot deactivate your own account' : !editing.is_active ? 'Use the Activate button to reactivate (requires MFA code)' : undefined}>
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} disabled={me?.id === editing.id || !editing.is_active} /> Active
               </label>
@@ -529,6 +563,15 @@ export function UsersManager() {
                 <td className="p-2">{u.email}</td>
                 <td className="p-2">
                   {roles.find(r => r.id === u.role_id)?.name ?? u.role_id}
+                  {(u.extra_role_ids?.length ?? 0) > 0 && (
+                    <span
+                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--panel-2)] text-[var(--text)]"
+                      title={t('userRoles.badgeHelp', { roles: (u.extra_role_names ?? []).join(', ') })}
+                      data-testid={`user-extra-roles-${u.id}`}
+                    >
+                      {t('userRoles.badge', { count: u.extra_role_ids?.length ?? 0 })}
+                    </span>
+                  )}
                   {(u.permission_override_count ?? 0) > 0 && (
                     <span
                       className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--accent)]/15 text-[var(--text)]"
@@ -547,11 +590,15 @@ export function UsersManager() {
                 <td className="p-2">{u.is_superuser ? t('common.yes') : t('common.no')}</td>
                 <td className="p-2 text-xs">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
                 <td className="p-2">
-                  <Switch
-                    checked={u.alarm_sound_enabled !== false}
-                    onChange={(on) => void setAlarmSound(u, on)}
-                    label={t('admin.alarmSoundFor', { user: u.username })}
-                  />
+                  {u.is_superuser ? (
+                    <span className="text-xs text-[var(--text-dim)]" title={t('admin.alarmSoundSuperuser')}>{t('common.yes')}</span>
+                  ) : (
+                    <Switch
+                      checked={u.alarm_sound_enabled !== false}
+                      onChange={(on) => void setAlarmSound(u, on)}
+                      label={t('admin.alarmSoundFor', { user: u.username })}
+                    />
+                  )}
                 </td>
                 <td className="p-2 space-x-2">
                   <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>

@@ -41,6 +41,9 @@ export const userService = {
     api.put(`/api/v1/users/${userId}/permission-overrides`, changes),
   // Camera access (#1154 step 4): one user's grants and what they can do,
   // and the users a camera owner or cameras.assign holder may give access to.
+  // Roles held besides the primary one (#1154 step 6): set exactly.
+  setUserExtraRoles: (userId: number, roleIds: number[]) =>
+    api.put(`/api/v1/users/${userId}/roles`, { extra_role_ids: roleIds }),
   userCameras: (userId: number) => api.get(`/api/v1/users/${userId}/cameras`),
   assignableUsers: (params: { q?: string; limit?: number }) => api.get('/api/v1/users/assignable', { params }),
   setUserMfaFactor: (userId: number, factorId: number, enabled: boolean, mfaCode: string) =>

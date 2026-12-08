@@ -111,7 +111,7 @@ from .egress import connect_via_proxy, proxy_address
 from .event_types import (
     EVENT_TYPES, AccessDecided, DetectionObserved, OccupancyChanged, OccupancyFootfall, OverlayBoxes,
     FaceRecognized, OccupancyHeatmap, PlateRecognized, ScreeningCompleted, TypedPayload, VisitEnriched,
-    VisitRecorded,
+    VehiclePose, VisitRecorded,
     typed_payload,
 )
 from .tier0 import (
@@ -269,6 +269,7 @@ EVENTS: tuple[str, ...] = (
     "ScreeningCompleted",
     "OccupancyFootfall",
     "OverlayBoxes",
+    "VehiclePose",
     "Tier0Snapshot",
     "snapshot_from_event",
     "tier0_to_detections",

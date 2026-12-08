@@ -72,14 +72,14 @@ _DECODE: dict[HwAccel, list[str]] = {
 # Ported from Frigate PRESETS_HW_ACCEL_SCALE, with a trailing ``format=yuv420p``
 # so the capture loop always reads standard I420 (w*h*3//2 bytes).
 _SCALE: dict[HwAccel, str] = {
-    HwAccel.CPU: "fps={fps},scale={w}:{h},format=yuv420p",
-    HwAccel.VAAPI: "fps={fps},scale_vaapi=w={w}:h={h},hwdownload,format=nv12,format=yuv420p",
-    HwAccel.QSV: "vpp_qsv=w={w}:h={h}:format=nv12,hwdownload,format=nv12,fps={fps},format=yuv420p",
-    HwAccel.NVIDIA: "fps={fps},scale_cuda=w={w}:h={h},hwdownload,format=nv12,format=yuv420p",
-    HwAccel.JETSON: "fps={fps},format=yuv420p",          # scaled in the decoder
-    HwAccel.RKMPP: "fps={fps},hwdownload,format=nv12,format=yuv420p",
-    HwAccel.RPI: "fps={fps},scale={w}:{h},format=yuv420p",
-    HwAccel.QUALCOMM: "fps={fps},scale={w}:{h},format=yuv420p",
+    HwAccel.CPU: "{rate},scale={w}:{h},format=yuv420p",
+    HwAccel.VAAPI: "{rate},scale_vaapi=w={w}:h={h},hwdownload,format=nv12,format=yuv420p",
+    HwAccel.QSV: "vpp_qsv=w={w}:h={h}:format=nv12,hwdownload,format=nv12,{rate},format=yuv420p",
+    HwAccel.NVIDIA: "{rate},scale_cuda=w={w}:h={h},hwdownload,format=nv12,format=yuv420p",
+    HwAccel.JETSON: "{rate},format=yuv420p",          # scaled in the decoder
+    HwAccel.RKMPP: "{rate},hwdownload,format=nv12,format=yuv420p",
+    HwAccel.RPI: "{rate},scale={w}:{h},format=yuv420p",
+    HwAccel.QUALCOMM: "{rate},scale={w}:{h},format=yuv420p",
 }
 
 # Per-backend codec token for decoders that name an explicit ``-c:v``.
@@ -151,27 +151,51 @@ def decode_args(hwaccel: HwAccel, *, device: str = "/dev/dri/renderD128",
     return out
 
 
-def scale_filter(hwaccel: HwAccel, *, width: int, height: int, fps: int) -> str:
-    """The ``-vf`` value that scales, downloads to system memory, and yields I420.
+def rate_filter(fps: int) -> str:
+    """The filter that thins the decoded stream to ``fps`` frames a second.
 
-    ``fps=0`` leaves the ``fps`` stage out: every decoded frame is passed
-    through at its own time. That is what a keyframe-only decode needs —
-    the ``fps`` filter would otherwise DUPLICATE each keyframe to fill
-    the rate, and a reader stamping frames on arrival would take a copy
-    of a seconds-old picture for a fresh one. Leaving the filter out is
-    only half of it: ``build_decode_command`` must also pin the muxer's
-    ``-fps_mode passthrough`` (see there) or ffmpeg pads the rate itself.
+    It keeps the first frame of each ``1/fps`` slot of stream time and lets
+    it go at once. ffmpeg's ``fps`` filter emits nothing until it has seen
+    the NEXT frame, to choose the nearest one to each output tick, so every
+    frame left it a fraction of the interval late: measured 0.12-0.14 s at
+    2 fps on a 15 fps camera. Frames are stamped with the wall clock as
+    they reach the reader (captime), and apps read the recording at that
+    stamp, so the hold put every looked-up picture that much after the
+    moment detected.
+
+    The output rate is the same on average, but it never repeats a frame:
+    a camera slower than ``fps`` passes at its own rate. A stream whose
+    timestamps jump back starts a new slot at once instead of waiting for
+    time to catch up, and a frame with no timestamp is kept. The 0.01 slot
+    nudge stops a camera running at exactly ``fps`` losing a frame to
+    rounding. The output is not constant-rate, so ``build_decode_command``
+    pins ``-fps_mode passthrough``.
+    """
+    slot = f"floor(t*{fps}+0.01)"
+    last = f"floor(prev_selected_t*{fps}+0.01)"
+    keep = f"isnan(t)+isnan(prev_selected_t)+lt(t\\,prev_selected_t)+gt({slot}\\,{last})"
+    return f"select=gt({keep}\\,0)"
+
+
+def scale_filter(hwaccel: HwAccel, *, width: int, height: int, fps: int) -> str:
+    """The ``-vf`` value that thins to ``fps``, scales, downloads to system
+    memory, and yields I420.
+
+    ``fps=0`` leaves the rate stage out: every decoded frame is passed
+    through at its own time. That is what a keyframe-only decode needs:
+    a reader stamping frames on arrival must never take a copy of a
+    seconds-old picture for a fresh one.
     """
     if fps < 0:
         raise ValueError(f"fps must be positive or 0 (no rate filter), got {fps}")
     template = _SCALE[hwaccel]
     if fps == 0:
-        template = template.replace("fps={fps},", "").replace(",fps={fps}", "")
+        template = template.replace("{rate},", "").replace(",{rate}", "")
     return (
         template
+        .replace("{rate}", rate_filter(fps))
         .replace("{w}", str(width))
         .replace("{h}", str(height))
-        .replace("{fps}", str(fps))
     )
 
 
@@ -282,19 +306,17 @@ def build_decode_command(
         ["-skip_loop_filter", "all", "-flags2", "fast"]
         if fast_decode and hwaccel is HwAccel.CPU else []
     )
-    # ``fps=0`` (keyframe-only evidence) drops the ``fps`` filter so each
-    # keyframe comes out once, at its own time. That alone is NOT enough:
-    # the rawvideo muxer has no timestamps, so ffmpeg's default video sync
-    # is CFR and it pads the output back to the stream's nominal rate with
-    # copies of the last decoded frame. Measured on a CP Plus H.265 main
-    # stream (1 keyframe/s, nominal 100 fps): ~100 frames/s of 960x1080
-    # duplicates down the pipe, the evidence decoder at ~45 % of a core
-    # and the worker at ~43 % reading them — MORE than the full decode it
-    # was meant to replace. ``-fps_mode passthrough`` (ffmpeg >= 5.1; the
-    # shipped image is 7.1.5) writes exactly the decoded frames. Only set
-    # when the rate filter is out: with ``fps=N`` the filter already
-    # emits a clean constant rate.
-    sync_args = ["-fps_mode", "passthrough"] if fps == 0 else []
+    # The muxer must write exactly the frames the filters let through. The
+    # rawvideo muxer has no timestamps, so ffmpeg's default video sync is
+    # CFR and it pads the output back to the stream's nominal rate with
+    # copies of the last frame. Neither the rate filter (see rate_filter)
+    # nor ``fps=0`` (keyframe-only evidence) emits a constant rate. Measured
+    # on a CP Plus H.265 main stream (1 keyframe/s, nominal 100 fps) with
+    # the keyframe decode: ~100 frames/s of 960x1080 duplicates down the
+    # pipe, the evidence decoder at ~45 % of a core and the worker at ~43 %
+    # reading them. ``-fps_mode passthrough`` needs ffmpeg >= 5.1; the
+    # shipped image is 7.1.
+    sync_args = ["-fps_mode", "passthrough"]
     return [
         "ffmpeg",
         "-hide_banner",

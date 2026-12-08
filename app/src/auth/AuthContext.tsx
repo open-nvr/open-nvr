@@ -21,7 +21,6 @@ import { api, setAuthToken as apiSetToken, setDeviceToken } from '../lib/api'
 import { apiService } from '../lib/apiService'
 import { stopAllSessions } from '../lib/webcamSessions'
 import { clearFrames } from '../lib/lastFrame'
-import { setAccountAlarmSound } from '../lib/alarmSound'
 
 type User = {
   id: number
@@ -229,10 +228,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return false
     }
   }, [])
-
-  // Every alarm sound on every page checks this account's setting.
-  const alarmSound = state.user?.alarm_sound_enabled !== false
-  useEffect(() => { setAccountAlarmSound(alarmSound) }, [alarmSound])
 
   const value = useMemo<AuthContextType>(() => ({ ...state, login, loginWithTokens, logout, register, refreshUser, checkSetupStatus }), [state, login, loginWithTokens, logout, register, refreshUser, checkSetupStatus])
 

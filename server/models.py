@@ -141,6 +141,26 @@ class UserPermissionOverride(Base):
     permission = relationship("Permission", lazy="joined")
 
 
+class UserExtraRole(Base):
+    """A role a user holds besides their primary one (``users.role_id``)
+    (#1154 step 6). The user holds every permission of every role they
+    have; overrides then apply on top. Changes go through
+    services.user_roles, which is superuser-only and audited."""
+
+    __tablename__ = "user_extra_roles"
+    __table_args__ = (
+        UniqueConstraint("user_id", "role_id", name="uq_user_extra_role"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
 class User(Base):
     """User model for authentication and user management."""
 
@@ -172,10 +192,19 @@ class User(Base):
     # Bumped on every password change or reset; tokens carry it as ``ver``
     # and stop working when it moves, so a reset ends the old sessions.
     token_version = Column(Integer, default=0, nullable=False, server_default="0")
-    # Whether this account's dashboard plays the alarm sounds. Set by an
-    # administrator only; the visual alerts are unaffected. NULL (a column
-    # added by the startup backfill, without its default) reads as on.
-    alarm_sound_enabled = Column(Boolean, default=True, nullable=False, server_default=sa_true())
+    # Retired (#1148 -> the alerts.sound permission, #1154 step 5): read
+    # once on upgrade to carry silenced accounts over as deny overrides
+    # (services/alarm_sound); dropped in a later release. Not read otherwise.
+    alarm_sound_column = Column("alarm_sound_enabled", Boolean, default=True,
+                                nullable=False, server_default=sa_true())
+
+    @property
+    def alarm_sound_enabled(self) -> bool:
+        """Whether this account's dashboard plays alarm sounds: it holds
+        alerts.sound. Set through services.alarm_sound.set_alarm_sound."""
+        from core.permission_rule import holds
+
+        return holds(self, "alerts.sound")
     # "local" (NULL) or "oidc": an account that signs in through the
     # site's identity provider has no usable password here and skips the
     # TOTP wall (the provider owns MFA).
@@ -248,6 +277,34 @@ class User(Base):
 
     # Relationships
     role = relationship("Role", back_populates="users")
+    # Roles held besides ``role`` (#1154 step 6), loaded with the user like
+    # the overrides: core.permission_rule reads them on every check.
+    # Written through services.user_roles only.
+    extra_roles = relationship(
+        "Role",
+        secondary="user_extra_roles",
+        primaryjoin="User.id == UserExtraRole.user_id",
+        secondaryjoin="Role.id == UserExtraRole.role_id",
+        lazy="selectin",
+        viewonly=True,
+        order_by="Role.name",
+    )
+
+    # The link rows, so deleting a user takes them along (as the overrides).
+    extra_role_links = relationship(
+        "UserExtraRole",
+        foreign_keys="UserExtraRole.user_id",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    @property
+    def extra_role_ids(self) -> list[int]:
+        return [r.id for r in self.extra_roles or []]
+
+    @property
+    def extra_role_names(self) -> list[str]:
+        return [r.name for r in self.extra_roles or []]
 
     @property
     def permission_override_count(self) -> int:
