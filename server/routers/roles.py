@@ -119,8 +119,11 @@ async def delete_role(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
-    # Prevent deleting if any users are assigned
-    assigned_count = db.query(User).filter(User.role_id == role_id).count()
+    # Prevent deleting if any users hold it, as their primary role or an
+    # extra one (#1154 step 6): deleting it would silently take permissions.
+    from services.user_roles import users_holding
+
+    assigned_count = users_holding(db, role_id)
     if assigned_count > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

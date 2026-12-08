@@ -254,9 +254,8 @@ stream's keyframes — the same `-skip_frame nokey` adaptive idle uses —
 measured at ~5 % of a core while active on a 960x1080 H.265 camera with a
 1 s GOP, against ~27 % for `full`; the price is a crop up to half a GOP
 (0.5–1 s on most cameras) from the detect frame, so the skew window is
-widened to at least 2 s so the lookups still hit, and the `fps` filter is
-dropped (with ffmpeg's output sync pinned to `passthrough`) so a keyframe
-is never duplicated and stamped as fresh. `DETECT_EVIDENCE_DECODE=full`
+widened to at least 2 s so the lookups still hit, and the rate stage is
+left out so each keyframe comes through once, the moment it is decoded. `DETECT_EVIDENCE_DECODE=full`
 decodes every main frame for a crop from the same instant — for cameras
 with a long GOP, or where decode is free and exact timing matters. Two
 guards keep a keyframe crop honest without that dial: the source measures
@@ -349,7 +348,7 @@ settings), or lower the main stream's resolution.
 
 **Fourth dial: skip frames inside the decoder (`DETECT_DECODE_SKIP`).**
 Even with the substream and a low `DETECT_FPS`, the decoder still
-decompresses the camera's FULL frame rate — the `fps` filter drops frames
+decompresses the camera's FULL frame rate — the rate stage drops frames
 *after* they're decoded. `-skip_frame` moves the drop into the decoder so
 skipped frames are never decompressed at all. The default is `nonref` —
 skip frames that no other frame references — because it is provably
@@ -362,9 +361,16 @@ on the rare b-pyramid stream that uses B-frames as references), and
 `nokey` decodes keyframes only — roughly one frame per GOP (usually
 0.5-1 fps), cutting decode cost by about the GOP length, with real
 motion/track granularity becoming the keyframe rate: plenty for presence
-alarms and counting, coarse for fast-moving events. The `fps` filter pads
-gaps by duplicating frames, which is nearly free downstream (zero pixel
-diff, so the motion gate skips them). `none` restores full decode.
+alarms and counting, coarse for fast-moving events. Each keyframe reaches
+detection once, as soon as it is decoded; the gaps are not padded with
+copies. `none` restores full decode.
+
+The rate stage (`DETECT_FPS`) keeps the first frame of each `1/fps` slot
+and passes it at once. ffmpeg's `fps` filter, used before 2026-12, held
+every frame until the next one arrived: frames are stamped with the wall
+clock on arrival and apps read the recording at that stamp, so each
+looked-up picture came from after the moment detected (0.12 s at 2 fps on
+a 15 fps camera, a whole GOP on a keyframe-only decode).
 
 **Fifth dial: decoder threads (`DETECT_DECODE_THREADS`, default 2).**
 ffmpeg's auto default spawns up to 16 frame threads *per camera* — pure
@@ -656,7 +662,7 @@ show detect-pipeline CPU/RAM next to them): `tier0_process_cpu_percent`,
 **Operator health — "is it running and keeping up?"** (the capacity signal for a
 fixed box): `tier0_worker_up{camera}`, `tier0_processing_fps{camera}` vs
 `tier0_target_fps{camera}` (a ratio well under 1 = the box can't keep up with that
-camera), and `tier0_frames_dropped_total{camera}` (decoded frames detection never reached because it was still busy — near the camera's fps, the box cannot serve it at this budget; the worker WARNs). While a camera idles on keyframe-only decode the `fps` filter's fill copies of each keyframe arrive in a burst and the worker skips them; those are `tier0_frames_idle_duplicates_total{camera}`, not drops, and never the warning. `tier0_worker_restarts_total{camera}` (repeated feed restarts = an
+camera), and `tier0_frames_dropped_total{camera}` (decoded frames detection never reached because it was still busy — near the camera's fps, the box cannot serve it at this budget; the worker WARNs). Detectors before 2026-12 padded an idling camera's keyframes with copies that arrived in a burst; the worker skipped them and counted them as `tier0_frames_idle_duplicates_total{camera}`, not drops. The rate stage makes no copies, so that counter now stays at zero. `tier0_worker_restarts_total{camera}` (repeated feed restarts = an
 unhealthy camera; a reader whose ffmpeg is still running but has decoded nothing for
 60 s — timestamps that stopped advancing after an RTP clock wrap, no keyframes in a
 keyframe-only mode — is restarted and counted here instead of being left hanging

@@ -49,6 +49,15 @@ superusers by that path.
 | List / read | `GET /users/`, `GET /users/{id}` | `users.view` |
 | Update | `PUT /users/{id}` | superuser; `PUT /users/me` for yourself |
 | Deactivate / reactivate | `DELETE /users/{id}`, `POST /users/{id}/activate` | superuser |
+| Permissions, with why | `GET /users/{id}/permissions` — each permission's `effective`, `source` (`superuser`, `override:allow`, `override:deny`, `role:<name>`, `none`) and `override`; `roles` lists every role held | superuser |
+| Per-user permissions | `PUT /users/{id}/permission-overrides` — `{"<permission>": "allow" \| "deny" \| "inherit"}`; all entries are checked before any is applied | superuser |
+| Extra roles | `PUT /users/{id}/roles` — `{"extra_role_ids": [...]}`, set exactly | superuser |
+
+A user has one primary role (`role_id`) and may hold extra roles
+(`extra_role_ids` / `extra_role_names` on the user). They hold the
+permissions of all their roles added together; a per-user allow or deny
+then decides over the roles, and a deny beats `full_access`. A role held
+by anyone, as primary or extra, cannot be deleted.
 
 `UserCreate` / `UserUpdate` carry `is_superuser`. Minting or promoting
 a superuser, or demoting one, requires the **caller's current TOTP
@@ -81,6 +90,7 @@ developer or integrator usually needs:
 | `live.view` | Live streams |
 | `live.audio` | Hearing camera audio in the dashboard players, together with the camera grant's `can_hear` (see *Per-camera access*). Given to every role with `live.view` on upgrade |
 | `alerts.view` / `alerts.manage` | The inbox / acknowledging and policy |
+| `alerts.sound` | Hearing alarm sounds in the dashboard (the alerts show without it); `alarm_sound_enabled` on the users API is a shortcut over it, and apps get it as `alarm_sound` in the user context. Given to every role with `alerts.view` on upgrade |
 | `ai.view` / `ai.manage` | Adapters and models / configuring them, granting adapter permissions |
 | `byom.manage` | Uploading and managing custom models |
 | `apps.install` | One-click install of catalog apps (superuser still enables them) |

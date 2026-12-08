@@ -445,6 +445,9 @@ def test_ui_and_action_proxies_forward_a_signed_user_context(env, monkeypatch):
     s.add(CameraPermission(user_id=guard.id, camera_id=ids["gate"], can_view=True))
     s.commit()
     s.refresh(guard)
+    # The user context reads the user's permissions (alarm_sound needs
+    # alerts.sound): load them before the user leaves the session.
+    _ = guard.role.permissions, guard.permission_overrides
     s.expunge(guard)
     s.close()
     tc.app.dependency_overrides[auth_mod.get_current_active_user] = lambda: guard

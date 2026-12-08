@@ -33,10 +33,11 @@ export function UserPermissionsDialog({ user, onClose, onChanged }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const take = (data: { permissions?: PermissionRow[]; is_superuser?: boolean; role?: string | null }) => {
+  const take = (data: { permissions?: PermissionRow[]; is_superuser?: boolean; role?: string | null; roles?: string[] }) => {
     setRows(data.permissions ?? [])
     setSuperuser(!!data.is_superuser)
-    setRole(data.role ?? null)
+    // Every role the user holds (#1154 step 6), the primary one first.
+    setRole(data.roles?.length ? data.roles.join(' + ') : (data.role ?? null))
   }
 
   const load = useCallback(async () => {

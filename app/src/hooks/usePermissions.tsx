@@ -19,6 +19,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
+import { setAccountAlarmSound } from '../lib/alarmSound'
 
 type PermissionsState = {
   permissions: string[]
@@ -99,6 +100,13 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
     [state.permissions, state.isSuperuser]
   )
 
+  // Every alarm sound on every page checks this (lib/alarmSound). Only a
+  // known answer changes it: while loading the last one stands.
+  useEffect(() => {
+    if (state.loading || state.error) return
+    setAccountAlarmSound(hasPermission('alerts.sound'))
+  }, [state.loading, state.error, hasPermission])
+
   const value = useMemo<PermissionsContextType>(
     () => ({
       ...state,
@@ -134,6 +142,13 @@ export function useLiveViewDenied(): boolean {
  *  recordings.view as well as the camera grant (#1155). */
 export function useRecordingsViewDenied(): boolean {
   return useKnownMissing('recordings.view')
+}
+
+/** True when the account lacks alerts.sound (#1154 step 5): an
+ *  administrator silenced it, or its role does not give alarm sounds. The
+ *  alerts still show. Unknown (loading, error) reads as allowed. */
+export function useAlarmSoundDenied(): boolean {
+  return useKnownMissing('alerts.sound')
 }
 
 /** Alarms and their photos need alerts.view (#1155). */

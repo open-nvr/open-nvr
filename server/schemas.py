@@ -442,7 +442,8 @@ class UserUpdate(BaseModel):
     # the caller's TOTP code (X-MFA-Code) like promote/demote. The site
     # password policy applies.
     password: str | None = Field(None, min_length=8, max_length=128)
-    # Alarm sounds on this account's dashboard. Administrators only:
+    # Alarm sounds on this account's dashboard: a shortcut over the
+    # alerts.sound permission (services/alarm_sound). Administrators only:
     # ``PUT /users/{id}`` is superuser-only and ``PUT /users/me`` refuses it.
     alarm_sound_enabled: bool | None = None
 
@@ -865,12 +866,16 @@ class UserResponse(UserBase):
     # Per-user permission overrides on the account (#1154): the users list
     # marks accounts whose permissions differ from their role's.
     permission_override_count: int = 0
+    # Roles held besides the primary one (#1154 step 6); the user holds
+    # the permissions of all their roles added together.
+    extra_role_ids: list[int] = []
+    extra_role_names: list[str] = []
     # The site's two-step sign-in policy requires this account to have a
     # second factor (services.mfa_policy).
     mfa_required: bool = True
     auth_provider: str | None = None
     # Whether this account's dashboard plays alarm sounds (visual alerts
-    # always show). Only an administrator can change it.
+    # always show): the account holds alerts.sound.
     alarm_sound_enabled: bool = True
     created_at: datetime
     updated_at: datetime | None = None

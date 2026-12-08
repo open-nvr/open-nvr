@@ -13,7 +13,8 @@ The rule, in order:
 1. a superuser holds everything (overrides on a superuser are refused);
 2. a per-user override decides, if there is one: allow or deny. A deny beats
    the role's ``full_access``;
-3. otherwise the role does, with ``full_access`` as a wildcard, unless the
+3. otherwise the roles do (the primary role and any extra roles, added
+   together), with ``full_access`` as a wildcard, unless the
    user has a deny on ``full_access`` itself.
 
 An allow override on ``full_access`` is never honoured: making someone an
@@ -30,11 +31,24 @@ from collections.abc import Iterable
 WILDCARD = "full_access"
 
 
+def roles_of(user) -> list:
+    """The user's roles: the primary one first, then any extra roles
+    (#1154 step 6), without repeats."""
+    out, seen = [], set()
+    for role in [getattr(user, "role", None), *(getattr(user, "extra_roles", None) or [])]:
+        # By id where there is one; a bare object (a stand-in role) by itself.
+        key = getattr(role, "id", None) or id(role)
+        if role is not None and key not in seen:
+            seen.add(key)
+            out.append(role)
+    return out
+
+
 def role_permission_names(user) -> frozenset[str]:
-    """The names of the permissions on the user's role (empty with none)."""
-    role = getattr(user, "role", None)
-    perms = getattr(role, "permissions", None) or []
-    return frozenset(p.name for p in perms)
+    """The names of the permissions on all the user's roles, added
+    together (empty with none)."""
+    return frozenset(p.name for role in roles_of(user)
+                     for p in (getattr(role, "permissions", None) or []))
 
 
 def overrides(user) -> dict[str, bool]:
