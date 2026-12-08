@@ -312,6 +312,9 @@ require_cameras_manage = RequirePermission("cameras.manage")
 # HA-004 granted ptz.control to every role that had live.view, so nobody who
 # could steer a camera before lost that.
 require_ptz_control = RequirePermission("ptz.control")
+# A camera's live picture (stream URLs, current still) needs live.view AND
+# the camera grant (#1155).
+require_live_view = RequirePermission("live.view")
 
 
 def _reject_external_camera_hosts(camera_create) -> None:
@@ -2862,7 +2865,7 @@ async def toggle_camera_recording(
 def stream_urls(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_live_view),
 ):
     cam = CameraService.get_camera_by_id(db, camera_id, current_user.id)
     if not cam:
@@ -3281,7 +3284,7 @@ async def set_camera_transport_security(
 async def get_camera_snapshot(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_live_view),
 ):
     """One JPEG still of the camera's CURRENT view.
 

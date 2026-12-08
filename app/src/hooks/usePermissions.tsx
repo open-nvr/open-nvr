@@ -119,6 +119,19 @@ export function usePermissions() {
   return ctx
 }
 
+/**
+ * True only when the role is known to lack live.view (#1155): the server
+ * refuses live streams and snapshots to such a user even on a camera they
+ * are granted, so a live surface shows why instead of an endless spinner.
+ * While permissions load, or outside the provider, the answer is false and
+ * the server stays the judge.
+ */
+export function useLiveViewDenied(): boolean {
+  const ctx = useContext(PermissionsContext)
+  if (!ctx || ctx.loading || ctx.error) return false
+  return !ctx.hasPermission('live.view')
+}
+
 // Navigation items with their required permissions
 export const NAV_PERMISSIONS = {
   '/': null, // Dashboard - always visible
