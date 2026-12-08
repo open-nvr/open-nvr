@@ -129,9 +129,9 @@ MANIFEST = AppManifest(
                   limit=12),
         StateView("recent", "Recent scans", path="recent", kind="log", limit=15),
     ],
-    # Lets this app publish its boxes onto the live view (the bus grants
-    # opennvr.events.> only to apps that provide something).
     provides=["xray_screening"],
+    # Lets this app publish its boxes onto the live view: the bus grants
+    # overlay.boxes to an app that declares it.
     overlay=True,
 )
 

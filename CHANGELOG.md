@@ -735,6 +735,78 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   service. A device on the camera network could make the server send a
   request to any host. The redirect is now followed only to the scanned
   address, on the port it names; force-HTTPS cameras are found as before.
+- **A password-reset link is built on the site's own address, not on the
+  request's (GHSA-25qp-c4w8-h2fr).** The link in a reset mail started with
+  the `Host` or `X-Forwarded-Host` of the request that asked for it, and
+  that request needs no sign-in. Anyone who knew a user's e-mail address
+  could have OpenNVR mail that user a working reset link pointing at a
+  server of their choice; one click handed over the account. The link now
+  starts with `PUBLIC_HOSTNAME` when it is set, else with the new **Site
+  address** under Access Control → Authentication → Mail server, and with
+  nothing else: a private address in the request is not trusted either,
+  because someone on the same network can name a machine of theirs.
+  - **On upgrade:** a site with mail configured and no `PUBLIC_HOSTNAME`
+    sends no reset mail until an administrator opens Mail server and
+    saves the Site address (it is filled in with the address they are
+    using, and the form says the address is not saved yet). The log says
+    so each time a reset is asked for.
+- **An app is no longer handed the admin media token
+  (GHSA-mj57-gphx-hr4j).** For a camera with a sub stream, the camera
+  listing an app reads carried a `playback_url` with a MediaMTX token that
+  named no camera: it could read, publish and play back every camera and
+  call MediaMTX's control API, whatever cameras the app was given. An app
+  now gets no `playback_url`; the platform's own detection pipeline, the
+  only reader of that field, still does.
+- **An app publishes only the events its capability stands for
+  (GHSA-c729-r46c-7h6c).** Any app whose manifest had a `provides` entry
+  could publish every domain event, including `access.decided`, which the
+  gate controller acts on by opening the barrier. Publishing is now held
+  per capability: `vehicles`, `attendance` and `society` publish
+  `access.decided`; `occupancy`, `loitering` and `crossings` publish their
+  occupancy events; `guard_scan` publishes `screening.completed`; an app
+  that declares `overlay` publishes `overlay.boxes`. Every app shipped
+  with OpenNVR publishes what it did before.
+  - **For app authors:** an app that publishes a contracted domain event
+    under a `provides` value not in that list is refused on the bus after
+    this upgrade. The list is `PROVIDES_PUBLISHES` in
+    `server/services/nats_users.py`.
+- **Editing a camera checks its new address as creating one does
+  (GHSA-3hf9-842c-xgrm).** `PUT /api/v1/cameras/{id}` accepted any host in
+  `rtsp_url`, `substream_url` or `ip_address`, so a user who may manage a
+  camera could point MediaMTX and the server's own probes at a host outside
+  the camera network. An edit that changes one of these to such a host is
+  refused (403), as on create; CSV import goes through the same check.
+  Creating a camera now checks `substream_url` too. A camera already on
+  such an address keeps working and can still be renamed or paused.
+- **An app writes search text only on its own cameras
+  (GHSA-c8mq-vg7c-mfqf).** `POST /internal/camera-agent/events/text` took
+  an app's key and never looked at the app's cameras, so any installed app
+  could write, replace or delete the caption shown in search for a visit
+  on any camera. A visit on a camera the app does not hold now answers 404,
+  and an app's write or delete is in the audit log (`event_text.write`,
+  `event_text.delete`).
+- **Recording status and recording alerts follow camera access
+  (GHSA-q3h3-8pfr-c2wp, GHSA-q98c-8pm8-679v).**
+  `GET /api/v1/recordings/status/{camera_id}` answered for any camera id,
+  and `GET /api/v1/system/events` listed stalled-recording and
+  degraded-recording events, with camera names, for every camera. Both now
+  cover only cameras the signed-in user may view; the status route refuses
+  any other camera (403) and no longer repeats an internal error message.
+- **A stream token lives at most an hour (GHSA-pc8v-pr28-9x6x).**
+  `GET /api/v1/streams/token/{id}` and `/streams/playback-token/{id}` took
+  `expiry_minutes` from the caller with no upper limit, and the media
+  server honours a token until it expires, even after the user's access is
+  removed or the account is disabled. Live tokens are now held to 60
+  minutes and playback tokens to 30; a larger value is cut to that. The
+  dashboard already used these lifetimes.
+  - A token issued before the upgrade keeps its old lifetime. To end every
+    outstanding stream token at once, delete `keys/mediamtx_private.pem`
+    and `keys/mediamtx_public.pem` and restart the whole stack.
+- **Registering an app as a signed-in user needs `apps.install`
+  (GHSA-jw33-mhrx-x4r7).** Any signed-in user could re-register an
+  installed app: replace its address and manifest, and be issued its key.
+
+Reported by [@bnahmedsoumaya00](https://github.com/bnahmedsoumaya00) (GHSA-25qp, GHSA-c8mq, GHSA-jw33), [@orshih6](https://github.com/orshih6) (GHSA-25qp, GHSA-mj57, GHSA-3hf9), [@Jayavijayan-Technieum](https://github.com/Jayavijayan-Technieum) (GHSA-q3h3) and [@baby407](https://github.com/baby407) (GHSA-q98c); they are credited in [SECURITY.md](SECURITY.md#reporters).
 
 ## [0.1.12] — 2026-11-16
 

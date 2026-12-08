@@ -116,8 +116,12 @@ subscribe to anything. Now:
   recognized.>`) only when the manifest declared
   `requires_scopes: ["events:plate.recognized"]` — this is where
   `requires_scopes` becomes a wall, not an audit row. An app may
-  publish its **own** alert subjects (`opennvr.alerts.app.<id>.>`) and,
-  if it `provides` a skill, domain events.
+  publish its **own** alert subjects (`opennvr.alerts.app.<id>.>`) and
+  the domain events its `provides` capability stands for (an app that
+  provides `occupancy` publishes occupancy events and cannot publish a
+  gate decision; the table is `PROVIDES_PUBLISHES` in
+  `server/services/nats_users.py`), plus `overlay.boxes` when it declares
+  `overlay`.
 * Core renders the users file (bcrypt of each key — the key itself is
   never on disk) on start-up and on every key issue, rotate or revoke;
   `nats-apps` reloads within seconds. **Revoking an app's key

@@ -32,6 +32,42 @@ We are grateful to them, and we would like there to be more.
 
 ---
 
+**[@bnahmedsoumaya00](https://github.com/bnahmedsoumaya00)** · 2026
+
+Three reports, each on a boundary between one principal and another:
+
+- **Password reset to a host of the sender's choice** ([GHSA-25qp-c4w8-h2fr](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-25qp-c4w8-h2fr)). The reset link was built on the `Host` / `X-Forwarded-Host` of an anonymous request, so the account's owner could be mailed a working token inside a link to someone else's server.
+- **An app writing search text on any camera** ([GHSA-c8mq-vg7c-mfqf](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-c8mq-vg7c-mfqf)). One internal route took an app's key and never looked at the app's cameras.
+- **Any signed-in user re-registering an installed app** ([GHSA-jw33-mhrx-x4r7](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-jw33-mhrx-x4r7)), replacing its address and manifest and being issued its key.
+
+*Fixed in 0.1.13.*
+
+---
+
+**[@orshih6](https://github.com/orshih6)** · 2026
+
+Three reports from reading how apps and cameras are trusted:
+
+- **The password-reset host issue above**, found independently ([GHSA-25qp-c4w8-h2fr](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-25qp-c4w8-h2fr)).
+- **An app handed the admin media token** ([GHSA-mj57-gphx-hr4j](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-mj57-gphx-hr4j)). The camera listing gave an app a playback URL carrying a token that names no path, which undid the app's camera selection.
+- **Camera edit skipping the address check that create applies** ([GHSA-3hf9-842c-xgrm](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-3hf9-842c-xgrm)), so an edit could point the server and the media server at a host outside the operator's network.
+
+*Fixed in 0.1.13.*
+
+---
+
+**[@Jayavijayan-Technieum](https://github.com/Jayavijayan-Technieum)** · 2026
+
+**Recording status for any camera id** (CWE-639 / CWE-862, [GHSA-q3h3-8pfr-c2wp](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-q3h3-8pfr-c2wp)). `GET /recordings/status/{camera_id}` answered for cameras the caller had no access to. *Fixed in 0.1.13.*
+
+---
+
+**[@baby407](https://github.com/baby407)** · 2026
+
+**System events listed for every camera** ([GHSA-q98c-8pm8-679v](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-q98c-8pm8-679v)). The system-event listing included stalled-recording and degraded-recording events, with camera names, for cameras outside the caller's own. *Fixed in 0.1.13.*
+
+---
+
 **Artur Chlebicki** · [@Artur12555](https://github.com/Artur12555) · 2026
 
 **Missing authorization on the AI detection results** (CWE-862 / CWE-639, [GHSA-fpp6-xfgg-f4h3](https://github.com/open-nvr/open-nvr/security/advisories/GHSA-fpp6-xfgg-f4h3)). `/api/v1/ai-detection-results` checked that the caller was signed in and nothing else, so any account could list every camera's detections and scene captions, read or delete any result by id, and delete the whole history in one request. The router had been left out of the per-camera scoping consolidation that every other read surface went through.

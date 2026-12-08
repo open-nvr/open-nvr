@@ -15,6 +15,9 @@ export type MailSettings = {
   username: string
   from_address: string
   from_name: string
+  site_url: string
+  /** What links in mail start with; '' = none, and no reset mail is sent. */
+  link_origin: string
   has_password: boolean
   configured: boolean
 }

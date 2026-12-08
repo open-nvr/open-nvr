@@ -67,6 +67,22 @@ def _public_origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
+def _mail_link_origin(db: Session) -> str | None:
+    """The address a link in a MAIL starts with, or None when the site has
+    none it can trust.
+
+    A reset link carries a token that sets the account's password, and the
+    request that asks for it is anonymous, so the link is never built on
+    that request's Host, X-Forwarded-Host or Origin: whoever sends the
+    request chooses those, and the token would be mailed to the account's
+    owner inside a link to the sender's own server. That holds for a
+    private address too: someone on the same network can name a machine of
+    theirs. The address is ``PUBLIC_HOSTNAME`` or the site address an
+    administrator saved with the mail settings (``mailer.link_origin``).
+    """
+    return mailer.link_origin(db) or None
+
+
 def _token_pair(db: Session, request: Request, response: Response, user: User, method: str) -> dict[str, Any]:
     from core.auth import create_access_token, create_refresh_token
     from routers.auth import _enroll_device, _token_claims
@@ -156,7 +172,13 @@ async def forgot_password(body: ForgotBody, request: Request, db: Session = Depe
     user = db.query(User).filter(User.email == str(body.email).lower()).first() \
         or db.query(User).filter(User.email == str(body.email)).first()
     if user is not None and user.is_active and (user.auth_provider or "local") == "local":
-        link = f"{_public_origin(request)}/reset-password?token={reset_token_for(user)}"
+        origin = _mail_link_origin(db)
+        if origin is None:
+            logger.warning(
+                "password reset mail not sent: this site has no address to put in the link. "
+                "Set the Site address under Access Control > Authentication > Mail server, or set PUBLIC_HOSTNAME.")
+            return {"ok": True, "mail_configured": True}
+        link = f"{origin}/reset-password?token={reset_token_for(user)}"
         text = (f"Hello {user.first_name or user.username},\n\n"
                 f"Someone asked to reset the OpenNVR password for this address. If that was you, "
                 f"open this link within {RESET_TTL_MINUTES} minutes:\n\n{link}\n\n"

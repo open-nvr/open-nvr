@@ -100,6 +100,24 @@ def _has_substream_source(db: Session | None, camera: Camera) -> bool:
     return any(derive_substream_url(s) for s in sources if s)
 
 
+#: The longest a token from the two routes below lives. MediaMTX checks a
+#: token's signature and expiry and never asks core whether the user may
+#: still see the camera, so a token outlives a revoked grant or a disabled
+#: account until it expires: the lifetime is the whole of that window, and
+#: the caller does not get to choose it. The dashboard uses the defaults and
+#: fetches a new token when a player is refused.
+MAX_STREAM_TOKEN_MINUTES = 60
+MAX_PLAYBACK_TOKEN_MINUTES = 30
+
+
+def _token_minutes(asked: int | None, longest: int) -> int:
+    """The lifetime to mint: what was asked, held between one minute and
+    ``longest``; ``longest`` when nothing was asked."""
+    if asked is None:
+        return longest
+    return max(1, min(int(asked), longest))
+
+
 @router.get("/token/{camera_id}")
 async def get_stream_token(
     camera_id: int,
@@ -115,10 +133,12 @@ async def get_stream_token(
 
     Security:
     - Token is scoped to specific camera
-    - Short-lived (default 60 minutes)
+    - Short-lived (60 minutes, and never longer: a larger ``expiry_minutes``
+      is cut to that)
     - Includes user identity for audit
     """
     camera = _check_camera_permission(db, camera_id, current_user)
+    expiry_minutes = _token_minutes(expiry_minutes, MAX_STREAM_TOKEN_MINUTES)
 
     stream_name = _build_stream_name(
         settings.mediamtx_stream_prefix, camera_id, camera.ip_address
@@ -156,9 +176,10 @@ async def get_playback_token(
 
     Security:
     - Includes playback permission
-    - Shorter expiry than live streams
+    - Shorter expiry than live streams (30 minutes, and never longer)
     """
     camera = _check_camera_permission(db, camera_id, current_user)
+    expiry_minutes = _token_minutes(expiry_minutes, MAX_PLAYBACK_TOKEN_MINUTES)
 
     stream_name = _build_stream_name(
         settings.mediamtx_stream_prefix, camera_id, camera.ip_address

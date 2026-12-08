@@ -36,6 +36,7 @@ def load(db) -> dict[str, Any]:
         "password": "",
         "from_address": str(raw.get("from_address") or "").strip(),
         "from_name": str(raw.get("from_name") or "OpenNVR").strip() or "OpenNVR",
+        "site_url": str(raw.get("site_url") or "").strip(),
     }
     enc = raw.get("password_enc")
     if enc:
@@ -48,10 +49,36 @@ def load(db) -> dict[str, Any]:
     return out
 
 
+def clean_site_url(value: str) -> str:
+    """``value`` as a bare site address (``https://nvr.example.com`` or with
+    a port), or raise ValueError. Links in mail are built on it, so it is a
+    scheme and a host and nothing else: no sign-in part, path or query that
+    could send a reader somewhere other than this site's own pages."""
+    from urllib.parse import urlsplit
+
+    text = str(value or "").strip().rstrip("/")
+    if not text:
+        return ""
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("The site address is not a valid web address") from exc
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username
+            or parts.password or parts.path or parts.query or parts.fragment):
+        raise ValueError("The site address is like https://nvr.example.com: "
+                         "http or https, a host name, and nothing after it")
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+
+
 def save(db, patch: dict[str, Any]) -> dict[str, Any]:
     """Merge ``patch`` into the stored settings. A blank password keeps the
-    stored one; ``None`` clears it."""
+    stored one; ``None`` clears it. Raises ValueError for a site address
+    that is not one."""
     raw = site_settings.get_json(db, MAIL_KEY, {}) or {}
+    if "site_url" in patch and patch["site_url"] is not None:
+        raw["site_url"] = clean_site_url(patch["site_url"])
     for key in ("host", "username", "from_address", "from_name"):
         if key in patch and patch[key] is not None:
             raw[key] = str(patch[key]).strip()
@@ -70,11 +97,26 @@ def save(db, patch: dict[str, Any]) -> dict[str, Any]:
     return public(db)
 
 
+def link_origin(db) -> str:
+    """What a link in a mail starts with: ``PUBLIC_HOSTNAME``, the name the
+    site's certificate is issued for, else the saved site address, else
+    "" (no link can be written). Never anything a request says."""
+    from core.config import settings
+
+    name = (settings.public_hostname or "").strip()
+    if name:
+        return f"https://{name}"
+    return load(db)["site_url"]
+
+
 def public(db) -> dict[str, Any]:
-    """The settings as the UI shows them: no password, only whether one is set."""
+    """The settings as the UI shows them: no password, only whether one is
+    set. ``link_origin`` is what links in mail start with ("" = none, and
+    no reset mail is sent)."""
     cfg = load(db)
     return {**{k: v for k, v in cfg.items() if k != "password"},
-            "has_password": bool(cfg["password"]), "configured": is_configured(cfg)}
+            "has_password": bool(cfg["password"]), "configured": is_configured(cfg),
+            "link_origin": link_origin(db)}
 
 
 def is_configured(cfg: dict[str, Any]) -> bool:

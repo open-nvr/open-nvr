@@ -743,11 +743,12 @@ async def recording_status(
             "status": "active" if status.get("recording_enabled", False) else "stopped",
         }
     except Exception as e:
+        recording_logger.warning(f"Recording status for camera {camera_id} failed: {e}")
         return {
             "camera_id": camera_id,
             "recording_enabled": False,
             "status": "error",
-            "error": str(e),
+            "error": "Recording status is unavailable",
         }
 
 

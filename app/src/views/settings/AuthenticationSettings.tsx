@@ -194,7 +194,8 @@ function MailSection() {
   const load = useCallback(async () => {
     try {
       const { data } = await apiService.getMailSettings()
-      setCfg(data as MailSettings)
+      // An address not saved yet starts as the one this administrator is using now.
+      setCfg({ ...(data as MailSettings), site_url: (data as MailSettings).site_url || window.location.origin })
     } catch (e: any) {
       showError(extractApiError(e, t('authSettings.loadFailed')))
     }
@@ -207,7 +208,7 @@ function MailSection() {
     setBusy(true)
     try {
       const payload: any = { host: cfg.host, port: cfg.port, security: cfg.security, username: cfg.username,
-        from_address: cfg.from_address, from_name: cfg.from_name }
+        from_address: cfg.from_address, from_name: cfg.from_name, site_url: cfg.site_url }
       if (password) payload.password = password
       const { data } = await apiService.putMailSettings(payload)
       setCfg(data as MailSettings)
@@ -268,6 +269,14 @@ function MailSection() {
         <label className="flex flex-col gap-1">
           <span className={label}>{t('authSettings.fromName')}</span>
           <input className={input} value={cfg.from_name} onChange={(e) => setCfg({ ...cfg, from_name: e.target.value })} />
+        </label>
+        <label className="flex flex-col gap-1 md:col-span-3">
+          <span className={label}>{t('authSettings.siteUrl')}</span>
+          <input className={input} type="url" placeholder="https://nvr.example.com" value={cfg.site_url} onChange={(e) => setCfg({ ...cfg, site_url: e.target.value })} />
+          <span className="text-xs text-[var(--text-dim)]">{t('authSettings.siteUrlHelp')}</span>
+          {cfg.configured && !cfg.link_origin && (
+            <span className="text-xs text-[var(--warn)]">{t('authSettings.siteUrlNotSaved')}</span>
+          )}
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2">
