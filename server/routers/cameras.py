@@ -3344,7 +3344,8 @@ async def describe_camera(
     request: Request,
     body: DescribeIn | None = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    # A live frame described is live view in words: live.view, as tokens.
+    current_user: User = Depends(require_live_view),
 ):
     """The camera's current view in words, from a caption or visual-QA
     adapter through KAI-C (services/scene_description.py); with

@@ -27,6 +27,7 @@ import type { AspectOverride } from './aspect'
 import { canHearCamera } from './cameraAudio'
 import { todayLocalKey } from './time'
 import { alertsInboxService, type InboxAlert } from '../services/alertsInboxService'
+import { useRecordingsViewDenied } from '../hooks/usePermissions'
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -174,7 +175,11 @@ export function useMediaMtxHealth() {
 }
 
 export function useRecordingsByDate() {
+  // The footage summary is recorded history: recordings.view (#1155). The
+  // dashboard's footage figures stay empty rather than retrying a 403.
+  const denied = useRecordingsViewDenied()
   return useQuery({
+    enabled: !denied,
     queryKey: ['recordings-by-date'],
     queryFn: async () => {
       const { data } = await apiService.getRecordingsByDate()

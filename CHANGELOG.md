@@ -631,6 +631,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The alarm and screening clips and the Sync Playback page say why instead
   of showing the refusal.
 
+- **The rest of the recording routes check permissions too (part of
+  #1155).** The recording listings and detection tracks
+  (`/recordings/list`, `/segments/{id}`, `/footage/{id}`, `/tracks/{id}`,
+  `/stats`, `/playback/list`, `/playback/cameras`, `/sessions-for-ai`) and
+  flagging footage against retention (`PUT /recordings/flag`) now need
+  `recordings.view`, as protecting an event's footage already did.
+  `POST /cameras/{id}/describe`, which sends a live frame to a caption
+  model, needs `live.view`, as it already did for API tokens.
+  `GET /recordings/status/{id}` checked no camera at all, so any signed-in
+  user could ask whether any camera was recording; it now needs
+  `cameras.view` and access to that camera. A test now calls every live and
+  recording route as a user with a camera grant and no permission, so a new
+  route that checks only the grant fails the build.
+
 - **Camera discovery follows a camera's HTTPS redirect only to that
   camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
   to HTTPS, the scan followed the redirect to whatever host the device
