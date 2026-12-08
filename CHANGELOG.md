@@ -272,7 +272,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - The hourly chart fills its card instead of shrinking to a strip, and stay lengths are shown as bars, with those at or over the threshold marked.
   - The camera card and *Recent stays* share a row. The alarm list below takes the full width and is the Alerts & Incidents table, with its filters, paging and row selection: 25 alarms a page in a box five rows tall that scrolls, the pager beside the week's summary.
   - Tighter spacing throughout, so the page needs about a quarter less scrolling.
-- **App pages share one header.** Loitering, Perimeter, Occupancy, Vehicles and the other app pages in the sidebar now open with the same header as an app's catalog page (Footage Search, Attendly): the app icon, name, category, version, whether it's running and for how long, the On/Off switch, and the page's own buttons. The description is shown in full instead of being cut off at the card's edge.
+- **App pages share one header.** Loitering, Perimeter, Occupancy, Vehicles and the other app pages in the sidebar now open with the same header as an app's catalog page (Footage Search, Attendly): the app icon, name, category, version, whether it's running and for how long, the On/Off switch, and the page's own buttons. The description is shown in full instead of being cut off at the card's edge. The On/Off switch is shown to administrators only, here and on the catalog page: the server already refused everyone else, after the confirmation.
 
 ### Fixed
 

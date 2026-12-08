@@ -17,6 +17,7 @@ import { Badge, Card } from '../../components/ui'
 import { Switch } from '../../components/ui/Switch'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useSnackbar } from '../../components/Snackbar'
+import { useAuth } from '../../auth/AuthContext'
 import { useTranslation } from '../../i18n'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
@@ -125,6 +126,7 @@ export function AppEnableSwitch({ app }: { app: Pick<RegisteredApp, 'id' | 'name
   const confirm = useConfirm()
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
+  const { user: me } = useAuth()
   const toggle = useMutation({
     mutationFn: () => (app.enabled ? apiService.disableApp(app.id) : apiService.enableApp(app.id)),
     onSuccess: () => {
@@ -137,6 +139,10 @@ export function AppEnableSwitch({ app }: { app: Pick<RegisteredApp, 'id' | 'name
     },
     onError: (e) => showError(extractApiError(e, 'Failed to toggle app.')),
   })
+  // Turning an app on or off is a site decision: the server lets only a
+  // superuser do it. Anyone else got the switch, the confirmation and
+  // then a refusal, so they do not get the switch (as with Configure).
+  if (!me?.is_superuser) return null
   return (
     <label
       className="inline-flex items-center gap-2 border border-[var(--border)] px-2.5 py-1 text-sm"
