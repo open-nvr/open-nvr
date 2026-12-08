@@ -1085,12 +1085,23 @@ def _playback_token_once() -> str | None:
     """A playback token for the listing, minted at most once a minute: the
     pipeline re-reads the listing every reconcile tick, so a fresh one is
     always on its way before the previous expires. Re-minted at once when
-    the wall clock jumps (issue #1023)."""
+    the wall clock jumps (issue #1023).
+
+    Playback and nothing else. The pipeline only fetches recorded frames
+    with it (detect-pipeline playback.py), so it carries no ``read``,
+    ``publish`` or ``api`` right: whoever holds the listing's credential
+    gets no more from this token than recorded footage. Core's own MediaMTX
+    calls mint their admin tokens where they are used and never hand them
+    out (services/mediamtx_admin_service.py, services/mediamtx_client.py)."""
     from services.mediamtx_jwt_service import MediaMtxJwtService
 
     try:
         return _listing_token_cache.get(
-            lambda: MediaMtxJwtService.create_admin_token(
+            lambda: MediaMtxJwtService.create_stream_token(
+                user_id=0,
+                username="platform-listing-playback",
+                camera_path="~.*",
+                actions=["playback"],
                 expiry_minutes=_PLAYBACK_TOKEN_TTL_MIN))
     except Exception as exc:
         logger.debug("could not mint a playback token for the listing: %s", exc)
@@ -1335,12 +1346,10 @@ def list_camera_agent_sources(
                 # The recorder's playback endpoint for the same main stream:
                 # the detect-pipeline fetches the frame of the MOMENT a
                 # track's best crop was seen (playback.py), instead of the
-                # nearest decoded keyframe. One admin playback token per
-                # listing (the playback server authorises on it, as core's
-                # own playback fetches do). For the platform's pipeline
-                # only, never an app: that token names no path, so it reads,
-                # publishes and plays back every camera and reaches
-                # MediaMTX's control API, which would undo the app's roster.
+                # nearest decoded keyframe. One playback-only token per
+                # listing (_playback_token_once). For the platform's pipeline
+                # only, never an app: it covers every camera's recordings,
+                # which would undo the app's roster.
                 playback_token = None if is_app else _playback_token_once()
                 if settings.mediamtx_playback_url and playback_token:
                     playback_url = (f"{settings.mediamtx_playback_url.rstrip('/')}/get"
