@@ -346,7 +346,8 @@ class Settings(BaseSettings):
     # Which MediaMTX stream Tier-0's detect-pipeline (and the agent's frame
     # grabs) tap when a camera HAS a substream:
     #   auto  (default) — substream on CPU-only decode, MAIN stream when
-    #           hardware decode is configured (detect_hwaccel != cpu): a
+    #           hardware decode is configured (detect_hwaccel is neither
+    #           cpu nor qualcomm, which has only a couple of sessions): a
     #           GPU box can afford full-res decode and gets full-res
     #           evidence crops; a CPU box gets the ~5x saving. Detection
     #           accuracy is equal either way (the model input is a fixed
