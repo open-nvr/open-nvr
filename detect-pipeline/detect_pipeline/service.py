@@ -1124,11 +1124,16 @@ class CameraWorker:
                     # is handled above and never reads as a drop.
                     gap = seq - prev_seq - 1
                     if adaptive is not None and adaptive.mode == AdaptiveDecode.IDLE:
-                        # Idle = keyframes only, and the fps filter fills the
-                        # rate with COPIES of each keyframe that arrive in a
-                        # burst when the next keyframe does. The newest wins
-                        # and the copies are skipped: nothing was lost, so
-                        # they are not drops and never a capacity warning.
+                        # Idle = keyframes only. ffmpeg's fps filter (the
+                        # rate stage before 2026-12) filled the rate with
+                        # COPIES of each keyframe that arrived in a burst
+                        # when the next keyframe did; the newest won and the
+                        # copies were skipped. Nothing was lost, so they are
+                        # not drops and never a capacity warning. The select
+                        # stage makes no copies, so a gap here is now a
+                        # keyframe the worker was too busy for; idle is not
+                        # where capacity is judged, so it stays out of the
+                        # warning.
                         # Measured on the Ventuno Q (2026-11-09): "86 of 305
                         # decoded frames never detected on" in idle minutes
                         # while the loop waited 280 ms per frame and spent

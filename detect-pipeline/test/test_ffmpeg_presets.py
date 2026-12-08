@@ -30,7 +30,8 @@ def test_frame_size_rejects_nonpositive(w, h):
 def test_cpu_has_no_hwaccel_and_software_scales():
     assert decode_args(HwAccel.CPU) == []
     vf = scale_filter(HwAccel.CPU, width=640, height=360, fps=5)
-    assert vf == "fps=5,scale=640:360,format=yuv420p"
+    assert vf.startswith("select=") and vf.endswith(",scale=640:360,format=yuv420p")
+    assert "floor(t*5+0.01)" in vf
 
 
 def test_vaapi_decode_substitutes_device_and_downloads_to_i420():
@@ -323,12 +324,12 @@ def test_fps_zero_leaves_the_rate_filter_out_on_every_backend():
     from detect_pipeline.ffmpeg_presets import HwAccel, build_decode_command, scale_filter
     for accel in HwAccel:
         vf = scale_filter(accel, width=640, height=360, fps=0)
-        assert "fps=" not in vf, (accel, vf)
+        assert "fps=" not in vf and "select=" not in vf, (accel, vf)
         assert not vf.startswith(",") and ",," not in vf and not vf.endswith(","), (accel, vf)
     assert scale_filter(HwAccel.CPU, width=640, height=360, fps=0) == "scale=640:360,format=yuv420p"
     argv = build_decode_command("rtsp://m/cam-1", width=1920, height=1080, fps=0,
                                 decode_skip="nokey")
-    assert "nokey" in argv and "fps=" not in argv[argv.index("-vf") + 1]
+    assert "nokey" in argv and "select=" not in argv[argv.index("-vf") + 1]
     # The muxer must not pad the rate back either (an OUTPUT option: after
     # -i, before the format).
     i = argv.index("-fps_mode")
@@ -338,13 +339,65 @@ def test_fps_zero_leaves_the_rate_filter_out_on_every_backend():
         scale_filter(HwAccel.CPU, width=640, height=360, fps=-1)
 
 
-def test_fps_filter_path_leaves_video_sync_alone():
-    """With an ``fps=N`` stage the filter already emits a constant rate;
-    passthrough there would change nothing, so it is not emitted."""
-    from detect_pipeline.ffmpeg_presets import build_decode_command
-    argv = build_decode_command("rtsp://m/cam-1", width=640, height=360, fps=5,
-                                decode_skip="nokey")
-    assert "-fps_mode" not in argv
+def test_rate_path_also_writes_frames_untouched():
+    """The rate stage emits frames at their own time, not at a constant
+    rate, so the muxer must not pad it back to the camera's rate."""
+    from detect_pipeline.ffmpeg_presets import HwAccel, build_decode_command, scale_filter
+    argv = build_decode_command("rtsp://m/cam-1", width=640, height=360, fps=5)
+    i = argv.index("-fps_mode")
+    assert argv[i + 1] == "passthrough"
+    assert argv.index("-i") < i < argv.index("-f")
+    # Every ffmpeg backend thins with the same immediate stage, never the
+    # ``fps`` filter (it holds each frame until the next one arrives).
+    for accel in HwAccel:
+        vf = scale_filter(accel, width=640, height=360, fps=5)
+        assert "fps=" not in vf and vf.count("select=") == 1, (accel, vf)
+
+
+def _rate_frames(src_args: list[str], fps: int, filters: str = "") -> int:
+    """Frames the real decode argv's rate stage lets through for a lavfi
+    source (the RTSP input swapped for ``src_args``)."""
+    from detect_pipeline.ffmpeg_presets import build_decode_command, frame_size_bytes
+
+    argv = build_decode_command("rtsp://m/cam-1", width=64, height=64, fps=fps,
+                                rtsp_timeout_s=0, decode_threads=0)
+    i = argv.index("-rtsp_transport")
+    del argv[i:i + 2]
+    i = argv.index("-i")
+    argv[i:i + 2] = src_args
+    if filters:
+        j = argv.index("-vf")
+        argv[j + 1] = filters + "," + argv[j + 1]
+    proc = _subprocess.run(argv, capture_output=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr.decode()
+    return len(proc.stdout) // frame_size_bytes(64, 64)
+
+
+@pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_real_ffmpeg_rate_stage_keeps_n_frames_a_second():
+    """4 s of a 15 fps camera at 2 fps: one frame per half-second slot."""
+    src = ["-f", "lavfi", "-i", "testsrc=duration=4:size=64x64:rate=15"]
+    assert _rate_frames(src, 2) == 8
+
+
+@pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_real_ffmpeg_rate_stage_never_pads_a_slow_camera_or_drops_an_even_one():
+    """A camera slower than the target passes at its own rate (the ``fps``
+    filter repeated frames to fill it), and one exactly at the target
+    loses none to rounding."""
+    slow = ["-f", "lavfi", "-i", "testsrc=duration=4:size=64x64:rate=1"]
+    assert _rate_frames(slow, 2) == 4
+    even = ["-f", "lavfi", "-i", "testsrc=duration=4:size=64x64:rate=15"]
+    assert _rate_frames(even, 15) == 60
+
+
+@pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_real_ffmpeg_rate_stage_survives_timestamps_going_back():
+    """Timestamps that restart at 0 after 3 s (a camera rebooting its
+    clock mid-session) start new slots at once: 6 frames, then 6 more,
+    not a frozen picture until the clock passes 3 s again."""
+    src = ["-f", "lavfi", "-i", "testsrc=duration=6:size=64x64:rate=15"]
+    assert _rate_frames(src, 2, "setpts='mod(N,45)/(15*TB)'") == 12
 
 
 @pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
