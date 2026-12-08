@@ -34,6 +34,15 @@ export const userService = {
   // Remove another user's second factor: they enrol a new authenticator at next sign-in.
   resetUserMfa: (userId: number, mfaCode: string) => api.post(`/api/v1/users/${userId}/mfa/reset`, undefined, { headers: { 'X-MFA-Code': mfaCode } }),
   userMfaFactors: (userId: number) => api.get(`/api/v1/users/${userId}/mfa/factors`),
+  // Per-user permission overrides (#1154): the result and source of every
+  // permission, and setting allow / deny / inherit over the role.
+  userPermissions: (userId: number) => api.get(`/api/v1/users/${userId}/permissions`),
+  setUserPermissionOverrides: (userId: number, changes: Record<string, 'allow' | 'deny' | 'inherit'>) =>
+    api.put(`/api/v1/users/${userId}/permission-overrides`, changes),
+  // Camera access (#1154 step 4): one user's grants and what they can do,
+  // and the users a camera owner or cameras.assign holder may give access to.
+  userCameras: (userId: number) => api.get(`/api/v1/users/${userId}/cameras`),
+  assignableUsers: (params: { q?: string; limit?: number }) => api.get('/api/v1/users/assignable', { params }),
   setUserMfaFactor: (userId: number, factorId: number, enabled: boolean, mfaCode: string) =>
     api.patch(`/api/v1/users/${userId}/mfa/factors/${factorId}`, { enabled }, { headers: { 'X-MFA-Code': mfaCode } }),
   removeUserMfaFactor: (userId: number, factorId: number, mfaCode: string) =>

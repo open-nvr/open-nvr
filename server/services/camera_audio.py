@@ -36,12 +36,14 @@ LISTEN_PERMISSION = "live.audio"
 
 def is_audio_admin(user) -> bool:
     """Who may turn a camera's audio on or off: superusers and full_access
-    roles. An API token never may (it is limited to its camera fields)."""
+    roles that also hold cameras.manage, so a per-user deny on it bites
+    (#1154). An API token never may (it is limited to its camera fields)."""
     from services.api_tokens import is_token_principal
 
     if user is None or is_token_principal(user):
         return False
-    return user_has_permission(user, "full_access")
+    return (user_has_permission(user, "full_access")
+            and user_has_permission(user, "cameras.manage"))
 
 
 def camera_audio_on(camera) -> bool:
@@ -62,6 +64,21 @@ def _hearable_ids(db: Session, user) -> set[int] | None:
         CameraPermission.can_hear.isnot(False),
     )
     return {cid for (cid,) in owned.all()} | {cid for (cid,) in granted.all()}
+
+
+def may_hear_camera(db: Session, user, camera) -> bool:
+    """Both layers for hearing ``camera``, leaving out the camera's own audio
+    switch: what an assigner may pass on (services/camera_grants)."""
+    from services.camera_scope import can_view_camera
+
+    if user is None or not user_has_permission(user, LISTEN_PERMISSION):
+        return False
+    if user.is_superuser:
+        return True
+    hearable = _hearable_ids(db, user)
+    if hearable is not None and camera.id not in hearable:
+        return False
+    return camera.owner_id == user.id or can_view_camera(db, user, camera.id)
 
 
 def audible_camera_ids(db: Session, user) -> list[int]:

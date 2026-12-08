@@ -76,6 +76,7 @@ developer or integrator usually needs:
 | Permission | Gates |
 |---|---|
 | `cameras.view` / `cameras.manage` | Read cameras / create, update, delete cameras and their assignments |
+| `cameras.assign` | Giving other users access to the cameras one manages (see *Per-camera access*). Nobody gets it on upgrade except through `full_access` |
 | `recordings.view` / `recordings.manage` | Playback / retention and deletion |
 | `live.view` | Live streams |
 | `live.audio` | Hearing camera audio in the dashboard players, together with the camera grant's `can_hear` (see *Per-camera access*). Given to every role with `live.view` on upgrade |
@@ -120,18 +121,27 @@ Every camera has an owner; other users see it only through a grant.
 | Grant / update | `POST /cameras/{id}/permissions` — `{"user_id", "can_view", "can_manage", "can_hear"}` |
 | List grants | `GET /cameras/{id}/permissions` |
 | Revoke | `DELETE /cameras/{id}/permissions/{user_id}` |
+| One user's access to every camera | `GET /users/{user_id}/cameras` — per camera: `grant`, `effective` (`view`, `live`, `manage`, `hear` once the user's permissions count too), `editable`, `may_give` |
+| Users one may give access to | `GET /users/assignable?q=` — active users, `id` and names only |
 | Check | `GET /cameras/{id}/permissions/check` |
 | Cameras I may hear | `GET /streams/audio-access` — `{"camera_ids": [...]}` |
 
+Granting, changing, listing and revoking are open to a superuser, the
+camera's owner, or a holder of `cameras.assign` who manages that camera
+(owns it or has a `can_manage` grant). Nobody turns on a right they lack
+on that camera themselves (`can_view` on a camera they cannot see,
+`can_hear` on one they cannot hear: 403), and only a superuser changes
+their own grants. Keeping or removing a right is never refused.
+
 `can_hear` lets the user hear the camera's audio, if their
 role also holds `live.audio`; otherwise the dashboard plays the camera muted
-and hides its sound controls. Left out, a new grant gets `true` and an
-existing grant keeps its value. The owner and administrators pass the
+and hides its sound controls. Left out, a new grant gets `true` when the
+assigner may hear the camera, and an existing grant keeps its value. The owner and administrators pass the
 `can_hear` check on every camera they can see, and an administrator can turn
 a camera's audio off for everyone with `audio_enabled` on `PUT /cameras/{id}`.
 This is a dashboard setting: the stream URLs still carry the audio track.
 
-Owner or superuser may grant. The scope this produces is applied
+The scope this produces is applied
 everywhere a camera appears — timeline, recordings, occupancy, alerts,
 app config and state — and is forwarded to apps as the signed user
 context ([APP_SURFACES.md §5](APP_SURFACES.md)). Superusers see all

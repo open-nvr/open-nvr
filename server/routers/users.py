@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db
 from core.logging_config import main_logger
-from models import Permission, User
+from models import Camera, CameraPermission, Permission, User
 from routers.mfa import factor_out
 from schemas import MfaAdminFactorPatch, MfaFactorList, UserCreate, UserList, UserResponse, UserUpdate
 from services import mailer, mfa_policy, mfa_service
@@ -117,22 +117,16 @@ def get_current_user_info(current_user: User = Depends(get_current_active_user))
 def get_current_user_permissions(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
 ):
-    """Get current user's permissions based on their role."""
-    # Superuser has all permissions
-    if current_user.is_superuser:
-        all_perms = db.query(Permission).all()
-        return {"permissions": [p.name for p in all_perms], "is_superuser": True}
+    """The permissions the current user holds, expanded: every name in the
+    catalogue the user holds by the one rule (core.permission_rule), so the
+    dashboard never has to interpret a wildcard itself."""
+    from core.permission_rule import effective_permissions
 
-    # Get permissions from user's role
-    if current_user.role and current_user.role.permissions:
-        perm_names = [p.name for p in current_user.role.permissions]
-        # Check for full_access permission
-        if "full_access" in perm_names:
-            all_perms = db.query(Permission).all()
-            return {"permissions": [p.name for p in all_perms], "is_superuser": False}
-        return {"permissions": perm_names, "is_superuser": False}
-
-    return {"permissions": [], "is_superuser": False}
+    catalogue = [p.name for p in db.query(Permission).all()]
+    return {
+        "permissions": effective_permissions(current_user, catalogue),
+        "is_superuser": bool(current_user.is_superuser),
+    }
 
 
 # NOTE: registered BEFORE the ``/{user_id}`` routes on purpose. Starlette
@@ -140,6 +134,31 @@ def get_current_user_permissions(
 # ``PUT /users/{user_id}`` was captured by the latter — its superuser
 # dependency ran first, so every non-superuser's own profile edit was
 # a 403 (and a superuser's became a 422 on ``user_id="me"``).
+@router.get("/assignable")
+def get_assignable_users(
+    q: str | None = None,
+    limit: int = 10,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Active users someone may give camera access to: id and name only.
+    For superusers, camera owners and holders of cameras.assign, who could
+    not search the full user list (superuser-only) to pick a user (#1154)."""
+    from services.camera_grants import may_assign_anywhere
+
+    if not may_assign_anywhere(db, current_user):
+        raise HTTPException(status_code=403, detail="Not enough permissions")
+    query = db.query(User).filter(User.is_active.is_(True), User.id != current_user.id)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter(User.username.ilike(like) | User.first_name.ilike(like)
+                             | User.last_name.ilike(like))
+    rows = query.order_by(User.username.asc()).limit(max(1, min(limit, 50))).all()
+    return {"users": [{"id": u.id, "username": u.username,
+                       "first_name": u.first_name, "last_name": u.last_name}
+                      for u in rows]}
+
+
 @router.put("/me", response_model=UserResponse)
 def update_current_user(
     user_update: UserUpdate,
@@ -590,3 +609,173 @@ def remove_user_mfa_factor(
     action = "mfa.admin_reset" if details.get("via") else "mfa.admin_factor_removed"
     _audit_mfa(db, request, current_user, target, action, details)
     return MfaFactorList(factors=[factor_out(f) for f in mfa_service.factors(db, target)])
+
+
+# ── per-user permission overrides (#1154) ─────────────────────────────────
+
+
+def _permissions_view(db: Session, target: User) -> dict:
+    """Every catalogue permission for ``target``: whether they hold it and
+    why (``superuser``, ``override:allow``, ``override:deny``, ``role:<name>``
+    or ``none``), with the override in force, if any."""
+    from core.permission_rule import WILDCARD, holds, overrides, role_permission_names
+
+    own = overrides(target)
+    from_role = role_permission_names(target)
+    role = target.role_name or ""
+    out = []
+    for perm in db.query(Permission).order_by(Permission.name).all():
+        name = perm.name
+        if target.is_superuser:
+            source = "superuser"
+        elif name in own and not (name == WILDCARD and own[name]):
+            source = "override:allow" if own[name] else "override:deny"
+        elif name in from_role or (WILDCARD in from_role and own.get(WILDCARD) is not False):
+            source = f"role:{role}"
+        else:
+            source = "none"
+        out.append({
+            "name": name,
+            "description": perm.description,
+            "effective": holds(target, name),
+            "source": source,
+            "override": ({True: "allow", False: "deny"}[own[name]] if name in own else "inherit"),
+        })
+    return {"user_id": target.id, "is_superuser": bool(target.is_superuser),
+            "role": target.role_name, "permissions": out}
+
+
+def _override_target(db: Session, user_id: int) -> User:
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return target
+
+
+@router.get("/{user_id}/permissions")
+def get_user_permissions(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_superuser),
+):
+    """Every permission for one user: the result after their role and their
+    overrides, and where it comes from (superuser only)."""
+    return _permissions_view(db, _override_target(db, user_id))
+
+
+_OVERRIDE_WORDS = {"allow": True, "deny": False, "inherit": None}
+
+
+@router.put("/{user_id}/permission-overrides")
+def set_user_permission_overrides(
+    user_id: int,
+    changes: dict[str, str],
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_superuser),
+):
+    """Set one user's permissions over their role (superuser only): a map of
+    permission name to ``allow``, ``deny`` or ``inherit`` (clear). Every entry
+    is checked before any is applied, so a refused entry changes nothing.
+    Each change is audited. Returns the user's permissions as GET does."""
+    from core.permission_rule import WILDCARD
+    from services.permission_overrides import OverrideRefusedError, set_override
+
+    target = _override_target(db, user_id)
+    if not changes:
+        raise HTTPException(status_code=400, detail="No changes given.")
+    bad = {k: v for k, v in changes.items() if v not in _OVERRIDE_WORDS}
+    if bad:
+        raise HTTPException(status_code=422, detail=(
+            f"Each value must be allow, deny or inherit; got {bad}"))
+    known = {p.name for p in db.query(Permission.name).filter(Permission.name.in_(changes))}
+    unknown = sorted(set(changes) - known)
+    if unknown:
+        raise HTTPException(status_code=404, detail=f"No such permission: {', '.join(unknown)}")
+    if target.is_superuser:
+        raise HTTPException(status_code=400, detail=(
+            "This account is a superuser and holds every permission; "
+            "an override on it would have no effect."))
+    if changes.get(WILDCARD) == "allow":
+        raise HTTPException(status_code=400, detail=(
+            "Full access cannot be granted to one user; give them an "
+            "administrator role instead."))
+    try:
+        for name, word in sorted(changes.items()):
+            set_override(db, current_user, target, name, _OVERRIDE_WORDS[word], request=request)
+    except OverrideRefusedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    db.refresh(target)
+    return _permissions_view(db, target)
+
+
+@router.get("/{user_id}/cameras")
+def get_user_cameras(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """One user's access to each camera (#1154, step 4): their grant and
+    what they can actually do once their permissions are counted too.
+
+    Superusers see every camera; a camera owner or a holder of
+    cameras.assign sees the cameras they may give access to. ``may_give``
+    is the most the caller may turn on there."""
+    from core.permissions import user_has_permission
+    from services.camera_audio import audible_camera_ids
+    from services.camera_grants import (
+        assignable_camera_ids,
+        ceiling,
+        may_assign_anywhere,
+    )
+    from services.camera_scope import manageable_camera_ids, visible_camera_ids
+
+    if not may_assign_anywhere(db, current_user):
+        raise HTTPException(status_code=403, detail="Not enough permissions")
+    target = db.query(User).filter(User.id == user_id).first()
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    mine = assignable_camera_ids(db, current_user)
+    q = db.query(Camera).filter(Camera.deleted_at.is_(None))
+    if mine is not None:
+        q = q.filter(Camera.id.in_(mine or {-1}))
+    cameras = q.order_by(Camera.name.asc(), Camera.id.asc()).all()
+
+    grants = {g.camera_id: g for g in
+              db.query(CameraPermission).filter(CameraPermission.user_id == target.id)}
+    visible = visible_camera_ids(db, target)
+    manageable = manageable_camera_ids(db, target)
+    audible = set(audible_camera_ids(db, target))
+    may_see = user_has_permission(target, "cameras.view")
+    may_live = user_has_permission(target, "live.view")
+    may_manage = user_has_permission(target, "cameras.manage")
+    own = target.id == current_user.id and not current_user.is_superuser
+
+    rows = []
+    for c in cameras:
+        g = grants.get(c.id)
+        view = may_see and (visible is None or c.id in visible)
+        top = ceiling(db, current_user, c)
+        rows.append({
+            "camera_id": c.id,
+            "name": c.name,
+            "is_owner": c.owner_id == target.id,
+            "grant": None if g is None else {
+                "can_view": bool(g.can_view), "can_manage": bool(g.can_manage),
+                "can_hear": g.can_hear is not False},
+            "effective": {
+                "view": view,
+                "live": view and may_live,
+                "manage": may_manage and (manageable is None or c.id in manageable),
+                "hear": c.id in audible,
+            },
+            "editable": not own and not target.is_superuser and c.owner_id != target.id,
+            "may_give": {"view": top.view, "manage": top.manage, "hear": top.hear},
+        })
+    return {
+        "user_id": target.id,
+        "username": target.username,
+        "is_superuser": bool(target.is_superuser),
+        "cameras": rows,
+    }

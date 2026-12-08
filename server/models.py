@@ -117,6 +117,30 @@ class UserRecoveryCode(Base):
     used_at = Column(DateTime(timezone=True), nullable=True)
 
 
+class UserPermissionOverride(Base):
+    """One permission set for one user, over their role (#1154): ``allow``
+    true grants it, false denies it; no row means the role decides. A deny
+    beats the role's ``full_access``. Changes go through
+    services.permission_overrides, which is superuser-only and audited."""
+
+    __tablename__ = "user_permission_overrides"
+    __table_args__ = (
+        UniqueConstraint("user_id", "permission_id", name="uq_user_permission_override"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    permission_id = Column(Integer, ForeignKey("permissions.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    allow = Column(Boolean, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    # Joined: the rule needs the name on every check, never a query each.
+    permission = relationship("Permission", lazy="joined")
+
+
 class User(Base):
     """User model for authentication and user management."""
 
@@ -212,8 +236,24 @@ class User(Base):
     # Foreign keys
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False)
 
+    # Loaded with the user (one query per user load, not per permission
+    # check): core.permission_rule reads them on every check.
+    permission_overrides = relationship(
+        "UserPermissionOverride",
+        foreign_keys="UserPermissionOverride.user_id",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
     # Relationships
     role = relationship("Role", back_populates="users")
+
+    @property
+    def permission_override_count(self) -> int:
+        """How many per-user permission overrides the account has, for the
+        users list (#1154). Read from the overrides loaded with the user."""
+        return len(self.permission_overrides or [])
 
     @property
     def role_name(self) -> str | None:
@@ -1019,6 +1059,10 @@ class Permission(Base):
     # Relationships
     role_permissions = relationship(
         "RolePermission", back_populates="permission", cascade="all, delete-orphan"
+    )
+    user_overrides = relationship(
+        "UserPermissionOverride", cascade="all, delete-orphan", passive_deletes=True,
+        overlaps="permission",
     )
     roles = relationship(
         "Role", secondary="role_permissions", back_populates="permissions"

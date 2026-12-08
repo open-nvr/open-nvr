@@ -8,6 +8,30 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Giving camera access without being a superuser (#1154).** A new
+  permission, *Assign camera access to users* (`cameras.assign`), lets its
+  holders give and change access on the cameras they manage. Before, only a
+  camera's owner or a superuser could. No one gets it on upgrade except
+  roles with full access. Nobody can give more than they have on a camera
+  (no hearing on a camera they cannot hear), and only a superuser can change
+  their own access. Settings → Users → **Cameras…** on a user lists their
+  access to each camera, with ticks for view, manage and hear, and shows
+  what they can actually do once their role is counted. The Cameras page's
+  *Assign permissions* now finds users for camera owners too.
+- **Per-user permissions over the role (#1154).** An administrator can
+  allow or deny any single permission for one user, without making a new
+  role for them: Settings → Users → **Permissions…** on a user. Each
+  permission shows whether the user has it and why (their role, allowed or
+  denied for them, or superuser). Each one can follow the role, be allowed
+  or be denied. A deny wins even over a role with full access, and reaches
+  the user's API tokens at once. Full access itself is only given through a
+  role. Superusers hold everything and take no per-user settings. Every
+  change is audited (`user.permission_override.set` / `.clear`, with before
+  and after). Users with settings of their own carry a badge in the users
+  list. API: `GET /api/v1/users/{id}/permissions` and
+  `PUT /api/v1/users/{id}/permission-overrides` (superuser only). Existing
+  sites change nothing until an administrator sets one.
+
 - **Camera audio control.** An administrator can mute a camera's audio in
   OpenNVR's players, and choose per camera which users may hear it.
   - Cameras → Actions: *Mute audio in OpenNVR* / *Unmute audio in OpenNVR*

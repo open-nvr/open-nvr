@@ -118,7 +118,8 @@ def test_upgrade_grants_ptz_to_exactly_the_live_view_roles(db):
     # UPD-301 adds system.update on the same upgrade path, for admins only;
     # the workflow permissions have their own test below.
     assert {name for name, _g, _s in created} == (
-        HA_NAMES | {"system.update"} | WORKFLOW_NAMES | {"live.audio"})
+        HA_NAMES | {"system.update"} | WORKFLOW_NAMES | {"live.audio"}
+        | {"cameras.assign"})
     assert dict((n, g) for n, g, _s in created)["ptz.control"] == 2
     # Camera audio (#1149) follows live.view the same way: nobody loses sound.
     assert dict((n, g) for n, g, _s in created)["live.audio"] == 2
@@ -148,6 +149,15 @@ def test_upgrade_grants_workflows_to_the_rfc_s_roles(db):
     assert _perms_of(db, roles["admin"]) == {"full_access"}
 
 
+def test_upgrade_gives_cameras_assign_to_no_role(db):
+    """#1154 step 4: giving camera access is a new ability. Only a camera's
+    owner or a superuser could do it before, so no role gains it."""
+    roles = _pre_ha_install(db)
+    created = {n: g for n, g, _s in seed_new_permissions(db)}
+    assert created["cameras.assign"] == 0
+    assert not any("cameras.assign" in _perms_of(db, r) for r in roles.values())
+
+
 def test_upgrade_backfill_is_once_only(db):
     roles = _pre_ha_install(db)
     seed_new_permissions(db)
@@ -168,7 +178,7 @@ def test_upgrade_backfill_is_once_only(db):
 def test_earlier_late_permissions_keep_their_rules(db):
     ai_view = _perm(db, "ai.view")
     catalog_user = _role(db, "catalog_user", [ai_view])
-    created = dict((n, g) for n, g, _s in seed_new_permissions(db))
+    created = {n: g for n, g, _s in seed_new_permissions(db)}
     assert created["apps.view"] == 1 and created["apps.install"] == 0
     assert _perms_of(db, catalog_user) == {"ai.view", "apps.view"}
 
@@ -235,5 +245,5 @@ def test_a_failed_backfill_leaves_no_half_seeded_permission(db, monkeypatch):
     assert db.query(Permission).filter(Permission.name == "ptz.control").first() is None
 
     monkeypatch.undo()
-    created = dict((n, g) for n, g, _s in seed_new_permissions(db))
+    created = {n: g for n, g, _s in seed_new_permissions(db)}
     assert created["ptz.control"] == 2   # the retry grants it properly
