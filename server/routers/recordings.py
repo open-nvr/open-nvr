@@ -43,6 +43,7 @@ from core.auth import get_current_superuser, get_current_user, verify_token
 from core.config import settings
 from core.database import get_db
 from core.logging_config import recording_logger
+from core.permissions import user_has_permission
 from core.policy import require_outbound_allowed
 from models import Camera, SecuritySetting, User
 from schemas import (
@@ -370,6 +371,19 @@ def _require_camera_view(user: User, camera: Camera, db: Session) -> None:
     if not _can_view_camera(user, camera, db):
         raise HTTPException(
             status_code=403, detail="Not permitted to view this camera"
+        )
+
+
+def _require_recordings_view(user: User) -> None:
+    """Recorded footage takes the role's ``recordings.view`` as well as the
+    camera grant (#1155); signed-in users used to pass on the grant alone.
+    Applied where footage (or a way to it) is handed out: playback URLs, HLS
+    sessions, frames and export tickets. The session-scoped HLS routes are
+    covered by the session they need, which only this check lets a user
+    create. Same message as ``RequirePermission``."""
+    if not user_has_permission(user, "recordings.view"):
+        raise HTTPException(
+            status_code=403, detail="Requires the 'recordings.view' permission"
         )
 
 
@@ -871,6 +885,7 @@ async def get_playback_url(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Authorize: the path must resolve to a camera this user may view.
     camera = _camera_for_playback_path(db, path)
@@ -978,6 +993,7 @@ async def create_export_ticket(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Recorded history stays exportable for paused AND binned cameras (the
     # Deleted Cameras page plays and exports through these endpoints); the
@@ -1341,6 +1357,7 @@ async def get_recording_frame(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
     camera = (
         db.query(Camera)
         .filter(Camera.id == camera_id, Camera.is_active == True)  # noqa: E712
@@ -1400,6 +1417,7 @@ async def create_hls_session(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Validate camera exists and user has access. Paused and binned cameras
     # resolve too — recorded history stays playable (bin page relies on it).

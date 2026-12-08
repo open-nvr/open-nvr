@@ -1559,5 +1559,6 @@ export const translations: TranslationCatalog = {
   'mfaPolicy.bannerLink': 'Review the setting',
   'mfaPolicy.bannerDismiss': 'Dismiss for this session',
   'live.noAccess': 'Your role does not include live view. Ask an administrator for the live.view permission.',
+  'recordings.noAccess': 'Your role does not include recordings. Ask an administrator for the recordings.view permission.',
 }
 export const locale = { code: 'en', label: 'English', translations } as const

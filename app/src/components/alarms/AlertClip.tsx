@@ -21,6 +21,8 @@ import { VideoPlayer } from '../VideoPlayer'
 import type { InboxAlert } from '../../services/alertsInboxService'
 import { alarmSeenIso } from '../../services/alertsInboxService'
 import { useCameraAudio } from '../../lib/queries'
+import { useRecordingsViewDenied } from '../../hooks/usePermissions'
+import { useTranslation } from '../../i18n'
 
 /** Seconds before the alarm: most alarms fire AFTER what caused them
  *  (a missing bar is raised 25 s after it was last seen), so the lead
@@ -43,6 +45,10 @@ function cameraNumber(handle: string | null | undefined): number | null {
 
 export function AlertClip({ alert }: { alert: InboxAlert }) {
   const { showError } = useSnackbar()
+  const { t } = useTranslation()
+  // An alarm reader without recordings.view: the server refuses the
+  // footage (#1155), so say why instead of showing its 403.
+  const noFootage = useRecordingsViewDenied()
   const [exporting, setExporting] = useState(false)
   const cameraId = cameraNumber(alert.camera_id)
   const at = alarmSeenIso(alert)
@@ -59,7 +65,7 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
     queryFn: async () => (await apiService.createHlsPlaybackSession({
       camera_id: cameraId as number, start, end,
     })).data as Session,
-    enabled: playable,
+    enabled: playable && !noFootage,
     // A missing recording is an ANSWER, not a flake.
     retry: 0,
     staleTime: Infinity,
@@ -104,7 +110,7 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
         <span className="text-[11px] font-medium">
           Footage: {LEAD_S} s before to {TAIL_S} s after the alarm
         </span>
-        {playable && !session.isError && (
+        {playable && !noFootage && !session.isError && (
           <Button variant="outline" size="sm" className="ml-auto"
                   onClick={download} disabled={exporting}>
             <Download size={13} /> {exporting ? 'Preparing…' : 'Download'}
@@ -118,6 +124,8 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
             ? 'This alarm is not tied to a camera, so it has no footage.'
             : 'This alarm has no usable time, so its footage cannot be found.'}
         </Note>
+      ) : noFootage ? (
+        <Note>{t('recordings.noAccess')}</Note>
       ) : session.isPending ? (
         <Skeleton className="h-64" />
       ) : gone && tooFresh ? (

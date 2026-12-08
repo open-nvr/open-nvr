@@ -618,6 +618,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Access Control to restore it. The dashboard live wall, app live panels
   and the Cameras page's live preview say why instead of loading forever.
 
+- **Playing back recordings needs the *recordings.view* permission, not
+  only a camera grant (part of #1155).** The same gap for recorded footage:
+  `GET /api/v1/recordings/playback/url`, `/recordings/playback/hls`,
+  `/recordings/frame`, `POST /recordings/export/ticket` and
+  `GET /streams/playback-token/{id}` now answer 403 to a signed-in user
+  whose role lacks `recordings.view`. A playback session can only be opened
+  with it, so the session's media routes follow. The events socket is
+  unchanged: recording-health alerts and motion events keep reaching such a
+  user. The built-in roles are unaffected; a custom role that loses
+  playback this way gets the same one-time warning in Alerts → Incidents.
+  The alarm and screening clips and the Sync Playback page say why instead
+  of showing the refusal.
+
 - **Camera discovery follows a camera's HTTPS redirect only to that
   camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
   to HTTPS, the scan followed the redirect to whatever host the device

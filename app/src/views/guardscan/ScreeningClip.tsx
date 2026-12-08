@@ -29,6 +29,8 @@ import { Button, Skeleton } from '../../components/ui'
 import { VideoPlayer } from '../../components/VideoPlayer'
 import type { Screening } from '../../services/guardScanService'
 import { useCameraAudio } from '../../lib/queries'
+import { useRecordingsViewDenied } from '../../hooks/usePermissions'
+import { useTranslation } from '../../i18n'
 
 /** Seconds of run-up and run-out around the screening itself, so the
  *  first and last wand pass are not clipped at their own edges. */
@@ -62,6 +64,9 @@ function windowFor(s: Screening): { start: string; end: string; seconds: number 
 
 export function ScreeningClip({ screening }: { screening: Screening }) {
   const { showError } = useSnackbar()
+  const { t } = useTranslation()
+  // Without recordings.view the server refuses the footage (#1155).
+  const noFootage = useRecordingsViewDenied()
   const [exporting, setExporting] = useState(false)
   const range = windowFor(screening)
   const cameraId = screening.camera_id
@@ -74,7 +79,7 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
       start: range!.start,
       end: range!.end,
     })).data as Session,
-    enabled: playable,
+    enabled: playable && !noFootage,
     // A missing recording is an ANSWER, not a flake — retrying it just
     // delays the honest message.
     retry: 0,
@@ -125,7 +130,7 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
       <div className="mb-2 flex items-center gap-2">
         <Film size={13} className="text-[var(--text-dim)]" />
         <span className="text-[11px] font-medium">Footage of this screening</span>
-        {playable && !gone && !session.isError && (
+        {playable && !noFootage && !gone && !session.isError && (
           <Button variant="outline" size="sm" className="ml-auto"
                   onClick={download} disabled={exporting}>
             <Download size={13} /> {exporting ? 'Preparing…' : 'Download'}
@@ -139,6 +144,8 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
             ? 'This screening is not tied to a camera core knows, so its footage cannot be found.'
             : 'This screening has no usable time range.'}
         </Note>
+      ) : noFootage ? (
+        <Note>{t('recordings.noAccess')}</Note>
       ) : session.isPending ? (
         <Skeleton className="h-48" />
       ) : gone ? (
