@@ -1674,15 +1674,15 @@ class MediaMtxAdminService:
                 except httpx.HTTPError as e:
                     # A timeout or a dropped connection (MediaMTX reloading).
                     resp, failure = None, e
-                if resp is not None and resp.status_code == 404:
-                    # Already gone, or not MediaMTX's API at all (decided
-                    # below from the text). Asking again changes neither.
-                    still_configured = None
-                    break
                 still_configured = await MediaMtxAdminService._path_still_configured(
                     client, check_url, headers
                 )
                 if still_configured is False:
+                    break
+                if resp is not None and resp.status_code == 404:
+                    # A 404 that the check does not confirm as "gone" is not
+                    # MediaMTX's API at all (wrong base URL, another
+                    # version). Asking again changes nothing.
                     break
                 if still_configured is None and resp is not None and resp.is_success:
                     # The delete succeeded and the check gave no answer:
@@ -1719,14 +1719,17 @@ class MediaMtxAdminService:
             assert failure is not None
             raise failure
         result = MediaMtxAdminService._to_result(name, resp)
-        # Only MediaMTX's own "path configuration not found" 404 means the path
-        # is already gone (#926). Any other 404 (wrong base URL, other MediaMTX
-        # version) stays an error. The sub delete is best-effort and does not
-        # change the main status; its HTTP status is recorded for the audit.
-        if resp.status_code == 404 and "path configuration not found" in resp.text.lower():
+        # MediaMTX saying the path is not configured is the goal met (#926),
+        # whatever the delete itself answered. That covers the path already
+        # gone, where the delete answers 404: MediaMTX 1.15 words that
+        # "path not found" on the delete and "path configuration not found"
+        # on the check, so the check is asked, not the delete's text. A 404
+        # the check does not confirm (wrong base URL, another MediaMTX
+        # version) stays an error. The sub delete is best-effort and does
+        # not change the main status; its HTTP status is kept for the audit.
+        if still_configured is False:
             result["status"] = "ok"
-        elif still_configured is False:
-            # Whatever the delete answered, MediaMTX no longer has the path.
+        elif resp.status_code == 404 and "path configuration not found" in resp.text.lower():
             result["status"] = "ok"
         elif still_configured:
             # The delete's own answer is not the outcome: MediaMTX still has

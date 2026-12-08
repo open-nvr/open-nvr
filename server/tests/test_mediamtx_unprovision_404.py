@@ -133,6 +133,25 @@ def _unprovision():
     return asyncio.run(MediaMtxAdminService.unprovision_path(9, "0.0.0.0"))
 
 
+def test_an_already_gone_path_is_a_success_in_mediamtx_1_15_wording(admin_api):
+    """Measured on MediaMTX 1.15.4: deleting a path that is not there
+    answers 404 ``path not found``; only the config read says ``path
+    configuration not found``. Matching the delete's text on the second
+    wording reported every already-gone path as a failed teardown."""
+    calls: list[tuple[str, str]] = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path.rsplit("/", 1)[-1]))
+        if request.method == "DELETE":
+            return httpx.Response(404, json={"error": "path not found"})
+        return httpx.Response(404, json=NOT_FOUND)
+
+    _client_with(admin_api, handler)
+    result = _unprovision()
+    assert result["status"] == "ok" and result["http_status"] == 404
+    assert len(_main_deletes(calls)) == 1 and admin_api.pauses == []      # no retry
+
+
 def test_a_clean_delete_is_one_delete_one_check_and_no_pause(admin_api):
     calls = _mediamtx(admin_api, deletes=[200])
     result = _unprovision()

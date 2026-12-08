@@ -284,6 +284,9 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     reloads), core waits half a second and tries once more.
   - A path that is still there after both tries is reported as a failed
     teardown, whatever MediaMTX answered to the delete itself.
+  - A path that was already gone is a successful teardown. It was
+    reported as failed: MediaMTX 1.15 answers that delete with "path not
+    found", and core looked for other words.
   - The `camera.delete` audit entry keeps the HTTP status of the main and
     sub-stream deletes and MediaMTX's own message.
   - Not in this change: removing leftover paths when MediaMTX starts, and
