@@ -250,6 +250,12 @@ class User(Base):
     role = relationship("Role", back_populates="users")
 
     @property
+    def permission_override_count(self) -> int:
+        """How many per-user permission overrides the account has, for the
+        users list (#1154). Read from the overrides loaded with the user."""
+        return len(self.permission_overrides or [])
+
+    @property
     def role_name(self) -> str | None:
         """The role's name, for API responses (clients — e.g. the camera
         agent's auth delegation — map permission tiers by NAME; the raw
