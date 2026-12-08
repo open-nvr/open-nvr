@@ -645,6 +645,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   recording route as a user with a camera grant and no permission, so a new
   route that checks only the grant fails the build.
 
+- **Alarms need *alerts.view*, recorded visits need *recordings.view* (part
+  of #1155).** The alarm inbox (`GET /api/v1/alerts-inbox`, its photos,
+  `POST /alerts-inbox/ack`) answered any signed-in user on the camera grant
+  alone; it now needs `alerts.view`, as it did for API tokens, and the
+  events socket stops sending alarms (`app_alert`) to users without it. The
+  built-in **Viewer** role, which saw alarms on the dashboard and the bell
+  without holding `alerts.view`, is given it once on upgrade (and on fresh
+  installs); remove it under Access Control if Viewers should not see
+  alarms. Custom roles that lose alarms are named in the one-time warning.
+  Visits and plate reads (`GET /api/v1/events`, the evidence, plate and
+  scene photos, plate statistics, sessions, gate occupancy, vehicle counts
+  and the monthly report) now need `recordings.view`, as `GET /events` did
+  for API tokens; the Vehicles page moves to the same permission. Without
+  `alerts.view` the dashboard alarms card says why and the bell shows only
+  system health.
+
 - **Camera discovery follows a camera's HTTPS redirect only to that
   camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
   to HTTPS, the scan followed the redirect to whatever host the device

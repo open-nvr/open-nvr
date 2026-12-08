@@ -10,7 +10,9 @@ permission off), but it must not happen silently: on the first start with
 the enforcement, this records one system event per enforced permission that
 names the affected roles and how many of their users it reaches. Roles that
 were not affected are not mentioned, and nothing is recorded when no role
-is affected.
+is affected. Before looking, a built-in role that used what the permission
+now guards without holding it is granted it (``_BUILT_IN_GRANTS``), so the
+upgrade takes nothing from a default role.
 
 What was already announced is kept in ``security_settings`` so a restart
 never repeats it.
@@ -41,7 +43,16 @@ _SEEN_KEY = "media_permission_enforcement_noticed"
 #: What each enforced permission stops, for the notice text.
 _WHAT = {
     "live.view": "watch live video",
-    "recordings.view": "play back or export recordings",
+    "recordings.view": "play back or export recordings, or see recorded visits",
+    "alerts.view": "see alarms and their photos",
+}
+
+#: Built-in roles that showed what a permission now guards without holding
+#: it, granted it on the boot that starts enforcing it so they keep it. The
+#: Viewer role saw alarms on the dashboard and the bell (decision D5).
+#: Once-only, with the notice: a later revocation by an administrator stays.
+_BUILT_IN_GRANTS: dict[str, tuple[str, ...]] = {
+    "alerts.view": ("viewer",),
 }
 
 
@@ -94,6 +105,25 @@ def describe(permission: str, roles: list[AffectedRole]) -> str:
     return text if len(text) <= 300 else text[:297] + "..."
 
 
+def _grant_built_in(db: Session, permission: str) -> list[str]:
+    """Give ``permission`` to the built-in roles listed for it; the names of
+    the roles that gained it."""
+    names = _BUILT_IN_GRANTS.get(permission, ())
+    perm = db.query(Permission).filter(Permission.name == permission).first()
+    if not names or perm is None:
+        return []
+    granted = []
+    for role in db.query(Role).filter(Role.name.in_(names)).all():
+        has = (db.query(RolePermission)
+               .filter(RolePermission.role_id == role.id,
+                       RolePermission.permission_id == perm.id).first())
+        if has is None:
+            db.add(RolePermission(role_id=role.id, permission_id=perm.id))
+            granted.append(role.name)
+    db.flush()
+    return granted
+
+
 def _load_seen(db: Session) -> list[str] | None:
     row = db.query(SecuritySetting).filter(SecuritySetting.key == _SEEN_KEY).first()
     if row is None:
@@ -126,6 +156,10 @@ def announce_once(db: Session) -> list[dict]:
         for permission in ENFORCED_PERMISSIONS:
             if permission in seen:
                 continue
+            kept = _grant_built_in(db, permission)
+            if kept:
+                main_logger.info("Permission %s is now enforced; granted to built-in "
+                                 "role(s) that used it: %s", permission, ", ".join(kept))
             roles = affected_roles(db, permission)
             if roles:
                 row = record_system_event(

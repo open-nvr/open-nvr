@@ -112,9 +112,10 @@ def test_user_without_live_view_is_denied_the_live_feeds(ctx):
         archie = s.query(m.User).filter_by(username="archie").one()
         vera = s.query(m.User).filter_by(username="vera").one()
         admin = s.query(m.User).filter_by(username="admin").one()
+        # Neither role here holds alerts.view, so app_alert goes too (1d).
         denied = denied_event_types(archie)
-        assert denied == {"tracks", "inference_result", "inference_error"}
-        assert denied_event_types(vera) is None
+        assert denied == {"tracks", "inference_result", "inference_error", "app_alert"}
+        assert denied_event_types(vera) == {"app_alert"}
         assert denied_event_types(admin) is None
     finally:
         s.close()
@@ -146,7 +147,7 @@ def test_notice_names_affected_roles_once(ctx):
         roles = notice.affected_roles(s, "live.view")
         assert [(r.name, r.users) for r in roles] == [("role-archie", 1)]
 
-        recorded = notice.announce_once(s)
+        recorded = [r for r in notice.announce_once(s) if r["event_state"] == "live.view"]
         assert len(recorded) == 1
         row = recorded[0]
         assert row["event_type"] == "permission_enforced"
@@ -158,25 +159,29 @@ def test_notice_names_affected_roles_once(ctx):
 
         # A restart does not repeat it.
         assert notice.announce_once(s) == []
-        n = s.query(ctx.models.SystemEvent).filter_by(event_type="permission_enforced").count()
+        n = (s.query(ctx.models.SystemEvent)
+             .filter_by(event_type="permission_enforced", event_state="live.view").count())
         assert n == 1
     finally:
         s.close()
 
 
 def test_no_notice_when_no_role_is_affected(ctx):
-    # vera's viewer role holds live.view; the admin is a superuser.
+    # vera's viewer role holds live.view and recordings.view and is granted
+    # alerts.view on the way (1d); the admin is a superuser.
     from services import permission_enforcement_notice as notice
 
     s = ctx.Session()
     try:
+        s.add(ctx.models.Permission(name="alerts.view", description="alerts.view"))
+        s.commit()
         assert notice.affected_roles(s, "live.view") == []
         assert notice.announce_once(s) == []
         assert s.query(ctx.models.SystemEvent).filter_by(
             event_type="permission_enforced").count() == 0
         # Marked as announced all the same: a role losing live.view later is
         # an administrator's own change, not this upgrade's.
-        assert notice._load_seen(s) == ["live.view", "recordings.view"]
+        assert notice._load_seen(s) == ["live.view", "recordings.view", "alerts.view"]
     finally:
         s.close()
 

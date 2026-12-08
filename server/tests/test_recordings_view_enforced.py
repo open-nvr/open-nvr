@@ -67,7 +67,8 @@ def test_socket_keeps_health_and_motion_events_without_recordings_view(ctx):
     s = ctx.Session()
     try:
         rita = s.query(m.User).filter_by(username="rita").one()
-        assert denied_event_types(rita) is None
+        denied = denied_event_types(rita) or frozenset()
+        assert "camera_event" not in denied and "media_ready" not in denied
     finally:
         s.close()
 
@@ -81,11 +82,12 @@ def test_notice_for_recordings_view_reaches_a_site_already_told_about_live(ctx):
     s = ctx.Session()
     try:
         notice._save_seen(s, ["live.view"])
-        recorded = notice.announce_once(s)
+        recorded = [r for r in notice.announce_once(s)
+                    if r["event_state"] != "alerts.view"]
         assert [r["event_state"] for r in recorded] == ["recordings.view"]
         assert "role-rita" in recorded[0]["description"]
         assert "play back or export recordings" in recorded[0]["description"]
-        assert notice._load_seen(s) == ["live.view", "recordings.view"]
+        assert notice._load_seen(s) == ["live.view", "recordings.view", "alerts.view"]
         assert notice.announce_once(s) == []
     finally:
         s.close()

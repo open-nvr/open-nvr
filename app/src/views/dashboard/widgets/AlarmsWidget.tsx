@@ -10,6 +10,7 @@ import { alarmSeenIso, alarmSeenTitle, type InboxAlert } from '../../../services
 import { AlarmReviewer } from '../../../components/alarms/AlertReview'
 import { SeverityBadge, Skeleton } from '../../../components/ui'
 import { WidgetFrame, shortAge } from '../WidgetFrame'
+import { useAlertsViewDenied } from '../../../hooks/usePermissions'
 
 const SEVERITY_INK: Record<string, string> = {
   critical: 'var(--critical)',
@@ -30,6 +31,7 @@ export function AlarmsWidget({ editing, onRemove }: { editing?: boolean; onRemov
   const { t } = useTranslation()
   const fmt = useDateFormat()
   const q = useUnackedAlerts()
+  const alertsDenied = useAlertsViewDenied()
   const cams = useCameras()
   const [now, setNow] = useState(() => Date.now())
   const [reviewing, setReviewing] = useState<InboxAlert | null>(null)
@@ -60,7 +62,9 @@ export function AlarmsWidget({ editing, onRemove }: { editing?: boolean; onRemov
       meta={unacked ? <span className="font-mono tabular-nums">{t('dashboard.openCount', { n: unacked })}</span> : undefined}
       actions={<Link to="/alerts-incidents" className="text-[11px] text-[var(--accent)] hover:underline px-1">{t('dashboard.viewAll')}</Link>}
     >
-      {q.isPending ? (
+      {alertsDenied ? (
+        <div className="p-3 text-xs text-[var(--text-dim)]" data-testid="alarms-no-access">{t('alerts.noAccess')}</div>
+      ) : q.isPending ? (
         <div className="p-2 space-y-1.5">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-9" />)}</div>
       ) : q.isError ? (
         <div className="p-3 text-xs text-[var(--danger)]">{t('dashboard.failedAlarms')}</div>

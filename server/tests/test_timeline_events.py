@@ -464,6 +464,13 @@ def api():
     role = Role(name="admin")
     s.add(role)
     s.commit()
+    # Visits need recordings.view as well as the camera (#1155).
+    from models import Permission, RolePermission
+    perm = Permission(name="recordings.view", description="recordings.view")
+    s.add(perm)
+    s.flush()
+    s.add(RolePermission(role_id=role.id, permission_id=perm.id))
+    s.commit()
     owner = User(username="t", email="t@t.io", hashed_password="x",
                  role_id=role.id)
     s.add(owner)

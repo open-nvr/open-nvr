@@ -136,6 +136,11 @@ export function useRecordingsViewDenied(): boolean {
   return useKnownMissing('recordings.view')
 }
 
+/** Alarms and their photos need alerts.view (#1155). */
+export function useAlertsViewDenied(): boolean {
+  return useKnownMissing('alerts.view')
+}
+
 function useKnownMissing(permission: string): boolean {
   const ctx = useContext(PermissionsContext)
   if (!ctx || ctx.loading || ctx.error) return false
@@ -146,7 +151,9 @@ function useKnownMissing(permission: string): boolean {
 export const NAV_PERMISSIONS = {
   '/': null, // Dashboard - always visible
   '/live': 'live.view',
-  '/vehicles': 'live.view', // plate reads are camera history — same tier as live view
+  // Visits and plate reads are recorded history: the API asks for
+  // recordings.view, as it does of API tokens (#1155).
+  '/vehicles': 'recordings.view',
   '/occupancy': 'live.view', // live head-counts — same tier as live view
   // Screening records carry photographs of customers, so they sit
   // behind the same permission as the alert inbox — and the API is

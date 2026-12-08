@@ -494,6 +494,11 @@ def scoped_client(db, monkeypatch):
     SessionLocal, admin_id = db
     s = SessionLocal()
     role = s.query(models.Role).first()
+    # The inbox needs alerts.view as well as the camera (#1155).
+    perm = models.Permission(name="alerts.view", description="alerts.view")
+    s.add(perm)
+    s.flush()
+    s.add(models.RolePermission(role_id=role.id, permission_id=perm.id))
     op = models.User(username="guard", email="g@x", hashed_password="x",
                      role_id=role.id)
     s.add(op)
@@ -509,6 +514,8 @@ def scoped_client(db, monkeypatch):
     admin = s.get(models.User, admin_id)
     s.refresh(admin)
     s.refresh(op)
+    for u in (admin, op):   # load the role's permissions before detaching
+        list(u.role.permissions)
     s.expunge(admin)
     s.expunge(op)
     s.close()
