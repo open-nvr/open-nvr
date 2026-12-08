@@ -63,20 +63,30 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - Migration `c4e6a8b0d2f5` adds the nullable columns `cameras.audio_enabled`
     and `camera_permissions.can_hear` (NULL means on / yes).
 
-- **Alarm sound per user.** An administrator can turn the alarm sound off for
-  one account, under Access Control → Users (*Alarm sound* column, on by
-  default for every existing and new account).
-  - With it off, that account hears no alarm sound on any page, in any
-    browser: no ping, beep or siren wail, and no Alarms page test sound. The
-    bell, badges, alert list and popups still show, and the speaker button
-    beside the bell says the sound was turned off by an administrator.
-  - Stored on the account (`users.alarm_sound_enabled`, migration
-    `b7d1f3a5c9e2`), so it follows the person to any PC. A change applies at
-    the account's next page load; an administrator changing their own
-    setting hears the change at once.
-  - Only a superuser can change it: `PUT /users/{id}` as before, and
-    `PUT /users/me` answers 403 to anyone else who sends the field. It is
-    read back on `GET /auth/me` and `GET /users/me`.
+- **Alarm sound per user, as a permission (#1148, #1154).** Whether an
+  account hears alarm sounds is now the permission *Hear alarm sounds*
+  (`alerts.sound`). On upgrade every role that can see alarms
+  (`alerts.view`) gets it, so nobody loses the sound.
+  - To silence one person, turn *Alarm sound* off for them under
+    Access Control → Users, or deny the permission under **Permissions…**:
+    both write the same per-user deny. To silence a whole role, take the
+    permission off the role.
+  - A silenced account hears no alarm sound on any page, in any browser: no
+    ping, beep or siren wail, and no Alarms page test sound. The bell,
+    badges, alert list and popups still show, and the speaker button beside
+    the bell says the sound is off for the account.
+  - `alarm_sound_enabled` on `GET /auth/me`, `GET /users/me` and
+    `GET /users/` reports whether the account holds the permission, and
+    setting it with `PUT /users/{id}` (superusers only) writes or clears the
+    per-user override. `PUT /users/me` still answers 403 to anyone else who
+    sends it.
+  - A superuser holds every permission and cannot be silenced (400); each
+    browser can still be muted from the alert bell.
+  - Sites that ran the per-user column from #1148 (migration
+    `b7d1f3a5c9e2`, `users.alarm_sound_enabled`) keep every silenced
+    account silent: the upgrade turns each into a deny on `alerts.sound`.
+    Silenced superusers hear alarms again, and the upgrade logs how many.
+    The column is no longer read and goes in a later release.
   - Apps receive it as `alarm_sound` in the `X-OpenNVR-User` context, so an
     app with its own alarm UI can stay silent for that user too.
   - The per-browser *sound off* button beside the bell is unchanged: it still

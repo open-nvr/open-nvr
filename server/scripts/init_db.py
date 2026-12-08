@@ -28,6 +28,7 @@ from core.config import settings
 from core.database import SessionLocal, init_db
 from models import Permission, Role, RolePermission, User
 from services.permission_catalog import (
+    NEW_PERMISSIONS_ALARM_SOUND,
     NEW_PERMISSIONS_AUDIO,
     NEW_PERMISSIONS_CAMERA_RIGHTS,
     NEW_PERMISSIONS_HA,
@@ -195,7 +196,8 @@ def create_initial_data():
         # preserve behaviour: nobody gains or loses an ability on upgrade.
         # OpenNVR updates (UPD-301): admins only, like every new ability.
         for _perm in (*NEW_PERMISSIONS_HA, *NEW_PERMISSIONS_UPDATE, *NEW_PERMISSIONS_WORKFLOWS,
-                      *NEW_PERMISSIONS_AUDIO, *NEW_PERMISSIONS_CAMERA_RIGHTS):
+                      *NEW_PERMISSIONS_AUDIO, *NEW_PERMISSIONS_CAMERA_RIGHTS,
+                      *NEW_PERMISSIONS_ALARM_SOUND):
             get_or_create_perm(_perm.name, _perm.description)
 
         # Helper to set role permissions (replace)
@@ -219,6 +221,7 @@ def create_initial_data():
                 "network.view",
                 "onvif.discover",
                 "alerts.view",
+                "alerts.sound",
                 "ai.view",
                 "apps.view",
                 # ptz.control is an extra requirement on top of PTZ's
@@ -245,6 +248,7 @@ def create_initial_data():
                 # The dashboard's alarms widget and bell; enforced since
                 # #1155 (existing sites: permission_enforcement_notice).
                 "alerts.view",
+                "alerts.sound",
             ],
         )
 

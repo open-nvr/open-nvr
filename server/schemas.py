@@ -442,7 +442,8 @@ class UserUpdate(BaseModel):
     # the caller's TOTP code (X-MFA-Code) like promote/demote. The site
     # password policy applies.
     password: str | None = Field(None, min_length=8, max_length=128)
-    # Alarm sounds on this account's dashboard. Administrators only:
+    # Alarm sounds on this account's dashboard: a shortcut over the
+    # alerts.sound permission (services/alarm_sound). Administrators only:
     # ``PUT /users/{id}`` is superuser-only and ``PUT /users/me`` refuses it.
     alarm_sound_enabled: bool | None = None
 
@@ -870,7 +871,7 @@ class UserResponse(UserBase):
     mfa_required: bool = True
     auth_provider: str | None = None
     # Whether this account's dashboard plays alarm sounds (visual alerts
-    # always show). Only an administrator can change it.
+    # always show): the account holds alerts.sound.
     alarm_sound_enabled: bool = True
     created_at: datetime
     updated_at: datetime | None = None

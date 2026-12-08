@@ -30,7 +30,7 @@ import { useDateFormat, useTranslation } from '../i18n'
 import { useConfirm } from './ui/ConfirmDialog'
 import { useUnackedAlerts } from '../lib/queries'
 import { AlarmReviewer } from './alarms/AlertReview'
-import { useAuth } from '../auth/AuthContext'
+import { useAlarmSoundDenied } from '../hooks/usePermissions'
 import { audioCtx, playPing, playSiren, playWail } from '../lib/alarmSound'
 import type { InboxAlert } from '../services/alertsInboxService'
 
@@ -264,10 +264,9 @@ export function AlertBell() {
   useClickOutside(panelRef, open, () => setOpen(false))
   useAudioUnlock()
   const qc = useQueryClient()
-  // Off when an administrator turned this account's alarm sound off
-  // (lib/alarmSound silences every sound); the alerts still show.
-  const { user } = useAuth()
-  const accountSound = user?.alarm_sound_enabled !== false
+  // Off when the account lacks alerts.sound (lib/alarmSound silences
+  // every sound); the alerts still show.
+  const accountSound = !useAlarmSoundDenied()
 
   // Shared with the dashboard's alarm feed (lib/queries), which is also
   // where the keep-polling-in-a-background-tab rationale lives.

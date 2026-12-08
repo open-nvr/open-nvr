@@ -36,6 +36,10 @@ from utils.mfa_guard import require_mfa_code
 router = APIRouter(prefix="/users", tags=["users"])
 
 
+_SUPERUSER_SOUND = ("A superuser holds every permission and always hears alarm sounds. "
+                    "Mute this browser from the alert bell instead.")
+
+
 def _active_superusers(db: Session, *, excluding: int | None = None) -> int:
     q = db.query(User).filter(User.is_superuser == True,  # noqa: E712
                               User.is_active == True)  # noqa: E712
@@ -169,18 +173,22 @@ def update_current_user(
     """Update current user information (profile fields only)."""
     # The alarm sound is an administrator's choice for the account, not a
     # profile preference: refuse it outright rather than drop it silently.
-    if "alarm_sound_enabled" in user_update.model_fields_set and not current_user.is_superuser:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only an administrator can change the alarm sound setting.",
-        )
+    if "alarm_sound_enabled" in user_update.model_fields_set:
+        if not current_user.is_superuser:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only an administrator can change the alarm sound setting.",
+            )
+        if user_update.alarm_sound_enabled is False:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=_SUPERUSER_SOUND)
     # Drop the fields only an administrator may set — role, active flag,
     # superuser — rather than nulling them: a nulled field is still "set"
     # to Pydantic, so the old ``x = None`` dance wrote NULL into the row
     # (``{"is_active": false}`` locked the caller out of their own
     # account, ``{"role_id": 1}`` hit the NOT NULL constraint).
     user_update = UserUpdate(**user_update.model_dump(
-        exclude_unset=True, exclude={"role_id", "is_active", "is_superuser"}))
+        exclude_unset=True, exclude={"role_id", "is_active", "is_superuser", "alarm_sound_enabled"}))
 
     user = UserService.update_user(
         db=db, user_id=current_user.id, user_update=user_update
@@ -200,7 +208,7 @@ def update_current_user(
                 "self_update": True,
                 "updated_fields": [
                     k for k in user_update.dict(exclude_unset=True).keys()
-                ],
+                ]
             },
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
@@ -282,11 +290,32 @@ def update_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Reactivating a user requires an MFA code — use the Activate action.",
             )
+    # The alarm sound is the alerts.sound permission (#1154 step 5): set
+    # through an override after the plain fields, refused up front for a
+    # superuser, who holds every permission.
+    sound = (user_update.alarm_sound_enabled
+             if "alarm_sound_enabled" in user_update.model_fields_set else None)
+    if sound is not None:
+        target = db.query(User).filter(User.id == user_id).first()
+        if target is not None and target.is_superuser and sound is False:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=_SUPERUSER_SOUND)
+        user_update = UserUpdate(**user_update.model_dump(
+            exclude_unset=True, exclude={"alarm_sound_enabled"}))
     user = UserService.update_user(db=db, user_id=user_id, user_update=user_update)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
+    if sound is not None and not user.is_superuser:
+        from services.alarm_sound import set_alarm_sound
+        from services.permission_overrides import OverrideRefusedError
+
+        try:
+            set_alarm_sound(db, current_user, user, sound, request=request)
+        except OverrideRefusedError as e:
+            raise HTTPException(status_code=e.status_code, detail=str(e)) from e
+        db.refresh(user)
     try:
         write_audit_log(
             db,
@@ -298,7 +327,7 @@ def update_user(
                 "password_reset": bool(user_update.password),
                 "updated_fields": [
                     k for k in user_update.dict(exclude_unset=True).keys()
-                ]
+                ] + (["alarm_sound_enabled"] if sound is not None else [])
             },
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
