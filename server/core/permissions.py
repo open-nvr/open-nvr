@@ -104,18 +104,12 @@ def user_has_permission(user: User, permission_name: str) -> bool:
     For an API token (HA-101) the permission must be in the token's scopes
     AND held by its owner.
     """
+    from core.permission_rule import holds
     from services.api_tokens import is_token_principal, token_has_permission
 
     if is_token_principal(user):
         return token_has_permission(user, permission_name)
-    if getattr(user, "is_superuser", False):
-        return True
-    role = getattr(user, "role", None)
-    if role is None:
-        return False
-    role_perms = getattr(role, "permissions", None) or []
-    names = {p.name for p in role_perms}
-    return "full_access" in names or permission_name in names
+    return holds(user, permission_name)
 
 
 class RequirePermission:

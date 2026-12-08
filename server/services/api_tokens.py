@@ -259,13 +259,11 @@ def is_token_principal(obj) -> bool:
 
 
 def _owner_has(user, permission: str) -> bool:
-    """Same rule as core.permissions.user_has_permission, for the OWNER
-    (duplicated to avoid the core.auth <-> core.permissions import cycle)."""
-    if getattr(user, "is_superuser", False):
-        return True
-    role = getattr(user, "role", None)
-    names = {p.name for p in (getattr(role, "permissions", None) or [])}
-    return "full_access" in names or permission in names
+    """Whether the token's OWNER holds ``permission``: the same rule as a
+    signed-in user (core.permission_rule, which has no imports to cycle)."""
+    from core.permission_rule import holds
+
+    return holds(user, permission)
 
 
 def token_has_permission(principal: TokenPrincipal, permission: str) -> bool:

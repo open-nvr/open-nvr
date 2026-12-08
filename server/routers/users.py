@@ -117,22 +117,16 @@ def get_current_user_info(current_user: User = Depends(get_current_active_user))
 def get_current_user_permissions(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
 ):
-    """Get current user's permissions based on their role."""
-    # Superuser has all permissions
-    if current_user.is_superuser:
-        all_perms = db.query(Permission).all()
-        return {"permissions": [p.name for p in all_perms], "is_superuser": True}
+    """The permissions the current user holds, expanded: every name in the
+    catalogue the user holds by the one rule (core.permission_rule), so the
+    dashboard never has to interpret a wildcard itself."""
+    from core.permission_rule import effective_permissions
 
-    # Get permissions from user's role
-    if current_user.role and current_user.role.permissions:
-        perm_names = [p.name for p in current_user.role.permissions]
-        # Check for full_access permission
-        if "full_access" in perm_names:
-            all_perms = db.query(Permission).all()
-            return {"permissions": [p.name for p in all_perms], "is_superuser": False}
-        return {"permissions": perm_names, "is_superuser": False}
-
-    return {"permissions": [], "is_superuser": False}
+    catalogue = [p.name for p in db.query(Permission).all()]
+    return {
+        "permissions": effective_permissions(current_user, catalogue),
+        "is_superuser": bool(current_user.is_superuser),
+    }
 
 
 # NOTE: registered BEFORE the ``/{user_id}`` routes on purpose. Starlette
