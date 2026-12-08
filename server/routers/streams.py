@@ -34,7 +34,7 @@ from core.auth import get_current_active_user
 from core.camera_source import PUBLISH_TOKEN_MINUTES, is_publisher
 from core.config import settings
 from core.database import get_db
-from core.permissions import RequirePermission
+from core.permissions import RequirePermission, user_has_permission
 from models import Camera, User
 from services.camera_service import CameraService
 from services.mediamtx_jwt_service import MediaMtxJwtService
@@ -61,17 +61,14 @@ def _check_camera_permission(
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
-    try:
-        CameraService.get_camera_by_id(db=db, camera_id=camera_id, user_id=user.id)
-    except HTTPException as e:
-        if e.status_code == status.HTTP_403_FORBIDDEN:
-            allowed = CameraService.user_has_permission(
-                db, camera_id, user.id, require_manage=require_manage
-            )
-            if not allowed:
-                raise HTTPException(status_code=403, detail="Not enough permissions")
-        else:
-            raise
+    # Superuser, owner or grant, for binned cameras too: their recordings stay
+    # playable from the Deleted Cameras page, so they resolve here, and the
+    # ownership lookup used before returned nothing for them, which skipped
+    # the check altogether.
+    if not CameraService.user_has_permission(
+        db, camera_id, user.id, require_manage=require_manage
+    ):
+        raise HTTPException(status_code=403, detail="Not enough permissions")
 
     return camera
 
@@ -336,13 +333,19 @@ async def get_stream_info(
     else:
         token_path = stream_name
 
-    # Generate JWT token with all read permissions
+    # Live for everyone who reached this route (live.view and the grant);
+    # recorded playback of the same path only with recordings.view, as every
+    # recordings route requires. The dashboard plays recordings through
+    # /streams/playback-token and the recordings routes, never this token.
+    actions = ["read"]
+    if user_has_permission(current_user, "recordings.view"):
+        actions.append("playback")
     token = MediaMtxJwtService.create_stream_token(
         user_id=current_user.id,
         username=current_user.username,
         camera_id=camera_id,
         camera_path=token_path,
-        actions=["read", "playback"],
+        actions=actions,
         expiry_minutes=60,
     )
 
