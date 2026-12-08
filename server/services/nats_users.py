@@ -64,6 +64,7 @@ BASE_PUBLISH = ("_INBOX.>",)
 #: the shipped apps to this table.
 PROVIDES_PUBLISHES: dict[str, tuple[str, ...]] = {
     "vehicles": ("access.decided",),
+    "vehicle_telemetry": ("vehicle.pose",),
     "attendance": ("access.decided",),
     "society": ("access.decided",),
     "guard_scan": ("screening.completed",),

@@ -64,8 +64,12 @@ MANIFEST = AppManifest(
         "on the vehicle camera's timeline. Read-only: it never commands a vehicle."
     ),
     requires_tasks=[],
-    # Publishing a domain event is what `provides` grants on the apps bus.
-    provides=["vehicles"],
+    # What `provides` grants on the apps bus: the event family the
+    # capability stands for, here vehicle.pose (PROVIDES_PUBLISHES in
+    # core's services/nats_users.py), and no other domain event. Not
+    # "vehicles": that is the plate apps' capability, which publishes
+    # gate decisions.
+    provides=["vehicle_telemetry"],
     params=[
         Param("vehicles", list, default=[],
               description="One per vehicle: {name, connection, camera, system_id?, "

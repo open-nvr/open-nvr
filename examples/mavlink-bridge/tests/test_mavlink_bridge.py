@@ -196,7 +196,7 @@ def test_the_payload_is_on_contract():
 
 
 def test_the_manifest_may_publish_and_never_commands():
-    assert MANIFEST.provides == ["vehicles"]
+    assert MANIFEST.provides == ["vehicle_telemetry"]
     assert not getattr(MANIFEST, "actions", None)
 
 
