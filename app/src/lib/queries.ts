@@ -27,6 +27,7 @@ import type { AspectOverride } from './aspect'
 import { canHearCamera } from './cameraAudio'
 import { todayLocalKey } from './time'
 import { alertsInboxService, type InboxAlert } from '../services/alertsInboxService'
+import { useAlertsViewDenied, useRecordingsViewDenied } from '../hooks/usePermissions'
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -174,7 +175,11 @@ export function useMediaMtxHealth() {
 }
 
 export function useRecordingsByDate() {
+  // The footage summary is recorded history: recordings.view (#1155). The
+  // dashboard's footage figures stay empty rather than retrying a 403.
+  const denied = useRecordingsViewDenied()
   return useQuery({
+    enabled: !denied,
     queryKey: ['recordings-by-date'],
     queryFn: async () => {
       const { data } = await apiService.getRecordingsByDate()
@@ -468,7 +473,11 @@ export function useKaiCHealth() {
  * the operator switches tabs cannot ring the siren (see AlertBell).
  */
 export function useUnackedAlerts() {
+  // Alarms need alerts.view (#1155): without it the bell keeps its system
+  // health alerts and the alarm figures stay empty, no 403s every 10 s.
+  const denied = useAlertsViewDenied()
   return useQuery({
+    enabled: !denied,
     queryKey: ['alerts-inbox-unacked'],
     queryFn: async () => {
       const { data } = await alertsInboxService.listInboxAlerts({ unacked: true, limit: 50 })

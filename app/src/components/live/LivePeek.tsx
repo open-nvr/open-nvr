@@ -12,6 +12,7 @@ import { useCameraStatus } from '../../hooks/useCameraStatus'
 import { detectionsPreferred } from '../../lib/detectionFeed'
 import { OverlayLayersButton } from './OverlayLayersButton'
 import { useCameraAudio } from '../../lib/queries'
+import { useLiveViewDenied } from '../../hooks/usePermissions'
 
 type PeekCamera = {
   name: string
@@ -37,7 +38,9 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
   // connection (lib/liveStreams) and leave one behind.
   const { version: streamVersion } = useCameraStatus(cameraId)
   const canHear = useCameraAudio()
+  const liveDenied = useLiveViewDenied()
   const info = useQuery({
+    enabled: !liveDenied,
     queryKey: ['tour-stream', cameraId],
     queryFn: async () => (await apiService.getTourStreamInfo(cameraId)).data as { urls?: { webrtc?: string; hls?: string }; token?: string },
     staleTime: 45 * 60_000,
@@ -47,7 +50,7 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
   return (
     <Modal open title={t('tours.liveTitle', { name })} onClose={onClose} widthClassName="w-[calc(100vw-2rem)] max-w-4xl" bodyClassName="p-0">
       <div className="aspect-video bg-black" data-testid="tour-live-peek">
-        {info.data?.urls ? (
+        {!liveDenied && info.data?.urls ? (
           <VideoPlayer
             noAudio={!canHear(cameraId)}
             mode="live"
@@ -69,7 +72,7 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-sm text-white/60">
-            {info.isError ? t('tours.liveFailed') : t('tours.loading')}
+            {liveDenied ? t('live.noAccess') : info.isError ? t('tours.liveFailed') : t('tours.loading')}
           </div>
         )}
       </div>

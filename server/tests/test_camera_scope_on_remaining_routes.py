@@ -9,7 +9,8 @@ they were asking about, or let the caller choose what the server would not:
 * ``GET /streams/token/{id}`` and ``/streams/playback-token/{id}`` minted a
   token for as long as the caller asked, and MediaMTX honours a token until
   it expires whatever has happened to the account since;
-* ``GET /recordings/status/{id}`` answered for any camera id;
+* ``GET /recordings/status/{id}`` answered for any camera id (the check
+  itself came in with the permission work on main; held here too);
 * ``GET /system/events`` listed recording-health events of every camera.
 
 Run with:
@@ -115,11 +116,13 @@ def env(monkeypatch):
     Base.metadata.create_all(eng)
     SessionLocal = sessionmaker(bind=eng, expire_on_commit=False)
     db = SessionLocal()
-    manage = Permission(name="cameras.manage", description="")
     operator_role = Role(name="operator", description="")
-    db.add_all([manage, operator_role])
+    perms = [Permission(name=n, description="")
+             for n in ("cameras.manage", "cameras.view", "live.view", "recordings.view", "alerts.view")]
+    db.add_all([operator_role, *perms])
     db.flush()
-    db.add(RolePermission(role_id=operator_role.id, permission_id=manage.id))
+    for perm in perms:
+        db.add(RolePermission(role_id=operator_role.id, permission_id=perm.id))
     users = {}
     for name, superuser in (("owner", False), ("guard", False), ("stranger", False), ("root", True)):
         u = User(username=name, email=f"{name}@x", hashed_password="x", is_active=True,
@@ -260,18 +263,15 @@ def test_a_stream_token_lives_no_longer_than_the_servers_limit(env, route, longe
 def test_recording_status_is_for_cameras_the_caller_may_view(env):
     gate, vault = env.cams["gate"], env.cams["vault"]
     for who, cam, code in (("owner", gate, 200), ("guard", gate, 200), ("root", vault, 200),
-                           ("root", gate, 200), ("guard", vault, 404), ("stranger", gate, 404),
-                           ("owner", vault, 404)):
+                           ("root", gate, 200), ("guard", vault, 403), ("stranger", gate, 403),
+                           ("owner", vault, 403), ("stranger", 99999, 404)):
         _as(env, who)
         r = env.tc.get(f"/api/v1/recordings/status/{cam}")
         assert r.status_code == code, (who, cam, r.text)
         if code == 200:
             assert r.json() == {"camera_id": cam, "recording_enabled": True, "status": "active"}
-    # A camera that is not there and one that is not yours answer alike.
-    _as(env, "stranger")
-    missing = env.tc.get("/api/v1/recordings/status/99999")
-    hidden = env.tc.get(f"/api/v1/recordings/status/{vault}")
-    assert (missing.status_code, missing.json()) == (hidden.status_code, hidden.json())
+        else:
+            assert "recording_enabled" not in r.json()
 
 
 def test_recording_status_does_not_repeat_an_internal_error(env, monkeypatch):

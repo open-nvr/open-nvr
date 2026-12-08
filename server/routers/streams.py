@@ -42,6 +42,12 @@ from services.stream_service import _build_stream_name, substream_name
 
 router = APIRouter(prefix="/streams", tags=["streams"])
 
+# Watching live needs the live.view permission AND the camera grant
+# (_check_camera_permission): a role without live.view gets no stream
+# token or URL, whatever cameras its users are granted (#1155).
+_require_live_view = RequirePermission("live.view")
+_require_recordings_view = RequirePermission("recordings.view")
+
 
 def _check_camera_permission(
     db: Session, camera_id: int, user: User, require_manage: bool = False
@@ -117,7 +123,7 @@ async def get_stream_token(
     camera_id: int,
     expiry_minutes: int | None = 60,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_live_view),
 ):
     """
     Get a JWT token for accessing a camera stream.
@@ -163,7 +169,7 @@ async def get_playback_token(
     camera_id: int,
     expiry_minutes: int | None = 30,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
 ):
     """
     Get a JWT token for accessing camera recordings/playback.
@@ -200,7 +206,7 @@ async def get_playback_token(
 async def get_whep_url(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_live_view),
 ):
     """
     Return WebRTC WHEP URL and JWT token for the specified camera.
@@ -252,7 +258,7 @@ async def get_whep_url(
 async def get_hls_url(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_live_view),
 ):
     """
     Return HLS URL and JWT token for the specified camera.
@@ -300,7 +306,7 @@ async def get_hls_url(
 async def get_stream_info(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_live_view),
     include_sub: bool = False,
 ):
     """

@@ -103,7 +103,8 @@ class _Subscriber:
     """One subscription slot. Owns the queue and the optional filters."""
 
     __slots__ = ("queue", "camera_id", "tasks", "allowed_camera_ids",
-                 "allowed_event_types", "event_types", "with_seq", "start_seq",
+                 "allowed_event_types", "denied_event_types", "event_types",
+                 "with_seq", "start_seq",
                  "dropped", "created_at")
 
     def __init__(
@@ -115,6 +116,7 @@ class _Subscriber:
         allowed_event_types: frozenset[str] | None = None,
         event_types: frozenset[str] | None = None,
         with_seq: bool = False,
+        denied_event_types: frozenset[str] | None = None,
     ):
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=queue_size)
         self.camera_id = camera_id
@@ -134,6 +136,12 @@ class _Subscriber:
         #: Also a boundary, not a filter: an API token only receives the
         #: types its scopes cover (services.api_tokens.TOKEN_EVENT_SCOPES).
         self.allowed_event_types = allowed_event_types
+        #: Event types this subscriber may NOT receive, or ``None``. Also a
+        #: boundary: a signed-in user whose role lacks the permission an
+        #: event type needs (live.view for the live detection feeds) does
+        #: not get it. A deny-list, unlike ``allowed_event_types``, so a
+        #: user keeps every type that needs no particular permission.
+        self.denied_event_types = denied_event_types
         #: The client's own event-type preference (v2 ``types=``). A
         #: filter, unlike allowed_event_types, which is a boundary.
         self.event_types = event_types
@@ -159,6 +167,9 @@ class _Subscriber:
                 return False
         if (self.allowed_event_types is not None
                 and event.get("event_type") not in self.allowed_event_types):
+            return False
+        if (self.denied_event_types is not None
+                and event.get("event_type") in self.denied_event_types):
             return False
         if (self.camera_id is not None and not site_wide
                 and event.get("camera_id") != self.camera_id):
@@ -268,6 +279,7 @@ class EventBus:
         allowed_event_types: set[str] | frozenset[str] | None = None,
         event_types: set[str] | frozenset[str] | list[str] | None = None,
         with_seq: bool = False,
+        denied_event_types: set[str] | frozenset[str] | None = None,
     ) -> AsyncIterator[_Subscriber]:
         """
         Context-managed subscription. Use as::
@@ -293,6 +305,8 @@ class EventBus:
                 else frozenset(allowed_event_types)),
             event_types=frozenset(event_types) if event_types else None,
             with_seq=with_seq,
+            denied_event_types=(
+                frozenset(denied_event_types) if denied_event_types else None),
         )
         async with self._lock:
             sub.start_seq = self._seq

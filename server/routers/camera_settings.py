@@ -54,6 +54,9 @@ router = APIRouter(prefix="/cameras", tags=["camera-settings"])
 # Superusers pass implicitly; other users need the permission granted to their
 # role. Ordinary camera owners get read-only access to device settings.
 require_device_write = RequirePermission("camera_device.write")
+# The camera's current picture is live content: live.view AND the camera
+# grant (get_camera_or_403) (#1155).
+require_live_view = RequirePermission("live.view")
 
 
 class ManualSyncRequest(BaseModel):
@@ -467,6 +470,7 @@ async def set_camera_service(
 
 @router.get("/{camera_id}/snapshot-still")
 async def get_camera_snapshot_still(
+    _viewer: User = Depends(require_live_view),
     camera: Camera = Depends(get_camera_or_403),
     db: Session = Depends(get_db),
 ):

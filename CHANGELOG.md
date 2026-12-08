@@ -602,6 +602,65 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **Live view needs the *live.view* permission, not only a camera grant
+  (part of #1155).** A signed-in user whose role lacks `live.view` could
+  still watch any camera they were granted: the live routes checked the
+  grant alone. They now check both, as API tokens already did:
+  `GET /api/v1/streams/token/{id}`, `/streams/webrtc/{id}`,
+  `/streams/hls/{id}`, `/streams/{id}/info`, `/cameras/{id}/stream/urls`,
+  `/cameras/{id}/snapshot` and `/cameras/{id}/snapshot-still` answer 403
+  without it, and the events socket stops sending such a user the live
+  detection feeds (`tracks`, `inference_result`, `inference_error`).
+  Administrators and the built-in Admin, Operator and Viewer roles are
+  unaffected. On the first start after upgrading, if a custom role loses
+  live view this way, a warning in Alerts → Incidents names each such role
+  and how many of its users are affected; give the role *live.view* under
+  Access Control to restore it. The dashboard live wall, app live panels
+  and the Cameras page's live preview say why instead of loading forever.
+
+- **Playing back recordings needs the *recordings.view* permission, not
+  only a camera grant (part of #1155).** The same gap for recorded footage:
+  `GET /api/v1/recordings/playback/url`, `/recordings/playback/hls`,
+  `/recordings/frame`, `POST /recordings/export/ticket` and
+  `GET /streams/playback-token/{id}` now answer 403 to a signed-in user
+  whose role lacks `recordings.view`. A playback session can only be opened
+  with it, so the session's media routes follow. The events socket is
+  unchanged: recording-health alerts and motion events keep reaching such a
+  user. The built-in roles are unaffected; a custom role that loses
+  playback this way gets the same one-time warning in Alerts → Incidents.
+  The alarm and screening clips and the Sync Playback page say why instead
+  of showing the refusal.
+
+- **The rest of the recording routes check permissions too (part of
+  #1155).** The recording listings and detection tracks
+  (`/recordings/list`, `/segments/{id}`, `/footage/{id}`, `/tracks/{id}`,
+  `/stats`, `/playback/list`, `/playback/cameras`, `/sessions-for-ai`) and
+  flagging footage against retention (`PUT /recordings/flag`) now need
+  `recordings.view`, as protecting an event's footage already did.
+  `POST /cameras/{id}/describe`, which sends a live frame to a caption
+  model, needs `live.view`, as it already did for API tokens.
+  `GET /recordings/status/{id}` checked no camera at all, so any signed-in
+  user could ask whether any camera was recording; it now needs
+  `cameras.view` and access to that camera. A test now calls every live and
+  recording route as a user with a camera grant and no permission, so a new
+  route that checks only the grant fails the build.
+
+- **Alarms need *alerts.view*, recorded visits need *recordings.view* (part
+  of #1155).** The alarm inbox (`GET /api/v1/alerts-inbox`, its photos,
+  `POST /alerts-inbox/ack`) answered any signed-in user on the camera grant
+  alone; it now needs `alerts.view`, as it did for API tokens, and the
+  events socket stops sending alarms (`app_alert`) to users without it. The
+  built-in **Viewer** role, which saw alarms on the dashboard and the bell
+  without holding `alerts.view`, is given it once on upgrade (and on fresh
+  installs); remove it under Access Control if Viewers should not see
+  alarms. Custom roles that lose alarms are named in the one-time warning.
+  Visits and plate reads (`GET /api/v1/events`, the evidence, plate and
+  scene photos, plate statistics, sessions, gate occupancy, vehicle counts
+  and the monthly report) now need `recordings.view`, as `GET /events` did
+  for API tokens; the Vehicles page moves to the same permission. Without
+  `alerts.view` the dashboard alarms card says why and the bell shows only
+  system health.
+
 - **Camera discovery follows a camera's HTTPS redirect only to that
   camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
   to HTTPS, the scan followed the redirect to whatever host the device
@@ -665,8 +724,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `GET /api/v1/recordings/status/{camera_id}` answered for any camera id,
   and `GET /api/v1/system/events` listed stalled-recording and
   degraded-recording events, with camera names, for every camera. Both now
-  cover only cameras the signed-in user may view; the status route answers
-  404 for any other camera and no longer repeats an internal error message.
+  cover only cameras the signed-in user may view; the status route refuses
+  any other camera (403) and no longer repeats an internal error message.
 - **A stream token lives at most an hour (GHSA-pc8v-pr28-9x6x).**
   `GET /api/v1/streams/token/{id}` and `/streams/playback-token/{id}` took
   `expiry_minutes` from the caller with no upper limit, and the media

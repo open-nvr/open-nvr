@@ -119,11 +119,41 @@ export function usePermissions() {
   return ctx
 }
 
+/**
+ * True only when the role is known to lack live.view (#1155): the server
+ * refuses live streams and snapshots to such a user even on a camera they
+ * are granted, so a live surface shows why instead of an endless spinner.
+ * While permissions load, or outside the provider, the answer is false and
+ * the server stays the judge.
+ */
+export function useLiveViewDenied(): boolean {
+  return useKnownMissing('live.view')
+}
+
+/** The same for recorded footage: playback, frames and clip exports need
+ *  recordings.view as well as the camera grant (#1155). */
+export function useRecordingsViewDenied(): boolean {
+  return useKnownMissing('recordings.view')
+}
+
+/** Alarms and their photos need alerts.view (#1155). */
+export function useAlertsViewDenied(): boolean {
+  return useKnownMissing('alerts.view')
+}
+
+function useKnownMissing(permission: string): boolean {
+  const ctx = useContext(PermissionsContext)
+  if (!ctx || ctx.loading || ctx.error) return false
+  return !ctx.hasPermission(permission)
+}
+
 // Navigation items with their required permissions
 export const NAV_PERMISSIONS = {
   '/': null, // Dashboard - always visible
   '/live': 'live.view',
-  '/vehicles': 'live.view', // plate reads are camera history — same tier as live view
+  // Visits and plate reads are recorded history: the API asks for
+  // recordings.view, as it does of API tokens (#1155).
+  '/vehicles': 'recordings.view',
   '/occupancy': 'live.view', // live head-counts — same tier as live view
   // Screening records carry photographs of customers, so they sit
   // behind the same permission as the alert inbox — and the API is

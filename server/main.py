@@ -330,6 +330,13 @@ async def lifespan(app: FastAPI):
                 # would otherwise leave it unusable (PendingRollbackError).
                 db.rollback()
 
+            # Media routes now enforce role permissions for signed-in users
+            # (#1155): tell administrators once which roles lost access.
+            # Best-effort and idempotent (services/permission_enforcement_notice).
+            from services.permission_enforcement_notice import announce_once
+
+            announce_once(db)
+
             # Apps bus: (re)render the per-app NATS users file so the
             # nats-apps leaf server knows every app that holds a key —
             # a fresh volume, a restored DB or a crash mid-write all

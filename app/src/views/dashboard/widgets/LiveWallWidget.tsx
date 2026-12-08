@@ -17,6 +17,7 @@ import { detectionsPreferred } from '../../../lib/detectionFeed'
 import { WidgetFrame, MiniSegment, cameraState, shortAge, STATE_INK, type CamState } from '../WidgetFrame'
 import { webcamOfflineLabel } from '../../../lib/hostAgent'
 import { OverlayLayersButton } from '../../../components/live/OverlayLayersButton'
+import { useLiveViewDenied } from '../../../hooks/usePermissions'
 
 const TOUR_MS = 15_000
 /** How long before a page flip the next page starts playing, hidden. */
@@ -209,6 +210,9 @@ export function LiveWallWidget({ editing, onRemove }: { editing?: boolean; onRem
   const { t } = useTranslation()
   const cams = useCameras()
   const visible = usePageVisible()
+  // No tiles at all without live.view: each would ask for a stream the
+  // server refuses (#1155).
+  const liveDenied = useLiveViewDenied()
   const [prefs, setPrefs] = useState<WallPrefs>(loadPrefs)
   const [page, setPage] = useState(0)
   const [hover, setHover] = useState(false)
@@ -231,7 +235,7 @@ export function LiveWallWidget({ editing, onRemove }: { editing?: boolean; onRem
   const tiles = spotCam ? [spotCam] : shown
   const [cols, rows] = gridFor(tiles.length)
 
-  const touring = prefs.tour && pages > 1 && !spotCam && !editing
+  const touring = prefs.tour && pages > 1 && !spotCam && !editing && !liveDenied
   const paused = hover || !visible
   // The page started early, hidden under the one showing (as on a tour wall),
   // so a flip never shows "Connecting…".
@@ -269,7 +273,7 @@ export function LiveWallWidget({ editing, onRemove }: { editing?: boolean; onRem
           {spotCam ? spotCam.name : `${ordered.length} ${t('dashboard.camerasPlural')}${pages > 1 ? ` · ${current + 1}/${pages}` : ''}`}
         </span>
       ) : undefined}
-      actions={ordered.length ? (
+      actions={ordered.length && !liveDenied ? (
         <>
           {pages > 1 && !spotCam && (
             <>
@@ -314,6 +318,11 @@ export function LiveWallWidget({ editing, onRemove }: { editing?: boolean; onRem
         {cams.isPending ? (
           <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-px">
             {Array.from({ length: 4 }).map((_, i) => <div key={i} className="bg-[#0b0f16] animate-pulse" />)}
+          </div>
+        ) : liveDenied ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-white/60 text-sm" data-testid="live-no-access">
+            <CameraOff size={22} />
+            <div>{t('live.noAccess')}</div>
           </div>
         ) : ordered.length === 0 ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/60 text-sm">

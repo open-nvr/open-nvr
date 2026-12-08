@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db, release
+from core.permissions import RequirePermission
 from models import AppAlert, SecuritySetting, User
 from core.pagination import resolve_total
 from services.alerts_inbox import (
@@ -56,6 +57,10 @@ from services.alerts_inbox import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/alerts-inbox", tags=["alerts-inbox"])
+#: Alarms and their photos take the role's alerts.view as well as the camera
+#: (#1155), as API tokens already did. Acknowledging stays with alerts.view:
+#: operators, who acknowledge today, do not hold alerts.manage.
+_require_alerts_view = RequirePermission("alerts.view")
 
 _MAX_LIMIT = 200
 
@@ -154,7 +159,7 @@ async def list_alerts(
         "table to the set it first saw, so arrivals cannot shuffle it"),
     skip: int = Query(0, ge=0, le=100_000),
     limit: int = Query(50, ge=1, le=_MAX_LIMIT),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_alerts_view),
     db: Session = Depends(get_db),
 ):
     """Inbox listing, newest first. ``unacked=true`` is what the bell
@@ -226,7 +231,7 @@ async def list_alerts(
 async def get_alert_image(
     alert_id: int,
     name: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_alerts_view),
     db: Session = Depends(get_db),
 ):
     """One evidence photo off an alert — the face, the body, the scene.
@@ -306,7 +311,7 @@ class AckIn(BaseModel):
 async def acknowledge(
     payload: AckIn,
     request: Request,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_alerts_view),
     db: Session = Depends(get_db),
 ):
     """Silence alerts. Idempotent — an already-acked id is left with its

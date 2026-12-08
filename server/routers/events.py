@@ -412,6 +412,15 @@ async def events_stream(
         # session for the same reason: this reads the owner's role.
         event_types = (api_tokens.token_event_types(user)
                        if api_tokens.is_token_principal(user) else None)
+        # A signed-in user does not receive the event types their role's
+        # permissions don't cover (live detections without live.view,
+        # #1155). Tokens are already held to event_types above; the internal
+        # service caller is not a person.
+        from services.media_permissions import denied_event_types
+
+        denied = (denied_event_types(user)
+                  if user is not None and user is not SERVICE
+                  and not api_tokens.is_token_principal(user) else None)
         # Entity scopes this connection holds (HA-114), for entity_state.
         from services.entity_descriptors import held_scopes
 
@@ -460,7 +469,7 @@ async def events_stream(
     if v == 2:
         await _stream_v2(websocket, user, allowed, event_types, camera_id=camera_id,
                          task=task, since=since, epoch=epoch, types=types, held=held,
-                         recheck=recheck)
+                         recheck=recheck, denied=denied)
         return
 
     bus = get_event_bus()
@@ -480,7 +489,8 @@ async def events_stream(
 
     async with bus.subscribe(camera_id=camera_id, tasks=task,
                              allowed_camera_ids=allowed,
-                             allowed_event_types=event_types) as sub:
+                             allowed_event_types=event_types,
+                             denied_event_types=denied) as sub:
         main_logger.info(
             "events_stream opened: user=%s filters=%s subscribers_total=%d",
             user.username, filters, bus.subscriber_count,
@@ -637,7 +647,8 @@ def _v2_frame(seq: int, event: dict) -> str:
 
 
 async def _stream_v2(websocket, user, allowed, event_types, *, camera_id, task,
-                     since, epoch, types, held=None, recheck=None) -> None:
+                     since, epoch, types, held=None, recheck=None,
+                     denied=None) -> None:
     """The v2 stream.
 
     Order matters and is what makes resume lossless: subscribe FIRST (from
@@ -653,7 +664,7 @@ async def _stream_v2(websocket, user, allowed, event_types, *, camera_id, task,
                 and (wanted is None or "entity_state" in wanted))
     async with bus.subscribe(camera_id=camera_id, tasks=task, allowed_camera_ids=allowed,
                              allowed_event_types=event_types, event_types=wanted,
-                             with_seq=True) as sub:
+                             with_seq=True, denied_event_types=denied) as sub:
         try:
             replayed: list = []
             complete = False
