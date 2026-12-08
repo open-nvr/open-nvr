@@ -304,3 +304,71 @@ def test_upgrade_keeps_silenced_accounts_silent():
     assert seed_new_permissions(db) == []
     assert db.query(UserPermissionOverride).count() == 1
     db.close()
+
+
+def _pre_1155_site():
+    """A database as a release before #1155 left it: the Viewer role cannot
+    see the alert inbox (no alerts.view), and neither alerts.sound nor the
+    enforcement notice exists yet."""
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                        poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    perms = {n: Permission(name=n, description=n) for n in (
+        "full_access", "cameras.view", "live.view", "recordings.view", "alerts.view")}
+    db.add_all(perms.values())
+    db.flush()
+    roles = {"admin": ["full_access"], "operator": ["cameras.view", "live.view", "alerts.view"],
+             "viewer": ["cameras.view", "live.view", "recordings.view"]}
+    for name, held in roles.items():
+        role = Role(name=name)
+        db.add(role)
+        db.flush()
+        for p in held:
+            db.add(RolePermission(role_id=role.id, permission_id=perms[p].id))
+    db.commit()
+    return db
+
+
+def _held(db, role_name):
+    db.expire_all()
+    role = db.query(Role).filter_by(name=role_name).one()
+    return {p.name for p in role.permissions}
+
+
+def test_one_jump_upgrade_keeps_viewers_hearing_alarms():
+    """The enforcement grant (Viewer gets alerts.view) runs before the new
+    permissions are seeded, so alerts.sound reaches Viewer too."""
+    from services.permission_upgrade import run
+
+    db = _pre_1155_site()
+    run(db)
+    assert {"alerts.view", "alerts.sound"} <= _held(db, "viewer")
+    assert "alerts.sound" in _held(db, "operator")
+    db.close()
+
+
+def test_sites_upgraded_in_the_wrong_order_are_repaired_once():
+    """A site that ran the seed before the enforcement grant has a Viewer
+    with alerts.view and no alerts.sound: the next start gives it back,
+    once, so an administrator's later removal sticks."""
+    from services.permission_catalog import seed_new_permissions
+    from services.permission_enforcement_notice import announce_once
+    from services.permission_upgrade import run
+
+    db = _pre_1155_site()
+    seed_new_permissions(db)      # the old order
+    announce_once(db)
+    assert "alerts.view" in _held(db, "viewer")
+    assert "alerts.sound" not in _held(db, "viewer")
+
+    run(db)
+    assert "alerts.sound" in _held(db, "viewer")
+
+    viewer = db.query(Role).filter_by(name="viewer").one()
+    sound = db.query(Permission).filter_by(name="alerts.sound").one()
+    db.query(RolePermission).filter_by(role_id=viewer.id, permission_id=sound.id).delete()
+    db.commit()
+    run(db)
+    assert "alerts.sound" not in _held(db, "viewer")
+    db.close()
