@@ -27,6 +27,7 @@ import { Switch } from '../../components/ui/Switch'
 import { InfoTip } from '../../components/ui/InfoTip'
 import { UserMfaDialog } from './UserMfaDialog'
 import { UserPermissionsDialog } from './UserPermissionsDialog'
+import { UserCamerasDialog } from './UserCamerasDialog'
 import { StepUpCode, stepUpReady, usePasswordStepUp, useSsoStepUp } from '../../components/StepUpCode'
 
 type User = {
@@ -94,6 +95,7 @@ export function UsersManager() {
   // Another user's authenticator apps (admin view).
   const [mfaUser, setMfaUser] = useState<User | null>(null)
   const [permsUser, setPermsUser] = useState<User | null>(null)
+  const [camsUser, setCamsUser] = useState<User | null>(null)
 
   const [form, setForm] = useState<UserForm>({ username: '', email: '', password: '', role_id: 1, first_name: '', last_name: '', is_superuser: false })
   // TOTP code for the MFA-gated writes inside the create/edit dialogs
@@ -476,6 +478,7 @@ export function UsersManager() {
         </Modal>
       )}
 
+      {camsUser && <UserCamerasDialog user={camsUser} onClose={() => setCamsUser(null)} />}
       {permsUser && (
         <UserPermissionsDialog
           user={permsUser}
@@ -554,6 +557,9 @@ export function UsersManager() {
                   <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>
                   {!u.is_superuser && (
                     <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userPerms.openHelp')} onClick={() => { setPermsUser(u); setError(null) }} data-testid={`user-perms-${u.id}`}>{t('userPerms.open')}</button>
+                  )}
+                  {!u.is_superuser && (
+                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userCams.openHelp')} onClick={() => { setCamsUser(u); setError(null) }} data-testid={`user-cams-${u.id}`}>{t('userCams.open')}</button>
                   )}
                   {isActiveView ? (
                     me?.id !== u.id && (

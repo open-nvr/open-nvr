@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db
 from core.logging_config import main_logger
-from models import Permission, User
+from models import Camera, CameraPermission, Permission, User
 from routers.mfa import factor_out
 from schemas import MfaAdminFactorPatch, MfaFactorList, UserCreate, UserList, UserResponse, UserUpdate
 from services import mailer, mfa_policy, mfa_service
@@ -134,6 +134,31 @@ def get_current_user_permissions(
 # ``PUT /users/{user_id}`` was captured by the latter — its superuser
 # dependency ran first, so every non-superuser's own profile edit was
 # a 403 (and a superuser's became a 422 on ``user_id="me"``).
+@router.get("/assignable")
+def get_assignable_users(
+    q: str | None = None,
+    limit: int = 10,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Active users someone may give camera access to: id and name only.
+    For superusers, camera owners and holders of cameras.assign, who could
+    not search the full user list (superuser-only) to pick a user (#1154)."""
+    from services.camera_grants import may_assign_anywhere
+
+    if not may_assign_anywhere(db, current_user):
+        raise HTTPException(status_code=403, detail="Not enough permissions")
+    query = db.query(User).filter(User.is_active.is_(True), User.id != current_user.id)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter(User.username.ilike(like) | User.first_name.ilike(like)
+                             | User.last_name.ilike(like))
+    rows = query.order_by(User.username.asc()).limit(max(1, min(limit, 50))).all()
+    return {"users": [{"id": u.id, "username": u.username,
+                       "first_name": u.first_name, "last_name": u.last_name}
+                      for u in rows]}
+
+
 @router.put("/me", response_model=UserResponse)
 def update_current_user(
     user_update: UserUpdate,
@@ -682,3 +707,75 @@ def set_user_permission_overrides(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     db.refresh(target)
     return _permissions_view(db, target)
+
+
+@router.get("/{user_id}/cameras")
+def get_user_cameras(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """One user's access to each camera (#1154, step 4): their grant and
+    what they can actually do once their permissions are counted too.
+
+    Superusers see every camera; a camera owner or a holder of
+    cameras.assign sees the cameras they may give access to. ``may_give``
+    is the most the caller may turn on there."""
+    from core.permissions import user_has_permission
+    from services.camera_audio import audible_camera_ids
+    from services.camera_grants import (
+        assignable_camera_ids,
+        ceiling,
+        may_assign_anywhere,
+    )
+    from services.camera_scope import manageable_camera_ids, visible_camera_ids
+
+    if not may_assign_anywhere(db, current_user):
+        raise HTTPException(status_code=403, detail="Not enough permissions")
+    target = db.query(User).filter(User.id == user_id).first()
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    mine = assignable_camera_ids(db, current_user)
+    q = db.query(Camera).filter(Camera.deleted_at.is_(None))
+    if mine is not None:
+        q = q.filter(Camera.id.in_(mine or {-1}))
+    cameras = q.order_by(Camera.name.asc(), Camera.id.asc()).all()
+
+    grants = {g.camera_id: g for g in
+              db.query(CameraPermission).filter(CameraPermission.user_id == target.id)}
+    visible = visible_camera_ids(db, target)
+    manageable = manageable_camera_ids(db, target)
+    audible = set(audible_camera_ids(db, target))
+    may_see = user_has_permission(target, "cameras.view")
+    may_live = user_has_permission(target, "live.view")
+    may_manage = user_has_permission(target, "cameras.manage")
+    own = target.id == current_user.id and not current_user.is_superuser
+
+    rows = []
+    for c in cameras:
+        g = grants.get(c.id)
+        view = may_see and (visible is None or c.id in visible)
+        top = ceiling(db, current_user, c)
+        rows.append({
+            "camera_id": c.id,
+            "name": c.name,
+            "is_owner": c.owner_id == target.id,
+            "grant": None if g is None else {
+                "can_view": bool(g.can_view), "can_manage": bool(g.can_manage),
+                "can_hear": g.can_hear is not False},
+            "effective": {
+                "view": view,
+                "live": view and may_live,
+                "manage": may_manage and (manageable is None or c.id in manageable),
+                "hear": c.id in audible,
+            },
+            "editable": not own and not target.is_superuser and c.owner_id != target.id,
+            "may_give": {"view": top.view, "manage": top.manage, "hear": top.hear},
+        })
+    return {
+        "user_id": target.id,
+        "username": target.username,
+        "is_superuser": bool(target.is_superuser),
+        "cameras": rows,
+    }

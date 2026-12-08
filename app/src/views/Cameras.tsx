@@ -334,7 +334,7 @@ export function Cameras() {
   const [showBulkAssign, setShowBulkAssign] = useState(false)
   const [bulkUserId, setBulkUserId] = useState<number | ''>('')
   const [userQuery, setUserQuery] = useState('')
-  const [userOptions, setUserOptions] = useState<Array<{ id: number; username: string; email: string; is_active: boolean }>>([])
+  const [userOptions, setUserOptions] = useState<Array<{ id: number; username: string; first_name?: string | null; last_name?: string | null }>>([])
   const [usersLoading, setUsersLoading] = useState(false)
   const [bulkCanView, setBulkCanView] = useState(true)
   const [bulkCanManage, setBulkCanManage] = useState(false)
@@ -831,7 +831,9 @@ export function Cameras() {
       if (!userQuery) { setUserOptions([]); return }
       try {
         setUsersLoading(true)
-        const { data } = await apiService.getUsers({ q: userQuery, limit: 10, active_only: true })
+        // Not getUsers: that list is superuser-only, and owners and holders of
+        // cameras.assign may assign too (#1154).
+        const { data } = await apiService.assignableUsers({ q: userQuery, limit: 10 })
         const list = Array.isArray(data.users) ? data.users : data
         if (alive) setUserOptions(list)
       } catch {
@@ -1389,7 +1391,7 @@ export function Cameras() {
                     <Input
                       id={id}
                       autoFocus
-                      placeholder="Type username or email"
+                      placeholder={t('cameraBulk.userSearch')}
                       value={userQuery}
                       onChange={(e) => { setUserQuery(e.target.value); setBulkUserId('') }}
                     />
@@ -1408,7 +1410,7 @@ export function Cameras() {
                               onClick={() => { setBulkUserId(u.id); setUserQuery(u.username) }}
                             >
                               <span className="text-[var(--text)]">{u.username}</span>
-                              <span className="text-[var(--text-dim)]"> · {u.email}</span>
+                              {(u.first_name || u.last_name) && <span className="text-[var(--text-dim)]"> · {[u.first_name, u.last_name].filter(Boolean).join(' ')}</span>}
                             </button>
                           ))
                         )}

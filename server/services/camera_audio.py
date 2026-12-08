@@ -66,6 +66,21 @@ def _hearable_ids(db: Session, user) -> set[int] | None:
     return {cid for (cid,) in owned.all()} | {cid for (cid,) in granted.all()}
 
 
+def may_hear_camera(db: Session, user, camera) -> bool:
+    """Both layers for hearing ``camera``, leaving out the camera's own audio
+    switch: what an assigner may pass on (services/camera_grants)."""
+    from services.camera_scope import can_view_camera
+
+    if user is None or not user_has_permission(user, LISTEN_PERMISSION):
+        return False
+    if user.is_superuser:
+        return True
+    hearable = _hearable_ids(db, user)
+    if hearable is not None and camera.id not in hearable:
+        return False
+    return camera.owner_id == user.id or can_view_camera(db, user, camera.id)
+
+
 def audible_camera_ids(db: Session, user) -> list[int]:
     """Ids of the cameras ``user`` may see AND hear, sorted."""
     from services.api_tokens import is_token_principal

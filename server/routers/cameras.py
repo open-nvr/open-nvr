@@ -2324,25 +2324,42 @@ async def hard_delete_camera(
     return summary
 
 
+def _assignable_camera(
+    camera_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> Camera:
+    """The camera, when the requester may give access to it: a superuser,
+    its owner, or a holder of cameras.assign who manages it (#1154)."""
+    from services.camera_grants import may_assign
+
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if camera is None or camera.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    if not may_assign(db, current_user, camera):
+        raise HTTPException(status_code=403, detail="Not enough permissions")
+    return camera
+
+
 @router.post("/{camera_id}/permissions", response_model=CameraPermissionResponse)
 def assign_camera_permission(
     camera_id: int,
     payload: CameraPermissionAssign,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(_assignable_camera),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     request: Request = None,
 ):
-    """Assign or update a user's permission for a camera (owner or superuser)."""
-    perm = CameraService.assign_permission(
-        db=db,
-        camera_id=camera.id,
-        target_user_id=payload.user_id,
-        can_view=payload.can_view,
-        can_manage=payload.can_manage,
-        requester_id=current_user.id,
-        can_hear=payload.can_hear,
-    )
+    """Give a user access to a camera, or change it. Nobody may give more
+    than they hold on the camera, nor change their own access."""
+    from services.camera_grants import GrantRefusedError, assign
+
+    try:
+        perm = assign(db, current_user, camera, payload.user_id,
+                      can_view=payload.can_view, can_manage=payload.can_manage,
+                      can_hear=payload.can_hear)
+    except GrantRefusedError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message) from e
     try:
         write_audit_log(
             db,
@@ -2352,8 +2369,8 @@ def assign_camera_permission(
             entity_id=camera_id,
             details={
                 "target_user_id": payload.user_id,
-                "can_view": payload.can_view,
-                "can_manage": payload.can_manage,
+                "can_view": bool(perm.can_view),
+                "can_manage": bool(perm.can_manage),
                 "can_hear": perm.can_hear is not False,
             },
             ip=request.client.host if request and request.client else None,
@@ -2367,12 +2384,12 @@ def assign_camera_permission(
 @router.get("/{camera_id}/permissions", response_model=list[CameraPermissionEntry])
 def list_camera_permissions(
     camera_id: int,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(_assignable_camera),
     db: Session = Depends(get_db),
 ):
     """Every grant on a camera — who may view it, who may manage it —
-    with the owner listed first. Owner or superuser (the same gate as
-    assigning); the assignment API was write-only before this, so an
+    with the owner listed first. The same gate as assigning; the
+    assignment API was write-only before this, so an
     admin could grant but never audit."""
     rows = (
         db.query(CameraPermission, User.username)
@@ -2401,15 +2418,18 @@ def list_camera_permissions(
 def revoke_camera_permission(
     camera_id: int,
     user_id: int,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(_assignable_camera),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     request: Request = None,
 ):
-    """Revoke a user's permission for a camera (owner or superuser)."""
-    success = CameraService.revoke_permission(
-        db, camera_id=camera_id, target_user_id=user_id, requester_id=current_user.id
-    )
+    """Take a user's access to a camera away."""
+    from services.camera_grants import GrantRefusedError, revoke
+
+    try:
+        success = revoke(db, current_user, camera, user_id)
+    except GrantRefusedError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message) from e
     if not success:
         raise HTTPException(status_code=404, detail="Permission not found")
     try:

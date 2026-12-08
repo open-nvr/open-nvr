@@ -82,12 +82,20 @@ NEW_PERMISSIONS_AUDIO: tuple[NewPermission, ...] = (
     NewPermission("live.audio", "Hear camera audio in the dashboard", backfill_from="live.view"),
 )
 
+#: Camera access delegation (#1154, step 4). A new ability: until now only a
+#: camera's owner or a superuser could give access to it, so nobody gains it
+#: on upgrade except through full_access.
+NEW_PERMISSIONS_CAMERA_RIGHTS: tuple[NewPermission, ...] = (
+    NewPermission("cameras.assign", "Assign camera access to users"),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
     *NEW_PERMISSIONS_UPDATE,
     *NEW_PERMISSIONS_WORKFLOWS,
     *NEW_PERMISSIONS_AUDIO,
+    *NEW_PERMISSIONS_CAMERA_RIGHTS,
 )
 
 
