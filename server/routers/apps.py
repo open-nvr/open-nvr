@@ -36,7 +36,6 @@ Routes (mounted under ``/api/v1``):
 
 import ipaddress
 import logging
-import secrets
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -56,6 +55,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_active_user, get_current_superuser, verify_token
 from core.database import get_db
 from core.permissions import RequirePermission
+from core.site_key import is_site_key
 from models import AppInstallIntent, InstalledApp, User
 from services.enrichment_backfill import FOOTAGE_APP_ID, forget_backfill_switch
 from services.app_keys import (
@@ -567,21 +567,6 @@ def validate_app_url(url: str) -> str | None:
 _optional_bearer = HTTPBearer(auto_error=False)
 
 
-def _internal_api_key() -> str:
-    """The shared secret SDK apps send in ``X-Internal-Api-Key``. Read
-    lazily from settings (same pattern as
-    ``services.kai_c_service.KaiCService._internal_api_key``) so tests
-    and dev setups that mutate the environment late still see it."""
-    try:
-        from core.config import settings
-
-        return settings.internal_api_key or ""
-    except Exception:
-        import os
-
-        return os.environ.get("INTERNAL_API_KEY", "")
-
-
 class PluginBootstrap:
     """A plugin's first registration with its bootstrap token
     (services/pro_features.py): it may register the one app id core's
@@ -639,8 +624,8 @@ def _service_or_user_principal(
             )
 
     if x_internal_api_key is not None:
-        expected = _internal_api_key()
-        if expected and secrets.compare_digest(x_internal_api_key, expected):
+        # Refused on requests through the public edge (core.site_key).
+        if is_site_key(x_internal_api_key, request):
             return None  # service identity
         # The SDK sends its one token as BOTH headers (it can't know
         # which kind the operator provisioned) — a non-matching key
@@ -2291,16 +2276,14 @@ class EgressAllowIn(BaseModel):
 @router.post("/egress/check")
 async def egress_check(
     payload: EgressCheckIn,
+    request: Request,
     x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
     db: Session = Depends(get_db),
 ):
     """The egress proxy's question — site key only. Answers
     ``{allowed, app_id, reason}``; a denial is logged, counted and, once
     per app and destination per hour, raised in the inbox."""
-    expected = _internal_api_key()
-    if not expected or not x_internal_api_key or not secrets.compare_digest(
-        x_internal_api_key, expected
-    ):
+    if not is_site_key(x_internal_api_key, request):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="invalid internal api key")
     return app_egress.check(db, payload.client_ip, payload.host, payload.port)

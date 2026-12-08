@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import binascii
 import logging
-import secrets
 from datetime import UTC, datetime
 from urllib.parse import quote as urlquote
 
@@ -35,6 +34,7 @@ from core.camera_source import is_publisher
 from core.config import settings
 from core.database import get_db, release
 from core.short_lived_token import ShortLivedTokenCache
+from core.site_key import is_site_key
 from models import (
     Camera,
     CameraConfig,
@@ -63,6 +63,7 @@ router = APIRouter(prefix="/internal/camera-agent", tags=["internal-camera-agent
 
 
 def _require_internal_key(
+    request: Request,
     x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
     x_internal_api_key_alt: str | None = Header(default=None, alias="X-Internal-API-Key"),
     db: Session = Depends(get_db),
@@ -84,9 +85,8 @@ def _require_internal_key(
                 detail="invalid or revoked app key",
             )
         return AppPrincipal(app_id=row.id)
-    expected = settings.internal_api_key
-    # Constant-time compare to avoid leaking the key via response timing.
-    if not expected or not supplied or not secrets.compare_digest(str(supplied), str(expected)):
+    # Constant-time; refused on requests through the public edge (core.site_key).
+    if not is_site_key(supplied, request):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid internal api key",

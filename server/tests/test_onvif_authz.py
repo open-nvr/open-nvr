@@ -10,8 +10,9 @@ the LAN, while the sibling ``/cameras/{id}/ptz/...`` routes correctly
 required ownership. The routes now require ownership, a CameraPermission
 grant (can_view for reads, can_manage for control) or superuser on a
 registered camera; onboarding an UNREGISTERED device (the Add Camera
-wizard's connect → profiles → stream-uri) still works for any active
-user, but PTZ against an unregistered IP is refused.
+wizard's connect → profiles → stream-uri) needs ``onvif.discover`` (it
+probes an arbitrary LAN address), and PTZ against an unregistered IP is
+refused.
 """
 
 from __future__ import annotations
@@ -190,11 +191,32 @@ def test_grants_are_tiered_view_versus_manage(harness):
                        params={**_CREDS, "action": "setPreset", "name": "x"}).status_code == 200
 
 
+def _grant_discover(factory):
+    session = factory()
+    session.add(Permission(id=2, name="onvif.discover", description="discover"))
+    session.add(RolePermission(role_id=1, permission_id=2))
+    session.commit()
+    session.close()
+
+
+def test_onboarding_an_unregistered_device_needs_onvif_discover(harness):
+    """Probing a device nobody has registered is discovery: without
+    onvif.discover a signed-in user cannot make core talk to an arbitrary
+    LAN address."""
+    client, state, _ = harness
+    _as(state, STRANGER)
+    assert client.post("/connect", params={"ip": NEW_IP, "username": "a",
+                                          "password": "b"}).status_code == 403
+    assert client.get(f"/camera/{NEW_IP}/profiles", params=_CREDS).status_code == 403
+    assert client.get(f"/camera/{NEW_IP}/stream-uri", params=_CREDS).status_code == 403
+
+
 def test_onboarding_an_unregistered_device_still_works_but_not_ptz(harness):
     """The Add Camera wizard: connect → profiles → stream-uri on a device
-    nobody has registered yet must keep working for any active user.
+    nobody has registered yet keeps working for a user with onvif.discover.
     Driving its PTZ is not onboarding."""
-    client, state, _ = harness
+    client, state, factory = harness
+    _grant_discover(factory)
     _as(state, STRANGER)
     assert client.post("/connect", params={"ip": NEW_IP, "username": "a",
                                           "password": "b"}).status_code == 200
@@ -216,6 +238,8 @@ def test_a_deleted_camera_does_not_grant_or_block(harness):
     _as(state, OWNER)
     assert client.post(f"/camera/{CAM_IP}/ptz/move", params={**_CREDS, "x": 0.5}).status_code == 403
     _as(state, STRANGER)
+    assert client.get(f"/camera/{CAM_IP}/profiles", params=_CREDS).status_code == 403
+    _grant_discover(factory)
     assert client.get(f"/camera/{CAM_IP}/profiles", params=_CREDS).status_code == 200
 
 
