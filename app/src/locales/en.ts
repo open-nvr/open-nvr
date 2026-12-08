@@ -587,6 +587,7 @@ export const translations: TranslationCatalog = {
   'camera.bulkPartial': '{{failed}} of {{total}} cameras could not be updated. The rest were.',
   'camera.canView': 'Can view',
   'camera.canManage': 'Can manage',
+  'camera.canHear': 'Can hear audio',
   'camera.camerasNoun': 'cameras',
   'camera.cameraNoun': 'camera',
   'camera.delete': 'Delete camera',

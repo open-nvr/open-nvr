@@ -2336,6 +2336,7 @@ def assign_camera_permission(
         can_view=payload.can_view,
         can_manage=payload.can_manage,
         requester_id=current_user.id,
+        can_hear=payload.can_hear,
     )
     try:
         write_audit_log(
@@ -2348,6 +2349,7 @@ def assign_camera_permission(
                 "target_user_id": payload.user_id,
                 "can_view": payload.can_view,
                 "can_manage": payload.can_manage,
+                "can_hear": payload.can_hear,
             },
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
@@ -2379,14 +2381,14 @@ def list_camera_permissions(
         owner = db.query(User).filter(User.id == camera.owner_id).first()
         out.append(CameraPermissionEntry(
             user_id=camera.owner_id, username=owner.username if owner else None,
-            can_view=True, can_manage=True, is_owner=True))
+            can_view=True, can_manage=True, can_hear=True, is_owner=True))
     for perm, username in rows:
         if perm.user_id == camera.owner_id:
             continue
         out.append(CameraPermissionEntry(
             user_id=perm.user_id, username=username,
             can_view=bool(perm.can_view), can_manage=bool(perm.can_manage),
-            is_owner=False))
+            can_hear=perm.can_hear is not False, is_owner=False))
     return out
 
 

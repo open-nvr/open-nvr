@@ -454,8 +454,9 @@ async def get_audio_access(
     current_user: User = Depends(get_current_active_user),
 ):
     """The cameras whose audio the caller may hear: visible to them, audio
-    on for the camera, and the caller holds ``live.audio``. The dashboard
-    mutes every other camera and hides its sound controls."""
+    on for the camera, and their grant on it allows hearing (``can_hear``;
+    owners and administrators always may). The dashboard mutes every other
+    camera and hides its sound controls."""
     from services.camera_audio import audible_camera_ids
 
     return {"camera_ids": audible_camera_ids(db, current_user)}

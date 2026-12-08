@@ -540,6 +540,7 @@ class CameraService:
         can_view: bool = True,
         can_manage: bool = False,
         requester_id: int = None,
+        can_hear: bool = True,
     ) -> CameraPermission:
         """Assign or update camera permission to a user. Only owner or superuser can assign."""
         camera = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -565,12 +566,14 @@ class CameraService:
         if perm:
             perm.can_view = can_view
             perm.can_manage = can_manage
+            perm.can_hear = can_hear
         else:
             perm = CameraPermission(
                 user_id=target_user_id,
                 camera_id=camera_id,
                 can_view=can_view,
                 can_manage=can_manage,
+                can_hear=can_hear,
             )
             db.add(perm)
         db.commit()

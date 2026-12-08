@@ -9,25 +9,28 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **Camera audio control.** An administrator can turn a camera's audio on or
-  off, and choose which users may hear camera audio.
+  off, and choose per camera which users may hear it.
   - Cameras → Actions: *Turn audio on* / *Turn audio off* for the selected
     cameras. Shown to administrators only; the API refuses anyone else (403).
-  - New permission *Listen to camera audio* (`live.audio`), granted per role.
+  - Camera grants gain *Can hear audio* next to *Can view* and *Can manage*
+    (Cameras → Actions → Assign permissions; `can_hear` on
+    `POST /api/v1/cameras/{id}/permissions`). It is on by default, so a user
+    can be given a camera's picture without its sound by unticking it. A
+    camera's owner and administrators always hear it.
   - Players (live view, dashboard wall, tour, playback, sync playback, alert
     and screening clips) stay muted, with no sound controls, for a camera whose
-    audio is off or for a user without the permission. Only the sound changes:
+    audio is off or that the user may not hear. Only the sound changes:
     video, recording, playback, export and detection work as before.
   - New endpoint `GET /api/v1/streams/audio-access` lists the cameras the
     signed-in user may hear.
-  - **Behaviour change:** existing cameras keep their audio on, but hearing it
-    is no longer part of watching live. After upgrading, only administrators
-    hear camera audio until a role is given *Listen to camera audio*.
+  - Nobody loses audio on upgrade: every camera and every existing grant
+    keeps its sound.
   - **Known limitation:** the restriction is applied in the dashboard players.
     The stream, recording and export URLs still carry the audio track, so a
     user who opens a stream URL in another player can still hear it.
     Removing audio on the server is a possible follow-up.
-  - Migration `c4e6a8b0d2f5` adds the nullable column `cameras.audio_enabled`
-    (NULL means on).
+  - Migration `c4e6a8b0d2f5` adds the nullable columns `cameras.audio_enabled`
+    and `camera_permissions.can_hear` (NULL means on / yes).
 
 - **Detection boxes in playback.** Recordings now play back with the boxes the
   live view drew: the detector's objects and the boxes of apps allowed to draw,

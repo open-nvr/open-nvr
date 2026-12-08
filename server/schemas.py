@@ -642,6 +642,9 @@ class CameraPermissionAssign(BaseModel):
     user_id: int
     can_view: bool = True
     can_manage: bool = False
+    # May hear the camera's audio. Sound only; defaults to yes, as watching a
+    # camera always included its sound.
+    can_hear: bool = True
 
 
 class RolePermissionsSet(BaseModel):
@@ -658,6 +661,7 @@ class CameraPermissionEntry(BaseModel):
     username: str | None = None
     can_view: bool
     can_manage: bool
+    can_hear: bool = True
     is_owner: bool = False
 
 
@@ -668,6 +672,13 @@ class CameraPermissionResponse(BaseModel):
     camera_id: int
     can_view: bool
     can_manage: bool
+    # NULL in the database means yes (grants from before the column).
+    can_hear: bool = True
+
+    @field_validator("can_hear", mode="before")
+    @classmethod
+    def _null_hear_means_yes(cls, v: bool | None) -> bool:
+        return True if v is None else v
 
     class Config:
         from_attributes = True

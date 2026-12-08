@@ -74,19 +74,11 @@ NEW_PERMISSIONS_WORKFLOWS: tuple[NewPermission, ...] = (
                   backfill_from="cameras.manage"),
 )
 
-# Hearing a camera used to come with live.view. It is now its own right,
-# deliberately NOT backfilled: on upgrade only administrators (full_access)
-# keep camera audio until someone grants it, which is the point.
-NEW_PERMISSIONS_AUDIO: tuple[NewPermission, ...] = (
-    NewPermission("live.audio", "Listen to camera audio"),
-)
-
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
     *NEW_PERMISSIONS_UPDATE,
     *NEW_PERMISSIONS_WORKFLOWS,
-    *NEW_PERMISSIONS_AUDIO,
 )
 
 

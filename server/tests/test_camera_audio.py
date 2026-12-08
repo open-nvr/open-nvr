@@ -1,7 +1,7 @@
 # Copyright (c) 2026 OpenNVR
 # Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
 """Camera audio control: a per-camera audio switch (administrators only) and
-the ``live.audio`` permission ("Listen to camera audio").
+a per-user, per-camera ``can_hear`` on camera grants.
 
 Only the sound is controlled: these tests also check that the switch leaves
 the rest of the camera alone.
@@ -27,8 +27,10 @@ def _with_streams(env):
     return env
 
 
-def _add_user(env, username, perms):
-    """A non-superuser with a role holding exactly ``perms``."""
+def _add_user(env, username, perms, hear=None):
+    """A non-superuser with a role holding exactly ``perms``, granted
+    cameras 1-3. ``hear`` maps a camera id to its grant's ``can_hear``
+    (unset = the column's default)."""
     m = env.models
     s = env.Session()
     try:
@@ -48,8 +50,10 @@ def _add_user(env, username, perms):
         s.add(user)
         s.flush()
         for cid in (1, 2, 3):
+            extra = {"can_hear": hear[cid]} if hear and cid in hear else {}
             s.add(m.CameraPermission(user_id=user.id, camera_id=cid, can_view=True,
-                                     can_manage=bool({"cameras.manage", "full_access"} & set(perms))))
+                                     can_manage=bool({"cameras.manage", "full_access"} & set(perms)),
+                                     **extra))
         s.commit()
     finally:
         s.close()
@@ -63,6 +67,14 @@ def _give_camera(env, username, cid):
         uid = s.query(m.User).filter_by(username=username).one().id
         s.query(m.Camera).filter_by(id=cid).update({"owner_id": uid})
         s.commit()
+    finally:
+        s.close()
+
+
+def _user_id(env, username):
+    s = env.Session()
+    try:
+        return s.query(env.models.User).filter_by(username=username).one().id
     finally:
         s.close()
 
@@ -146,26 +158,67 @@ def test_superuser_hears_every_camera_with_audio_on(env):
     assert _audio_ids(env, "admin") == [1, 3]
 
 
-def test_user_without_the_permission_hears_nothing(env):
+def test_a_grant_hears_by_default(env):
+    # vera is granted camera 3 from before can_hear existed: she keeps its
+    # sound, as watching a camera always included it.
     _with_streams(env)
-    # vera can view camera 3 and watch live, but holds no live.audio.
-    assert _audio_ids(env, "vera") == []
+    assert _audio_ids(env, "vera") == [3]
 
 
-def test_granted_role_hears_only_cameras_it_can_see_with_audio_on(env):
+def test_can_hear_is_set_per_camera(env):
     _with_streams(env)
-    _add_user(env, "lena", ["cameras.view", "live.view", "live.audio"])
-    assert _audio_ids(env, "lena") == [1, 2, 3]
+    _add_user(env, "lena", ["cameras.view", "live.view"], hear={2: False})
+    assert _audio_ids(env, "lena") == [1, 3]
     env.client.put("/api/v1/cameras/3", json={"audio_enabled": False},
                    headers=env.jwt("admin"))
-    assert _audio_ids(env, "lena") == [1, 2]
+    assert _audio_ids(env, "lena") == [1]
     s = env.Session()
     try:
         s.query(env.models.CameraPermission).filter_by(camera_id=1).delete()
         s.commit()
     finally:
         s.close()
-    assert _audio_ids(env, "lena") == [2]
+    assert _audio_ids(env, "lena") == []
+
+
+def test_null_can_hear_reads_as_yes(env):
+    _with_streams(env)
+    _add_user(env, "nina", ["cameras.view"], hear={1: None, 2: None, 3: None})
+    assert _audio_ids(env, "nina") == [1, 2, 3]
+
+
+def test_owner_hears_own_camera_whatever_the_grant(env):
+    _with_streams(env)
+    _add_user(env, "omar", ["cameras.view"], hear={1: False, 2: False, 3: False})
+    assert _audio_ids(env, "omar") == []
+    _give_camera(env, "omar", 2)
+    assert _audio_ids(env, "omar") == [2]
+
+
+def test_full_access_role_hears_whatever_the_grant(env):
+    _with_streams(env)
+    _add_user(env, "fay", ["full_access"], hear={1: False, 2: False, 3: False})
+    assert _audio_ids(env, "fay") == [1, 2, 3]
+
+
+def test_assigning_a_grant_sets_can_hear(env):
+    _with_streams(env)
+    _add_user(env, "gus", ["cameras.view"])
+    uid = _user_id(env, "gus")
+    r = env.client.post("/api/v1/cameras/1/permissions",
+                        json={"user_id": uid, "can_view": True, "can_hear": False},
+                        headers=env.jwt("admin"))
+    assert r.status_code == 200, r.text
+    assert r.json()["can_hear"] is False
+    assert _audio_ids(env, "gus") == [2, 3]
+    rows = env.client.get("/api/v1/cameras/1/permissions", headers=env.jwt("admin")).json()
+    assert next(x for x in rows if x["user_id"] == uid)["can_hear"] is False
+    # Leaving it out means yes, as watching a camera always included its sound.
+    r = env.client.post("/api/v1/cameras/1/permissions",
+                        json={"user_id": uid, "can_view": True},
+                        headers=env.jwt("admin"))
+    assert r.status_code == 200 and r.json()["can_hear"] is True
+    assert _audio_ids(env, "gus") == [1, 2, 3]
 
 
 def test_null_column_reads_as_on(env):
@@ -187,35 +240,9 @@ def test_audio_access_needs_sign_in(env):
     assert env.client.get("/api/v1/streams/audio-access").status_code == 401
 
 
-# ── the permission ────────────────────────────────────────────────────
+def test_no_role_permission_is_added():
+    # Hearing is per camera grant, not a role permission: an upgrade adds
+    # nothing to the role catalogue and takes no audio from anyone.
+    from services.permission_catalog import UPGRADE_PATH_PERMISSIONS
 
-
-def test_permission_is_seeded_for_admins_only():
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
-
-    from core.database import Base
-    from models import Permission, Role, RolePermission
-    from services.permission_catalog import NEW_PERMISSIONS_AUDIO, seed_new_permissions
-
-    assert [p.name for p in NEW_PERMISSIONS_AUDIO] == ["live.audio"]
-    assert NEW_PERMISSIONS_AUDIO[0].backfill_from is None
-    eng = create_engine("sqlite://")
-    Base.metadata.create_all(eng, tables=[Role.__table__, Permission.__table__,
-                                          RolePermission.__table__])
-    db = sessionmaker(bind=eng)()
-    live = Permission(name="live.view", description="live")
-    operator = Role(name="operator")
-    db.add_all([live, operator])
-    db.flush()
-    db.add(RolePermission(role_id=operator.id, permission_id=live.id))
-    db.commit()
-
-    created = {name for name, _g, _s in seed_new_permissions(db)}
-    assert "live.audio" in created
-    audio = db.query(Permission).filter_by(name="live.audio").one()
-    assert audio.description == "Listen to camera audio"
-    # Watching live no longer means hearing: nobody is granted it on upgrade.
-    assert db.query(RolePermission).filter_by(permission_id=audio.id).count() == 0
-    db.close()
-    eng.dispose()
+    assert "live.audio" not in {p.name for p in UPGRADE_PATH_PERMISSIONS}

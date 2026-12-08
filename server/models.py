@@ -451,6 +451,10 @@ class CameraPermission(Base):
     camera_id = Column(Integer, ForeignKey("cameras.id"), nullable=False, index=True)
     can_view = Column(Boolean, default=True)
     can_manage = Column(Boolean, default=False)
+    # Whether this user may hear the camera's audio (services/camera_audio).
+    # Sound only: what they see is unchanged. NULL = yes, so every grant from
+    # before the column keeps its audio and the additive self-heal can add it.
+    can_hear = Column(Boolean, nullable=True, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships

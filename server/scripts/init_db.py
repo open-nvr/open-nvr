@@ -28,7 +28,6 @@ from core.config import settings
 from core.database import SessionLocal, init_db
 from models import Permission, Role, RolePermission, User
 from services.permission_catalog import (
-    NEW_PERMISSIONS_AUDIO,
     NEW_PERMISSIONS_HA,
     NEW_PERMISSIONS_UPDATE,
     NEW_PERMISSIONS_WORKFLOWS,
@@ -193,8 +192,7 @@ def create_initial_data():
         # descriptions are also the upgrade-path seed (main.py). Grant rules
         # preserve behaviour: nobody gains or loses an ability on upgrade.
         # OpenNVR updates (UPD-301): admins only, like every new ability.
-        for _perm in (*NEW_PERMISSIONS_HA, *NEW_PERMISSIONS_UPDATE, *NEW_PERMISSIONS_WORKFLOWS,
-                      *NEW_PERMISSIONS_AUDIO):
+        for _perm in (*NEW_PERMISSIONS_HA, *NEW_PERMISSIONS_UPDATE, *NEW_PERMISSIONS_WORKFLOWS):
             get_or_create_perm(_perm.name, _perm.description)
 
         # Helper to set role permissions (replace)

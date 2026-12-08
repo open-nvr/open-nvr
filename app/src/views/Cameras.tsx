@@ -338,6 +338,9 @@ export function Cameras() {
   const [usersLoading, setUsersLoading] = useState(false)
   const [bulkCanView, setBulkCanView] = useState(true)
   const [bulkCanManage, setBulkCanManage] = useState(false)
+  // May hear the camera's audio. On by default: watching a camera has always
+  // included its sound; untick to give this user the picture only.
+  const [bulkCanHear, setBulkCanHear] = useState(true)
 
   // Edit/Create state
   const [editing, setEditing] = useState<Camera | null>(null)
@@ -1098,13 +1101,14 @@ export function Cameras() {
       let failed = 0
       for (const id of ids) {
         try {
-          await apiService.assignCameraPermission(id, { user_id: Number(bulkUserId), can_view: bulkCanView, can_manage: bulkCanManage })
+          await apiService.assignCameraPermission(id, { user_id: Number(bulkUserId), can_view: bulkCanView, can_manage: bulkCanManage, can_hear: bulkCanHear })
         } catch { failed++ }
       }
       setShowBulkAssign(false)
       clearSelection()
       if (failed) showError(t('camera.bulkPartial', { failed, total: ids.length }))
       else showSuccess('Bulk assign completed')
+      queryClient.invalidateQueries({ queryKey: ['camera-audio-access'] })
     } catch (e: any) {
       showError(extractApiError(e, 'Bulk assign failed'))
     } finally {
@@ -1413,6 +1417,7 @@ export function Cameras() {
               <div className="flex items-center gap-4">
                 <Checkbox className="!items-center !text-[13px]" label={t('camera.canView')} checked={bulkCanView} onChange={(e) => setBulkCanView(e.target.checked)} />
                 <Checkbox className="!items-center !text-[13px]" label={t('camera.canManage')} checked={bulkCanManage} onChange={(e) => setBulkCanManage(e.target.checked)} />
+                <Checkbox className="!items-center !text-[13px]" label={t('camera.canHear')} checked={bulkCanHear} onChange={(e) => setBulkCanHear(e.target.checked)} />
               </div>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => setShowBulkAssign(false)}>{t('common.cancel')}</Button>
