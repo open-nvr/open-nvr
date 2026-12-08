@@ -446,3 +446,18 @@ async def get_whip_session(
         "token_type": "Bearer",
         "expires_in_seconds": PUBLISH_TOKEN_MINUTES * 60,
     }
+
+
+@router.get("/audio-access")
+async def get_audio_access(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The cameras whose audio the caller may hear: visible to them, audio
+    on for the camera, the caller holds ``live.audio``, and their grant on
+    it allows hearing (``can_hear``; owners and administrators always pass
+    that one). The dashboard mutes every other camera and hides its sound
+    controls."""
+    from services.camera_audio import audible_camera_ids
+
+    return {"camera_ids": audible_camera_ids(db, current_user)}

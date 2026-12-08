@@ -59,7 +59,7 @@ import { ClipDownloadPanel, clipJobRunning, type ClipJob } from '../components/C
 import { useAuth } from '../auth/AuthContext'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { warmHls } from '../lib/loadHls'
-import { useCameraAspects, useFootageForCameras, useRecordingsByDate, useSegmentsForCameras, type FootageResponse } from '../lib/queries'
+import { useCameraAspects, useCameraAudio, useFootageForCameras, useRecordingsByDate, useSegmentsForCameras, type FootageResponse } from '../lib/queries'
 import { localDateKey, localDayEnd, localDayStart, todayLocalKey } from '../lib/time'
 import { useSnackbar } from '../components/Snackbar'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
@@ -263,6 +263,7 @@ export function SyncPlayback() {
   const [playing, setPlaying] = useState(false)
   const [rateIdx, setRateIdx] = useState(RATE_1X)
   const [muted, setMuted] = useState(false)
+  const canHear = useCameraAudio()
   // Detection boxes kept with the recordings — the playback twin of Live
   // View's switch, remembered on its own. On by default: reviewing what
   // was detected, and when, is what they are for.
@@ -1007,13 +1008,18 @@ export function SyncPlayback() {
             </IconBtn>
           </div>
 
-          <IconBtn title={muted ? 'Unmute selected camera' : 'Mute'} onClick={() => setMuted((m) => !m)}>
-            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-          </IconBtn>
-          {activeCam && (
-            <span className="text-[11px] text-[var(--text-dim)] truncate max-w-32" title={`Audio: ${activeCam.camera_name}`}>
-              {activeCam.camera_name}
-            </span>
+          {/* No sound controls for a camera this viewer may not hear. */}
+          {canHear(activeId) && (
+            <>
+              <IconBtn title={muted ? 'Unmute selected camera' : 'Mute'} onClick={() => setMuted((m) => !m)}>
+                {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              </IconBtn>
+              {activeCam && (
+                <span className="text-[11px] text-[var(--text-dim)] truncate max-w-32" title={`Audio: ${activeCam.camera_name}`}>
+                  {activeCam.camera_name}
+                </span>
+              )}
+            </>
           )}
 
           <div className="flex-1" />

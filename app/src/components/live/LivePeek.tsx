@@ -11,6 +11,7 @@ import { VideoPlayer } from '../VideoPlayer'
 import { useCameraStatus } from '../../hooks/useCameraStatus'
 import { detectionsPreferred } from '../../lib/detectionFeed'
 import { OverlayLayersButton } from './OverlayLayersButton'
+import { useCameraAudio } from '../../lib/queries'
 
 type PeekCamera = {
   name: string
@@ -35,6 +36,7 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
   // Same version as every other surface, so peek can pick up a warm
   // connection (lib/liveStreams) and leave one behind.
   const { version: streamVersion } = useCameraStatus(cameraId)
+  const canHear = useCameraAudio()
   const info = useQuery({
     queryKey: ['tour-stream', cameraId],
     queryFn: async () => (await apiService.getTourStreamInfo(cameraId)).data as { urls?: { webrtc?: string; hls?: string }; token?: string },
@@ -47,6 +49,7 @@ export function LivePeek({ cameraId, cam, onClose, footer }: {
       <div className="aspect-video bg-black" data-testid="tour-live-peek">
         {info.data?.urls ? (
           <VideoPlayer
+            noAudio={!canHear(cameraId)}
             mode="live"
             chrome="controls"
             keepWarm

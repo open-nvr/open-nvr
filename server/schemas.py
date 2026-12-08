@@ -552,6 +552,9 @@ class CameraUpdate(BaseModel):
     is_active: bool | None = None
     # Tier-0 object detection on/off; the camera keeps recording either way.
     detection_enabled: bool | None = None
+    # Camera audio on/off for everyone (administrators only). Sound only:
+    # video, recording and detection are unaffected.
+    audio_enabled: bool | None = None
     # Where detections come from: "opennvr", "camera" (its own analytics
     # become alerts, Tier-0 paused on it) or "both".
     analytics_source: Literal["opennvr", "camera", "both"] | None = None
@@ -650,6 +653,11 @@ class CameraPermissionAssign(BaseModel):
     user_id: int
     can_view: bool = True
     can_manage: bool = False
+    # May hear the camera's audio. Sound only. Left out (or null): a new grant
+    # gets yes, as watching a camera always included its sound, and an
+    # existing grant keeps its value, so a client that does not know the
+    # field never undoes an administrator's restriction.
+    can_hear: bool | None = None
 
 
 class RolePermissionsSet(BaseModel):
@@ -666,6 +674,7 @@ class CameraPermissionEntry(BaseModel):
     username: str | None = None
     can_view: bool
     can_manage: bool
+    can_hear: bool = True
     is_owner: bool = False
 
 
@@ -676,6 +685,13 @@ class CameraPermissionResponse(BaseModel):
     camera_id: int
     can_view: bool
     can_manage: bool
+    # NULL in the database means yes (grants from before the column).
+    can_hear: bool = True
+
+    @field_validator("can_hear", mode="before")
+    @classmethod
+    def _null_hear_means_yes(cls, v: bool | None) -> bool:
+        return True if v is None else v
 
     class Config:
         from_attributes = True
@@ -923,6 +939,14 @@ class CameraResponse(CameraBase):
     @field_validator("detection_enabled", mode="before")
     @classmethod
     def _null_detection_means_on(cls, v: bool | None) -> bool:
+        return True if v is None else v
+
+    # NULL in the database means on (cameras from before the column).
+    audio_enabled: bool = True
+
+    @field_validator("audio_enabled", mode="before")
+    @classmethod
+    def _null_audio_means_on(cls, v: bool | None) -> bool:
         return True if v is None else v
 
     # NULL means OpenNVR's own detection (cameras from before the column).

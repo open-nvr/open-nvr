@@ -28,6 +28,7 @@ import { extractApiError } from '../../lib/apiError'
 import { Button, Skeleton } from '../../components/ui'
 import { VideoPlayer } from '../../components/VideoPlayer'
 import type { Screening } from '../../services/guardScanService'
+import { useCameraAudio } from '../../lib/queries'
 
 /** Seconds of run-up and run-out around the screening itself, so the
  *  first and last wand pass are not clipped at their own edges. */
@@ -85,6 +86,7 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
   // would lock them out of playback entirely, and the lockout would
   // look like "playback is broken" rather than "you have too many
   // sessions open".
+  const canHear = useCameraAudio()
   const sessionIdRef = useRef<string | null>(null)
   sessionIdRef.current = session.data?.session_id ?? sessionIdRef.current
   useEffect(() => () => {
@@ -148,6 +150,7 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
         <Note>{extractApiError(session.error, 'Could not open the footage.')}</Note>
       ) : session.data?.needs_remux && session.data.browser_mp4_url ? (
         <VideoPlayer
+          noAudio={!canHear(cameraId)}
           mode="playback"
           mp4Url={session.data.browser_mp4_url}
           preferredPlaybackType="mp4"
@@ -155,6 +158,7 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
         />
       ) : session.data?.manifest_url ? (
         <VideoPlayer
+          noAudio={!canHear(cameraId)}
           mode="playback"
           hlsPlaybackUrl={session.data.manifest_url}
           className="h-48 w-full"

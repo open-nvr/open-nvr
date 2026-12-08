@@ -159,6 +159,10 @@ export interface VideoPlayerProps {
   displayAspectOverride?: AspectOverride | null
   /** Core camera id — needed to subscribe this tile to its live tracks. */
   cameraId?: number | null
+  /** The viewer may not hear this camera (camera audio is off, or they do
+      not hold "Listen to camera audio"): the video stays muted and the
+      mute/volume controls are hidden. The picture is unaffected. */
+  noAudio?: boolean
   /** Draw Tier-0 bounding boxes with label + score over the video.
       Live mode only; costs nothing when false (no canvas, no socket). */
   showDetections?: boolean
@@ -233,6 +237,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       overlay,
       displayAspectOverride,
       cameraId = null,
+      noAudio = false,
       showDetections = false,
       overlayScope,
       chrome = 'full',
@@ -298,8 +303,13 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     // WebRTC reached `connected` at least once on this mount.
     const everConnectedRef = useRef(false)
     const [isPlaying, setIsPlaying] = useState(false)
-    const [isMuted, setIsMuted] = useState(muted)
-    const [volume, setVolume] = useState(muted ? 0 : 1)
+    const [isMuted, setIsMuted] = useState(muted || noAudio)
+    const [volume, setVolume] = useState(muted || noAudio ? 0 : 1)
+    const noAudioRef = useRef(noAudio)
+    noAudioRef.current = noAudio
+    useEffect(() => {
+      if (noAudio && videoRef.current) videoRef.current.muted = true
+    }, [noAudio])
     const [currentTime, setCurrentTime] = useState(0)
     const [duration, setDuration] = useState(0)
     const [buffered, setBuffered] = useState(0)
@@ -909,7 +919,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       setError(null)
 
       const el = videoRef.current
-      el.muted = isMuted
+      el.muted = isMuted || noAudioRef.current
       el.autoplay = autoPlay
 
       // Build HLS URL with JWT token as query parameter (MediaMTX requirement)
@@ -1032,7 +1042,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       // Use 'auto' preload to start buffering immediately
       // Combined with server-side range request optimization, this allows faster playback
       el.preload = 'auto'
-      el.muted = isMuted
+      el.muted = isMuted || noAudioRef.current
       
       // Start playback as soon as we can (don't wait for full buffer)
       const onCanPlay = () => {
@@ -1090,7 +1100,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       setError(null)
 
       const el = videoRef.current
-      el.muted = isMuted
+      el.muted = isMuted || noAudioRef.current
       el.autoplay = autoPlay
 
       // Prefer hls.js: it fetches our #EXT-X-BYTERANGE VOD fragments as exact
@@ -1312,6 +1322,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       const onWaiting = () => setIsLoading(true)
       const onCanPlay = () => setIsLoading(false)
       const onVolumeChange = () => {
+        // Whatever unmuted it (a stream setup, a key), it stays silent.
+        if (noAudioRef.current && !el.muted) { el.muted = true; return }
         setIsMuted(el.muted)
         setVolume(el.volume)
       }
@@ -1416,6 +1428,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       if (videoRef.current) videoRef.current.muted = true
     }
     const handleUnmute = () => {
+      if (noAudioRef.current) return
       if (videoRef.current) {
         videoRef.current.muted = false
         if (volume === 0) {
@@ -1425,6 +1438,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       }
     }
     const handleVolumeChange = (vol: number) => {
+      if (noAudioRef.current) return
       if (videoRef.current) {
         videoRef.current.volume = vol
         videoRef.current.muted = vol === 0
@@ -1769,7 +1783,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
               ref={videoRef}
               className={`block w-full h-full ${cover ? 'object-cover' : stretched ? 'object-fill' : 'object-contain'}`}
               playsInline
-              muted={isMuted}
+              muted={isMuted || noAudio}
               autoPlay={autoPlay}
               crossOrigin="anonymous"
               preload={mode === 'playback' ? 'metadata' : 'auto'}
@@ -1934,6 +1948,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
             isLive={isLive}
             isPlaying={isPlaying}
             isMuted={isMuted}
+            noAudio={noAudio}
             volume={volume}
             currentTime={currentTime}
             duration={duration}

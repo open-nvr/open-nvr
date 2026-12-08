@@ -8,6 +8,37 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Camera audio control.** An administrator can mute a camera's audio in
+  OpenNVR's players, and choose per camera which users may hear it.
+  - Cameras → Actions: *Mute audio in OpenNVR* / *Unmute audio in OpenNVR*
+    for the selected cameras. Shown to administrators only; the API refuses
+    anyone else (403). A muted camera shows an *Audio muted* badge in the
+    camera list. Recordings and exports keep the sound: to stop recording
+    it, turn the microphone off on the camera.
+  - Who may hear works in two layers, like managing a camera: the new
+    permission *Hear camera audio* (`live.audio`) says whether a user may
+    hear camera audio at all, and *Can hear audio* on a camera grant says on
+    which cameras (Cameras → Actions → Assign permissions; `can_hear` on
+    `POST /api/v1/cameras/{id}/permissions`; on for a new grant when left out,
+    unchanged on an existing one). A user hears a
+    camera only when both allow it. A camera's owner and administrators pass
+    the per-camera check on every camera they can see.
+  - Players (live view, dashboard wall, tour, playback, sync playback, alert
+    and screening clips) stay muted, with no sound controls, for a camera whose
+    audio is off or that the user may not hear. Only the sound changes:
+    video, recording, playback, export and detection work as before.
+  - New endpoint `GET /api/v1/streams/audio-access` lists the cameras the
+    signed-in user may hear.
+  - Nobody loses audio on upgrade: every role that can watch live
+    (`live.view`) is given `live.audio`, and every camera and existing grant
+    keeps its sound.
+  - **Known limitation:** the restriction is applied in the dashboard players.
+    The stream, recording and export URLs still carry the audio track, so a
+    user who opens a stream URL in another player can still hear it.
+    Removing audio on the server is a possible follow-up.
+  - Migration `c4e6a8b0d2f5` adds the nullable columns `cameras.audio_enabled`
+    and `camera_permissions.can_hear` (NULL means on / yes).
+
 - **Alarm sound per user.** An administrator can turn the alarm sound off for
   one account, under Access Control → Users (*Alarm sound* column, on by
   default for every existing and new account).

@@ -24,6 +24,7 @@ import { useMemo } from 'react'
 import { QueryClient, keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { apiService } from './apiService'
 import type { AspectOverride } from './aspect'
+import { canHearCamera } from './cameraAudio'
 import { todayLocalKey } from './time'
 import { alertsInboxService, type InboxAlert } from '../services/alertsInboxService'
 
@@ -120,6 +121,20 @@ export function useCameras(
     // this the table would blank out and remount on every keystroke pause.
     placeholderData: keepPreviousData,
   })
+}
+
+/**
+ * Whether this user may hear a camera's sound: `(cameraId) => boolean`.
+ * One shared request for every player on the page (lib/cameraAudio.ts).
+ */
+export function useCameraAudio(): (cameraId: number | null | undefined) => boolean {
+  const { data } = useQuery({
+    queryKey: ['camera-audio-access'],
+    queryFn: async () => (await apiService.getAudioAccess()).data.camera_ids as number[],
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  })
+  return (cameraId) => canHearCamera(data, cameraId)
 }
 
 /**

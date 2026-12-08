@@ -44,7 +44,7 @@ import { useVideoSize } from '../hooks/useVideoAspect'
 import { AspectFrame } from './VideoPlayer'
 import { ZoomSurface } from './ZoomSurface'
 import { loadHls, warmHls } from '../lib/loadHls'
-import { useCameraSegments } from '../lib/queries'
+import { useCameraAudio, useCameraSegments } from '../lib/queries'
 import { localDayEnd, localDayStart } from '../lib/time'
 import { PlaybackTimeline, type TimelineSegment } from './PlaybackTimeline'
 
@@ -174,6 +174,18 @@ export function PlaybackConsole({
   const [isPlaying, setIsPlaying] = useState(false)
   const [rateIdx, setRateIdx] = useState(RATE_1X)
   const [muted, setMuted] = useState(false)
+  // A viewer who may not hear this camera gets the picture only: kept muted,
+  // no sound button. A ref, so the answer arriving does not reload the clip.
+  // Until the answer arrives every camera reads as silent, so the clip may
+  // start muted; when hearing turns out to be allowed, the video follows the
+  // viewer's own mute state again instead of staying silent behind an
+  // "unmuted" button.
+  const noAudio = !useCameraAudio()(cameraId)
+  const noAudioRef = useRef(noAudio)
+  noAudioRef.current = noAudio
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = muted || noAudio
+  }, [noAudio, muted])
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [buffering, setBuffering] = useState(false)
 
@@ -348,7 +360,7 @@ export function PlaybackConsole({
       const startAtOffset = () => {
         if (token !== loadTokenRef.current) return
         el.playbackRate = SPEEDS[rateIdx]
-        el.muted = muted
+        el.muted = muted || noAudioRef.current
         if (startOffsetSec > 0.05) {
           try {
             el.currentTime = startOffsetSec
@@ -388,7 +400,7 @@ export function PlaybackConsole({
               endMs: fileStartMs + (el.duration || 0) * 1000,
             }
             el.playbackRate = SPEEDS[rateIdx]
-            el.muted = muted
+            el.muted = muted || noAudioRef.current
             if (initialTimeSec > 0.05) {
               try {
                 // Never seek to the exact end: an at-end start would fire
@@ -590,7 +602,7 @@ export function PlaybackConsole({
 
   const toggleMute = () => {
     const el = videoRef.current
-    if (!el) return
+    if (!el || noAudioRef.current) return
     el.muted = !el.muted
     setMuted(el.muted)
   }
@@ -819,9 +831,11 @@ export function PlaybackConsole({
               </IconBtn>
             </div>
 
-            <IconBtn title={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
-              {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-            </IconBtn>
+            {!noAudio && (
+              <IconBtn title={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+                {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </IconBtn>
+            )}
 
             <button
               title={clipMode ? 'Exit clip mode' : 'Clip / export'}

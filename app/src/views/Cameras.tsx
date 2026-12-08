@@ -117,6 +117,8 @@ type Camera = {
   // Tier-0 object detection; false = off (e.g. switched off from Home
   // Assistant). The camera keeps streaming and recording either way.
   detection_enabled?: boolean
+  // Camera audio; false = off for everyone. Only the sound is affected.
+  audio_enabled?: boolean
   deleted_at?: string | null
   mediamtx_provisioned?: boolean | null
   // Live connectivity as tracked by the recorder (MediaMTX path ready AND
@@ -208,6 +210,8 @@ export function Cameras() {
   const { t } = useTranslation()
   const { hasPermission, isSuperuser } = usePermissions()
   const canManageCameras = hasPermission('cameras.manage')
+  // Administrators only (the server refuses everyone else).
+  const canSwitchAudio = hasPermission('full_access')
   // Pausing needs recordings.pause AND the site's opt-in; resuming is open
   // to camera managers too, so nobody is stuck with a paused camera.
   const canPause = hasPermission('recordings.pause')
@@ -334,6 +338,9 @@ export function Cameras() {
   const [usersLoading, setUsersLoading] = useState(false)
   const [bulkCanView, setBulkCanView] = useState(true)
   const [bulkCanManage, setBulkCanManage] = useState(false)
+  // May hear the camera's audio. On by default: watching a camera has always
+  // included its sound; untick to give this user the picture only.
+  const [bulkCanHear, setBulkCanHear] = useState(true)
 
   // Edit/Create state
   const [editing, setEditing] = useState<Camera | null>(null)
@@ -674,6 +681,7 @@ export function Cameras() {
         {(canManageCameras || canPause || canResume) && selected.size > 0 && (
           <CameraBulkMenu
             canManage={canManageCameras}
+            canAudio={canSwitchAudio}
             canPause={showPause}
             canResume={canResume}
             disabled={mutating}
@@ -786,6 +794,9 @@ export function Cameras() {
                   <span className="truncate text-sm font-medium" title={c.name}>{c.name}</span>
                   {c.is_active && c.detection_enabled === false && (
                     <Badge variant="warning" className="shrink-0" title={t('cameras.detectionOffHint')}>{t('cameras.detectionOff')}</Badge>
+                  )}
+                  {c.audio_enabled === false && (
+                    <Badge variant="neutral" className="shrink-0" title={t('cameras.audioMutedHint')}>{t('cameras.audioMuted')}</Badge>
                   )}
                   {c.escalation?.status === 'proposed' && (
                     <Badge variant="warning" className="shrink-0" title={t('cameras.escalationProposedHint')}>{t('cameras.escalationProposed')}</Badge>
@@ -1028,6 +1039,17 @@ export function Cameras() {
           (c) => (c.detection_enabled !== false) === on,
         )
       }
+      case 'audio-on':
+      case 'audio-off': {
+        const on = action === 'audio-on'
+        await runBulk(
+          (c) => apiService.updateCamera(c.id, { audio_enabled: on }),
+          t(on ? 'cameraBulk.audioOnDone' : 'cameraBulk.audioOffDone', { count }),
+          (c) => (c.audio_enabled !== false) === on,
+        )
+        queryClient.invalidateQueries({ queryKey: ['camera-audio-access'] })
+        return
+      }
       case 'activate':
         return runBulk(
           (c) => apiService.updateCamera(c.id, { is_active: true }),
@@ -1082,13 +1104,14 @@ export function Cameras() {
       let failed = 0
       for (const id of ids) {
         try {
-          await apiService.assignCameraPermission(id, { user_id: Number(bulkUserId), can_view: bulkCanView, can_manage: bulkCanManage })
+          await apiService.assignCameraPermission(id, { user_id: Number(bulkUserId), can_view: bulkCanView, can_manage: bulkCanManage, can_hear: bulkCanHear })
         } catch { failed++ }
       }
       setShowBulkAssign(false)
       clearSelection()
       if (failed) showError(t('camera.bulkPartial', { failed, total: ids.length }))
       else showSuccess('Bulk assign completed')
+      queryClient.invalidateQueries({ queryKey: ['camera-audio-access'] })
     } catch (e: any) {
       showError(extractApiError(e, 'Bulk assign failed'))
     } finally {
@@ -1397,6 +1420,7 @@ export function Cameras() {
               <div className="flex items-center gap-4">
                 <Checkbox className="!items-center !text-[13px]" label={t('camera.canView')} checked={bulkCanView} onChange={(e) => setBulkCanView(e.target.checked)} />
                 <Checkbox className="!items-center !text-[13px]" label={t('camera.canManage')} checked={bulkCanManage} onChange={(e) => setBulkCanManage(e.target.checked)} />
+                <Checkbox className="!items-center !text-[13px]" label={t('camera.canHear')} checked={bulkCanHear} onChange={(e) => setBulkCanHear(e.target.checked)} />
               </div>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => setShowBulkAssign(false)}>{t('common.cancel')}</Button>
@@ -1488,6 +1512,9 @@ export function Cameras() {
                       <span className="truncate font-medium" title={c.name}>{c.name}</span>
                       {c.is_active && c.detection_enabled === false && (
                         <Badge variant="warning" className="shrink-0" title={t('cameras.detectionOffHint')}>{t('cameras.detectionOff')}</Badge>
+                      )}
+                      {c.audio_enabled === false && (
+                        <Badge variant="neutral" className="shrink-0" title={t('cameras.audioMutedHint')}>{t('cameras.audioMuted')}</Badge>
                       )}
                     </div>
                     {deviceLine && (

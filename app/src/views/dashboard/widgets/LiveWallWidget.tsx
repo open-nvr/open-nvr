@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CameraOff, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Minimize2, Pause, Play, Plus, Tv } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useTranslation } from '../../../i18n'
-import { useCameras, type CameraItem } from '../../../lib/queries'
+import { useCameras, type CameraItem, useCameraAudio } from '../../../lib/queries'
 import { apiService } from '../../../lib/apiService'
 import { rebaseToCurrentOrigin } from '../../../lib/streamUrl'
 import { useCameraStatus } from '../../../hooks/useCameraStatus'
@@ -92,6 +92,7 @@ function LiveTile({ cam, spotlit, onSpotlight, playing }: {
   const usingSub = preferSub && !!sub
   const whep = rebaseToCurrentOrigin(usingSub ? sub : info.data?.urls?.webrtc)
   const hls = rebaseToCurrentOrigin(info.data?.urls?.hls)
+  const canHear = useCameraAudio()
   const onError = useCallback((msg: string) => {
     // A 404 on the substream while the camera itself is up means this
     // camera has no substream path: use the main stream instead.
@@ -106,6 +107,7 @@ function LiveTile({ cam, spotlit, onSpotlight, playing }: {
       {live && playing && (whep || hls) ? (
         <div className="absolute inset-0">
         <VideoPlayer
+          noAudio={!canHear(cam.id)}
           key={`${cam.id}-${version}-${usingSub ? 's' : 'm'}`}
           mode="live"
           keepWarm

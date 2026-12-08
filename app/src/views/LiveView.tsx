@@ -47,7 +47,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useSnackbar } from '../components/Snackbar'
 import { Modal } from '../components/Modal'
 import { useConfirm } from '../components/ui/ConfirmDialog'
-import { useCameras } from '../lib/queries'
+import { useCameras, useCameraAudio } from '../lib/queries'
 import { MiniSegment, STATE_INK, type CamState } from './dashboard/WidgetFrame'
 import { clsx } from 'clsx'
 import { firstAvailableLayoutId, PREDEFINED_LAYOUTS, resolveLayout, type LayoutDefinition } from '../lib/liveLayouts'
@@ -746,6 +746,7 @@ function Tile({
   // its own, so REC and the dot follow the recorder without a remount.
   const cams = useCameras()
   const listed = cams.data?.cameras?.find((c) => c.id === cameraId)
+  const canHear = useCameraAudio()
   const rec = listed?.recording_state
   const state: CamState =
     effectiveConnectivity === 'offline' ? 'offline'
@@ -760,6 +761,7 @@ function Tile({
       <div className="absolute inset-0">
         {hasLink ? (
           <VideoPlayer
+            noAudio={!canHear(cameraId)}
             key={`${cameraId}-${streamVersion}`}
             ref={playerRef}
             mode="live"

@@ -117,8 +117,14 @@ def test_upgrade_grants_ptz_to_exactly_the_live_view_roles(db):
 
     # UPD-301 adds system.update on the same upgrade path, for admins only;
     # the workflow permissions have their own test below.
-    assert {name for name, _g, _s in created} == HA_NAMES | {"system.update"} | WORKFLOW_NAMES
+    assert {name for name, _g, _s in created} == (
+        HA_NAMES | {"system.update"} | WORKFLOW_NAMES | {"live.audio"})
     assert dict((n, g) for n, g, _s in created)["ptz.control"] == 2
+    # Camera audio (#1149) follows live.view the same way: nobody loses sound.
+    assert dict((n, g) for n, g, _s in created)["live.audio"] == 2
+    assert "live.audio" in _perms_of(db, roles["operator"])
+    assert "live.audio" in _perms_of(db, roles["viewer"])
+    assert "live.audio" not in _perms_of(db, roles["archivist"])
 
     assert "ptz.control" in _perms_of(db, roles["operator"])
     assert "ptz.control" in _perms_of(db, roles["viewer"])

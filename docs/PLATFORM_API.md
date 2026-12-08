@@ -78,6 +78,7 @@ developer or integrator usually needs:
 | `cameras.view` / `cameras.manage` | Read cameras / create, update, delete cameras and their assignments |
 | `recordings.view` / `recordings.manage` | Playback / retention and deletion |
 | `live.view` | Live streams |
+| `live.audio` | Hearing camera audio in the dashboard players, together with the camera grant's `can_hear` (see *Per-camera access*). Given to every role with `live.view` on upgrade |
 | `alerts.view` / `alerts.manage` | The inbox / acknowledging and policy |
 | `ai.view` / `ai.manage` | Adapters and models / configuring them, granting adapter permissions |
 | `byom.manage` | Uploading and managing custom models |
@@ -116,10 +117,19 @@ Every camera has an owner; other users see it only through a grant.
 
 | | Route |
 |---|---|
-| Grant / update | `POST /cameras/{id}/permissions` — `{"user_id", "can_view", "can_manage"}` |
+| Grant / update | `POST /cameras/{id}/permissions` — `{"user_id", "can_view", "can_manage", "can_hear"}` |
 | List grants | `GET /cameras/{id}/permissions` |
 | Revoke | `DELETE /cameras/{id}/permissions/{user_id}` |
 | Check | `GET /cameras/{id}/permissions/check` |
+| Cameras I may hear | `GET /streams/audio-access` — `{"camera_ids": [...]}` |
+
+`can_hear` lets the user hear the camera's audio, if their
+role also holds `live.audio`; otherwise the dashboard plays the camera muted
+and hides its sound controls. Left out, a new grant gets `true` and an
+existing grant keeps its value. The owner and administrators pass the
+`can_hear` check on every camera they can see, and an administrator can turn
+a camera's audio off for everyone with `audio_enabled` on `PUT /cameras/{id}`.
+This is a dashboard setting: the stream URLs still carry the audio track.
 
 Owner or superuser may grant. The scope this produces is applied
 everywhere a camera appears — timeline, recordings, occupancy, alerts,
