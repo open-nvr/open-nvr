@@ -117,6 +117,7 @@ from models import (  # noqa: E402
     RolePermission,
     SkillAssignment,
     User,
+    UserExtraRole,
     UserPermissionOverride,
 )
 from routers import apps as apps_router  # noqa: E402
@@ -160,6 +161,7 @@ def _make_app():
             User.__table__,
             # Loaded with every user: the permission rule reads them (#1154).
             UserPermissionOverride.__table__,
+            UserExtraRole.__table__,
             # The app list and the config poll both report each app's
             # camera picks, which live in the claim table.
             Camera.__table__,

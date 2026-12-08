@@ -49,6 +49,15 @@ superusers by that path.
 | List / read | `GET /users/`, `GET /users/{id}` | `users.view` |
 | Update | `PUT /users/{id}` | superuser; `PUT /users/me` for yourself |
 | Deactivate / reactivate | `DELETE /users/{id}`, `POST /users/{id}/activate` | superuser |
+| Permissions, with why | `GET /users/{id}/permissions` — each permission's `effective`, `source` (`superuser`, `override:allow`, `override:deny`, `role:<name>`, `none`) and `override`; `roles` lists every role held | superuser |
+| Per-user permissions | `PUT /users/{id}/permission-overrides` — `{"<permission>": "allow" \| "deny" \| "inherit"}`; all entries are checked before any is applied | superuser |
+| Extra roles | `PUT /users/{id}/roles` — `{"extra_role_ids": [...]}`, set exactly | superuser |
+
+A user has one primary role (`role_id`) and may hold extra roles
+(`extra_role_ids` / `extra_role_names` on the user). They hold the
+permissions of all their roles added together; a per-user allow or deny
+then decides over the roles, and a deny beats `full_access`. A role held
+by anyone, as primary or extra, cannot be deleted.
 
 `UserCreate` / `UserUpdate` carry `is_superuser`. Minting or promoting
 a superuser, or demoting one, requires the **caller's current TOTP

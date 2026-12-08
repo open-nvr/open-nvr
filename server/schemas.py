@@ -866,6 +866,10 @@ class UserResponse(UserBase):
     # Per-user permission overrides on the account (#1154): the users list
     # marks accounts whose permissions differ from their role's.
     permission_override_count: int = 0
+    # Roles held besides the primary one (#1154 step 6); the user holds
+    # the permissions of all their roles added together.
+    extra_role_ids: list[int] = []
+    extra_role_names: list[str] = []
     # The site's two-step sign-in policy requires this account to have a
     # second factor (services.mfa_policy).
     mfa_required: bool = True
