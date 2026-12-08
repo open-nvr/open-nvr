@@ -332,9 +332,10 @@ is settled; only the address is pending.
 Making the domain subject real needs two changes together, which is why
 it has not happened by accident: the dispatcher must dual-publish, AND
 per-app NATS permissions must grant it. `nats_users.app_permissions`
-allows `opennvr.events.>` only to apps whose manifest declares
-`provides`, so an app that fires alerts without providing a vertical
-would be denied on every publish.
+allows an app to publish only the event families its `provides`
+capabilities stand for (`PROVIDES_PUBLISHES` in that module), so an app
+that fires alerts without providing a matching vertical would be denied
+on every publish.
 
 ### `access.decided.v1`
 

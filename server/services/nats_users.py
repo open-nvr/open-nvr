@@ -27,9 +27,12 @@ Permissions (v1 — the manifest is the source of truth):
   ``opennvr.events.plate.recognized.>``). This is where
   ``requires_scopes`` stops being an audit row and becomes a wall.
 * publish: the app's OWN alert subjects (``opennvr.alerts.app.<id>.>``),
-  and the domain-event tree only for apps that ``provides`` a skill
-  (they are producers by declaration). ``_INBOX.>`` both ways for
-  request/reply.
+  and on the domain-event tree only the event families its ``provides``
+  capabilities stand for (``PROVIDES_PUBLISHES``), plus
+  ``overlay.boxes`` for an app that declares ``overlay``. Not the whole
+  tree: consumers act on these events (a gate relay closes on
+  ``access.decided``), so an app that counts people must not be able to
+  publish a gate decision. ``_INBOX.>`` both ways for request/reply.
 """
 from __future__ import annotations
 
@@ -51,6 +54,40 @@ _SCOPE_RE = re.compile(r"^events:([a-z0-9_]+(?:\.[a-z0-9_]+)*)$")
 #: bus carries detections for all cameras, as it always has.
 BASE_SUBSCRIBE = ("opennvr.inference.>", "opennvr.tier0.>", "opennvr.alerts.>", "_INBOX.>")
 BASE_PUBLISH = ("_INBOX.>",)
+
+
+#: The domain-event families (``<domain>.<event>``, every version and
+#: camera) an app may publish, by the capability its manifest ``provides``.
+#: A capability that is not listed publishes no domain event. Add a row
+#: when an app starts publishing a contracted event
+#: (docs/EVENT_CONTRACTS.md); tests/test_nats_event_publish_scope.py holds
+#: the shipped apps to this table.
+PROVIDES_PUBLISHES: dict[str, tuple[str, ...]] = {
+    "vehicles": ("access.decided",),
+    "attendance": ("access.decided",),
+    "society": ("access.decided",),
+    "guard_scan": ("screening.completed",),
+    "occupancy": ("occupancy.changed", "occupancy.heatmap", "occupancy.footfall"),
+    "loitering": ("occupancy.footfall",),
+    "crossings": ("occupancy.footfall",),
+}
+#: What an app that declares ``overlay`` may publish, whatever it provides.
+OVERLAY_FAMILY = "overlay.boxes"
+
+
+def event_families(manifest: dict[str, Any] | None) -> list[str]:
+    """The domain-event families this manifest may publish, in a stable
+    order."""
+    manifest = manifest if isinstance(manifest, dict) else {}
+    provides = manifest.get("provides")
+    families: list[str] = []
+    for capability in ([provides] if isinstance(provides, str) else provides or []):
+        for family in PROVIDES_PUBLISHES.get(str(capability), ()):
+            if family not in families:
+                families.append(family)
+    if manifest.get("overlay") is True and OVERLAY_FAMILY not in families:
+        families.append(OVERLAY_FAMILY)
+    return families
 
 
 def _subject_ok(subject: str) -> bool:
@@ -90,8 +127,8 @@ def app_permissions(app_id: str, manifest: dict[str, Any] | None) -> dict[str, l
                 subscribe.append(subject)
 
     publish.append(f"opennvr.alerts.app.{_alert_token(app_id)}.>")
-    if manifest.get("provides"):
-        publish.append("opennvr.events.>")
+    for family in event_families(manifest):
+        publish.append(f"opennvr.events.{family}.>")
     return {"publish": publish, "subscribe": subscribe}
 
 

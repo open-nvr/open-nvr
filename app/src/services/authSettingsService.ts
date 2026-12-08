@@ -15,6 +15,7 @@ export type MailSettings = {
   username: string
   from_address: string
   from_name: string
+  site_url: string
   has_password: boolean
   configured: boolean
 }

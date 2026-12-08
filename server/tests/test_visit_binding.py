@@ -363,6 +363,68 @@ def test_an_app_cannot_attach_a_claim_to_a_camera_it_does_not_hold(db,
     assert names == ["priya"], "the refused claim was written anyway"
 
 
+def test_an_app_cannot_write_or_remove_text_on_a_camera_it_does_not_hold(db, monkeypatch):
+    """The same hole one route over: ``events/text`` took an app key and
+    never looked at the app's cameras. The words it stores are what search
+    shows an operator as fact, so an app could put them on any visit on
+    the site, or take the platform's own caption off one."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from core.config import settings
+    from core.database import get_db
+    from models import EventText
+    from routers import internal_camera_agent as ica
+    from services import audit_service
+    from services.app_keys import AppPrincipal
+
+    mine = _visit(db, cam=1)
+    theirs = _visit(db, cam=2)
+    db.add(EventText(event_id=theirs.id, caption="a person at the back door", source="captioner"))
+    db.commit()
+
+    audited: list[dict] = []
+    monkeypatch.setattr(audit_service, "audit_request",
+                        lambda _db, _request, **kw: audited.append(kw))
+    who = {"principal": AppPrincipal(app_id="door-app")}
+    app = FastAPI()
+    app.include_router(ica.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[ica._require_internal_key] = lambda: who["principal"]
+    monkeypatch.setattr(ica, "_app_roster",
+                        lambda _db, p: {1} if isinstance(p, AppPrincipal) else None)
+    client = TestClient(app)
+    url = "/internal/camera-agent/events/text"
+
+    # Outside its cameras: refused as if the visit did not exist, for a
+    # write and for the empty write that deletes.
+    assert client.post(url, json={"event_id": theirs.id, "caption": "FORGED"}).status_code == 404
+    assert client.post(url, json={"event_id": theirs.id}).status_code == 404
+    db.expire_all()
+    assert db.get(EventText, theirs.id).caption == "a person at the back door"
+    assert audited == []
+
+    # On its own camera it writes and retracts, and each is in the audit log.
+    assert client.post(url, json={"event_id": mine.id, "caption": "a courier"}).status_code == 204
+    db.expire_all()
+    assert db.get(EventText, mine.id).caption == "a courier"
+    assert client.post(url, json={"event_id": mine.id}).status_code == 204
+    db.expire_all()
+    assert db.get(EventText, mine.id) is None
+    assert [(a["action"], a["entity_id"], a["details"]) for a in audited] == [
+        ("event_text.write", mine.id, {"app_id": "door-app", "camera_id": 1}),
+        ("event_text.delete", mine.id, {"app_id": "door-app", "camera_id": 1}),
+    ]
+
+    # The platform's own enricher (the site key) is not narrowed, and its
+    # one-caption-per-visit writes are not audit rows.
+    who["principal"] = None
+    audited.clear()
+    assert client.post(url, json={"event_id": theirs.id, "caption": "two people"}).status_code == 204
+    db.expire_all()
+    assert db.get(EventText, theirs.id).caption == "two people" and audited == []
+
+
 # ── the busy camera ──────────────────────────────────────────────────
 #
 # Containment used to be decided in Python over the 64 most recent

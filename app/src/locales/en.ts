@@ -358,6 +358,8 @@ export const translations: TranslationCatalog = {
   'authSettings.smtpPassword': 'Password',
   'authSettings.fromAddress': 'From address',
   'authSettings.fromName': 'From name',
+  'authSettings.siteUrl': 'Site address',
+  'authSettings.siteUrlHelp': 'Links in mail, such as a password reset link, start with this address. Use the address people open OpenNVR at.',
   'authSettings.testTo': 'Send a test to…',
   'authSettings.sendTest': 'Send test',
   'authSettings.mailTestSent': 'Test message sent',

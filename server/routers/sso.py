@@ -67,6 +67,44 @@ def _public_origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
+def _mail_link_origin(request: Request, db: Session) -> str | None:
+    """The address a link in a MAIL starts with, or None when the site has
+    none it can trust.
+
+    A reset link carries a token that sets the account's password, and the
+    request that asks for it is anonymous, so the link is never built on
+    that request's Host or X-Forwarded-Host: whoever sends the request
+    chooses those, and the token would be mailed to the account's owner
+    inside a link to the sender's own server. In order:
+
+    1. ``PUBLIC_HOSTNAME``, the name the site's certificate is issued for;
+    2. the site address an administrator saved with the mail settings;
+    3. the request's own host when it is a private or loopback IP address
+       written as a number, which is how a site on a LAN with neither of
+       the above is reached (100.64.0.0/10 counts: it is not routed on the
+       internet, and it is where a site reached over a Tailscale-style
+       tunnel lives). A name is not accepted here: it can resolve to one
+       address for this check and to another for the reader.
+    """
+    if settings.public_hostname.strip():
+        return f"https://{settings.public_hostname.strip()}"
+    saved = mailer.load(db).get("site_url")
+    if saved:
+        return str(saved)
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    origin = _public_origin(request)
+    try:
+        address = ipaddress.ip_address(urlsplit(origin).hostname or "")
+    except ValueError:
+        return None
+    if address.is_unspecified:
+        return None
+    local = address.is_private or address.is_loopback or address in ipaddress.ip_network("100.64.0.0/10")
+    return origin if local else None
+
+
 def _token_pair(db: Session, request: Request, response: Response, user: User, method: str) -> dict[str, Any]:
     from core.auth import create_access_token, create_refresh_token
     from routers.auth import _enroll_device, _token_claims
@@ -156,7 +194,13 @@ async def forgot_password(body: ForgotBody, request: Request, db: Session = Depe
     user = db.query(User).filter(User.email == str(body.email).lower()).first() \
         or db.query(User).filter(User.email == str(body.email)).first()
     if user is not None and user.is_active and (user.auth_provider or "local") == "local":
-        link = f"{_public_origin(request)}/reset-password?token={reset_token_for(user)}"
+        origin = _mail_link_origin(request, db)
+        if origin is None:
+            logger.warning(
+                "password reset mail not sent: this site has no address to put in the link. "
+                "Set the Site address under Access Control > Authentication > Mail server, or set PUBLIC_HOSTNAME.")
+            return {"ok": True, "mail_configured": True}
+        link = f"{origin}/reset-password?token={reset_token_for(user)}"
         text = (f"Hello {user.first_name or user.username},\n\n"
                 f"Someone asked to reset the OpenNVR password for this address. If that was you, "
                 f"open this link within {RESET_TTL_MINUTES} minutes:\n\n{link}\n\n"

@@ -22,6 +22,7 @@ Handles CRUD operations for cameras with proper authentication and ownership che
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import (
@@ -315,25 +316,32 @@ require_ptz_control = RequirePermission("ptz.control")
 
 
 def _reject_external_camera_hosts(camera_create) -> None:
-    """403 unless every host this create would dial is on the operator's
-    own network. Covers ``ip_address`` and the host inside ``rtsp_url``,
-    which are separate caller-controlled inputs reached by different code
-    paths.
+    """403 unless every host this create or edit would dial is on the
+    operator's own network. Covers ``ip_address`` and the hosts inside
+    ``rtsp_url`` and ``substream_url``, which are separate caller-controlled
+    inputs reached by different code paths (MediaMTX pulls from both URLs).
+
+    ``camera_create`` is a CameraCreate, or any object with those three
+    attributes (an edit passes only the fields it changes).
 
     A webcam has no host: CameraCreate refuses an address or URL for one
     and stores the placeholder, which is never dialled."""
     if getattr(camera_create, "source_type", None) == SOURCE_PUBLISHER:
         return
     hosts: list[tuple[str, str]] = []
-    if camera_create.ip_address:
+    if getattr(camera_create, "ip_address", None):
         hosts.append(("ip_address", str(camera_create.ip_address)))
-    if camera_create.rtsp_url:
+    for field in ("rtsp_url", "substream_url"):
+        url = getattr(camera_create, field, None)
+        if not url:
+            continue
         try:
-            parsed = urlparse(str(camera_create.rtsp_url))
+            parsed = urlparse(str(url))
+            hostname = parsed.hostname
         except Exception:
-            raise HTTPException(status_code=400, detail="rtsp_url is not a valid URL")
-        if parsed.hostname:
-            hosts.append(("rtsp_url", parsed.hostname))
+            raise HTTPException(status_code=400, detail=f"{field} is not a valid URL")
+        if hostname:
+            hosts.append((field, hostname))
 
     for field, host in hosts:
         if not _host_is_internal(host):
@@ -1639,6 +1647,19 @@ async def update_camera(
             from services.native_analytics import apply_source
             source_change = apply_source(camera, update_fields.pop("analytics_source"))
             update_fields.pop("detection_enabled", None)
+        # The same rule as on create: an edit must not point the camera at a
+        # host outside the operator's network (MediaMTX and the server's own
+        # probes then dial it). Only the address fields this edit changes are
+        # checked, so a camera that already sits on such an address can still
+        # be renamed or paused.
+        if not is_publisher(camera):
+            _moved = {
+                f: update_fields[f]
+                for f in ("ip_address", "rtsp_url", "substream_url")
+                if update_fields.get(f) and update_fields[f] != getattr(camera, f)
+            }
+            if _moved:
+                _reject_external_camera_hosts(SimpleNamespace(**_moved))
         for field, value in update_fields.items():
             setattr(camera, field, value)
 

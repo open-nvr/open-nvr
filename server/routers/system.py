@@ -284,10 +284,18 @@ async def list_system_events(
     ]
 
     if include_camera_alerts and not event_type:
+        # Camera events only for cameras the caller may see: these rows
+        # carry the camera's name and what its recording is doing.
+        from services.camera_scope import scope_query, visible_camera_ids
+
         cam_rows = (
-            db.query(CameraEvent, Camera.name)
-            .outerjoin(Camera, Camera.id == CameraEvent.camera_id)
-            .filter(CameraEvent.event_type.in_(["recording_stalled", "recording_degraded"]))
+            scope_query(
+                db.query(CameraEvent, Camera.name)
+                .outerjoin(Camera, Camera.id == CameraEvent.camera_id)
+                .filter(CameraEvent.event_type.in_(["recording_stalled", "recording_degraded"])),
+                CameraEvent.camera_id,
+                visible_camera_ids(db, current_user),
+            )
             .order_by(CameraEvent.id.desc())
             .limit(limit)
             .all()

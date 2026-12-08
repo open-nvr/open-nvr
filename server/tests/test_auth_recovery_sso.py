@@ -171,9 +171,11 @@ def test_forgot_says_nothing_without_mail_and_sends_a_single_use_link_with_it(en
     monkeypatch.setattr(mailer, "send", fake_send)
     r = env.client.put("/api/v1/auth-settings/mail", json={"host": "smtp.example.test", "port": 587,
                                                            "security": "starttls", "from_address": "nvr@example.test",
-                                                           "username": "nvr", "password": "s3cret"},
+                                                           "username": "nvr", "password": "s3cret",
+                                                           "site_url": "https://nvr.example.test/"},
                        headers=_auth("root"))
     assert r.status_code == 200 and r.json()["configured"] is True and r.json()["has_password"] is True
+    assert r.json()["site_url"] == "https://nvr.example.test"
     assert "password" not in r.json()
     assert env.client.get("/api/v1/auth/recovery-options").json()["email_reset"] is True
 
@@ -196,6 +198,84 @@ def test_forgot_says_nothing_without_mail_and_sends_a_single_use_link_with_it(en
     env.db.expire_all()
     row = env.db.query(User).filter_by(username="plain").one()
     assert core_auth.verify_password("Fresh!passw0rd1", row.hashed_password) and row.token_version == 1
+
+
+def _mail_on(env, monkeypatch, **extra):
+    sent: list[str] = []
+
+    async def fake_send(db, to, subject, text):
+        sent.append(text)
+
+    monkeypatch.setattr(mailer, "send", fake_send)
+    r = env.client.put("/api/v1/auth-settings/mail",
+                       json={"host": "smtp.example.test", "from_address": "nvr@example.test", **extra},
+                       headers=_auth("root"))
+    assert r.status_code == 200, r.text
+    return sent
+
+
+def _forgot(env, **headers):
+    sso_router._forgot_calls.clear()
+    r = env.client.post("/api/v1/auth/forgot", json={"email": "plain@example.com"}, headers=headers)
+    assert r.json() == {"ok": True, "mail_configured": True}
+
+
+def test_the_reset_link_is_not_built_on_what_the_request_says_its_host_is(env, monkeypatch):
+    """The reset request is anonymous, and its Host and X-Forwarded-Host
+    are the sender's to choose. A link built on them mails the account's
+    owner a working reset token inside a link to the sender's server."""
+    sent = _mail_on(env, monkeypatch, site_url="https://nvr.example.test")
+    _forgot(env, **{"X-Forwarded-Host": "attacker.example", "X-Forwarded-Proto": "https"})
+    _forgot(env, Host="attacker.example")
+    _forgot(env, Origin="https://attacker.example")
+    assert len(sent) == 3
+    for text in sent:
+        assert "attacker.example" not in text
+        assert "https://nvr.example.test/reset-password?token=" in text
+
+
+def test_with_no_site_address_a_named_host_gets_no_link_and_a_lan_address_does(env, monkeypatch):
+    sent = _mail_on(env, monkeypatch)
+    # A name is the sender's word and nothing else: no mail at all, and the
+    # answer does not say so.
+    _forgot(env, Host="attacker.example")
+    _forgot(env, **{"X-Forwarded-Host": "attacker.example"})
+    _forgot(env, Host="8.8.8.8")
+    _forgot(env, Host="0.0.0.0")
+    assert sent == []
+    # A site opened by its LAN address, with nothing configured, still works.
+    _forgot(env, Host="192.168.1.20:8443", **{"X-Forwarded-Proto": "https"})
+    assert len(sent) == 1 and "https://192.168.1.20:8443/reset-password?token=" in sent[0]
+    # So does one reached over a tunnel's 100.64.0.0/10 address.
+    _forgot(env, Host="100.115.30.123")
+    assert len(sent) == 2 and "://100.115.30.123/reset-password?token=" in sent[1]
+
+
+def test_public_hostname_decides_the_reset_link_before_anything_else(env, monkeypatch):
+    from core.config import settings
+
+    sent = _mail_on(env, monkeypatch, site_url="https://old.example.test")
+    monkeypatch.setattr(settings, "public_hostname", "cameras.example.org")
+    _forgot(env, Host="attacker.example")
+    assert len(sent) == 1 and "https://cameras.example.org/reset-password?token=" in sent[0]
+
+
+@pytest.mark.parametrize("bad", [
+    "nvr.example.test", "ftp://nvr.example.test", "https://nvr.example.test/login",
+    "https://user:pw@nvr.example.test", "https://nvr.example.test?x=1", "https://", "javascript:alert(1)",
+])
+def test_the_site_address_is_a_scheme_and_a_host_and_nothing_else(env, bad):
+    r = env.client.put("/api/v1/auth-settings/mail", json={"site_url": bad}, headers=_auth("root"))
+    assert r.status_code == 422, (bad, r.text)
+    assert env.client.get("/api/v1/auth-settings/mail", headers=_auth("root")).json()["site_url"] == ""
+
+
+def test_the_site_address_keeps_its_port_and_is_the_administrators_to_set(env):
+    r = env.client.put("/api/v1/auth-settings/mail", json={"site_url": "http://192.168.1.20:8080/"},
+                       headers=_auth("root"))
+    assert r.status_code == 200 and r.json()["site_url"] == "http://192.168.1.20:8080"
+    assert env.client.put("/api/v1/auth-settings/mail", json={"site_url": "https://x.example"},
+                          headers=_auth("plain")).status_code == 403
 
 
 def test_reset_link_expires(env):

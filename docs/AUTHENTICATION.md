@@ -133,6 +133,13 @@ The link opens `/reset-password`; a new password there follows the site
 password policy, ends the account's other sessions, and clears a
 lockout. Single sign-on accounts have no password to reset.
 
+The link starts with the site's own address, never with what the request
+for it says: `PUBLIC_HOSTNAME` when it is set, else the *Site address*
+saved with the mail server, else the address the site was opened at when
+that is a private IP address written as a number. A site that people open
+by a name, with neither of the first two set, sends no reset mail and
+says so in the log: set the Site address.
+
 ## Administrator reset
 
 Access Control → Users → Edit → *New password*, with the administrator's

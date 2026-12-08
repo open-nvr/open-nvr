@@ -302,6 +302,26 @@ def test_sub_tap_cameras_get_a_playback_url_for_the_main_stream(client, monkeypa
     assert cams["cam3"]["playback_url"] is None, "no sub tap, detection already sees the main stream"
 
 
+def test_an_app_is_never_handed_the_admin_playback_token(client, monkeypatch):
+    """The listing's playback token names no path: it reads, publishes and
+    plays back every camera and reaches MediaMTX's control API. The
+    platform's own pipeline holds it; an app holding it would have every
+    camera on the site, whatever its roster says."""
+    monkeypatch.setattr(internal_router, "_playback_token_once", lambda: "ADMIN")
+    monkeypatch.setattr(internal_router, "_mint_mediamtx_jwt", lambda **_k: "scoped")
+    monkeypatch.setattr(settings, "mediamtx_playback_url", "http://mediamtx:9996")
+    monkeypatch.setattr(internal_router, "_app_roster", lambda _db, _p: {1, 3})
+    cams = _cams(client)
+    assert set(cams) == {"cam1", "cam3"}
+    assert cams["cam1"]["source"] == "mediamtx-sub", "the branch that used to add the token"
+    assert cams["cam1"]["playback_url"] is None
+    assert "ADMIN" not in str(cams), "the admin token reached an app in some other field"
+    # The platform's pipeline still gets it.
+    monkeypatch.setattr(internal_router, "_app_roster", lambda _db, _p: None)
+    monkeypatch.setattr(internal_router, "_mint_mediamtx_jwt", lambda: None)
+    assert "jwt=ADMIN" in _cams(client)["cam1"]["playback_url"]
+
+
 def test_no_playback_token_means_no_playback_url(client, monkeypatch):
     monkeypatch.setattr(internal_router, "_playback_token_once", lambda: None)
     assert _cams(client)["cam1"]["playback_url"] is None

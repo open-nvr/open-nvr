@@ -713,7 +713,16 @@ async def recording_status(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    """Get recording status for a camera."""
+    """Get recording status for a camera the caller may view.
+
+    A camera outside the caller's scope answers 404, the same as one that
+    does not exist, so the route does not say which camera ids are in use.
+    """
+    from services.camera_scope import can_view_camera
+
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if camera is None or not can_view_camera(db, current_user, camera_id):
+        raise HTTPException(status_code=404, detail="Camera not found")
     try:
         status = await MediaMtxAdminService.get_recording_status(camera_id, db)
         return {
@@ -722,11 +731,12 @@ async def recording_status(
             "status": "active" if status.get("recording_enabled", False) else "stopped",
         }
     except Exception as e:
+        recording_logger.warning(f"Recording status for camera {camera_id} failed: {e}")
         return {
             "camera_id": camera_id,
             "recording_enabled": False,
             "status": "error",
-            "error": str(e),
+            "error": "Recording status is unavailable",
         }
 
 

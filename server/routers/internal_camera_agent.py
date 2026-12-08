@@ -25,6 +25,7 @@ from fastapi import (
     Header,
     HTTPException,
     Query,
+    Request,
     status,
 )
 from pydantic import BaseModel
@@ -635,6 +636,7 @@ class EventTextIn(BaseModel):
 @router.post("/events/text", status_code=204)
 async def ingest_event_text(
     payload: EventTextIn,
+    request: Request,
     principal=Depends(_require_internal_key),
     db: Session = Depends(get_db),
 ):
@@ -655,6 +657,14 @@ async def ingest_event_text(
     row = db.get(TimelineEvent, int(payload.event_id))
     if row is None:
         raise HTTPException(status_code=404, detail="unknown event")
+    # An APP key writes text only on a camera it was given, as for
+    # descriptors below: these words are shown to operators as fact, so an
+    # app must not be able to put them on, or take them off, another
+    # camera's visit. 404, not 403: whether the visit exists is not the
+    # app's business either.
+    roster = _app_roster(db, principal)
+    if roster is not None and row.camera_id not in roster:
+        raise HTTPException(status_code=404, detail="unknown event")
     caption = (payload.caption or "").strip() or None
     attributes = (payload.attributes or "").strip() or None
     existing = db.get(EventText, row.id)
@@ -662,6 +672,7 @@ async def ingest_event_text(
         if existing is not None:
             db.delete(existing)
             db.commit()
+            _audit_app_event_text(db, request, principal, row, "event_text.delete")
         return None
     if existing is None:
         existing = EventText(event_id=row.id)
@@ -671,7 +682,20 @@ async def ingest_event_text(
     existing.source = (payload.source or "")[:60] or None
     existing.updated_at = datetime.now(UTC)
     db.commit()
+    _audit_app_event_text(db, request, principal, row, "event_text.write")
     return None
+
+
+def _audit_app_event_text(db: Session, request: Request, principal, row, action: str) -> None:
+    """An audit row when an APP changes a visit's text. The platform's own
+    enricher writes one caption per visit and is not audited here: its rows
+    would bury everything else in the log."""
+    if not isinstance(principal, AppPrincipal):
+        return
+    from services.audit_service import audit_request
+
+    audit_request(db, request, action=action, entity_type="timeline_event", entity_id=row.id,
+                  details={"app_id": principal.app_id, "camera_id": row.camera_id})
 
 
 class DescriptorIn(BaseModel):
@@ -1313,8 +1337,11 @@ def list_camera_agent_sources(
                 # track's best crop was seen (playback.py), instead of the
                 # nearest decoded keyframe. One admin playback token per
                 # listing (the playback server authorises on it, as core's
-                # own playback fetches do).
-                playback_token = _playback_token_once()
+                # own playback fetches do). For the platform's pipeline
+                # only, never an app: that token names no path, so it reads,
+                # publishes and plays back every camera and reaches
+                # MediaMTX's control API, which would undo the app's roster.
+                playback_token = None if is_app else _playback_token_once()
                 if settings.mediamtx_playback_url and playback_token:
                     playback_url = (f"{settings.mediamtx_playback_url.rstrip('/')}/get"
                                     f"?path={stream_name}&jwt={urlquote(playback_token, safe='.')}")

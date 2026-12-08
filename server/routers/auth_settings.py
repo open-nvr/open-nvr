@@ -40,6 +40,9 @@ class MailSettingsUpdate(BaseModel):
     password: str | None = Field(None, max_length=255)      # "" keeps, null clears
     from_address: str | None = Field(None, max_length=255)
     from_name: str | None = Field(None, max_length=100)
+    #: Where a reader of a mail reaches this site: links in mail (password
+    #: reset) are built on it, never on what a request says its host is.
+    site_url: str | None = Field(None, max_length=255)
 
 
 @router.get("/mail")
@@ -50,7 +53,10 @@ async def get_mail(db: Session = Depends(get_db), _: Any = Depends(get_current_s
 @router.put("/mail")
 async def put_mail(payload: MailSettingsUpdate, request: Request, db: Session = Depends(get_db),
                    user: Any = Depends(get_current_superuser)):
-    out = mailer.save(db, payload.model_dump(exclude_unset=True))
+    try:
+        out = mailer.save(db, payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     _audit(db, request, user, "mail", {k: ("***" if k == "password" else v)
                                         for k, v in payload.model_dump(exclude_unset=True).items()})
     return out

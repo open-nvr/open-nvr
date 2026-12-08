@@ -1070,7 +1070,7 @@ def test_bus_users_file_renders_every_keyed_app_with_scoped_permissions(env, mon
     assert "opennvr.inference.>" in loit["subscribe"] and "opennvr.tier0.>" in loit["subscribe"]
     assert not any(s.startswith("opennvr.events.") for s in loit["subscribe"])
     assert loit["publish"] == ["_INBOX.>", "opennvr.alerts.app.loitering-detection.>",
-                               "opennvr.events.>"]      # provides=["loitering"]
+                               "opennvr.events.occupancy.footfall.>"]      # provides=["loitering"]
     lpr_perms = nats_users.app_permissions("license-plate-recognition", lpr["manifest"])
     assert "opennvr.events.plate.recognized.>" in lpr_perms["subscribe"]
     assert not any("evil" in s or s == "bogus" for s in lpr_perms["subscribe"])
