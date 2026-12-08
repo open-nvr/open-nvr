@@ -8,6 +8,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Several roles per user (#1154).** A user keeps their role and can
+  also hold extra roles, and they get every permission of all their roles
+  added together. Set them under Settings → Users → *Edit* → **Extra
+  roles**; the users list marks such users with "+N role(s)". Permissions
+  set for one user alone still win over every role. A role that anyone
+  holds, as their main or extra role, cannot be deleted. Single sign-on
+  role mapping still sets only the main role. Migration `e2a4c6b8d0f1`
+  adds the table `user_extra_roles`; nothing changes until an
+  administrator adds a role.
 - **Giving camera access without being a superuser (#1154).** A new
   permission, *Assign camera access to users* (`cameras.assign`), lets its
   holders give and change access on the cameras they manage. Before, only a

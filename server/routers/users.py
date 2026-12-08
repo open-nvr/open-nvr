@@ -20,6 +20,7 @@ Handles CRUD operations for users with proper authentication and authorization.
 """
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user, get_current_superuser
@@ -647,11 +648,28 @@ def _permissions_view(db: Session, target: User) -> dict:
     """Every catalogue permission for ``target``: whether they hold it and
     why (``superuser``, ``override:allow``, ``override:deny``, ``role:<name>``
     or ``none``), with the override in force, if any."""
-    from core.permission_rule import WILDCARD, holds, overrides, role_permission_names
+    from core.permission_rule import (
+        WILDCARD,
+        holds,
+        overrides,
+        role_permission_names,
+        roles_of,
+    )
+
+    def _giving_role(name: str) -> str:
+        """The first role (primary first) that gives ``name``."""
+        for r in roles:
+            names = {p.name for p in r.permissions or []}
+            if name in names:
+                return r.name
+        for r in roles:
+            if WILDCARD in {p.name for p in r.permissions or []}:
+                return r.name
+        return target.role_name or ""
 
     own = overrides(target)
+    roles = roles_of(target)
     from_role = role_permission_names(target)
-    role = target.role_name or ""
     out = []
     for perm in db.query(Permission).order_by(Permission.name).all():
         name = perm.name
@@ -660,7 +678,7 @@ def _permissions_view(db: Session, target: User) -> dict:
         elif name in own and not (name == WILDCARD and own[name]):
             source = "override:allow" if own[name] else "override:deny"
         elif name in from_role or (WILDCARD in from_role and own.get(WILDCARD) is not False):
-            source = f"role:{role}"
+            source = f"role:{_giving_role(name)}"
         else:
             source = "none"
         out.append({
@@ -671,7 +689,8 @@ def _permissions_view(db: Session, target: User) -> dict:
             "override": ({True: "allow", False: "deny"}[own[name]] if name in own else "inherit"),
         })
     return {"user_id": target.id, "is_superuser": bool(target.is_superuser),
-            "role": target.role_name, "permissions": out}
+            "role": target.role_name, "roles": [r.name for r in roles],
+            "permissions": out}
 
 
 def _override_target(db: Session, user_id: int) -> User:
@@ -808,3 +827,31 @@ def get_user_cameras(
         "is_superuser": bool(target.is_superuser),
         "cameras": rows,
     }
+
+
+# ── several roles per user (#1154 step 6) ───────────────────────────────
+
+
+class _ExtraRoles(BaseModel):
+    extra_role_ids: list[int]
+
+
+@router.put("/{user_id}/roles", response_model=UserResponse)
+def set_user_extra_roles(
+    user_id: int,
+    body: _ExtraRoles,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_superuser),
+    request: Request = None,
+):
+    """Set the roles ``user_id`` holds besides their primary one, exactly.
+    They hold the permissions of all their roles added together."""
+    from services.user_roles import RolesRefusedError, set_extra_roles
+
+    target = _override_target(db, user_id)
+    try:
+        set_extra_roles(db, current_user, target, body.extra_role_ids, request=request)
+    except RolesRefusedError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
+    db.refresh(target)
+    return target
