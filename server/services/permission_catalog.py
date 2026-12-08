@@ -16,7 +16,8 @@ a NEW ability, so only admins get it (through ``full_access``).
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 
 class NewPermission(NamedTuple):
@@ -24,6 +25,9 @@ class NewPermission(NamedTuple):
     description: str
     #: Grant to every role holding this permission on the boot that creates it.
     backfill_from: str | None = None
+    #: Called as ``on_create(db, permission)`` in the same transaction, on
+    #: the boot that creates the permission: data to carry over once.
+    on_create: Callable[[Any, Any], Any] | None = None
 
 
 #: Home Assistant integration / API tokens (HA-004).
@@ -89,6 +93,19 @@ NEW_PERMISSIONS_CAMERA_RIGHTS: tuple[NewPermission, ...] = (
     NewPermission("cameras.assign", "Assign camera access to users"),
 )
 
+def _carry_over_silenced_users(db, permission):
+    from services.alarm_sound import carry_over_silenced_users
+
+    return carry_over_silenced_users(db, permission)
+
+
+#: Alarm sound (#1154 step 5, follow-up to #1148). Everyone who sees alarms
+#: keeps hearing them; accounts #1148's column had silenced get a deny.
+NEW_PERMISSIONS_ALARM_SOUND: tuple[NewPermission, ...] = (
+    NewPermission("alerts.sound", "Hear alarm sounds", backfill_from="alerts.view",
+                  on_create=_carry_over_silenced_users),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
@@ -96,6 +113,7 @@ UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *NEW_PERMISSIONS_WORKFLOWS,
     *NEW_PERMISSIONS_AUDIO,
     *NEW_PERMISSIONS_CAMERA_RIGHTS,
+    *NEW_PERMISSIONS_ALARM_SOUND,
 )
 
 
@@ -119,12 +137,15 @@ def seed_new_permissions(db) -> list[tuple[str, int, str | None]]:
         # two would leave the permission existing with no grants, and the
         # once-only rule would then never grant it: a silent revocation.
         try:
-            db.add(Permission(name=perm.name, description=perm.description))
+            row = Permission(name=perm.name, description=perm.description)
+            db.add(row)
             db.flush()
             granted = (
                 backfill_permission(db, perm.backfill_from, perm.name, commit=False)
                 if perm.backfill_from else 0
             )
+            if perm.on_create is not None:
+                perm.on_create(db, row)
             db.commit()
         except Exception:
             db.rollback()

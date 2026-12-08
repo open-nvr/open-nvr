@@ -72,7 +72,7 @@ type Role = {
 
 export function UsersManager() {
   const { t } = useTranslation()
-  const { user: me, refreshUser } = useAuth()
+  const { user: me } = useAuth()
   // SSO accounts and password-only accounts confirm without a code.
   const ssoOnly = useSsoStepUp()
   const passwordOnly = usePasswordStepUp()
@@ -231,9 +231,10 @@ export function UsersManager() {
     setError(null)
     setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, alarm_sound_enabled: on } : x)))
     try {
-      await apiService.updateUser(u.id, { alarm_sound_enabled: on })
-      // Your own setting applies in this browser right away.
-      if (me?.id === u.id) await refreshUser()
+      // A shortcut over the alerts.sound permission: the server writes or
+      // clears the override, so the row's own-permissions badge changes too.
+      const { data } = await apiService.updateUser(u.id, { alarm_sound_enabled: on })
+      setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, ...data } : x)))
     } catch (e: unknown) {
       setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, alarm_sound_enabled: u.alarm_sound_enabled } : x)))
       setError(extractApiError(e, 'Failed to change the alarm sound'))
@@ -547,11 +548,15 @@ export function UsersManager() {
                 <td className="p-2">{u.is_superuser ? t('common.yes') : t('common.no')}</td>
                 <td className="p-2 text-xs">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
                 <td className="p-2">
-                  <Switch
-                    checked={u.alarm_sound_enabled !== false}
-                    onChange={(on) => void setAlarmSound(u, on)}
-                    label={t('admin.alarmSoundFor', { user: u.username })}
-                  />
+                  {u.is_superuser ? (
+                    <span className="text-xs text-[var(--text-dim)]" title={t('admin.alarmSoundSuperuser')}>{t('common.yes')}</span>
+                  ) : (
+                    <Switch
+                      checked={u.alarm_sound_enabled !== false}
+                      onChange={(on) => void setAlarmSound(u, on)}
+                      label={t('admin.alarmSoundFor', { user: u.username })}
+                    />
+                  )}
                 </td>
                 <td className="p-2 space-x-2">
                   <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>

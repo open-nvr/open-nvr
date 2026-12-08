@@ -41,6 +41,7 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
     secret = getattr(row, "api_key_hash", None)
     if not secret:
         return None
+    from core.permissions import user_has_permission
     from services.camera_scope import manageable_camera_ids, visible_camera_ids
 
     view = visible_camera_ids(db, user)
@@ -54,9 +55,10 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
         "is_superuser": bool(getattr(user, "is_superuser", False)),
         "cameras": None if view is None else sorted(view),
         "manage": None if manage is None else sorted(manage),
-        # False when an administrator turned this user's alarm sounds off:
-        # an app with its own alarm should stay silent (and keep its visuals).
-        "alarm_sound": getattr(user, "alarm_sound_enabled", True) is not False,
+        # False when the user lacks alerts.sound (silenced by an
+        # administrator): an app with its own alarm should stay silent (and
+        # keep its visuals).
+        "alarm_sound": user_has_permission(user, "alerts.sound"),
         "purpose": purpose,
         "iat": now,
         "exp": now + timedelta(seconds=USER_CONTEXT_TTL_SECONDS),

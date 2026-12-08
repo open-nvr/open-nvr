@@ -1,11 +1,14 @@
 # Copyright (c) 2026 OpenNVR
 # Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
-"""``alarm_sound_enabled`` on the users API.
+"""Alarm sound: the ``alerts.sound`` permission, and ``alarm_sound_enabled``
+on the users API as a shortcut over it (#1148, #1154 step 5).
 
 An administrator can turn an account's alarm sounds off; the dashboard then
-shows that account's alerts without playing a sound. Every account starts
-with sound on, only a superuser can change it (``PUT /users/{id}``), and an
-account cannot change it for itself through ``PUT /users/me``.
+shows that account's alerts without playing a sound. Off is a deny override
+on ``alerts.sound``; on clears it, or allows it when the role lacks it. Only
+a superuser can change it (``PUT /users/{id}``); an account cannot change it
+for itself through ``PUT /users/me``; a superuser cannot be silenced. On
+upgrade, accounts #1148's column had silenced keep their silence.
 
 Run with:
     cd server && pytest tests/test_user_alarm_sound.py -v
@@ -51,12 +54,17 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 import core.auth as core_auth  # noqa: E402
 from core.auth import create_access_token, get_password_hash  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Role, User  # noqa: E402
+from models import (  # noqa: E402
+    Permission,
+    Role,
+    RolePermission,
+    User,
+    UserPermissionOverride,
+)
 from routers import (  # noqa: E402
     auth as auth_router,
     users as users_router,
 )
-from schemas import UserResponse  # noqa: E402
 from services.app_user_context import mint_user_context  # noqa: E402
 
 PASSWORD = "Str0ng!passw0rd"
@@ -87,8 +95,11 @@ def env(monkeypatch):
 
     db = session_factory()
     role = Role(name="operator", description="test role")
-    db.add(role)
+    bare = Role(name="bare", description="no alarm sound")
+    sound = Permission(name="alerts.sound", description="Hear alarm sounds")
+    db.add_all([role, bare, sound])
     db.flush()
+    db.add(RolePermission(role_id=role.id, permission_id=sound.id))
     hashed = get_password_hash(PASSWORD)
     root = User(username="root", email="root@example.com", hashed_password=hashed,
                 is_active=True, is_superuser=True, password_set=True,
@@ -99,12 +110,15 @@ def env(monkeypatch):
     other = User(username="other", email="other@example.com", hashed_password=hashed,
                  is_active=True, is_superuser=False, password_set=True, mfa_enabled=True,
                  role_id=role.id)
-    db.add_all([root, plain, other])
+    quiet = User(username="quiet", email="quiet@example.com", hashed_password=hashed,
+                 is_active=True, is_superuser=False, password_set=True, mfa_enabled=True,
+                 role_id=bare.id)
+    db.add_all([root, plain, other, quiet])
     db.commit()
     client = TestClient(app)
     try:
         yield _types.SimpleNamespace(client=client, db=db, root=root, plain=plain,
-                                     other=other, role=role)
+                                     other=other, quiet=quiet, role=role)
     finally:
         db.close()
 
@@ -114,36 +128,45 @@ def _auth(username):
 
 
 def _stored(env, username) -> bool:
+    """Whether the account holds alerts.sound, read fresh."""
     env.db.expire_all()
     return env.db.query(User).filter_by(username=username).one().alarm_sound_enabled
+
+
+def _override(env, username):
+    env.db.expire_all()
+    uid = env.db.query(User).filter_by(username=username).one().id
+    row = env.db.query(UserPermissionOverride).filter_by(user_id=uid).first()
+    return None if row is None else row.allow
 
 
 # ── default ────────────────────────────────────────────────────────────
 
 
-def test_existing_accounts_default_to_sound_on(env):
+def test_accounts_whose_role_holds_alerts_sound_hear(env):
     r = env.client.get("/api/v1/auth/me", headers=_auth("plain"))
     assert r.status_code == 200, r.text
     assert r.json()["alarm_sound_enabled"] is True
     r = env.client.get("/api/v1/users/me", headers=_auth("plain"))
     assert r.json()["alarm_sound_enabled"] is True
+    assert env.client.get("/api/v1/auth/me", headers=_auth("quiet")).json()[
+        "alarm_sound_enabled"] is False
+    assert env.client.get("/api/v1/auth/me", headers=_auth("root")).json()[
+        "alarm_sound_enabled"] is True
 
 
-def test_new_account_defaults_to_sound_on(env):
+def test_new_account_follows_its_role(env):
     body = {"username": "fresh", "email": "fresh@example.com",
             "password": PASSWORD, "role_id": env.role.id}
     r = env.client.post("/api/v1/users/", json=body, headers=_auth("root"))
     assert r.status_code == 200, r.text
     assert r.json()["alarm_sound_enabled"] is True
-    assert _stored(env, "fresh") is True
 
 
-def test_null_column_reads_as_on(env):
-    # The startup backfill adds the column nullable and without its default,
-    # so existing rows may hold NULL there.
-    row = UserResponse.model_validate(env.plain).model_dump()
-    row["alarm_sound_enabled"] = None
-    assert UserResponse.model_validate(row).alarm_sound_enabled is True
+def test_the_retired_column_is_not_read(env):
+    env.plain.alarm_sound_column = False
+    env.db.commit()
+    assert _stored(env, "plain") is True
 
 
 # ── administrator ──────────────────────────────────────────────────────
@@ -155,6 +178,7 @@ def test_admin_turns_a_users_sound_off_and_on(env):
     assert r.status_code == 200, r.text
     assert r.json()["alarm_sound_enabled"] is False
     assert _stored(env, "plain") is False
+    assert _override(env, "plain") is False
     # The account itself sees the new value on its next load.
     me = env.client.get("/api/v1/auth/me", headers=_auth("plain")).json()
     assert me["alarm_sound_enabled"] is False
@@ -165,14 +189,25 @@ def test_admin_turns_a_users_sound_off_and_on(env):
     r = env.client.put(f"/api/v1/users/{env.plain.id}",
                        json={"alarm_sound_enabled": True}, headers=_auth("root"))
     assert r.status_code == 200, r.text
-    assert _stored(env, "plain") is True
+    assert r.json()["alarm_sound_enabled"] is True
+    # The role gives the sound, so turning it on just clears the override.
+    assert _override(env, "plain") is None
 
 
-def test_admin_can_change_own_setting_through_me(env):
-    r = env.client.put("/api/v1/users/me", json={"alarm_sound_enabled": False},
+def test_turning_sound_on_where_the_role_lacks_it_allows_it(env):
+    r = env.client.put(f"/api/v1/users/{env.quiet.id}",
+                       json={"alarm_sound_enabled": True}, headers=_auth("root"))
+    assert r.status_code == 200 and r.json()["alarm_sound_enabled"] is True
+    assert _override(env, "quiet") is True
+
+
+def test_a_superuser_cannot_be_silenced(env):
+    for url in (f"/api/v1/users/{env.root.id}", "/api/v1/users/me"):
+        r = env.client.put(url, json={"alarm_sound_enabled": False}, headers=_auth("root"))
+        assert r.status_code == 400 and "superuser" in r.text
+    r = env.client.put("/api/v1/users/me", json={"alarm_sound_enabled": True},
                        headers=_auth("root"))
-    assert r.status_code == 200, r.text
-    assert _stored(env, "root") is False
+    assert r.status_code == 200 and r.json()["alarm_sound_enabled"] is True
 
 
 def test_explicit_null_is_rejected(env):
@@ -221,11 +256,51 @@ def test_normal_user_cannot_list_other_users_setting(env):
 
 def test_app_user_context_carries_the_setting(env):
     row = _types.SimpleNamespace(id="example-app", api_key_hash="k" * 64)
-    env.plain.alarm_sound_enabled = False
-    env.db.commit()
-    claims = jwt.decode(mint_user_context(env.db, row, env.plain, purpose="ui"),
+    env.client.put(f"/api/v1/users/{env.plain.id}",
+                   json={"alarm_sound_enabled": False}, headers=_auth("root"))
+    env.db.expire_all()
+    plain = env.db.query(User).filter_by(username="plain").one()
+    claims = jwt.decode(mint_user_context(env.db, row, plain, purpose="ui"),
                         row.api_key_hash, algorithms=["HS256"], audience=row.id)
     assert claims["alarm_sound"] is False
     claims = jwt.decode(mint_user_context(env.db, row, env.root, purpose="ui"),
                         row.api_key_hash, algorithms=["HS256"], audience=row.id)
     assert claims["alarm_sound"] is True
+
+
+# ── upgrade ────────────────────────────────────────────────────────────
+
+
+def test_upgrade_keeps_silenced_accounts_silent():
+    """On the boot that creates alerts.sound, roles with alerts.view get it,
+    and every account #1148's column had silenced gets a deny override.
+    A superuser cannot be silenced, so gets none. Once only."""
+    from services.permission_catalog import seed_new_permissions
+
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                        poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    view = Permission(name="alerts.view", description="View security alerts")
+    role = Role(name="viewer")
+    db.add_all([view, role])
+    db.flush()
+    db.add(RolePermission(role_id=role.id, permission_id=view.id))
+    users = {}
+    for name, silenced, sup in (("ann", True, False), ("bob", False, False),
+                                ("cy", True, True)):
+        u = User(username=name, email=f"{name}@x", hashed_password="h", is_active=True,
+                 is_superuser=sup, role_id=role.id, alarm_sound_column=not silenced)
+        db.add(u)
+        users[name] = u
+    db.commit()
+
+    created = {n: g for n, g, _s in seed_new_permissions(db)}
+    assert created["alerts.sound"] == 1
+    db.expire_all()
+    sound = {u.username: u.alarm_sound_enabled for u in db.query(User).all()}
+    assert sound == {"ann": False, "bob": True, "cy": True}
+    assert db.query(UserPermissionOverride).count() == 1
+    assert seed_new_permissions(db) == []
+    assert db.query(UserPermissionOverride).count() == 1
+    db.close()

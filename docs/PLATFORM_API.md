@@ -81,6 +81,7 @@ developer or integrator usually needs:
 | `live.view` | Live streams |
 | `live.audio` | Hearing camera audio in the dashboard players, together with the camera grant's `can_hear` (see *Per-camera access*). Given to every role with `live.view` on upgrade |
 | `alerts.view` / `alerts.manage` | The inbox / acknowledging and policy |
+| `alerts.sound` | Hearing alarm sounds in the dashboard (the alerts show without it); `alarm_sound_enabled` on the users API is a shortcut over it, and apps get it as `alarm_sound` in the user context. Given to every role with `alerts.view` on upgrade |
 | `ai.view` / `ai.manage` | Adapters and models / configuring them, granting adapter permissions |
 | `byom.manage` | Uploading and managing custom models |
 | `apps.install` | One-click install of catalog apps (superuser still enables them) |
