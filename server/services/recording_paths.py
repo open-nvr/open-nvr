@@ -84,6 +84,19 @@ def _fold_disambiguate(naive: datetime, tz: tzinfo, mtime: float | None) -> date
     )
 
 
+def _micro(text: str | None) -> int:
+    """The ``%f`` field of a recording's name as microseconds.
+
+    MediaMTX writes six digits. A shorter field is a fraction of a second
+    all the same ("5" is half a second), so it is padded on the right; a
+    longer or unreadable one is cut or taken as 0, never refused: the
+    whole seconds still date the file.
+    """
+    if not text or not text.isdigit():
+        return 0
+    return int(text[:6].ljust(6, "0"))
+
+
 def parse_recording_time(
     path: Path | str, *, mtime: float | None = None
 ) -> datetime | None:
@@ -111,7 +124,11 @@ def parse_recording_time(
                 t = stem.split("-")
                 if len(t) >= 2 and t[0].isdigit() and t[1].isdigit():
                     y, mo, d = (int(x) for x in date_dir.split("-"))
-                    naive = datetime(y, mo, d, int(hour_dir), int(t[0]), int(t[1]))
+                    # The fraction matters: a frame looked up "at" an instant is seeked to
+                    # (instant - start), so a start cut to the second lands up to a second
+                    # late in the footage.
+                    naive = datetime(y, mo, d, int(hour_dir), int(t[0]), int(t[1]),
+                                     _micro(t[2] if len(t) > 2 else None))
                     return _fold_disambiguate(naive, get_recording_tz(), mtime).astimezone(UTC)
 
         # Legacy nested: .../cam-<id>/YYYY/MM/DD/HH-MM-SS-ffffff/cam-<id>.mp4
@@ -124,6 +141,7 @@ def parse_recording_time(
                     return datetime(
                         int(yyyy), int(mm), int(dd),
                         int(t[0]), int(t[1]), int(t[2]),
+                        _micro(t[3] if len(t) > 3 else None),
                         tzinfo=UTC,
                     )
 
@@ -141,6 +159,7 @@ def parse_recording_time(
                 return datetime(
                     int(yyyy), int(mm), int(dd),
                     int(t[0]), int(t[1]), int(t[2]),
+                    _micro(t[3] if len(t) > 3 else None),
                     tzinfo=UTC,
                 )
     except Exception:
