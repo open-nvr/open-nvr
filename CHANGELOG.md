@@ -8,6 +8,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Giving camera access without being a superuser (#1154).** A new
+  permission, *Assign camera access to users* (`cameras.assign`), lets its
+  holders give and change access on the cameras they manage. Before, only a
+  camera's owner or a superuser could. No one gets it on upgrade except
+  roles with full access. Nobody can give more than they have on a camera
+  (no hearing on a camera they cannot hear), and only a superuser can change
+  their own access. Settings → Users → **Cameras…** on a user lists their
+  access to each camera, with ticks for view, manage and hear, and shows
+  what they can actually do once their role is counted. The Cameras page's
+  *Assign permissions* now finds users for camera owners too.
 - **Per-user permissions over the role (#1154).** An administrator can
   allow or deny any single permission for one user, without making a new
   role for them: Settings → Users → **Permissions…** on a user. Each

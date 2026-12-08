@@ -39,6 +39,10 @@ export const userService = {
   userPermissions: (userId: number) => api.get(`/api/v1/users/${userId}/permissions`),
   setUserPermissionOverrides: (userId: number, changes: Record<string, 'allow' | 'deny' | 'inherit'>) =>
     api.put(`/api/v1/users/${userId}/permission-overrides`, changes),
+  // Camera access (#1154 step 4): one user's grants and what they can do,
+  // and the users a camera owner or cameras.assign holder may give access to.
+  userCameras: (userId: number) => api.get(`/api/v1/users/${userId}/cameras`),
+  assignableUsers: (params: { q?: string; limit?: number }) => api.get('/api/v1/users/assignable', { params }),
   setUserMfaFactor: (userId: number, factorId: number, enabled: boolean, mfaCode: string) =>
     api.patch(`/api/v1/users/${userId}/mfa/factors/${factorId}`, { enabled }, { headers: { 'X-MFA-Code': mfaCode } }),
   removeUserMfaFactor: (userId: number, factorId: number, mfaCode: string) =>
