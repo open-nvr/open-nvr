@@ -334,6 +334,31 @@ def test_reconciler_skips_when_mediamtx_unreachable(
     assert service.is_online(cam.id) is True
 
 
+def test_reconciler_records_whether_mediamtx_answered(db_env, service, monkeypatch):
+    """What /system/metrics exports as opennvr_mediamtx_up: the last pass's
+    answer, and nothing at all where no pass could ask."""
+    from services.mediamtx_admin_service import MediaMtxAdminService
+
+    results = [
+        {"status": "error", "message": "connect timeout"},
+        _paths_result({}),
+        {"status": "no_admin_api", "message": "mediamtx_admin_api not configured"},
+    ]
+
+    async def fake_list():
+        return results.pop(0)
+
+    monkeypatch.setattr(MediaMtxAdminService, "list_active_paths", fake_list)
+
+    assert service.mediamtx_reachable() is None  # before the first pass
+    asyncio.run(service.reconcile_once())
+    assert service.mediamtx_reachable() is False
+    asyncio.run(service.reconcile_once())
+    assert service.mediamtx_reachable() is True
+    asyncio.run(service.reconcile_once())
+    assert service.mediamtx_reachable() is None  # nothing to ask
+
+
 # ---------------------------------------------------------------------------
 # snapshot(): the batch read GET /cameras/ uses to attach live_online.
 # ---------------------------------------------------------------------------

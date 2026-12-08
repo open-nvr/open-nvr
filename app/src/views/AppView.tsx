@@ -25,11 +25,10 @@
 
 import { HardwareBadge, type HardwareBar } from '../components/HardwareBadge'
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { useTranslation } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Settings2, Trash2, Activity, ExternalLink, BookOpen } from 'lucide-react'
+import { Settings2, Trash2, Activity, ExternalLink, BookOpen } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import { useSnackbar } from '../components/Snackbar'
@@ -40,7 +39,6 @@ import {
   AppActionModal,
   LiveStateViews,
   asStringList,
-  statusVariant,
   resolveUiUrl,
   type RegisteredApp,
   type AppStatusResp,
@@ -54,9 +52,8 @@ import {
 import { useAuth } from '../auth/AuthContext'
 import { AppNoCamerasNotice } from './apps/AppSetup'
 import { skillLabel } from '../lib/skillNames'
-import { Switch } from '../components/ui/Switch'
 import { AppCamerasCard } from './apps/AppCamerasCard'
-import { AppHeader } from './apps/AppHeader'
+import { AppEnableSwitch, AppHeader, AppStatusBadges } from './apps/AppHeader'
 import { useAppCameras } from './apps/CameraPicker'
 import { LiveCameraPanel } from '../components/live/LiveCameraPanel'
 import { Modal } from '../components/Modal'
@@ -152,7 +149,6 @@ export function AppView() {
   const { appId = '' } = useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { t } = useTranslation()
   const confirm = useConfirm()
   const { showSuccess, showError } = useSnackbar()
   const { user: me } = useAuth()
@@ -223,18 +219,6 @@ export function AppView() {
     handle.addEventListener('pointerup', up)
   }, [])
 
-  const toggle = useMutation({
-    mutationFn: () => (app?.enabled ? apiService.disableApp(appId) : apiService.enableApp(appId)),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['apps'] })
-      showSuccess(
-        app?.enabled
-          ? `${app?.name} disabled — it stops watching its cameras within a few seconds. Its settings and camera selection are kept.`
-          : `${app?.name} enabled`
-      )
-    },
-    onError: (e) => showError(extractApiError(e, 'Failed to toggle app.')),
-  })
 
   // One-click removal refused (off, not permitted, or not a catalog app):
   // the page shows the command to run instead of a toast that leaves the
@@ -290,22 +274,13 @@ export function AppView() {
         version={app.version}
         summary={app.manifest?.summary}
         badges={<>
-          <span className="inline-flex items-center gap-1.5 text-xs">
-            <Badge variant={statusVariant(health)}>{health === 'ok' ? 'Running' : health}</Badge>
-            {uptimeS != null && (
-              <span className="text-[var(--text-dim)]">up {formatUptime(uptimeS)}</span>
-            )}
-            {app.enabled && (
-              <button
-                className="text-[var(--text-dim)] hover:text-[var(--text)]"
-                title="Refresh status"
-                aria-label="Refresh status"
-                onClick={() => status.refetch()}
-              >
-                <RefreshCw size={12} className={status.isFetching ? 'animate-spin' : ''} />
-              </button>
-            )}
-          </span>
+          <AppStatusBadges
+            health={health}
+            uptimeS={uptimeS}
+            enabled={app.enabled}
+            onRefresh={() => status.refetch()}
+            refreshing={status.isFetching}
+          />
           {/* Only when something is missing — a "requirement met"
               badge on every healthy app was noise. */}
           {missing.length > 0 && (
@@ -327,33 +302,7 @@ export function AppView() {
               <ExternalLink size={14} /> Open app
             </Button>
           )}
-          <label
-            className="inline-flex items-center gap-2 border border-[var(--border)] px-2.5 py-1 text-sm"
-            title={app.enabled ? 'Turn the app off. Its settings and cameras are kept.' : 'Turn the app on'}
-          >
-            <Switch
-              checked={app.enabled}
-              onChange={async () => {
-                // Turning an app off stops its detections and alerts on every
-                // camera at once; turning it on needs no second thought.
-                if (app.enabled) {
-                  const ok = await confirm({
-                    title: t('apps.confirmDisableTitle', { name: app.name }),
-                    message: t('apps.confirmDisableMessage'),
-                    confirmLabel: t('apps.disable'),
-                    danger: true,
-                  })
-                  if (!ok) return
-                }
-                toggle.mutate()
-              }}
-              disabled={toggle.isPending}
-              label={`${app.name} enabled`}
-            />
-            <span className={app.enabled ? '' : 'text-[var(--text-dim)]'}>
-              {toggle.isPending ? 'Working…' : app.enabled ? 'On' : 'Off'}
-            </span>
-          </label>
+          <AppEnableSwitch app={app} />
           <Button size="sm" variant="outline" onClick={() => setConfigOpen(true)}>
             <Settings2 size={14} /> Configure
           </Button>
@@ -577,12 +526,3 @@ export function AppView() {
   )
 }
 
-function formatUptime(seconds: number): string {
-  const s = Math.floor(seconds)
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ${m % 60}m`
-  return `${Math.floor(h / 24)}d ${h % 24}h`
-}

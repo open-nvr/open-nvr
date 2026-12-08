@@ -34,6 +34,7 @@ class HwAccel(str, Enum):
     JETSON = "jetson"        # NVIDIA Jetson (nvmpi, scales in decoder)
     RKMPP = "rkmpp"          # Rockchip Media Process Platform
     RPI = "rpi"              # Raspberry Pi V4L2 M2M
+    QUALCOMM = "qualcomm"    # Qualcomm video core, through GStreamer (qualcomm_decode)
 
 
 # Decode-stage args, inserted BEFORE ``-i <url>``. ``{device}`` is substituted
@@ -60,6 +61,9 @@ _DECODE: dict[HwAccel, list[str]] = {
     HwAccel.JETSON: ["-c:v", "{nvmpi}", "-resize", "{w}x{h}"],
     HwAccel.RKMPP: ["-hwaccel", "rkmpp", "-hwaccel_output_format", "drm_prime"],
     HwAccel.RPI: ["-c:v", "{v4l2m2m}"],
+    # Not an ffmpeg backend: build_decode_command hands this one to
+    # qualcomm_decode. The entries keep the two tables total.
+    HwAccel.QUALCOMM: [],
 }
 
 # Scale-stage ``-vf`` filter that also brings GPU frames back to system memory
@@ -75,6 +79,7 @@ _SCALE: dict[HwAccel, str] = {
     HwAccel.JETSON: "fps={fps},format=yuv420p",          # scaled in the decoder
     HwAccel.RKMPP: "fps={fps},hwdownload,format=nv12,format=yuv420p",
     HwAccel.RPI: "fps={fps},scale={w}:{h},format=yuv420p",
+    HwAccel.QUALCOMM: "fps={fps},scale={w}:{h},format=yuv420p",
 }
 
 # Per-backend codec token for decoders that name an explicit ``-c:v``.
@@ -116,6 +121,11 @@ def resolve_hwaccel(
         accel = HwAccel(name)
     except ValueError:
         return HwAccel.CPU, f"unknown hwaccel {requested!r}"
+    if accel is HwAccel.QUALCOMM:
+        from .qualcomm_decode import unavailable_reason
+
+        missing = unavailable_reason(_exists=_exists)
+        return (HwAccel.CPU, missing) if missing else (accel, None)
     if accel in _NEEDS_DEVICE_NODE and not exists(device):
         return HwAccel.CPU, (
             f"{accel.value} needs {device}, which this container cannot see "
@@ -236,6 +246,16 @@ def build_decode_command(
     """
     if not rtsp_url.startswith(("rtsp://", "rtsps://")):
         raise ValueError(f"expected an rtsp(s):// substream URL, got {rtsp_url!r}")
+    if hwaccel is HwAccel.QUALCOMM:
+        # The one backend ffmpeg cannot drive. Same output on stdout. The
+        # skip modes, the thread cap and fast_decode are software-decoder
+        # options and do not apply: the hardware decodes every frame.
+        from .qualcomm_decode import build_gst_decode_command
+
+        return build_gst_decode_command(
+            rtsp_url, width=width, height=height, fps=fps, codec=codec,
+            rtsp_transport=rtsp_transport, rtsp_timeout_s=rtsp_timeout_s,
+        )
     if decode_skip == "noref":          # accept ffmpeg's own spelling too
         decode_skip = "nonref"
     if decode_skip not in DECODE_SKIP_MODES:

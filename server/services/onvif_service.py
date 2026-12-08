@@ -186,6 +186,19 @@ _SOAP_ENVELOPE = """\
   </soap:Body>
 </soap:Envelope>"""
 
+
+def _same_host(probed: str, other: str | None) -> bool:
+    """Whether *other* names the host that was probed: IP literals by value
+    (``fe80::1`` and ``fe80:0:0::1`` are one address), anything else as
+    case-insensitive text."""
+    if not other:
+        return False
+    try:
+        return ipaddress.ip_address(probed) == ipaddress.ip_address(other)
+    except ValueError:
+        return probed.lower() == other.lower()
+
+
 async def probe_onvif_device(
     ip: str, port: int = 80, timeout: float = 0.5, scheme: str = "http"
 ) -> dict[str, Any] | None:
@@ -206,14 +219,25 @@ async def probe_onvif_device(
             # with a 3xx redirect to their HTTPS endpoint instead of serving
             # ONVIF. Follow one hop to the HTTPS device_service and re-POST so the
             # device is still discovered (and reported on its real https port).
+            #
+            # Only to the camera's own address: the Location header is the
+            # device's to write, and the scan scope (Camera LAN, internal
+            # ranges) was checked for the probed address, not for whatever the
+            # device names. Following it elsewhere would let a device aim this
+            # server at a host the scope excludes, and have that host's URL
+            # returned as the device's service URL (#302).
             if resp.status_code in (301, 302, 303, 307, 308):
-                loc = resp.headers.get("location", "")
-                if loc.lower().startswith("https://"):
-                    pu = urlparse(loc)
+                pu = urlparse(resp.headers.get("location", ""))
+                if pu.scheme == "https" and _same_host(ip, pu.hostname):
                     port = pu.port or 443
                     scheme = "https"
-                    url = f"https://{pu.hostname}:{port}/onvif/device_service"
+                    url = f"https://{ip}:{port}/onvif/device_service"
                     resp = await client.post(url, content=envelope, headers=headers)
+                elif pu.scheme == "https":
+                    main_logger.debug(
+                        f"probe_onvif_device {ip}:{port}: not following a redirect "
+                        f"to another host ({pu.hostname!r})"
+                    )
         # A real ONVIF device returns 200 or 401; either confirms ONVIF service presence.
         # A non-ONVIF host typically gives connection refused, 404, or non-XML.
         if resp.status_code in (200, 401) and (

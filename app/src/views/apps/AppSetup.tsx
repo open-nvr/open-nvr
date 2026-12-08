@@ -29,15 +29,14 @@
 //   without a trip to the App Catalog and back.
 
 import { useState, type ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, CameraOff, PenLine, Settings2 } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import { Button } from '../../components/ui'
-import { PageTitleBar } from '../../components/ui/layout'
-import { useLocation } from 'react-router-dom'
-import { verticalIcon } from '../../lib/verticalIcons'
 import { useTranslation } from '../../i18n'
-import { AppConfigModal, type RegisteredApp } from '../AppCatalog'
+import { AppConfigModal, type AppStatusResp, type RegisteredApp } from '../AppCatalog'
+import { apiService } from '../../lib/apiService'
+import { AppEnableSwitch, AppHeader, AppStatusBadges } from './AppHeader'
 import { listOf, skillLabel } from '../../lib/skillNames'
 
 /** Does this app work on cameras and have none? Apps that act only on
@@ -168,16 +167,53 @@ export function AppPageHeader({ app, title, description, actions, icon, children
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
-  /** Defaults to the route's sidebar icon. */
+  /** Defaults to the generic app glyph, as on the app's catalog page. */
   icon?: ReactNode
   children?: ReactNode
 }) {
-  const { pathname } = useLocation()
+  // Same key as the app's own page and the pages that poll their app's
+  // state, so this rides their fetch instead of adding one.
+  const status = useQuery({
+    queryKey: ['app-status', app?.id],
+    queryFn: async () => {
+      const { data } = await apiService.getAppStatus(app!.id)
+      return data as AppStatusResp
+    },
+    enabled: !!app?.enabled,
+    retry: 0,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+  })
+  const health = status.data?.health?.status ?? (app ? (app.enabled ? 'checking…' : 'disabled') : '')
+  const uptimeS = status.data?.health?.uptime_s as number | undefined
+  // The same header as the app's catalog page (AppView), so every app
+  // reads alike: icon tile, name, category, version, health, summary,
+  // the page's own actions, and the no-camera notice under it.
   return (
-    <div className="mb-3 border border-[var(--border)] bg-[var(--panel-2)]">
-      <PageTitleBar icon={icon ?? verticalIcon(pathname)} title={title} description={description} actions={actions} />
-      {children}
-      <AppNoCamerasNotice app={app} embedded />
+    <div className="mb-3">
+      <AppHeader
+        icon={icon}
+        name={title}
+        category={app?.category}
+        version={app?.version}
+        summary={description}
+        badges={app ? (
+          <AppStatusBadges
+            health={health}
+            uptimeS={uptimeS}
+            enabled={app.enabled}
+            onRefresh={() => status.refetch()}
+            refreshing={status.isFetching}
+          />
+        ) : undefined}
+        // The On/Off switch first, as on the app's catalog page, then the
+        // page's own controls.
+        actions={app || actions ? <>{app && <AppEnableSwitch app={app} />}{actions}</> : undefined}
+      >
+        <AppNoCamerasNotice app={app} />
+        {/* Tabs and the like run edge to edge along the card's foot. */}
+        {children && <div className="-mx-4 -mb-3 mt-3 border-t border-[var(--border)]">{children}</div>}
+      </AppHeader>
     </div>
   )
 }
