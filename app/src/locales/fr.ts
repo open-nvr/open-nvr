@@ -1447,5 +1447,6 @@ export const translations: TranslationCatalog = {
   'mfaPolicy.bannerBody': '{{count}} compte(s) actif(s) se connectent avec leur seul mot de passe.',
   'mfaPolicy.bannerLink': 'Revoir le réglage',
   'mfaPolicy.bannerDismiss': 'Masquer pour cette session',
+  'live.noAccess': 'Votre rôle n’inclut pas la vue en direct. Demandez la permission live.view à un administrateur.',
 }
 export const locale = { code: 'fr', label: 'Français', translations } as const

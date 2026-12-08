@@ -602,6 +602,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **Live view needs the *live.view* permission, not only a camera grant
+  (part of #1155).** A signed-in user whose role lacks `live.view` could
+  still watch any camera they were granted: the live routes checked the
+  grant alone. They now check both, as API tokens already did:
+  `GET /api/v1/streams/token/{id}`, `/streams/webrtc/{id}`,
+  `/streams/hls/{id}`, `/streams/{id}/info`, `/cameras/{id}/stream/urls`,
+  `/cameras/{id}/snapshot` and `/cameras/{id}/snapshot-still` answer 403
+  without it, and the events socket stops sending such a user the live
+  detection feeds (`tracks`, `inference_result`, `inference_error`).
+  Administrators and the built-in Admin, Operator and Viewer roles are
+  unaffected. On the first start after upgrading, if a custom role loses
+  live view this way, a warning in Alerts → Incidents names each such role
+  and how many of its users are affected; give the role *live.view* under
+  Access Control to restore it. The dashboard live wall, app live panels
+  and the Cameras page's live preview say why instead of loading forever.
+
 - **Camera discovery follows a camera's HTTPS redirect only to that
   camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
   to HTTPS, the scan followed the redirect to whatever host the device

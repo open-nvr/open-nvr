@@ -35,6 +35,8 @@ import { useCameraStatus } from '../../hooks/useCameraStatus'
 import { VideoPlayer } from '../VideoPlayer'
 import { Card, CardContent } from '../ui'
 import { useCameraAudio } from '../../lib/queries'
+import { useLiveViewDenied } from '../../hooks/usePermissions'
+import { useTranslation } from '../../i18n'
 
 type Urls = { whep?: string; hls?: string; token?: string }
 
@@ -187,6 +189,8 @@ export function LiveCameraPanel({
   // Throttled: a burst of 401s must not become a burst of token mints.
   const lastRefreshRef = useRef(0)
   const canHear = useCameraAudio()
+  const liveDenied = useLiveViewDenied()
+  const { t } = useTranslation()
   const handleAuthExpired = useCallback(() => {
     const now = Date.now()
     if (now - lastRefreshRef.current < 10_000) return
@@ -195,7 +199,8 @@ export function LiveCameraPanel({
   }, [])
 
   useEffect(() => {
-    if (cameraId == null) { setUrls(null); return }
+    // Without live.view the server refuses the stream (#1155): don't ask.
+    if (cameraId == null || liveDenied) { setUrls(null); return }
     let alive = true
     ;(async () => {
       try {
@@ -215,7 +220,7 @@ export function LiveCameraPanel({
       }
     })()
     return () => { alive = false }
-  }, [cameraId, streamVersion, tokenVersion])
+  }, [cameraId, streamVersion, tokenVersion, liveDenied])
 
   const hasLink = !!urls?.whep || !!urls?.hls
   const offline = status === 'offline'
@@ -317,6 +322,8 @@ export function LiveCameraPanel({
                 </button>
               )}
             </Empty>
+          ) : liveDenied ? (
+            <Empty><CameraOff size={20} className="mb-1" />{t('live.noAccess')}</Empty>
           ) : offline ? (
             <Empty><VideoOff size={20} className="mb-1" />This camera is offline.</Empty>
           ) : hasLink ? (
