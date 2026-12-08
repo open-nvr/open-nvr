@@ -80,6 +80,7 @@ import { AppConfigureButton, AppPageHeader } from './apps/AppSetup'
 import { AppCamerasCard } from './apps/AppCamerasCard'
 import { MoreMenu } from '../components/ui/MoreMenu'
 import { useConfirm } from '../components/ui/ConfirmDialog'
+import { useAlertsViewDenied } from '../hooks/usePermissions'
 
 export const LPR_TASK = 'license_plate_recognition'
 
@@ -665,6 +666,7 @@ function toCsv(rows: PlateEvent[], cameraName: (id: number) => string): string {
 
 export function Vehicles() {
   const { t } = useTranslation()
+  const alertsDenied = useAlertsViewDenied()
   const confirm = useConfirm()
   const fmt = useDateFormat()
   const queryClient = useQueryClient()
@@ -705,6 +707,8 @@ export function Vehicles() {
   // deliberately filter-blind (it is the bell's badge, every source), so
   // it cannot answer "unacknowledged VEHICLE alarms".
   const alarmCounts = useQuery({
+    // Vehicle alarms come from the alarm inbox: alerts.view (#1155).
+    enabled: !alertsDenied,
     queryKey: ['vehicle-alarm-counts'],
     queryFn: async () => {
       const [all, unacked] = await Promise.all([

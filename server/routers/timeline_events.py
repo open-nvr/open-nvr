@@ -36,7 +36,6 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user
 from core.permissions import RequirePermission
 from core.pagination import resolve_total
 from core.database import get_db, release
@@ -44,6 +43,10 @@ from models import TimelineEvent, User
 from services.camera_scope import visible_camera_ids
 
 router = APIRouter(tags=["timeline"])
+#: Visits, plate reads and their photos are recorded history: the role's
+#: recordings.view as well as the camera (#1155), as API tokens already
+#: needed for GET /events.
+_require_recordings_view = RequirePermission("recordings.view")
 
 
 def _serialize(e: TimelineEvent) -> dict:
@@ -127,7 +130,7 @@ async def list_events(
     to: datetime | None = None,
     skip: int = Query(0, ge=0, le=100_000),
     limit: int = Query(100, ge=1, le=500),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """Query visits/alarms/alerts, newest first.
@@ -338,7 +341,7 @@ async def protect_event_footage(
 @router.get("/events/{event_id}/evidence")
 async def get_event_evidence(
     event_id: int,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """The visit's best-frame JPEG — the sharpest look Tier-0 had at it."""
@@ -367,7 +370,7 @@ async def get_event_evidence(
 @router.get("/events/{event_id}/plate-evidence")
 async def get_event_plate_evidence(
     event_id: int,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """The crop this row's PLATE was read from (#382).
@@ -405,7 +408,7 @@ async def get_event_plate_evidence(
 @router.get("/events/{event_id}/scene-evidence")
 async def get_event_scene_evidence(
     event_id: int,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """The whole frame the best crop was taken from.
@@ -442,7 +445,7 @@ async def get_event_scene_evidence(
 @router.get("/events/{event_id}/plate-frame")
 async def get_event_plate_frame(
     event_id: int,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """The frame this row's plate crop was cut from.
@@ -481,7 +484,7 @@ async def get_event_plate_frame(
 @router.get("/events/plate-stats")
 async def get_plate_stats(
     days: int = 7,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """Aggregates for the Vehicles page (plate reads over the last
@@ -499,7 +502,7 @@ async def get_plate_stats(
 @router.get("/events/plate-summary")
 async def get_plate_summary(
     plate: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """All-time history for ONE plate — the Vehicles page drill-down:
@@ -535,7 +538,7 @@ async def get_plate_sessions(
     in_cameras: str = "",
     out_cameras: str = "",
     limit: int = 50,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """Gate in / gate out history for one plate. ``in_cameras`` /
@@ -561,7 +564,7 @@ async def get_gate_occupancy(
     in_cameras: str = "",
     out_cameras: str = "",
     hours: int = 24,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """How many vehicles are inside right now (last gate read within
@@ -582,7 +585,7 @@ async def get_vehicle_counts(
     hours: int = 24,
     bucket: str = "hour",
     camera_id: str = "",
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """Vehicles seen per camera per hour or day over the last ``hours``,
@@ -606,7 +609,7 @@ async def get_vehicle_counts(
 async def get_vehicle_report(
     year: int,
     month: int,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_require_recordings_view),
     db: Session = Depends(get_db),
 ):
     """One calendar month of vehicle movement, aggregated for the

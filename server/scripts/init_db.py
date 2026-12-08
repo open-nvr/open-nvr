@@ -241,6 +241,9 @@ def create_initial_data():
                 "ptz.control",
                 "workflows.view",
                 "live.audio",
+                # The dashboard's alarms widget and bell; enforced since
+                # #1155 (existing sites: permission_enforcement_notice).
+                "alerts.view",
             ],
         )
 

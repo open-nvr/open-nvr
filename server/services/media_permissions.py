@@ -3,7 +3,8 @@
 """Role permissions that media routes enforce for signed-in users (#1155).
 
 Watching a camera takes two layers: the role permission (``live.view`` for
-live video, ``recordings.view`` for recorded footage) AND the camera grant.
+live video, ``recordings.view`` for recorded footage and visits,
+``alerts.view`` for alarms and their photos) AND the camera grant.
 API tokens have always been held to the first layer (``services.api_tokens``:
 a scope per route and per event type); signed-in users were held to the
 camera grant only. The routes now require the permission, and this module
@@ -16,15 +17,16 @@ from core.permissions import user_has_permission
 
 #: Permissions enforced for signed-in users on the media routes. Each entry is announced once to administrators on upgrade
 #: (services.permission_enforcement_notice).
-ENFORCED_PERMISSIONS: tuple[str, ...] = ("live.view", "recordings.view")
+ENFORCED_PERMISSIONS: tuple[str, ...] = ("live.view", "recordings.view", "alerts.view")
 
 #: The subset enforced on the events socket. ``live.view`` guards the live
-#: detection feeds, which ARE live video in another form. ``recordings.view``
+#: detection feeds, which ARE live video in another form; ``alerts.view``
+#: guards ``app_alert``, the alarms themselves. ``recordings.view``
 #: is not here: the types API tokens file under it (``camera_event``,
 #: ``media_ready``) carry recording-health alerts, the motion events that
 #: switch tours, and notices that a clip exists, not footage. Fetching the
 #: footage itself goes through the playback routes, which do check it.
-SOCKET_ENFORCED_PERMISSIONS: tuple[str, ...] = ("live.view",)
+SOCKET_ENFORCED_PERMISSIONS: tuple[str, ...] = ("live.view", "alerts.view")
 
 
 def denied_event_types(user) -> frozenset[str] | None:

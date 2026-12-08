@@ -1,6 +1,7 @@
 # Copyright (c) 2026 OpenNVR
 # Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
-"""Every route serving live or recorded media checks the role permission (#1155).
+"""Every route serving live or recorded media, alarms or visits checks the role
+permission (#1155).
 
 Signed-in users once reached live video and footage with a camera grant
 alone. This walks every route of the media routers, plus the media routes
@@ -23,7 +24,8 @@ from tests.test_api_tokens import env  # noqa: F401 - shared fixture
 from tests.test_live_view_enforced import _add_user, _mount
 
 #: Routers whose every route serves media or what is recorded.
-MEDIA_ROUTERS = ("routers.recordings", "routers.streams")
+MEDIA_ROUTERS = ("routers.recordings", "routers.streams", "routers.alerts_inbox",
+                 "routers.timeline_events")
 #: Routers with some media routes among others: the matching paths.
 MEDIA_PATHS = re.compile(r"/(snapshot|snapshot-still|stream/urls|describe|thumbnails)\b")
 
@@ -31,6 +33,8 @@ MEDIA_PATHS = re.compile(r"/(snapshot|snapshot-still|stream/urls|describe|thumbn
 EXEMPT: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/recordings/status/{camera_id}"):
         "whether a camera records, as the camera list shows: cameras.view + the grant",
+    ("GET", "/api/v1/alerts-inbox/ring-config"):
+        "how the alarm bell rings (sound, repeat): no alarm content",
     ("GET", "/api/v1/recordings/config"):
         "the playback server's address and HLS settings: no footage",
     ("GET", "/api/v1/streams/audio-access"):
@@ -49,9 +53,10 @@ _T0 = "2026-12-01T10:00:00Z"
 QUERY = {
     "camera_id": "3", "start": _T0, "end": "2026-12-01T10:01:00Z", "at": _T0,
     "duration": "10", "path": "cam-3", "date": "2026-12-01", "flagged": "true",
-    "ticket": "none",
+    "ticket": "none", "plate": "AB12CD", "year": "2026", "month": "12",
 }
-PATH = {"camera_id": "3", "session_id": "none", "file_index": "0", "segment_index": "0"}
+PATH = {"camera_id": "3", "session_id": "none", "file_index": "0", "segment_index": "0",
+        "event_id": "1", "alert_id": "1", "name": "face"}
 
 
 def _media_routes(app):
@@ -72,7 +77,7 @@ def _media_routes(app):
 @pytest.fixture
 def ctx(env):  # noqa: F811 - the shared fixture
     _mount(env, "routers.recordings", "routers.streams", "routers.camera_settings",
-           "routers.tours")
+           "routers.tours", "routers.alerts_inbox", "routers.timeline_events")
     _add_user(env, "nora", ["cameras.view"])
     return env
 
