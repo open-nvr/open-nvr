@@ -256,6 +256,42 @@ def test_the_capacity_warning_is_a_share_of_what_was_decoded():
     assert dropped >= (dropped + detected) * DROP_WARN_SHARE
 
 
+class _SlowGappySource:
+    """seq 0, 1, then 5 a second later: three frames detection ran on and
+    three (2-4) the source delivered while it was busy."""
+
+    def __init__(self):
+        self.width, self.height = W, H
+
+    def stream(self):
+        for i in (0, 1, 5):
+            if i == 5:
+                time.sleep(1.05)        # past the 1 s rate window
+            yield Frame(bytes(frame_size_bytes(W, H)), W, H, i, float(i))
+
+
+def test_arrival_rate_counts_what_the_source_delivered_not_only_what_ran():
+    """``tier0_arrival_fps`` is the denominator of "keeping up" for a
+    camera that delivers fewer frames than the target: processed frames
+    plus the ones detection was too busy for, over the same window as
+    ``tier0_processing_fps``."""
+    from detect_pipeline.metrics import metrics
+
+    cam = "cam-arrival"
+    sink = _FakeSink()
+    worker = CameraWorker(_spec(cam), sink, detector=_MotionAllDetector(),
+                          frame_source=_SlowGappySource())
+    worker.start()
+    for _ in range(150):
+        if len(sink.events) >= 3:
+            break
+        time.sleep(0.02)
+    worker.stop()
+    processing = metrics.value("tier0_processing_fps", {"camera": cam})
+    arrival = metrics.value("tier0_arrival_fps", {"camera": cam})
+    assert processing > 0 and abs(arrival / processing - 2.0) < 1e-6, (processing, arrival)
+
+
 class _RestartingFramesSource:
     """Emits seq 0,1,2 then 0,1 — the second 0 is an ffmpeg-restart signal."""
 

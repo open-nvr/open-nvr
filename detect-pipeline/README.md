@@ -365,8 +365,11 @@ alarms and counting, coarse for fast-moving events. Each keyframe reaches
 detection once, as soon as it is decoded; the gaps are not padded with
 copies. `none` restores full decode.
 
-The rate stage (`DETECT_FPS`) keeps the first frame of each `1/fps` slot
-and passes it at once. ffmpeg's `fps` filter, used before 2026-12, held
+The rate stage (`DETECT_FPS`) has a frame due every `1/fps` of stream time
+and passes the first frame at or just before each due time at once (up to
+a quarter interval early, so a camera running at exactly `DETECT_FPS`
+keeps every frame whatever its timestamps' jitter). A camera slower than
+`DETECT_FPS` passes at its own rate; nothing is repeated. ffmpeg's `fps` filter, used before 2026-12, held
 every frame until the next one arrived: frames are stamped with the wall
 clock on arrival and apps read the recording at that stamp, so each
 looked-up picture came from after the moment detected (0.12 s at 2 fps on
@@ -662,7 +665,10 @@ show detect-pipeline CPU/RAM next to them): `tier0_process_cpu_percent`,
 **Operator health — "is it running and keeping up?"** (the capacity signal for a
 fixed box): `tier0_worker_up{camera}`, `tier0_processing_fps{camera}` vs
 `tier0_target_fps{camera}` (a ratio well under 1 = the box can't keep up with that
-camera), and `tier0_frames_dropped_total{camera}` (decoded frames detection never reached because it was still busy — near the camera's fps, the box cannot serve it at this budget; the worker WARNs). Detectors before 2026-12 padded an idling camera's keyframes with copies that arrived in a burst; the worker skipped them and counted them as `tier0_frames_idle_duplicates_total{camera}`, not drops. The rate stage makes no copies, so that counter now stays at zero. `tier0_worker_restarts_total{camera}` (repeated feed restarts = an
+camera; judge it against `tier0_arrival_fps{camera}`, the frames the rate stage
+actually delivered, when that is lower than the target: a camera slower than
+`DETECT_FPS`, or one idling on keyframes, delivers fewer frames than the target
+and is not behind), and `tier0_frames_dropped_total{camera}` (decoded frames detection never reached because it was still busy — near the camera's fps, the box cannot serve it at this budget; the worker WARNs). Detectors before 2026-12 padded an idling camera's keyframes with copies that arrived in a burst; the worker skipped them and counted them as `tier0_frames_idle_duplicates_total{camera}`, not drops. The rate stage makes no copies, so that counter now stays at zero. `tier0_worker_restarts_total{camera}` (repeated feed restarts = an
 unhealthy camera; a reader whose ffmpeg is still running but has decoded nothing for
 60 s — timestamps that stopped advancing after an RTP clock wrap, no keyframes in a
 keyframe-only mode — is restarted and counted here instead of being left hanging
