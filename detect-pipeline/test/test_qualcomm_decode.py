@@ -653,3 +653,33 @@ def test_probe_codec_survives_a_timeout_and_keeps_the_token_out_of_the_log(monke
     with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
         assert fsm.probe_codec(URL) is None
     assert caplog.records and not any("aaa.bbb-ccc_ddd" in r.getMessage() for r in caplog.records)
+
+
+def test_restart_logs_name_the_decoder_that_spoke(caplog):
+    """The restart log quotes the decoder's last words. On the hardware path
+    that decoder is GStreamer; the log said "ffmpeg said:" over its output,
+    which sends whoever reads it to the wrong tool."""
+    budget = qd.SessionBudget(1)
+
+    def spawn(argv):
+        proc = _Proc(b"\x01" * frame_size_bytes(W, H) * (0 if _is_hw(argv) else 2))
+        words = b"ERROR: from element rtspsrc0\n" if _is_hw(argv) else b"Connection refused\n"
+        proc.stderr = io.BytesIO(words)
+        return proc
+
+    fs = FrameSource(URL, width=W, height=H, fps=5, hwaccel=HwAccel.QUALCOMM, spawn=spawn,
+                     max_restarts=3, hw_sessions=budget, _probe_codec=lambda u: "h264",
+                     _sleep=lambda s: None, min_healthy_seconds=0.0)
+    with caplog.at_level("WARNING", logger="detect_pipeline.frame_source"):
+        list(fs.stream())
+    quoted = [r.getMessage() for r in caplog.records if "restart #" in r.getMessage()]
+    hw = [m for m in quoted if "rtspsrc0" in m]
+    sw = [m for m in quoted if "Connection refused" in m]
+    assert hw and all("GStreamer said:" in m and "ffmpeg said:" not in m for m in hw)
+    assert sw and all("ffmpeg said:" in m for m in sw)
+
+
+def test_the_pixel_floor_reason_names_both_settings():
+    reason = qd.stream_reason(640, 360, fps=5)
+    assert "DETECT_HWACCEL_MIN_PIXELS" in reason and "DETECT_HWACCEL_MAX_SESSIONS" in reason
+    assert "few hardware sessions" not in reason       # eight by default is not few

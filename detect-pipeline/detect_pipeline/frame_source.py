@@ -424,6 +424,12 @@ class FrameSource:
         really got. ``stream()`` does the same if nobody did."""
         self._prepare_hardware()
 
+    @property
+    def _decoder_said(self) -> str:
+        """Who the quoted stderr in a restart log came from: the Qualcomm
+        path runs GStreamer, every other path ffmpeg."""
+        return "GStreamer said:" if self.hwaccel is HwAccel.QUALCOMM else "ffmpeg said:"
+
     def _prepare_hardware(self) -> None:
         """On the Qualcomm backend: settle, once, whether this stream may
         use the board's decoder, and take one of its sessions. Any "no"
@@ -632,6 +638,9 @@ class FrameSource:
             # starting one that nothing would stop.
             if self._closing:
                 return
+            # Named now: this session may end by moving the source to
+            # software, and its last words are still this decoder's.
+            said = self._decoder_said
             proc = self._spawn(self.command())
             self._current_proc = proc
             stderr_tail = _StderrTail(getattr(proc, "stderr", None))
@@ -666,12 +675,12 @@ class FrameSource:
                             continue
                         log.warning(
                             "frame source for %s: no decoded frame for %.0fs while "
-                            "ffmpeg is still running — the stream flows but nothing "
+                            "the decoder is still running — the stream flows but nothing "
                             "decodes (timestamps that stopped advancing, as after an "
                             "RTP clock wrap, or no keyframes in a keyframe-only "
                             "mode); restarting the reader%s",
                             redact_url(self.rtsp_url), wait,
-                            f"; ffmpeg said: {stderr_tail.text()}" if stderr_tail.text() else "",
+                            f"; {said} {stderr_tail.text()}" if stderr_tail.text() else "",
                         )
                         break
                     got_frame = True
@@ -711,7 +720,7 @@ class FrameSource:
                         "healthy session (dead stream or expired ticket) — giving "
                         "up so the worker is resurrected with a fresh URL%s",
                         redact_url(self.rtsp_url), fruitless,
-                        f"; ffmpeg said: {reason}" if reason else "",
+                        f"; {said} {reason}" if reason else "",
                     )
                     return
             if self.max_restarts is not None and restarts >= self.max_restarts:
@@ -737,7 +746,7 @@ class FrameSource:
             log.warning(
                 "frame source for %s ended; restart #%d (retry in %.1fs)%s",
                 redact_url(self.rtsp_url), restarts, delay,
-                f"; ffmpeg said: {reason}" if reason else "",
+                f"; {said} {reason}" if reason else "",
             )
             self._sleep(delay)
 
