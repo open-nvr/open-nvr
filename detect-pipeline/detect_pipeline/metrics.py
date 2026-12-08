@@ -568,6 +568,16 @@ def record_processing_fps(camera_id: str, fps: float) -> None:
     metrics.gauge("tier0_processing_fps", float(fps), {"camera": camera_id})
 
 
+def record_arrival_fps(camera_id: str, fps: float) -> None:
+    """Frames/s the source delivered to the worker over the same window as
+    ``record_processing_fps``: the ones detection ran on plus the ones it
+    was too busy for. The rate stage repeats nothing, so a camera slower
+    than the target, or one idling on keyframes, delivers fewer frames
+    than target_fps; "keeping up" is processing against the lower of this
+    and the target, never against frames that did not exist."""
+    metrics.gauge("tier0_arrival_fps", float(fps), {"camera": camera_id})
+
+
 _proc_prev: dict[str, float | None] = {"cpu_s": None, "t": None}
 #: The CPU gauge is CPU time over the window since the previous sample. Two
 #: scrapers landing within a second of each other (the dashboard poll, the

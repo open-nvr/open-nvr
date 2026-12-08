@@ -14,6 +14,7 @@ from detect_pipeline.metrics import (
     metrics,
     record_frame,
     record_gate,
+    record_arrival_fps,
     record_processing_fps,
     record_published,
     record_worker_restart,
@@ -141,11 +142,13 @@ def test_operator_health_recorders():
     metrics.reset()
     record_worker_state("a", True, target_fps=5)
     record_processing_fps("a", 4.2)
+    record_arrival_fps("a", 4.6)
     record_worker_restart("a")
     record_worker_restart("a")
     assert metrics.value("tier0_worker_up", {"camera": "a"}) == 1.0
     assert metrics.value("tier0_target_fps", {"camera": "a"}) == 5.0
     assert metrics.value("tier0_processing_fps", {"camera": "a"}) == 4.2
+    assert metrics.value("tier0_arrival_fps", {"camera": "a"}) == 4.6
     assert metrics.value("tier0_worker_restarts_total", {"camera": "a"}) == 2
     record_worker_state("a", False)
     assert metrics.value("tier0_worker_up", {"camera": "a"}) == 0.0

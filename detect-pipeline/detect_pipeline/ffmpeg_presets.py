@@ -154,27 +154,46 @@ def decode_args(hwaccel: HwAccel, *, device: str = "/dev/dri/renderD128",
 def rate_filter(fps: int) -> str:
     """The filter that thins the decoded stream to ``fps`` frames a second.
 
-    It keeps the first frame of each ``1/fps`` slot of stream time and lets
-    it go at once. ffmpeg's ``fps`` filter emits nothing until it has seen
-    the NEXT frame, to choose the nearest one to each output tick, so every
-    frame left it a fraction of the interval late: measured 0.12-0.14 s at
-    2 fps on a 15 fps camera. Frames are stamped with the wall clock as
-    they reach the reader (captime), and apps read the recording at that
-    stamp, so the hold put every looked-up picture that much after the
-    moment detected.
+    A frame is due every ``1/fps`` of stream time, and the first frame at
+    or just before a due time is passed at once. ffmpeg's ``fps`` filter
+    emits nothing until it has seen the NEXT frame, to choose the nearest
+    one to each output tick, so every frame left it a fraction of the
+    interval late: measured 0.12-0.14 s at 2 fps on a 15 fps camera. Frames
+    are stamped with the wall clock as they reach the reader (captime), and
+    apps read the recording at that stamp, so the hold put every looked-up
+    picture that much after the moment detected.
 
-    The output rate is the same on average, but it never repeats a frame:
-    a camera slower than ``fps`` passes at its own rate. A stream whose
-    timestamps jump back starts a new slot at once instead of waiting for
-    time to catch up, and a frame with no timestamp is kept. The 0.01 slot
-    nudge stops a camera running at exactly ``fps`` losing a frame to
-    rounding. The output is not constant-rate, so ``build_decode_command``
-    pins ``-fps_mode passthrough``.
+    The rule, with ``due`` kept in the expression's variable 0:
+
+    * a frame is kept when its time is within a quarter interval of
+      ``due`` or past it, and ``due`` then moves on one interval (or to
+      half an interval after this frame, when the camera has fallen
+      further behind than that: a camera slower than ``fps`` passes at its
+      own rate, and no frame is ever repeated);
+    * the first frame, and a frame more than an interval BEFORE the last
+      one kept (a camera that restarted its clock), is kept and starts the
+      count again from its own time;
+    * a frame with no timestamp is kept.
+
+    The quarter interval is what keeps a camera running at exactly ``fps``
+    whole: its frames land a few milliseconds either side of each due time,
+    never exactly on it. Fixed half-open slots (``floor(t*fps)``, the first
+    form of this filter) put two such frames in one slot and none in the
+    next, and lost one frame in five on a 5 fps stream at 5 fps with 10 ms
+    of timestamp jitter (measured 2026-12-08; this rule keeps all of them,
+    up to a quarter interval of jitter).
+
+    The output is not constant-rate, so ``build_decode_command`` pins
+    ``-fps_mode passthrough``.
     """
-    slot = f"floor(t*{fps}+0.01)"
-    last = f"floor(prev_selected_t*{fps}+0.01)"
-    keep = f"isnan(t)+isnan(prev_selected_t)+lt(t\\,prev_selected_t)+gt({slot}\\,{last})"
-    return f"select=gt({keep}\\,0)"
+    c = "\\,"
+    step = f"1/{fps}"
+    restart = f"isnan(prev_selected_t)+lt(t{c}prev_selected_t-{step})"
+    due_now = f"gte(t{c}ld(0)-0.25/{fps})"
+    move_on = f"st(0{c}max(ld(0)+{step}{c}t+0.5/{fps}))*0+1"
+    return (f"select=if(isnan(t){c}1{c}"
+            f"if({restart}{c}st(0{c}t+{step})*0+1{c}"
+            f"if({due_now}{c}{move_on}{c}0)))")
 
 
 def scale_filter(hwaccel: HwAccel, *, width: int, height: int, fps: int) -> str:

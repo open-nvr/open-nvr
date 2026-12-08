@@ -50,7 +50,7 @@ over the scored checks; A ≥ 90 %, B ≥ 75 %, C ≥ 60 %, else F.
 | Detector latency | the in-image bench (`detect_pipeline.bench --latency`) with the service's own model, providers and input size on a synthetic 720p clip, converted to cameras the detector alone could serve at `DETECT_FPS` (× `DETECT_DETECTOR_POOL`) | ≥ 8 cameras | ≥ 4 | fewer; or the bench fell back to the CPU |
 | Software decode cost | ffmpeg decode (its own `-benchmark` CPU time) of a 720p H.264 and a 1080p H.265 synthetic I/P-only clip (and `--clip`) in `full` and keyframe-only (`nokey`) modes with `DETECT_DECODE_THREADS`, as % of one core at real time; scored on 720p H.264 `full` — what the pipeline's default `-skip_frame nonref` costs on a camera stream, which has no B-frames to skip | ≤ 15 % of a core | ≤ 30 % | more |
 | Host CPU over the window | `/proc/stat` busy % sampled every 5 s; plus a linear estimate of cameras at the 70 % ceiling | mean < 70 % | < 85 % | more (info when no camera was up) |
-| Cameras keep their target fps | worst `tier0_processing_fps / tier0_target_fps` among cameras that are up | ≥ 0.9 | ≥ 0.7 | less |
+| Cameras keep their target fps | worst `tier0_processing_fps / tier0_target_fps` among cameras that are up (against `tier0_arrival_fps` when the camera delivers fewer frames than the target) | ≥ 0.9 | ≥ 0.7 | less |
 | Frames decoded reach detection | `tier0_frames_dropped_total` and `tier0_worker_restarts_total` deltas over the window | 0 drops, 0 restarts | some | drops > 5 % of frames |
 | Stream server stable | MediaMTX reload/close/error log lines over the window | 0 | any | — |
 | Thermal headroom | hottest `/sys/class/thermal` zone over the window | < 80 °C | < 90 °C | hotter (info when no zone is readable) |

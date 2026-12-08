@@ -41,6 +41,7 @@ from .metrics import (
     record_evidence,
     record_frame,
     record_gate,
+    record_arrival_fps,
     record_processing_fps,
     record_decode_config,
     record_mainstream_fallback,
@@ -1080,6 +1081,7 @@ class CameraWorker:
         prev_seq: int | None = None
         win_t0 = time.monotonic()
         win_n = 0
+        win_missed = 0       # frames the source delivered that detection never ran on
         # Dropped-frame reporting window: frames the drain overwrote while
         # detection was busy (#507), reported once per window as a WARNING
         # when they are DROP_WARN_SHARE or more of what the camera decoded.
@@ -1123,6 +1125,7 @@ class CameraWorker:
                     # accounting from the seq gap; a restart (seq back to 0)
                     # is handled above and never reads as a drop.
                     gap = seq - prev_seq - 1
+                    win_missed += gap
                     if adaptive is not None and adaptive.mode == AdaptiveDecode.IDLE:
                         # Idle = keyframes only. ffmpeg's fps filter (the
                         # rate stage before 2026-12) filled the rate with
@@ -1259,7 +1262,8 @@ class CameraWorker:
                 now = time.monotonic()
                 if now - win_t0 >= 1.0:
                     record_processing_fps(self.spec.camera_id, win_n / (now - win_t0))
-                    win_t0, win_n = now, 0
+                    record_arrival_fps(self.spec.camera_id, (win_n + win_missed) / (now - win_t0))
+                    win_t0, win_n, win_missed = now, 0, 0
                 try:
                     if self.sink.publish(self.spec.camera_id, result, frame):
                         record_published(self.spec.camera_id)   # count real publishes only

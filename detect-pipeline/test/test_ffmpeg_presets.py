@@ -31,7 +31,7 @@ def test_cpu_has_no_hwaccel_and_software_scales():
     assert decode_args(HwAccel.CPU) == []
     vf = scale_filter(HwAccel.CPU, width=640, height=360, fps=5)
     assert vf.startswith("select=") and vf.endswith(",scale=640:360,format=yuv420p")
-    assert "floor(t*5+0.01)" in vf
+    assert "1/5" in vf and "fps=" not in vf
 
 
 def test_vaapi_decode_substitutes_device_and_downloads_to_i420():
@@ -375,9 +375,14 @@ def _rate_frames(src_args: list[str], fps: int, filters: str = "") -> int:
 
 @pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_real_ffmpeg_rate_stage_keeps_n_frames_a_second():
-    """4 s of a 15 fps camera at 2 fps: one frame per half-second slot."""
+    """A 15 fps camera at 2 fps: the first frame, then one each half
+    second (the frame at 0.40 s for the one due at 0.5, 0.93 for 1.0, ...:
+    up to a quarter interval early). Over 4 s that is 9, the last taken at
+    3.93 s for the one due at 4.0; over a minute it is 2 a second."""
     src = ["-f", "lavfi", "-i", "testsrc=duration=4:size=64x64:rate=15"]
-    assert _rate_frames(src, 2) == 8
+    assert _rate_frames(src, 2) == 9
+    minute = ["-f", "lavfi", "-i", "testsrc=duration=60:size=64x64:rate=15"]
+    assert _rate_frames(minute, 2) in (120, 121)
 
 
 @pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
@@ -394,10 +399,57 @@ def test_real_ffmpeg_rate_stage_never_pads_a_slow_camera_or_drops_an_even_one():
 @pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_real_ffmpeg_rate_stage_survives_timestamps_going_back():
     """Timestamps that restart at 0 after 3 s (a camera rebooting its
-    clock mid-session) start new slots at once: 6 frames, then 6 more,
-    not a frozen picture until the clock passes 3 s again."""
+    clock mid-session) start the count again at once: 7 frames, then 7
+    more (one at the restart, then one per half second, each taken up to
+    a quarter interval early), not a frozen picture until the clock
+    passes 3 s again (6 in all with ``fps=2``)."""
     src = ["-f", "lavfi", "-i", "testsrc=duration=6:size=64x64:rate=15"]
-    assert _rate_frames(src, 2, "setpts='mod(N,45)/(15*TB)'") == 12
+    assert _rate_frames(src, 2, "setpts='mod(N,45)/(15*TB)'") == 14
+
+
+#: A camera's timestamps, as RTP carries them: a 90 kHz clock, each frame
+#: ``jitter_ms`` early or late in a fixed pattern (no randomness, so the
+#: count is the same every run), the first frame at ``start_s``.
+def _camera_clock(rate: int, jitter_ms: float, start_s: float = 0.0) -> str:
+    return (f"settb=1/90000,setpts='round(({start_s}+N/{rate}"
+            f"+{jitter_ms / 1000.0}*sin(N*1.7))*90000)'")
+
+
+@pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+@pytest.mark.parametrize("rate, jitter_ms", [(5, 10), (15, 2), (15, 10), (2, 30)])
+def test_real_ffmpeg_rate_stage_keeps_every_frame_of_a_camera_at_the_target_rate(rate, jitter_ms):
+    """A sub stream at 5 fps with DETECT_FPS=5: each frame lands a few
+    milliseconds either side of its due time. Fixed slots put two such
+    frames in one slot and none in the next, and lost one frame in five
+    (158 of 200 at 5 fps with 10 ms of jitter); every frame is kept."""
+    src = ["-f", "lavfi", "-i", f"testsrc=duration=20:size=64x64:rate={rate}"]
+    for start_s in (0.0, 0.07):
+        assert _rate_frames(src, rate, _camera_clock(rate, jitter_ms, start_s)) == 20 * rate
+
+
+@pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+@pytest.mark.parametrize("rate, fps", [(15, 2), (15, 5), (25, 10), (30, 4), (6, 5), (7, 3)])
+def test_real_ffmpeg_rate_stage_holds_the_rate_on_a_jittery_camera(rate, fps):
+    """Thinning, with the same jitter: the target rate, within a frame,
+    whatever the ratio and wherever the camera's clock starts."""
+    src = ["-f", "lavfi", "-i", f"testsrc=duration=20:size=64x64:rate={rate}"]
+    for start_s in (0.0, 0.07):
+        assert abs(_rate_frames(src, fps, _camera_clock(rate, 4, start_s)) - 20 * fps) <= 1
+
+
+@pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_real_ffmpeg_rate_stage_rides_out_a_clock_that_steps_or_stops():
+    """10 s of a 15 fps camera at 2 fps (20 frames): a clock that steps
+    back 0.2 s, or jumps an hour ahead, costs at most a frame or two
+    either way; one that stops advancing passes nothing more (the
+    reader's stall watchdog then restarts the session)."""
+    src = ["-f", "lavfi", "-i", "testsrc=duration=10:size=64x64:rate=15"]
+    back = "settb=1/90000,setpts='round((N/15-0.2*gte(N,75))*90000)'"
+    ahead = "settb=1/90000,setpts='round((N/15+3600*gte(N,75))*90000)'"
+    stopped = "settb=1/90000,setpts='round(min(N,75)/15*90000)'"
+    assert 19 <= _rate_frames(src, 2, back) <= 21
+    assert 20 <= _rate_frames(src, 2, ahead) <= 22
+    assert 10 <= _rate_frames(src, 2, stopped) <= 11
 
 
 @pytest.mark.skipif(_shutil.which("ffmpeg") is None, reason="ffmpeg not installed")

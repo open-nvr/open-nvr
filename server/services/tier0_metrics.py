@@ -141,6 +141,14 @@ def _by_label(samples: list[Sample], name: str, label: str, value: str) -> dict[
 _DETECT_ON_MAIN_REASONS = {1: "policy", 2: "no_substream", 3: "sub_unreachable", 4: "sub_too_small"}
 
 
+def fps_ratio(processing: float, target: float, arrival: float | None = None) -> float:
+    """How well detection keeps up with one camera: frames processed over
+    frames it could have had. That is the target rate, or what the camera
+    actually delivered (``tier0_arrival_fps``) when that is lower."""
+    could_have = min(target, arrival) if arrival is not None and arrival > 0 else target
+    return processing / could_have
+
+
 def _detect_stream_row(code) -> dict | None:
     """``{"stream": "sub"|"main", "reason": ...}``; None when the pipeline
     predates the gauge (an older image must read as unknown, not as sub)."""
@@ -325,7 +333,14 @@ def reduce_metrics(samples: list[Sample]) -> dict[str, Any]:
             if s.name == "tier0_processing_fps" and "camera" in s.labels}
     tgt = {s.labels["camera"]: s.value for s in samples
            if s.name == "tier0_target_fps" and "camera" in s.labels}
-    ratios = {c: proc[c] / tgt[c] for c in proc if tgt.get(c, 0) > 0}
+    # Against the frames the camera actually delivered when that is fewer
+    # than the target (a camera slower than DETECT_FPS, or one idling on
+    # keyframes): the pipeline repeats no frame to fill the rate, and a
+    # camera with nothing more to give is not one the box fails to keep up
+    # with. A pipeline that does not report arrivals is judged on the target.
+    arrived = {s.labels["camera"]: s.value for s in samples
+               if s.name == "tier0_arrival_fps" and "camera" in s.labels}
+    ratios = {c: fps_ratio(proc[c], tgt[c], arrived.get(c)) for c in proc if tgt.get(c, 0) > 0}
     worst_cam = min(ratios, key=ratios.get) if ratios else None
     # Per-camera detail — the fleet aggregate hides exactly the signals that
     # matter when ONE camera is struggling. Every one of these earned its

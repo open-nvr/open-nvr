@@ -172,6 +172,14 @@ def by_camera(rows, name: str, label: str = "camera") -> dict[str, float]:
     return out
 
 
+def fps_ratio(processing: float, target: float, arrival: float | None = None) -> float:
+    """How well detection keeps up with one camera: frames processed over
+    frames it could have had. That is the target rate, or what the camera
+    actually delivered (``tier0_arrival_fps``) when that is lower."""
+    could_have = min(target, arrival) if arrival is not None and arrival > 0 else target
+    return processing / could_have
+
+
 def first_labels(rows, name: str) -> dict | None:
     for n, labels, _ in rows:
         if n == name:
@@ -778,7 +786,8 @@ def live_window(stack: Stack, minutes: float, log) -> dict:
         tgt = by_camera(rows1, "tier0_target_fps")
         summary["cameras"] = len(up)
         summary["cameras_up"] = sum(1 for v in up.values() if v >= 1.0)
-        summary["fps_ratio_by_camera"] = {c: fps[c] / tgt[c] for c in fps
+        arrived = by_camera(rows1, "tier0_arrival_fps")
+        summary["fps_ratio_by_camera"] = {c: fps_ratio(fps[c], tgt[c], arrived.get(c)) for c in fps
                                           if c in tgt and tgt[c] > 0 and up.get(c, 0) >= 1.0}
         for key, name in (("frames_delta", "tier0_frames_total"),
                           ("frames_dropped_delta", "tier0_frames_dropped_total"),
@@ -1102,7 +1111,7 @@ def camera_window(stack: Stack, camera: str, minutes: float, log) -> dict:
     fps, tgt = gauge("tier0_processing_fps"), gauge("tier0_target_fps")
     return {"measured": True, "minutes": minutes,
             "up": bool(ups) and ups[-1] >= 1.0 and min(ups) >= 1.0,
-            "fps_ratio": (fps / tgt) if fps is not None and tgt else None,
+            "fps_ratio": fps_ratio(fps, tgt, gauge("tier0_arrival_fps")) if fps is not None and tgt else None,
             "frames": int(delta("tier0_frames_total")),
             "gate_open_share": (runs / (runs + skipped)) if (runs + skipped) > 0 else None,
             "restarts": int(delta("tier0_worker_restarts_total")),
