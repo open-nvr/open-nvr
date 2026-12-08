@@ -862,6 +862,9 @@ class UserResponse(UserBase):
     mfa_enabled: bool
     # Working authenticators (confirmed, enabled) on the account.
     mfa_factor_count: int = 0
+    # Per-user permission overrides on the account (#1154): the users list
+    # marks accounts whose permissions differ from their role's.
+    permission_override_count: int = 0
     # The site's two-step sign-in policy requires this account to have a
     # second factor (services.mfa_policy).
     mfa_required: bool = True

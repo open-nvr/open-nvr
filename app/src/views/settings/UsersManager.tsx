@@ -26,6 +26,7 @@ import { Modal } from '../../components/Modal'
 import { Switch } from '../../components/ui/Switch'
 import { InfoTip } from '../../components/ui/InfoTip'
 import { UserMfaDialog } from './UserMfaDialog'
+import { UserPermissionsDialog } from './UserPermissionsDialog'
 import { StepUpCode, stepUpReady, usePasswordStepUp, useSsoStepUp } from '../../components/StepUpCode'
 
 type User = {
@@ -39,6 +40,8 @@ type User = {
   role_id: number
   mfa_enabled?: boolean
   mfa_factor_count?: number
+  /** Per-user permission overrides over the role (#1154). */
+  permission_override_count?: number
   // The site's two-step sign-in policy requires this account to have MFA.
   mfa_required?: boolean
   auth_provider?: string | null
@@ -90,6 +93,7 @@ export function UsersManager() {
   const [mfaCode, setMfaCode] = useState('')
   // Another user's authenticator apps (admin view).
   const [mfaUser, setMfaUser] = useState<User | null>(null)
+  const [permsUser, setPermsUser] = useState<User | null>(null)
 
   const [form, setForm] = useState<UserForm>({ username: '', email: '', password: '', role_id: 1, first_name: '', last_name: '', is_superuser: false })
   // TOTP code for the MFA-gated writes inside the create/edit dialogs
@@ -472,6 +476,17 @@ export function UsersManager() {
         </Modal>
       )}
 
+      {permsUser && (
+        <UserPermissionsDialog
+          user={permsUser}
+          onClose={() => setPermsUser(null)}
+          onChanged={async () => {
+            const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
+            setUsers(data.users)
+            setTotal(data.total ?? 0)
+          }}
+        />
+      )}
       {mfaUser && (
         <UserMfaDialog
           user={mfaUser}
@@ -509,7 +524,18 @@ export function UsersManager() {
               <tr key={u.id} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]">
                 <td className="p-2">{u.username}</td>
                 <td className="p-2">{u.email}</td>
-                <td className="p-2">{roles.find(r => r.id === u.role_id)?.name ?? u.role_id}</td>
+                <td className="p-2">
+                  {roles.find(r => r.id === u.role_id)?.name ?? u.role_id}
+                  {(u.permission_override_count ?? 0) > 0 && (
+                    <span
+                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--accent)]/15 text-[var(--text)]"
+                      title={t('userPerms.badgeHelp')}
+                      data-testid={`user-overrides-${u.id}`}
+                    >
+                      {t('userPerms.badge', { count: u.permission_override_count ?? 0 })}
+                    </span>
+                  )}
+                </td>
                 <td className="p-2">
                   <span className={`inline-flex items-center text-xs px-2 py-0.5  ${u.is_active ? 'bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)]' : 'bg-[var(--panel-2)] text-[var(--text-dim)]'}`}>
                     {u.is_active ? t('admin.active') : t('admin.inactive')}
@@ -526,6 +552,9 @@ export function UsersManager() {
                 </td>
                 <td className="p-2 space-x-2">
                   <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>
+                  {!u.is_superuser && (
+                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userPerms.openHelp')} onClick={() => { setPermsUser(u); setError(null) }} data-testid={`user-perms-${u.id}`}>{t('userPerms.open')}</button>
+                  )}
                   {isActiveView ? (
                     me?.id !== u.id && (
                       <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)]" onClick={() => { setConfirmAction({ kind: 'delete', user: u }); setMfaCode(''); setError(null) }}>Delete</button>

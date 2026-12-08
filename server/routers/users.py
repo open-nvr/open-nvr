@@ -584,3 +584,101 @@ def remove_user_mfa_factor(
     action = "mfa.admin_reset" if details.get("via") else "mfa.admin_factor_removed"
     _audit_mfa(db, request, current_user, target, action, details)
     return MfaFactorList(factors=[factor_out(f) for f in mfa_service.factors(db, target)])
+
+
+# ── per-user permission overrides (#1154) ─────────────────────────────────
+
+
+def _permissions_view(db: Session, target: User) -> dict:
+    """Every catalogue permission for ``target``: whether they hold it and
+    why (``superuser``, ``override:allow``, ``override:deny``, ``role:<name>``
+    or ``none``), with the override in force, if any."""
+    from core.permission_rule import WILDCARD, holds, overrides, role_permission_names
+
+    own = overrides(target)
+    from_role = role_permission_names(target)
+    role = target.role_name or ""
+    out = []
+    for perm in db.query(Permission).order_by(Permission.name).all():
+        name = perm.name
+        if target.is_superuser:
+            source = "superuser"
+        elif name in own and not (name == WILDCARD and own[name]):
+            source = "override:allow" if own[name] else "override:deny"
+        elif name in from_role or (WILDCARD in from_role and own.get(WILDCARD) is not False):
+            source = f"role:{role}"
+        else:
+            source = "none"
+        out.append({
+            "name": name,
+            "description": perm.description,
+            "effective": holds(target, name),
+            "source": source,
+            "override": ({True: "allow", False: "deny"}[own[name]] if name in own else "inherit"),
+        })
+    return {"user_id": target.id, "is_superuser": bool(target.is_superuser),
+            "role": target.role_name, "permissions": out}
+
+
+def _override_target(db: Session, user_id: int) -> User:
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return target
+
+
+@router.get("/{user_id}/permissions")
+def get_user_permissions(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_superuser),
+):
+    """Every permission for one user: the result after their role and their
+    overrides, and where it comes from (superuser only)."""
+    return _permissions_view(db, _override_target(db, user_id))
+
+
+_OVERRIDE_WORDS = {"allow": True, "deny": False, "inherit": None}
+
+
+@router.put("/{user_id}/permission-overrides")
+def set_user_permission_overrides(
+    user_id: int,
+    changes: dict[str, str],
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_superuser),
+):
+    """Set one user's permissions over their role (superuser only): a map of
+    permission name to ``allow``, ``deny`` or ``inherit`` (clear). Every entry
+    is checked before any is applied, so a refused entry changes nothing.
+    Each change is audited. Returns the user's permissions as GET does."""
+    from core.permission_rule import WILDCARD
+    from services.permission_overrides import OverrideRefusedError, set_override
+
+    target = _override_target(db, user_id)
+    if not changes:
+        raise HTTPException(status_code=400, detail="No changes given.")
+    bad = {k: v for k, v in changes.items() if v not in _OVERRIDE_WORDS}
+    if bad:
+        raise HTTPException(status_code=422, detail=(
+            f"Each value must be allow, deny or inherit; got {bad}"))
+    known = {p.name for p in db.query(Permission.name).filter(Permission.name.in_(changes))}
+    unknown = sorted(set(changes) - known)
+    if unknown:
+        raise HTTPException(status_code=404, detail=f"No such permission: {', '.join(unknown)}")
+    if target.is_superuser:
+        raise HTTPException(status_code=400, detail=(
+            "This account is a superuser and holds every permission; "
+            "an override on it would have no effect."))
+    if changes.get(WILDCARD) == "allow":
+        raise HTTPException(status_code=400, detail=(
+            "Full access cannot be granted to one user; give them an "
+            "administrator role instead."))
+    try:
+        for name, word in sorted(changes.items()):
+            set_override(db, current_user, target, name, _OVERRIDE_WORDS[word], request=request)
+    except OverrideRefusedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    db.refresh(target)
+    return _permissions_view(db, target)
