@@ -569,6 +569,10 @@ class CameraWorker:
                 "tier0 %s: hwaccel %r unusable — falling back to CPU decode: %s",
                 self.spec.camera_id, requested, downgrade,
             )
+        elif accel is HwAccel.QUALCOMM:
+            # Only a couple of streams get the board's decoder; the frame
+            # source says which, when it opens.
+            pass
         elif accel is not HwAccel.CPU:
             log.info(
                 "tier0 %s: hardware decode via %s (%s)",
@@ -854,6 +858,11 @@ class CameraWorker:
         try:
             src, w, h = self._make_source()
             self._src = src
+            # Settle the decode backend before anything reports it (on the
+            # Qualcomm backend the source may decline the hardware).
+            prepare = getattr(src, "prepare", None)
+            if callable(prepare):
+                prepare()
             # request_stop() reads self._src to close the source. Between the
             # stagger returning and this assignment it is still None, so a stop
             # arriving in that window closed NOTHING and left _closing False:
@@ -906,7 +915,8 @@ class CameraWorker:
             skip=self.decode_skip,
             threads=self.decode_threads,
             fast=self.fast_decode,
-            hwaccel=self._effective_hwaccel().value,
+            hwaccel=getattr(getattr(src, "hwaccel", None), "value", None)
+            or self._effective_hwaccel().value,
             idle=self.decode_idle,
         )
         if mainstream:
