@@ -11,24 +11,37 @@
 // app's actual content.
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Boxes } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, Boxes, RefreshCw } from 'lucide-react'
 import { Badge, Card } from '../../components/ui'
+import { Switch } from '../../components/ui/Switch'
+import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { useSnackbar } from '../../components/Snackbar'
+import { useAuth } from '../../auth/AuthContext'
+import { useTranslation } from '../../i18n'
+import { apiService } from '../../lib/apiService'
+import { extractApiError } from '../../lib/apiError'
+import { statusVariant, type RegisteredApp } from '../AppCatalog'
 
 export function AppHeader({
-  name, category, version, badges, summary, meta, actions, children,
+  name, category, version, badges, summary, meta, actions, children, icon,
 }: {
-  name: string
+  /** Text, or a node when the page dresses its title. */
+  name: ReactNode
   category?: string | null
   version?: string | null
   /** Extra badges after the version — status, pricing, "not installed". */
   badges?: ReactNode
-  summary?: string | null
+  summary?: ReactNode
   /** A quiet line under the summary (provenance, links). */
   meta?: ReactNode
   /** Right-hand controls. Keep them `size="sm"`. */
   actions?: ReactNode
   /** Full-width content under the row: a notice, screenshots. */
   children?: ReactNode
+  /** The tile's icon. Defaults to the generic app glyph; an app's own
+   *  page passes its sidebar icon. */
+  icon?: ReactNode
 }) {
   return (
     <Card className="px-4 py-3">
@@ -42,7 +55,7 @@ export function AppHeader({
           <ArrowLeft size={16} />
         </Link>
         <div className="grid h-10 w-10 shrink-0 place-items-center border border-[var(--border)] bg-[var(--bg-2)]">
-          <Boxes size={20} className="text-[var(--accent,var(--text-dim))]" />
+          <span className="text-[var(--accent,var(--text-dim))]">{icon ?? <Boxes size={20} />}</span>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -51,8 +64,9 @@ export function AppHeader({
             {version && <span className="text-xs text-[var(--text-dim)]">v{version}</span>}
             {badges}
           </div>
-          {/* One line; the whole summary is a hover away. */}
-          <p className="mt-0.5 truncate text-sm text-[var(--text-dim)]" title={summary || undefined}>
+          {/* The whole sentence: cut at the card's edge it ended mid-word
+              ("and the dwell …") on any window narrower than ~1800px. */}
+          <p className="mt-0.5 text-sm leading-snug text-[var(--text-dim)]">
             {summary || 'No summary provided.'}
           </p>
           {meta && <div className="mt-1">{meta}</div>}
@@ -61,5 +75,99 @@ export function AppHeader({
       </div>
       {children}
     </Card>
+  )
+}
+
+function formatUptime(seconds: number): string {
+  const s = Math.floor(seconds)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ${m % 60}m`
+  return `${Math.floor(h / 24)}d ${h % 24}h`
+}
+
+/** "Running · up 6h 15m ⟳" — the app's health beside its name, the same
+ *  on its catalog page and on its own page in the sidebar. */
+export function AppStatusBadges({ health, uptimeS, enabled, onRefresh, refreshing }: {
+  health: string
+  uptimeS?: number
+  enabled: boolean
+  onRefresh?: () => void
+  refreshing?: boolean
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs">
+      <Badge variant={statusVariant(health)}>{health === 'ok' ? 'Running' : health}</Badge>
+      {uptimeS != null && (
+        <span className="text-[var(--text-dim)]">up {formatUptime(uptimeS)}</span>
+      )}
+      {enabled && onRefresh && (
+        <button
+          className="text-[var(--text-dim)] hover:text-[var(--text)]"
+          title="Refresh status"
+          aria-label="Refresh status"
+          onClick={onRefresh}
+        >
+          <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+        </button>
+      )}
+    </span>
+  )
+}
+
+/** The app's On/Off switch — the same control on its catalog page and on
+ *  its own page in the sidebar. Turning an app off stops its detections
+ *  and alerts on every camera at once, so that direction asks first;
+ *  turning it on needs no second thought. */
+export function AppEnableSwitch({ app }: { app: Pick<RegisteredApp, 'id' | 'name' | 'enabled'> }) {
+  const { t } = useTranslation()
+  const confirm = useConfirm()
+  const queryClient = useQueryClient()
+  const { showSuccess, showError } = useSnackbar()
+  const { user: me } = useAuth()
+  const toggle = useMutation({
+    mutationFn: () => (app.enabled ? apiService.disableApp(app.id) : apiService.enableApp(app.id)),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['apps'] })
+      showSuccess(
+        app.enabled
+          ? `${app.name} disabled — it stops watching its cameras within a few seconds. Its settings and camera selection are kept.`
+          : `${app.name} enabled`
+      )
+    },
+    onError: (e) => showError(extractApiError(e, 'Failed to toggle app.')),
+  })
+  // Turning an app on or off is a site decision: the server lets only a
+  // superuser do it. Anyone else got the switch, the confirmation and
+  // then a refusal, so they do not get the switch (as with Configure).
+  if (!me?.is_superuser) return null
+  return (
+    <label
+      className="inline-flex items-center gap-2 border border-[var(--border)] px-2.5 py-1 text-sm"
+      title={app.enabled ? 'Turn the app off. Its settings and cameras are kept.' : 'Turn the app on'}
+    >
+      <Switch
+        checked={app.enabled}
+        onChange={async () => {
+          if (app.enabled) {
+            const ok = await confirm({
+              title: t('apps.confirmDisableTitle', { name: app.name }),
+              message: t('apps.confirmDisableMessage'),
+              confirmLabel: t('apps.disable'),
+              danger: true,
+            })
+            if (!ok) return
+          }
+          toggle.mutate()
+        }}
+        disabled={toggle.isPending}
+        label={`${app.name} enabled`}
+      />
+      <span className={app.enabled ? '' : 'text-[var(--text-dim)]'}>
+        {toggle.isPending ? 'Working…' : app.enabled ? 'On' : 'Off'}
+      </span>
+    </label>
   )
 }
