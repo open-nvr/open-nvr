@@ -176,12 +176,16 @@ export function PlaybackConsole({
   const [muted, setMuted] = useState(false)
   // A viewer who may not hear this camera gets the picture only: kept muted,
   // no sound button. A ref, so the answer arriving does not reload the clip.
+  // Until the answer arrives every camera reads as silent, so the clip may
+  // start muted; when hearing turns out to be allowed, the video follows the
+  // viewer's own mute state again instead of staying silent behind an
+  // "unmuted" button.
   const noAudio = !useCameraAudio()(cameraId)
   const noAudioRef = useRef(noAudio)
   noAudioRef.current = noAudio
   useEffect(() => {
-    if (noAudio && videoRef.current) videoRef.current.muted = true
-  }, [noAudio])
+    if (videoRef.current) videoRef.current.muted = muted || noAudio
+  }, [noAudio, muted])
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [buffering, setBuffering] = useState(false)
 

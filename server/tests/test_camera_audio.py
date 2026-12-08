@@ -298,4 +298,4 @@ def test_permission_follows_live_view_on_upgrade():
 
     audio = {p.name: p for p in UPGRADE_PATH_PERMISSIONS}["live.audio"]
     assert audio.backfill_from == "live.view"
-    assert audio.description == "Hear camera audio"
+    assert audio.description == "Hear camera audio in the dashboard"

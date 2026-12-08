@@ -79,7 +79,7 @@ NEW_PERMISSIONS_WORKFLOWS: tuple[NewPermission, ...] = (
 #: upgrade. A user hears a camera only with this AND the camera grant's
 #: can_hear (services/camera_audio).
 NEW_PERMISSIONS_AUDIO: tuple[NewPermission, ...] = (
-    NewPermission("live.audio", "Hear camera audio", backfill_from="live.view"),
+    NewPermission("live.audio", "Hear camera audio in the dashboard", backfill_from="live.view"),
 )
 
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (

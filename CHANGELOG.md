@@ -8,10 +8,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Camera audio control.** An administrator can turn a camera's audio on or
-  off, and choose per camera which users may hear it.
-  - Cameras → Actions: *Turn audio on* / *Turn audio off* for the selected
-    cameras. Shown to administrators only; the API refuses anyone else (403).
+- **Camera audio control.** An administrator can mute a camera's audio in
+  OpenNVR's players, and choose per camera which users may hear it.
+  - Cameras → Actions: *Mute audio in OpenNVR* / *Unmute audio in OpenNVR*
+    for the selected cameras. Shown to administrators only; the API refuses
+    anyone else (403). A muted camera shows an *Audio muted* badge in the
+    camera list. Recordings and exports keep the sound: to stop recording
+    it, turn the microphone off on the camera.
   - Who may hear works in two layers, like managing a camera: the new
     permission *Hear camera audio* (`live.audio`) says whether a user may
     hear camera audio at all, and *Can hear audio* on a camera grant says on

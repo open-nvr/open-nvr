@@ -795,6 +795,9 @@ export function Cameras() {
                   {c.is_active && c.detection_enabled === false && (
                     <Badge variant="warning" className="shrink-0" title={t('cameras.detectionOffHint')}>{t('cameras.detectionOff')}</Badge>
                   )}
+                  {c.audio_enabled === false && (
+                    <Badge variant="neutral" className="shrink-0" title={t('cameras.audioMutedHint')}>{t('cameras.audioMuted')}</Badge>
+                  )}
                   {c.escalation?.status === 'proposed' && (
                     <Badge variant="warning" className="shrink-0" title={t('cameras.escalationProposedHint')}>{t('cameras.escalationProposed')}</Badge>
                   )}
@@ -1509,6 +1512,9 @@ export function Cameras() {
                       <span className="truncate font-medium" title={c.name}>{c.name}</span>
                       {c.is_active && c.detection_enabled === false && (
                         <Badge variant="warning" className="shrink-0" title={t('cameras.detectionOffHint')}>{t('cameras.detectionOff')}</Badge>
+                      )}
+                      {c.audio_enabled === false && (
+                        <Badge variant="neutral" className="shrink-0" title={t('cameras.audioMutedHint')}>{t('cameras.audioMuted')}</Badge>
                       )}
                     </div>
                     {deviceLine && (
