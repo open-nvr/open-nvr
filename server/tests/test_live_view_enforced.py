@@ -176,7 +176,7 @@ def test_no_notice_when_no_role_is_affected(ctx):
             event_type="permission_enforced").count() == 0
         # Marked as announced all the same: a role losing live.view later is
         # an administrator's own change, not this upgrade's.
-        assert notice._load_seen(s) == ["live.view"]
+        assert notice._load_seen(s) == ["live.view", "recordings.view"]
     finally:
         s.close()
 

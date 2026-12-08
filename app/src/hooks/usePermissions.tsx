@@ -127,9 +127,19 @@ export function usePermissions() {
  * the server stays the judge.
  */
 export function useLiveViewDenied(): boolean {
+  return useKnownMissing('live.view')
+}
+
+/** The same for recorded footage: playback, frames and clip exports need
+ *  recordings.view as well as the camera grant (#1155). */
+export function useRecordingsViewDenied(): boolean {
+  return useKnownMissing('recordings.view')
+}
+
+function useKnownMissing(permission: string): boolean {
   const ctx = useContext(PermissionsContext)
   if (!ctx || ctx.loading || ctx.error) return false
-  return !ctx.hasPermission('live.view')
+  return !ctx.hasPermission(permission)
 }
 
 // Navigation items with their required permissions

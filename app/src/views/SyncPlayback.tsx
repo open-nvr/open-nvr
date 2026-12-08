@@ -68,6 +68,7 @@ import { MultiCamTimeline, type TimelineRow } from '../components/MultiCamTimeli
 import { HourlyArchiveGrid, type ArchiveCamera } from '../components/HourlyArchiveGrid'
 import { useCameraInks } from '../hooks/useCameraInks'
 import { SyncPlaybackTile } from '../components/SyncPlaybackTile'
+import { useRecordingsViewDenied } from '../hooks/usePermissions'
 import type { TimelineSegment } from '../components/PlaybackTimeline'
 
 interface DailyRecording {
@@ -170,7 +171,22 @@ function formatDateLong(date: string, fmt: DateFormatters) {
  * wall-clock instant, a calendar marking days that have footage, a camera
  * checklist, and one multi-track timeline driving every tile.
  */
+/** Without recordings.view every tile's session would be refused (#1155),
+ *  and the page is reachable by its address even with the menu entry hidden. */
 export function SyncPlayback() {
+  const { t } = useTranslation()
+  const denied = useRecordingsViewDenied()
+  if (denied) {
+    return (
+      <div className="p-6 text-sm text-[var(--text-dim)]" data-testid="playback-no-access">
+        {t('recordings.noAccess')}
+      </div>
+    )
+  }
+  return <SyncPlaybackPage />
+}
+
+function SyncPlaybackPage() {
   const fmt = useDateFormat()
   const { t } = useTranslation()
   const { showError, showSuccess } = useSnackbar()
