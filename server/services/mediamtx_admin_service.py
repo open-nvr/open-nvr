@@ -56,6 +56,12 @@ from utils.url_redaction import redact_url_credentials
 
 # Shared timeout for all MediaMTX Admin API calls (seconds)
 _TIMEOUT = httpx.Timeout(10.0)
+
+#: unprovision_path: how often the delete is tried, and the pause before
+#: the second try. One retry, because whatever it leaves behind is the
+#: operator's to see in the audit, not something to loop on in a request.
+_TEARDOWN_ATTEMPTS = 2
+_TEARDOWN_RETRY_PAUSE_S = 0.5
 # /v3/paths/list paging: 1000 paths (500 cameras) per request, and a ceiling
 # so a misbehaving server can't keep the loop going forever.
 _PATHS_PAGE_SIZE = 1000
@@ -1650,8 +1656,38 @@ class MediaMtxAdminService:
                 "details": {"message": "mediamtx_admin_api not configured; no-op"},
             }
         url = MediaMtxAdminService._base() + f"/config/paths/delete/{name}"
+        check_url = MediaMtxAdminService._base() + f"/config/paths/get/{name}"
+        headers = MediaMtxAdminService._headers()
+        # Delete, then ask MediaMTX whether the path is still configured;
+        # if it is (or the delete never got an answer), wait a moment and
+        # try once more (#926). A retry in the same instant meets the same
+        # reload that failed the first try, hence the pause.
+        resp: httpx.Response | None = None
+        failure: Exception | None = None
+        still_configured: bool | None = None
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.delete(url, headers=MediaMtxAdminService._headers())
+            for attempt in range(_TEARDOWN_ATTEMPTS):
+                if attempt:
+                    await asyncio.sleep(_TEARDOWN_RETRY_PAUSE_S)
+                try:
+                    resp, failure = await client.delete(url, headers=headers), None
+                except httpx.HTTPError as e:
+                    # A timeout or a dropped connection (MediaMTX reloading).
+                    resp, failure = None, e
+                still_configured = await MediaMtxAdminService._path_still_configured(
+                    client, check_url, headers
+                )
+                if still_configured is False:
+                    break
+                if resp is not None and resp.status_code == 404:
+                    # A 404 that the check does not confirm as "gone" is not
+                    # MediaMTX's API at all (wrong base URL, another
+                    # version). Asking again changes nothing.
+                    break
+                if still_configured is None and resp is not None and resp.is_success:
+                    # The delete succeeded and the check gave no answer:
+                    # take the delete's word, as before the check existed.
+                    break
             # Tear down the agent substream path too (best-effort; harmless if
             # it was never provisioned). UNCONDITIONAL: provision_path and
             # replace_path create the sub whenever a sub source exists,
@@ -1671,15 +1707,57 @@ class MediaMtxAdminService:
                 sub_http_status = sub_resp.status_code
             except Exception:  # pragma: no cover - best effort
                 pass
+        if resp is None:
+            # No attempt got an answer. If MediaMTX nevertheless says the
+            # path is gone, the goal is met; otherwise the caller hears the
+            # failure, as it did when the one delete raised.
+            if still_configured is False:
+                return {"path": name, "status": "ok", "http_status": None,
+                        "details": {"message": f"delete got no answer ({failure}); "
+                                               "the path is no longer configured"},
+                        "sub_http_status": sub_http_status}
+            assert failure is not None
+            raise failure
         result = MediaMtxAdminService._to_result(name, resp)
-        # Only MediaMTX's own "path configuration not found" 404 means the path
-        # is already gone (#926). Any other 404 (wrong base URL, other MediaMTX
-        # version) stays an error. The sub delete is best-effort and does not
-        # change the main status; its HTTP status is recorded for the audit.
-        if resp.status_code == 404 and "path configuration not found" in resp.text.lower():
+        # MediaMTX saying the path is not configured is the goal met (#926),
+        # whatever the delete itself answered. That covers the path already
+        # gone, where the delete answers 404: MediaMTX 1.15 words that
+        # "path not found" on the delete and "path configuration not found"
+        # on the check, so the check is asked, not the delete's text. A 404
+        # the check does not confirm (wrong base URL, another MediaMTX
+        # version) stays an error. The sub delete is best-effort and does
+        # not change the main status; its HTTP status is kept for the audit.
+        if still_configured is False:
             result["status"] = "ok"
+        elif resp.status_code == 404 and "path configuration not found" in resp.text.lower():
+            result["status"] = "ok"
+        elif still_configured:
+            # The delete's own answer is not the outcome: MediaMTX still has
+            # the path after every attempt, so the stream is still running.
+            result["status"] = "error"
+            result["details"] = {
+                "message": f"path is still configured after {_TEARDOWN_ATTEMPTS} delete attempts",
+                "last_delete": result.get("details"),
+            }
         result["sub_http_status"] = sub_http_status
         return result
+
+    @staticmethod
+    async def _path_still_configured(
+        client: httpx.AsyncClient, check_url: str, headers: dict[str, str]
+    ) -> bool | None:
+        """Does MediaMTX still hold this path's config? True (200), False
+        (its own 404 ``path configuration not found``), or None when the
+        question got no usable answer."""
+        try:
+            check = await client.get(check_url, headers=headers)
+        except httpx.HTTPError:
+            return None
+        if check.status_code == 200:
+            return True
+        if check.status_code == 404 and "path configuration not found" in check.text.lower():
+            return False
+        return None
 
     @staticmethod
     async def restart_recording_paths(

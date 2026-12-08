@@ -27,6 +27,43 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - The per-browser *sound off* button beside the bell is unchanged: it still
     mutes one browser for a while, for anyone.
 
+- **Hardware video decoding on Qualcomm boards (opt-in).** On an Arduino
+  Ventuno Q, `DETECT_HWACCEL=qualcomm` decodes video on the board's own
+  decoder. One camera's detect feed from an H.265 1080p stream costs 8 % of
+  a core where software costs 68 %; H.264 1080p costs 12 % against 82 %.
+  - The decoder cannot be driven by ffmpeg or by stock GStreamer, so the
+    `-qualcomm` detector image now carries the needed part of Qualcomm's
+    GStreamer build (18 MB) and uses it for these streams only.
+  - It is limited on purpose. At most eight streams use the hardware at
+    once (`DETECT_HWACCEL_MAX_SESSIONS`), and only streams of 1280x720 or
+    more (`DETECT_HWACCEL_MIN_PIXELS`). Every other stream decodes in
+    software as before. In a test, 4, 8 and 12 hardware decodes at once ran
+    cleanly and the board reset itself as 16 started; the cause is not
+    known yet.
+  - A stream the hardware cannot decode moves to software by itself.
+  - Cameras keep detecting on their sub stream. The hardware takes the main
+    streams that are left: a camera with no sub stream, and evidence.
+  - `./start.sh` adds the new `docker-compose.accel-qualcomm-decode.yml`
+    when `.env` says `DETECT_HWACCEL=qualcomm` and the board has
+    `/dev/video32` and `/dev/video33`.
+  - Other boards are unaffected: Intel, NVIDIA, Jetson, Rockchip and
+    Raspberry Pi keep their existing settings.
+
+- **Prometheus metrics for the NVR itself.** `GET /api/v1/system/metrics`,
+  with the site key like search's metrics, reports what the dashboard, the
+  camera list and the bell show, for Prometheus to keep and alert on (#669):
+  - host CPU and memory, and the size, use and free space of the volume
+    recordings are written to;
+  - core's version and uptime, and whether core can read MediaMTX's path list;
+  - cameras registered, and per camera: online, the recording state the
+    camera list shows, when the newest segment started, and the footage of
+    the last 24 hours in bytes and seconds;
+  - unacknowledged alerts by severity.
+  - Per-camera series carry `camera="cam<id>"`, like the Tier-0 pipeline's.
+    A camera whose state is unknown (switched off, or core just restarted)
+    has no online sample rather than a 0.
+  - The scrape job and example alerts are in `docs/OBSERVABILITY.md`.
+
 - **Detection boxes in playback.** Recordings now play back with the boxes the
   live view drew: the detector's objects and the boxes of apps allowed to draw,
   over the frame they were detected on, as you play, pause or seek.
@@ -246,7 +283,38 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   72. `./start.sh update --apps --app <id>` installs one now. Attendly is
   the first app released this way; release manifests no longer pin it.
 
+### Changed
+
+- **Loitering page, redesigned.**
+  - The headline tiles carry a second line (how many are over the threshold, the average stay, the alert policy, the longest stay as a multiple of the threshold).
+  - *Dwelling now* bars run to twice the threshold with a marker at it, so a stay well past the line no longer looks the same as one that only just crossed it. The longest stay is listed first.
+  - The hourly chart fills its card instead of shrinking to a strip, and stay lengths are shown as bars, with those at or over the threshold marked.
+  - The camera card and *Recent stays* share a row. The alarm list below takes the full width and is the Alerts & Incidents table, with its filters, paging and row selection: 25 alarms a page in a box five rows tall that scrolls, the pager beside the week's summary.
+  - Tighter spacing throughout, so the page needs about a quarter less scrolling.
+- **App pages share one header.** Loitering, Perimeter, Occupancy, Vehicles and the other app pages in the sidebar now open with the same header as an app's catalog page (Footage Search, Attendly): the app icon, name, category, version, whether it's running and for how long, the On/Off switch, and the page's own buttons. The description is shown in full instead of being cut off at the card's edge. The On/Off switch is shown to administrators only, here and on the catalog page: the server already refused everyone else, after the confirmation.
+
 ### Fixed
+
+- **Deleting a camera checks that its stream really stopped (part of #926).**
+  A delete could leave the camera's MediaMTX path running and recording,
+  with nothing recorded about why.
+  - After the delete, core asks MediaMTX whether the path is still there.
+    If it is, or the delete got no answer (a timeout while MediaMTX
+    reloads), core waits half a second and tries once more.
+  - A path that is still there after both tries is reported as a failed
+    teardown, whatever MediaMTX answered to the delete itself.
+  - A path that was already gone is a successful teardown. It was
+    reported as failed: MediaMTX 1.15 answers that delete with "path not
+    found", and core looked for other words.
+  - The `camera.delete` audit entry keeps the HTTP status of the main and
+    sub-stream deletes and MediaMTX's own message.
+  - Not in this change: removing leftover paths when MediaMTX starts, and
+    telling the operator in the UI.
+
+- **Hardware decode on older Intel iGPUs (Haswell and earlier) in `detect-pipeline`.**
+  Added Debian's `i965-va-driver` alongside `intel-media-va-driver` for `amd64`
+  images in `detect-pipeline/Dockerfile`, so `DETECT_HWACCEL=vaapi` works on
+  pre-Broadwell Intel GPUs as well as newer ones. (#1130)
 
 - **Apps counting from Tier-0 no longer drop to zero between frames.** The
   detector publishes a gate decision record next to each detection frame, on
@@ -500,6 +568,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a camera by address was not affected). The prober takes no lock: its
   container name already keeps it to one. The host agent on Docker
   Desktop keeps its lock.
+
+### Security
+
+- **Camera discovery follows a camera's HTTPS redirect only to that
+  camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
+  to HTTPS, the scan followed the redirect to whatever host the device
+  named, without the Camera LAN and internal-range checks the scanned
+  address had passed, and returned that host's URL as the camera's ONVIF
+  service. A device on the camera network could make the server send a
+  request to any host. The redirect is now followed only to the scanned
+  address, on the port it names; force-HTTPS cameras are found as before.
 
 ## [0.1.12] — 2026-11-16
 

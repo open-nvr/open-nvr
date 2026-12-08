@@ -41,6 +41,11 @@ DELIBERATELY_UNPLUMBED = {
     # Metrics label only, derived from the model path when unset; no
     # operator reason to override it in a compose install.
     "DETECT_MODEL_ID",
+    # Where Qualcomm's GStreamer bundle sits INSIDE the -qualcomm image
+    # (/opt/qcom-gst, put there by the Dockerfile). An operator has no
+    # other copy to point it at; the lookup exists for tests and for a
+    # hand-built image.
+    "DETECT_QCOM_GST_HOME",
 }
 
 

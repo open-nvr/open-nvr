@@ -203,6 +203,7 @@ _EXPECTED_IDS = {
     "garbage-dumping",
     "ppe-check",
     "attendly",
+    "stockwise",
     "sites",
     "gold-bar-desk",
     "xray-screening",
