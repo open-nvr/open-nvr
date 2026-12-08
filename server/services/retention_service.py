@@ -256,6 +256,10 @@ class RetentionService:
             stats["deleted_evidence"] = RetentionService.cleanup_evidence(
                 db, retention_days
             )
+            # Playback boxes follow the footage they describe.
+            stats["deleted_track_files"] = RetentionService.cleanup_track_history(
+                db, cutoff_time
+            )
 
             stats.update(aux)
             recording_logger.info(f"Retention cleanup completed: {stats}")
@@ -1029,6 +1033,38 @@ class RetentionService:
         except Exception as e:
             recording_logger.warning(f"Evidence purge failed: {e}")
         return deleted
+
+    @staticmethod
+    def cleanup_track_history(db: Session, cutoff_time: datetime | None) -> int:
+        """Delete stored detection boxes no recording needs any more.
+
+        With the recordings index (the default), a camera keeps boxes from
+        its oldest indexed recording on — which already reflects the age
+        cutoff, the space rotation AND protected clips. Without it, the age
+        cutoff alone decides.
+        """
+        try:
+            from sqlalchemy import func
+
+            from core.config import settings
+            from models import Recording
+            from services import track_history
+
+            oldest: dict[int, datetime] | None = None
+            if getattr(settings, "use_db_recordings_index", True):
+                rows = (db.query(Recording.camera_id, func.min(Recording.start_time))
+                        .group_by(Recording.camera_id).all())
+                oldest = {}
+                for cam_id, start in rows:
+                    if start is None:
+                        continue
+                    if start.tzinfo is None:
+                        start = start.replace(tzinfo=UTC)
+                    oldest[int(cam_id)] = start
+            return track_history.prune(oldest_footage=oldest, age_cutoff=cutoff_time)
+        except Exception as e:  # noqa: BLE001
+            recording_logger.warning(f"Track history purge failed: {e}")
+            return 0
 
     @staticmethod
     def check_disk_pressure(db: Session = None) -> dict[str, Any] | None:

@@ -346,7 +346,8 @@ class Settings(BaseSettings):
     # Which MediaMTX stream Tier-0's detect-pipeline (and the agent's frame
     # grabs) tap when a camera HAS a substream:
     #   auto  (default) — substream on CPU-only decode, MAIN stream when
-    #           hardware decode is configured (detect_hwaccel != cpu): a
+    #           hardware decode is configured (detect_hwaccel is neither
+    #           cpu nor qualcomm, which has only a couple of sessions): a
     #           GPU box can afford full-res decode and gets full-res
     #           evidence crops; a CPU box gets the ~5x saving. Detection
     #           accuracy is equal either way (the model input is a fixed
@@ -442,6 +443,11 @@ class Settings(BaseSettings):
     # tail; a phantom (never re-scanned) ages to minutes and drops out.
     # Widen on sites with many tracks per camera or a low DETECT_FPS.
     detection_overlay_draw_window_s: float = 8.0
+    # Keep the overlay's boxes next to the recordings (``.tracks/`` under
+    # the recordings root, gzip JSON lines per camera-hour) so playback can
+    # draw what was detected when. They age out with the footage. Needs
+    # detection_overlay_enabled: only boxes that reach the overlay are kept.
+    detection_tracks_history_enabled: bool = True
 
     # Self-service sign-up (``POST /auth/register`` → a viewer account).
     # Off by default: an NVR's users are created by its administrator

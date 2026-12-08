@@ -94,6 +94,116 @@ if [ "$(id -u)" = "0" ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root"
     exit 1
 fi
 
+# ── A log of every install and start ─────────────────────
+# Installation review (2026-12-02), P0-4: after a failed install the user
+# had only the terminal's scrollback. Every install and start now writes
+# what the terminal showed to data/logs/<command>-<time>.log (mode 600,
+# colour codes stripped, the newest 20 kept) and says where at the start.
+# What a person types is not in it: input is not captured, so a typed
+# secret never reaches the file. The first script of a run starts the log;
+# the ones it hands over to (start.sh → install.sh → start.sh up) find
+# OPENNVR_LOG_FILE set and append to the same file.
+#
+# Whether output was a terminal is decided BEFORE it is sent through tee;
+# the prompts' terminal checks use stdout_tty, not `[ -t 1 ]`, which is
+# false from then on.
+stdout_tty() { [ "${OPENNVR_STDOUT_TTY:-}" = 1 ] || [ -t 1 ]; }
+start_run_log() {
+    local kind="$1" dir="data/logs" log old
+    # Whatever happens below, a failure is reported and the log closed.
+    trap on_run_exit EXIT
+    # Handed over by an earlier script of this run: the log is already open.
+    [ -n "${OPENNVR_LOG_FILE:-}" ] && return 0
+    # Cannot log (a missing tool, a read-only folder): carry on without.
+    command -v date >/dev/null 2>&1 && command -v tee >/dev/null 2>&1 \
+        && command -v sed >/dev/null 2>&1 || return 0
+    mkdir -p "$dir" 2>/dev/null || return 0
+    log="$dir/$kind-$(date +%Y%m%d-%H%M%S).log"
+    ( umask 077; : > "$log" ) 2>/dev/null || return 0
+    [ -t 1 ] && export OPENNVR_STDOUT_TTY=1
+    export OPENNVR_LOG_FILE="$PWD/$log"
+    exec > >(tee -a "$log") 2>&1
+    export OPENNVR_LOG_PID=$!
+    echo "  Log of this run: $log"
+    ls -1t "$dir"/*.log 2>/dev/null | tail -n +21 | while IFS= read -r old; do rm -f -- "$old"; done
+    return 0
+}
+# At exit: stop writing, let tee take the last lines, then strip the colour
+# codes from the file. Without the wait the terminal saw everything and the
+# file lost the end: the shell exited (and a terminal session closed) before
+# tee had written it. A run handed over with exec keeps the same process but
+# not its children, so this waits by PID, not with `wait`.
+close_run_log() {
+    local i log="${OPENNVR_LOG_FILE:-}"
+    exec 1>&- 2>&-
+    if [ -n "${OPENNVR_LOG_PID:-}" ]; then
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+            kill -0 "$OPENNVR_LOG_PID" 2>/dev/null || break
+            sleep 0.2
+        done
+    fi
+    [ -n "$log" ] && [ -f "$log" ] || return 0
+    ( umask 077
+      sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r$//' "$log" > "$log.tmp" 2>/dev/null && mv -f "$log.tmp" "$log"
+    ) 2>/dev/null
+    return 0
+}
+
+# ── When a step fails: what failed and what to do ────────
+# Installation review (2026-12-02), P0-5: a failed pull or build ended the
+# install with Docker's raw error and nothing else. The long steps that can
+# fail are named (run_step); if the script exits with an error while one is
+# running, a short report says which step, the likely cause read from the
+# log, where the log is, and that running the same command again continues.
+# Failures outside a named step already print their own message.
+RUN_STEP=""
+run_step() { RUN_STEP="$1"; }
+failure_cause() {   # $1: the log file. Prints one sentence, or nothing.
+    local tail
+    tail=$(tail -n 300 "$1" 2>/dev/null) || return 0
+    case "$tail" in
+        *"o space left on device"*)
+            echo "the disk is full. Free some space (\`docker system df\` shows what Docker holds), then run it again." ;;
+        *"toomanyrequests"*|*"rate limit"*)
+            echo "the image registry is refusing for now (rate limit). Wait a few minutes, then run it again." ;;
+        *"permission denied while trying to connect to the Docker daemon"*|*"docker.sock: connect: permission denied"*)
+            echo "this user may not use Docker. Log out and in again after joining the docker group, then run it again." ;;
+        *"port is already allocated"*|*"address already in use"*)
+            echo "a port OpenNVR needs is taken by another program. Stop that program, then run it again." ;;
+        *"server misbehaving"*|*"Temporary failure in name resolution"*|*"no such host"*|*"i/o timeout"*|*"connection timed out"*|*"connection reset by peer"*|*"TLS handshake timeout"*|*"failed to do request"*|*"failed to copy"*|*"unexpected EOF"*)
+            echo "the network: a download could not reach its server. Check this machine's internet connection and DNS, then run it again." ;;
+    esac
+}
+report_failure() {  # $1: the exit status
+    local rc="$1" cause=""
+    [ "$rc" -ne 0 ] && [ -n "$RUN_STEP" ] || return 0
+    if [ -n "${OPENNVR_LOG_FILE:-}" ]; then
+        sleep 0.5                                   # let tee catch up with the error
+        cause=$(failure_cause "$OPENNVR_LOG_FILE")
+    fi
+    echo ""
+    if [ "$rc" -eq 130 ]; then                       # Ctrl-C: nothing to diagnose
+        echo "  ✗ OpenNVR did not finish: \"$RUN_STEP\" was stopped."
+        cause=""
+    else
+        echo "  ✗ OpenNVR did not finish: \"$RUN_STEP\" failed (exit $rc)."
+    fi
+    [ -n "$cause" ] && echo "    Likely cause: $cause"
+    [ -n "${OPENNVR_LOG_FILE:-}" ] && echo "    Everything above is in ${OPENNVR_LOG_FILE#"$PWD"/}"
+    echo "    Run the same command again: it continues where it stopped and keeps what was downloaded."
+    return 0
+}
+on_run_exit() {
+    local rc=$?
+    report_failure "$rc"
+    close_run_log
+    return 0
+}
+
+case "$COMMAND" in
+    start|up|build|install|reconfigure|refresh-certs) start_run_log "$COMMAND" ;;
+esac
+
 # ── Helper: read a value from .env ────────────────────────
 get_env_var() {
     # The value as compose reads it: an unquoted inline comment (" # …") and
@@ -218,6 +328,20 @@ accel_args() {
         qualcomm)
             [[ -f docker-compose.accel-qualcomm.yml ]] || { echo "docker-compose.accel-qualcomm.yml not found" >&2; return 1; }
             args="-f docker-compose.accel-qualcomm.yml"
+            # Hardware video decode is opt-in (DETECT_HWACCEL=qualcomm in
+            # .env) and its own overlay: compose refuses to start when a
+            # listed device is absent, and not every Qualcomm board shows
+            # its decoder at these nodes.
+            if [[ "$(get_env_var "DETECT_HWACCEL" | tr '[:upper:]' '[:lower:]')" == qualcomm ]]; then
+                local vdec venc
+                vdec=$(get_env_var "QCOM_VIDEO_DECODER"); vdec="${vdec:-/dev/video32}"
+                venc=$(get_env_var "QCOM_VIDEO_ENCODER"); venc="${venc:-/dev/video33}"
+                if [[ -e "$vdec" && -e "$venc" && -f docker-compose.accel-qualcomm-decode.yml ]]; then
+                    args="$args -f docker-compose.accel-qualcomm-decode.yml"
+                else
+                    echo -e "${YELLOW}Accelerate:${NC} DETECT_HWACCEL=qualcomm but $vdec and $venc are not both here — video decode stays on the CPU. (QCOM_VIDEO_DECODER / QCOM_VIDEO_ENCODER in .env name them on a board that shows them elsewhere.)" >&2
+                fi
+            fi
             ;;
     esac
     echo "$args"
@@ -648,7 +772,14 @@ accel_summary() {
 # release pin (CORE_TAG=0.1.10) could not start at all (Ventuno Q,
 # 2026-11-12). A pin that is not a release number (main, latest, edge, a
 # commit) is taken as current.
-LAN_DISCOVERY_MIN_CORE="0.1.11"
+#
+# 0.1.11 and 0.1.12 carry the binary, but a prober that cannot start: it
+# takes the host agent's lock file next to its key, and this overlay mounts
+# the key read-only, so it restarted for ever (#960). The fix (#959, no lock
+# with -discovery-only) is in no release up to 0.1.12, so the first core
+# whose prober runs is the next one. On an older pin the overlay is left out,
+# which leaves Add Camera with the subnet sweep, all those pins ever had.
+LAN_DISCOVERY_MIN_CORE="0.1.13"
 lan_discovery_core_ok() {
     local tag; tag=$(get_env_var CORE_TAG)
     case "$tag" in
@@ -671,7 +802,7 @@ compose_args() {
         elif lan_discovery_core_ok; then
             args="$args -f docker-compose.lan-discovery.yml"
         else
-            echo -e "${YELLOW}Discovery:${NC} LAN_DISCOVERY=on needs core $LAN_DISCOVERY_MIN_CORE or newer (the prober is built from the core image's host-agent binary); CORE_TAG=$(get_env_var CORE_TAG) has none. Multicast discovery is left out until the pin moves." >&2
+            echo -e "${YELLOW}Discovery:${NC} LAN_DISCOVERY=on needs core $LAN_DISCOVERY_MIN_CORE or newer (the prober is built from the core image's host-agent binary); CORE_TAG=$(get_env_var CORE_TAG) has no prober that can start. Multicast discovery is left out until the pin moves; Add Camera's subnet sweep still finds cameras." >&2
         fi
     fi
     # USB webcams: see webcams_usable and apply_host_env (which says why when
@@ -1370,14 +1501,34 @@ print_banner() {
 # the kernel presents them identically.
 
 # Print "<iface>:<ip>" for every routable IPv4 interface, one per
-# line. Excludes loopback, Docker bridges, virtual interfaces.
+# line: the networks this machine is plugged into. Excludes loopback,
+# container and VM bridges, and VPN tunnels.
+#
+# Installation review (2026-12-02), P0-8: tailscale0 counted as a second
+# network, so a one-cable board was asked the camera/operator topology
+# question, which does not apply to a VPN. VPNs are still advertised to
+# viewers (detect_advertise_nics); they are just not a LAN to bind to.
 detect_routable_nics() {
+    local iface ip
+    while IFS=: read -r iface ip; do
+        [ -n "$ip" ] || continue
+        is_vpn_tunnel_source "$ip" "$iface" && continue
+        echo "$iface:$ip"
+    done <<EOF
+$(detect_all_nics)
+EOF
+    return 0
+}
+
+# Every routable IPv4 interface but the container and VM bridges: VPN
+# tunnels included.
+detect_all_nics() {
     if command -v ip >/dev/null 2>&1; then
         # Linux iproute2 path.
         ip -4 -o addr show scope global 2>/dev/null \
             | awk '{print $2":"$4}' \
             | sed 's|/[0-9]*||' \
-            | grep -Ev '^(docker|br-|veth|tun|tap)' \
+            | grep -Ev '^(docker|br-|veth|virbr|lxcbr|lxdbr|cni|flannel|cali|vxlan|podman|cilium|kube)' \
             || true
     elif command -v ifconfig >/dev/null 2>&1; then
         # macOS / BSD fallback. The awk pairs each iface line with
@@ -1396,11 +1547,7 @@ detect_routable_nics() {
 # server on. Only Docker's own interfaces are dropped.
 detect_advertise_nics() {
     if command -v ip >/dev/null 2>&1; then
-        ip -4 -o addr show scope global 2>/dev/null \
-            | awk '{print $2":"$4}' \
-            | sed 's|/[0-9]*||' \
-            | grep -Ev '^(docker|br-|veth)' \
-            || true
+        detect_all_nics
     else
         detect_routable_nics
     fi
@@ -1507,7 +1654,7 @@ configure_nginx_bind_host() {
         return 0
     fi
 
-    if [ -t 0 ] && [ -t 1 ]; then
+    if [ -t 0 ] && stdout_tty; then
         prompt_nic_topology "$nics" || return $?
         return 0
     fi
@@ -1620,7 +1767,7 @@ prompt_nic_topology() {
         local entry="${nic_array[$((i-1))]}"
         local iface="${entry%%:*}"
         local ip="${entry##*:}"
-        printf "    %s%d)%s %-14s %s%s%s\n" \
+        printf "    %b%d)%b %-14s %b%s%b\n" \
             "$WHITE" "$i" "$NC" "$iface" "$GRAY" "$ip" "$NC" >&2
     done
     echo "" >&2
@@ -2090,38 +2237,114 @@ EOF
     fi
 }
 
+# The last lines of up/build: where to open OpenNVR and, on a first start,
+# the setup code next to it. The code used to be printed in the middle, as
+# core's own log banner ("Pass this token in the `setup_token` field of
+# POST /auth/first-time-setup ..."), followed by the update runner's lines,
+# the URLs, a certificate tip and the API docs; "paste the setup token shown
+# above" then pointed at something already scrolled away (2026-12-03).
 print_access_urls() {
-    local admin_user="$1"
     local lan_ip
     lan_ip=$(detect_lan_ip)
-
-    echo -e "  ${GREEN}✓ OpenNVR is running!${NC}"
+    echo ""
     if [ -n "$lan_ip" ]; then
-        echo -e "  Web UI (LAN)    → ${CYAN}https://${lan_ip}/${NC}  ${GRAY}(login: ${admin_user})${NC}"
+        echo -e "    Open        ${CYAN}https://${lan_ip}/${NC}      ${GRAY}(on this machine: https://localhost/)${NC}"
     else
-        echo -e "  Web UI (LAN)    → ${CYAN}https://<server-ip>/${NC}  ${GRAY}(login: ${admin_user})${NC}"
+        echo -e "    Open        ${CYAN}https://localhost/${NC}      ${GRAY}(from another device: https://<this machine's address>/)${NC}"
     fi
-    echo -e "  Web UI (local)  → ${CYAN}https://localhost/${NC}"
-    echo -e "  API Docs        → ${CYAN}https://localhost/docs${NC}"
-    # If an agent example is active, surface its demo URL(s) too. The agents
-    # serve their own https on the LAN (sign in with your OpenNVR account).
+    [ -z "${SETUP_CODE:-}" ] || echo -e "    Setup code  ${WHITE}${SETUP_CODE}${NC}"
+    # An active agent example has its own page (sign in with your OpenNVR account).
     _ex_profile="$(get_env_var OPENNVR_EXAMPLE_PROFILE 2>/dev/null)"
     _ex="$(get_env_var OPENNVR_EXAMPLE 2>/dev/null)"
     case "${_ex_profile}:${_ex}" in
         camera-agent:*|camera-agent-chat:*|*:camera-agent)
-            echo -e "  Camera Agent    → ${CYAN}https://localhost:9100/demo${NC}  ${GRAY}(ask your cameras — voice or chat)${NC}"
-            echo -e "  Camera Agent (LAN) → ${CYAN}https://<server-ip>:9100/demo${NC}  ${GRAY}(OpenNVR login)${NC}"
+            echo -e "    Camera Agent ${CYAN}https://${lan_ip:-localhost}:9100/demo${NC}  ${GRAY}(ask your cameras, by voice or chat)${NC}"
             ;;
     esac
-    echo ""
-    echo -e "  ${YELLOW}First visit:${NC} the browser will warn about a self-signed"
-    echo -e "  certificate. Click ${WHITE}Advanced → Accept the risk${NC}. The cert is"
-    echo -e "  generated locally and never leaves this machine."
-    if [ -z "$(get_env_var OPENNVR_HOST_IP 2>/dev/null)" ]; then
-        echo -e "  ${GRAY}Tip: set ${WHITE}OPENNVR_HOST_IP=${lan_ip:-<server-ip>}${GRAY} in .env to silence${NC}"
-        echo -e "  ${GRAY}     the CN/IP-mismatch part of the warning on next regenerate.${NC}"
+    if [ -n "${SETUP_CODE:-}" ]; then
+        echo ""
+        echo -e "    Paste the code on the first page to create your admin account; it works once."
+        echo -e "    ${GRAY}The browser warns about the certificate the first time: click Advanced, then Accept the risk.${NC}"
+        echo -e "    ${GRAY}Code refused? Run ${CYAN}./start.sh restart${GRAY} for a new one.${NC}"
     fi
-    echo -e "  ${GRAY}First-time setup page opens automatically on first visit.${NC}"
+}
+
+# ── The verdict: one honest line at the end of up/build ───
+# Installation review (2026-12-02), P0-6: "✓ OpenNVR is running!" was printed
+# the moment `compose up -d` returned, before core was healthy; a core that
+# then timed out or went unhealthy aborted the run under `set -e`, silently
+# skipping the update-runner and time-sync steps; and a container stuck in
+# a crash loop (the LAN probe, #960) was never mentioned. Now the steps all
+# run, and the last thing said is the verdict: running only when core is
+# healthy, with every container that is not well named.
+#
+# Containers that are not well, one line each. Reads lines of
+# "name|status|health|exit code|restart count" (docker inspect).
+stack_problems_from() {
+    local name status health code restarts
+    while IFS='|' read -r name status health code restarts; do
+        name=${name#/}
+        [ -n "$name" ] || continue
+        case "$status" in
+            restarting) echo "$name: keeps crashing and restarting (${restarts:-?} restarts so far)" ;;
+            dead)       echo "$name: dead" ;;
+            created)    echo "$name: created but never started" ;;
+            exited)     [ "${code:-0}" = 0 ] || echo "$name: stopped with an error (exit $code)" ;;
+            running)
+                if [ "$health" = unhealthy ]; then
+                    echo "$name: running but unhealthy"
+                elif [ "${restarts:-0}" -ge 3 ] 2>/dev/null; then
+                    echo "$name: running, but has restarted $restarts times"
+                fi ;;
+        esac
+    done
+    return 0
+}
+
+stack_problems() {   # $1: compose args
+    local ids services
+    # This run's services only. `ps -a` alone also lists containers of the
+    # project that this compose set no longer has (left by KEEP_ORPHANS, or
+    # stopped weeks ago when Docker shut down), and their old exit codes
+    # read as failures of this start (seen on a Windows stack, 2026-12-02).
+    # shellcheck disable=SC2086
+    services=$(docker compose $1 config --services 2>/dev/null)
+    # shellcheck disable=SC2086
+    ids=$(docker compose $1 ps -aq $services 2>/dev/null) || return 0
+    [ -n "$ids" ] || return 0
+    # shellcheck disable=SC2086
+    docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}|{{.RestartCount}}' \
+        $ids 2>/dev/null | stack_problems_from
+}
+
+# $1: compose args, $2: ok when opennvr-core became healthy. Returns 1 when
+# it did not, so the command ends with an error, as it did before.
+print_verdict() {
+    local args="$1" core="$2" admin problems
+    admin=$(get_env_var "DEFAULT_ADMIN_USERNAME" 2>/dev/null || true)
+    admin=${admin:-admin}
+    problems=$(stack_problems "$args")
+    echo ""
+    if [ "$core" = ok ] && [ -z "$problems" ]; then
+        echo -e "  ${GREEN}✓ OpenNVR is running.${NC}"
+        print_access_urls "$admin"
+        return 0
+    fi
+    if [ "$core" = ok ]; then
+        echo -e "  ${YELLOW}⚠ OpenNVR is running, but not everything is well:${NC}"
+    else
+        echo -e "  ${RED}✗ OpenNVR is not ready: opennvr-core did not become healthy.${NC}"
+    fi
+    if [ -n "$problems" ]; then
+        printf '%s\n' "$problems" | sed 's/^/      /'
+        echo -e "  ${GRAY}See why: ${CYAN}docker logs --tail 50 <name>${NC}"
+    fi
+    if [ "$core" = ok ]; then
+        print_access_urls "$admin"
+        return 0
+    fi
+    echo -e "  ${GRAY}Fix what the lines above point to, then run ${CYAN}./start.sh up${GRAY} again.${NC}"
+    return 1
 }
 
 # Where to find other OpenNVR users. Printed last by `up` and `build` so it is
@@ -2133,6 +2356,7 @@ print_community_links() {
     echo -e "  Discord         → ${CYAN}https://opennvr.org/discord${NC}"
     echo -e "  Discussions     → ${CYAN}https://github.com/open-nvr/open-nvr/discussions${NC}"
     echo -e "  Report a bug    → ${CYAN}https://github.com/open-nvr/open-nvr/issues${NC}"
+    echo -e "  Release notices → ${CYAN}https://opennvr.org/notify/${NC}  ${GRAY}(one short mail per release, if you want it)${NC}"
     echo -e "  ${GRAY}Like OpenNVR? A star on GitHub helps others find it.${NC}"
     echo ""
 }
@@ -2194,6 +2418,13 @@ setup_state_from_db() {
     # shellcheck disable=SC2016
     out=$(docker compose $compose_args exec -T db sh -c         'psql -X -q -tA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT (SELECT count(*) FROM users WHERE is_superuser AND is_active AND password_set), (SELECT count(*) FROM users WHERE NOT password_set), (SELECT count(*) FROM users)"'         2>&1) && rc=0 || rc=$?
     classify_setup_state "$rc" "$out"
+}
+
+# The code from core's banner: the one line that is nothing but the code
+# (server/main.py prints it between two dashed lines; token_urlsafe).
+setup_code_from_banner() {
+    printf '%s\n' "$1" | sed -n 's/^[[:space:]]*\([A-Za-z0-9_-]\{20,\}\)[[:space:]]*$/\1/p' \
+        | grep -m 1 '[A-Za-z0-9]'      # not the dashed lines around it
 }
 
 print_first_time_setup_token() {
@@ -2300,14 +2531,15 @@ print_first_time_setup_token() {
         | tail -7 \
         || true)
 
-    if [ -n "$banner" ]; then
-        echo ""
-        echo -e "  ${YELLOW}🔑 First-time setup token (one-time use — copy into the UI):${NC}"
+    # The code alone: the banner's other lines are core's API note. It is
+    # shown at the end, next to the address (print_access_urls).
+    [ -z "$banner" ] || SETUP_CODE=$(setup_code_from_banner "$banner")
+    if [ -n "${SETUP_CODE:-}" ]; then
+        echo -e "  ${GREEN}✓ First-time setup code ready (shown at the end).${NC}"
+    elif [ -n "$banner" ]; then
+        # A banner whose code could not be picked out: show it as it is.
         echo ""
         echo "$banner" | sed 's/^/  /'
-        echo ""
-        echo -e "  ${GRAY}Rejected as missing or invalid? It may already be used — run${NC}"
-        echo -e "  ${GRAY}./start.sh restart and paste the fresh token it prints.${NC}"
         echo ""
     else
         # Healthy and no banner. That is what an install whose setup is
@@ -2319,7 +2551,7 @@ print_first_time_setup_token() {
         state=$(setup_state_from_db "$compose_args")
         lan_ip=$(detect_lan_ip 2>/dev/null || true)
         # Core's own port is bound to 127.0.0.1 over plain HTTP; the web UI
-        # is nginx's HTTPS, the address print_access_urls showed above.
+        # is nginx's HTTPS, the address the verdict (print_access_urls) shows.
         url="https://${lan_ip:-localhost}/"
         echo ""
         case "$state" in
@@ -2424,7 +2656,81 @@ setup_unfinished() {
 warn_setup_unfinished() {
     echo -e "  ${YELLOW}⚠ Setup did not finish: the installer stopped before its last question,${NC}"
     echo -e "  ${YELLOW}  so the settings it never asked about kept their defaults (one-click apps,${NC}"
-    echo -e "  ${YELLOW}  webcams, the update runner, ...). Finish it: ${CYAN}./start.sh${YELLOW} and choose 1.${NC}"
+    echo -e "  ${YELLOW}  webcams, the update runner, ...). Finish it: ${CYAN}./start.sh${YELLOW}.${NC}"
+}
+
+# ── Missing images, downloaded before up ──────────────────
+# Installation review (2026-12-02), P0-11: the installer pulled the base
+# compose file only; the images of the overlays this set adds (the hardware
+# flavour, apps, examples) were then pulled inside `up`, with no step of its
+# own. Now the exact resolved set's missing images are downloaded first, as
+# a named step (a failure says so). `--policy missing` contacts no registry
+# when every image is present, so a restart stays offline and an air-gapped
+# site's loaded images are used as they are. Services built from this
+# folder are skipped; `up` builds them.
+pull_missing_images() {    # $1: compose args
+    # Compose before 2.22 has no --policy: leave it to `up`, as before.
+    docker compose pull --help 2>/dev/null | grep -q -- '--policy' || return 0
+    run_step "Downloading the images"
+    # shellcheck disable=SC2086
+    with_retry "Downloading the images" docker compose $1 pull --ignore-buildable --policy missing
+    run_step ""
+}
+
+# ── Bind-mount folders, made as this user ─────────────────
+# Installation review (2026-12-02), P0-10: a bind mount whose source is
+# missing is created by the Docker daemon, as root. Only three folders were
+# made here beforehand; the rest of ./data (net-hints, plugin-keys, acme,
+# ...) came out root-owned on Linux, and the next thing this user wrote
+# there failed with "Permission denied". The list is read from the resolved
+# compose set rather than kept by hand, so a new mount is covered too.
+# Only sources inside this folder are made; others belong to the operator.
+compose_bind_sources() {   # $1: compose args. One absolute path per line.
+    # shellcheck disable=SC2086
+    docker compose $1 config 2>/dev/null | awk '
+        /^[[:space:]]*- type: bind[[:space:]]*$/ { want = 1; next }
+        want && /^[[:space:]]*source:/ {
+            sub(/^[[:space:]]*source:[[:space:]]*/, "")
+            gsub(/^["\047]|["\047][[:space:]]*$/, "")
+            print; want = 0; next
+        }
+        /^[[:space:]]*- / { want = 0 }'
+}
+
+ensure_bind_folders() {    # $1: compose args
+    local src
+    while IFS= read -r src; do
+        case "$src" in "$PWD"/*) ;; *) continue ;; esac
+        { [ -e "$src" ] || [ -L "$src" ]; } && continue
+        mkdir -p -- "$src" 2>/dev/null || true
+    done <<EOF
+$(compose_bind_sources "$1")
+EOF
+    return 0
+}
+
+# Network steps (image pulls, builds that fetch base images, `compose up`)
+# are tried again: one DNS blip or one dropped connection used to end the
+# whole install with Docker's raw error (installation review, 2026-12-02:
+# three of six fresh installs on a Wi-Fi board died that way). Docker keeps
+# what was already downloaded, so another attempt continues where the last
+# one stopped. OPENNVR_RETRY_DELAYS: seconds before each further attempt.
+with_retry() {
+    local what="$1"; shift
+    local delays attempt=1 rc total wait
+    read -r -a delays <<<"${OPENNVR_RETRY_DELAYS:-10 30}"
+    total=$(( ${#delays[@]} + 1 ))
+    while :; do
+        if "$@"; then return 0; else rc=$?; fi
+        if (( attempt >= total )); then
+            echo "  ✗ $what failed $total times (exit $rc)." >&2
+            return "$rc"
+        fi
+        wait=${delays[$((attempt - 1))]}
+        echo "  ⚠ $what failed (attempt $attempt of $total). Trying again in ${wait}s; what was already downloaded is kept." >&2
+        sleep "$wait"
+        attempt=$((attempt + 1))
+    done
 }
 
 run_up() {
@@ -2453,6 +2759,8 @@ run_up() {
     # bind-mounted into core: made here as this user, or Docker would create
     # them root-owned on Linux and the agent's key hash could never be written.
     mkdir -p data/updates data/update-requests data/host-agent
+    ensure_bind_folders "$ARGS"
+    pull_missing_images "$ARGS"
     # The LAN prober (docker-compose.lan-discovery.yml) is the host agent's
     # code in a container: it needs the agent key, and core its hash.
     if [[ "$(get_env_var LAN_DISCOVERY)" == "on" && "$(uname -s)" == "Linux" ]]; then
@@ -2463,15 +2771,16 @@ run_up() {
     local up_flags="--remove-orphans"
     [ "${KEEP_ORPHANS:-}" = 1 ] && up_flags=""
     [ "${UP_BUILD:-}" = 1 ] && up_flags="$up_flags --build"
-    docker compose $ARGS up -d $up_flags
+    run_step "Starting OpenNVR"
+    with_retry "Starting OpenNVR" docker compose $ARGS up -d $up_flags
     ensure_compose_networks "$ARGS"
+    run_step ""
     echo ""
-    ADMIN_USER=$(get_env_var "DEFAULT_ADMIN_USERNAME")
-    ADMIN_USER=${ADMIN_USER:-admin}
-    print_access_urls "$ADMIN_USER"
     print_security_posture
-    print_first_time_setup_token "$ARGS"
-    check_edge_reachable
+    # Not healthy in time: still do the host steps below, then say so.
+    local core=ok
+    print_first_time_setup_token "$ARGS" || core=failed
+    [ "$core" = ok ] && check_edge_reachable
     # An installed host agent follows the core it talks to (scripts/host-agent.sh).
     # shellcheck source=scripts/host-agent.sh
     . "$(dirname "$0")/scripts/host-agent.sh"
@@ -2484,7 +2793,10 @@ run_up() {
     # shellcheck source=scripts/time-sync.sh
     . "$(dirname "$0")/scripts/time-sync.sh"
     run_time_sync_wait_refresh || true
+    local verdict=0
+    print_verdict "$ARGS" "$core" || verdict=1
     print_community_links
+    return "$verdict"
 }
 
 # Image tags from earlier releases, and dangling layers. An upgrade pulls the
@@ -2536,17 +2848,22 @@ run_build() {
     export_camera_lan_ips
     write_net_hints
     echo -e "  ${GREEN}Building images and starting all services ...${NC}"
-    docker compose $ARGS build
-    docker compose $ARGS up -d --remove-orphans
+    ensure_bind_folders "$ARGS"
+    pull_missing_images "$ARGS"
+    run_step "Building images"
+    with_retry "Building images" docker compose $ARGS build
+    run_step "Starting OpenNVR"
+    with_retry "Starting OpenNVR" docker compose $ARGS up -d --remove-orphans
     ensure_compose_networks "$ARGS"
+    run_step ""
     echo ""
-    ADMIN_USER=$(get_env_var "DEFAULT_ADMIN_USERNAME")
-    ADMIN_USER=${ADMIN_USER:-admin}
-    print_access_urls "$ADMIN_USER"
     print_security_posture
-    print_first_time_setup_token "$ARGS"
-    check_edge_reachable
+    local core=ok verdict=0
+    print_first_time_setup_token "$ARGS" || core=failed
+    [ "$core" = ok ] && check_edge_reachable
+    print_verdict "$ARGS" "$core" || verdict=1
     print_community_links
+    return "$verdict"
 }
 
 # ── Smart front door (bare `./start.sh`) ───────────────────
@@ -2561,29 +2878,20 @@ run_start() {
         exec bash "$INSTALLER"
     fi
 
-    if setup_unfinished && [ -t 0 ] && [ -t 1 ]; then
-        # The installer stopped part-way (#1098): offer to finish it first.
-        # Install mode on an existing .env asks every question again with
-        # the answers so far as defaults, then starts OpenNVR.
+    if setup_unfinished && [ -t 0 ] && stdout_tty; then
+        # The installer stopped part-way (#1098): continue it. Install mode
+        # on an existing .env asks every question again with the answers so
+        # far as defaults, then starts OpenNVR. No menu: every question takes
+        # Enter, so finishing is as quick as skipping, and `./start.sh up`
+        # (documented, used by the updater and scripts) still starts as is.
         echo ""
-        echo -e "  ${YELLOW}The last setup stopped before it finished${NC}${GRAY} (for example, the SSH session${NC}"
-        echo -e "  ${GRAY}running it dropped). The questions after that point were never asked.${NC}"
-        echo -e "    ${WHITE}1)${NC} ${GRAY}Finish setup: your answers so far are the defaults, then start${NC}"
-        echo -e "    ${WHITE}2)${NC} ${GRAY}Start with the configuration as it is${NC}"
-        echo -e "    ${WHITE}3)${NC} ${GRAY}Quit${NC}"
+        echo -e "  ${YELLOW}Setup was not finished last time.${NC} Continuing it: the questions you"
+        echo -e "  already answered show your answers; press Enter to keep each one."
         echo ""
-        local resume
-        read -rp "  Your choice [1]: " resume
-        resume="${resume:-1}"
-        case "$resume" in
-            1) exec bash "$INSTALLER" ;;
-            2) run_up; return ;;
-            3) echo -e "  ${GRAY}Nothing started.${NC}"; exit 0 ;;
-            *) echo -e "  ${RED}Invalid choice: $resume${NC}"; exit 1 ;;
-        esac
+        exec bash "$INSTALLER"
     fi
 
-    if [ -t 0 ] && [ -t 1 ]; then
+    if [ -t 0 ] && stdout_tty; then
         echo ""
         echo -e "  ${WHITE}An existing OpenNVR configuration (.env) was found.${NC}"
         echo -e "    ${WHITE}1)${NC} ${GRAY}Start with the current configuration${NC}"
@@ -2677,6 +2985,7 @@ case "$COMMAND" in
     # it says so and reminds you how to re-arm.
     ARGS=$(compose_args 2>/dev/null || echo "-f $COMPOSE_FILE")
     print_first_time_setup_token "$ARGS"
+    [ -z "${SETUP_CODE:-}" ] || print_access_urls
     ;;
 
   refresh-net)
@@ -2742,7 +3051,7 @@ case "$COMMAND" in
     preflight_published_ports "$ARGS" || exit 1
     export_camera_lan_ips
     write_net_hints
-    docker compose $ARGS up -d --remove-orphans
+    with_retry "Starting OpenNVR" docker compose $ARGS up -d --remove-orphans
     echo ""
     echo -e "  ${GREEN}✓ Fresh certs will be generated by the init containers.${NC}"
     echo -e "  ${GRAY}You'll need to accept the new cert in your browser on next visit.${NC}"

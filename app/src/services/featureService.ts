@@ -59,6 +59,8 @@ export type InstallStatus = {
   desired: 'installed' | 'absent' | null
   status: 'none' | 'pending' | 'applied' | 'failed' | string
   message?: string | null
+  /** When the installer last wrote it: moves on every attempt. */
+  updated_at?: string | null
 }
 
 /** The body of a 402 from a feature's API paths (routers/pro_gateway.py). */

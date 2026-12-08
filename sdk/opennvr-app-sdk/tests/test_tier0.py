@@ -168,3 +168,74 @@ async def test_latest_frame_fetch_asks_for_the_newest_decoded_frame():
     client = BestFrameClient("http://t:9109", http_get=http_get)
     assert await client.fetch_latest("front") is None      # 404: stale or unknown → the caller's own grab
 
+
+
+# ── is_tier0_frame / is_tier0_event ────────────────────────────────
+
+import pytest as _pytest
+
+from opennvr_app_sdk import is_tier0_event, is_tier0_frame
+
+
+@_pytest.mark.parametrize("payload, expected", [
+    ({"schema": "opennvr.tier0.v1", "tracks": [{"label": "person"}]}, True),
+    ({"schema": "opennvr.tier0.v1", "tracks": []}, True),          # empty scene
+    ({"schema": "opennvr.tier0.v1", "tracks": None}, True),        # empty scene, null
+    ({"schema": "opennvr.tier0.v1"}, True),                        # empty scene, absent
+    ({"adapter": "tier0", "tracks": [{"label": "car"}]}, True),    # older pipeline, no schema
+    ({"adapter": "tier0"}, True),
+    ({"schema": "opennvr.tier0.v2", "tracks": []}, True),          # later detection schema
+    ({"schema": "opennvr.tier0.gate.v1", "decisions": []}, False),
+    ({"schema": "opennvr.tier0.gate.v1", "tracks": []}, False),    # gate is never a frame
+    ({"schema": "opennvr.tier0.gate.v2", "decisions": []}, False),
+    ({"schema": "opennvr.tier0.audit.v1"}, False),
+    ({"schema": "opennvr.tier0.v2", "tracks": None}, False),
+    ({"schema": "", "tracks": None}, False),
+    (None, False), ("text", False), ([], False),
+])
+def test_is_tier0_frame(payload, expected):
+    assert is_tier0_frame(payload) is expected
+
+
+@_pytest.mark.parametrize("payload, expected", [
+    ({"adapter": "tier0"}, True),
+    ({"schema": "opennvr.tier0.v1"}, True),
+    ({"schema": "opennvr.tier0.gate.v1"}, True),                   # no adapter field
+    ({"schema": "opennvr.tier0.v2"}, True),
+    ({"adapter": "yolov8", "schema": "plate.recognized.v1"}, False),
+    ({"adapter_name": "tier0"}, False),                            # another field
+    ({"schema": 7}, False), ({}, False), (None, False), ("tier0", False),
+])
+def test_is_tier0_event(payload, expected):
+    assert is_tier0_event(payload) is expected
+
+
+def test_gate_record_read_as_a_snapshot_is_the_trap_the_check_avoids():
+    """snapshot_from_event cannot refuse a record (it returns a snapshot),
+    so a gate record parses as an empty scene. is_tier0_frame is the guard."""
+    gate = {"schema": "opennvr.tier0.gate.v1", "adapter": "tier0",
+            "camera_id": "cam-1", "decisions": [{"id": 1, "escalate": True}]}
+    assert snapshot_from_event(gate).total == 0
+    assert not is_tier0_frame(gate)
+
+
+def test_schema_names_match_the_detect_pipeline_that_publishes_them():
+    """The SDK's copies of the Tier-0 schema names must equal the
+    publisher's (detect-pipeline/detect_pipeline/bus.py). Read as text: the
+    pipeline is not a dependency of the SDK. Skipped outside the repo."""
+    import pathlib
+    import re
+
+    from opennvr_app_sdk.tier0 import TIER0_ADAPTER, TIER0_FRAME_SCHEMA, TIER0_GATE_SCHEMA
+
+    bus = pathlib.Path(__file__).resolve().parents[3] / "detect-pipeline/detect_pipeline/bus.py"
+    if not bus.is_file():
+        _pytest.skip("detect-pipeline is not next to the SDK here")
+    src = bus.read_text()
+
+    def const(name):
+        return re.search(rf'^{name} = "([^"]+)"', src, re.M).group(1)
+
+    assert const("SCHEMA") == TIER0_FRAME_SCHEMA
+    assert const("GATE_SCHEMA") == TIER0_GATE_SCHEMA
+    assert const("ADAPTER") == TIER0_ADAPTER

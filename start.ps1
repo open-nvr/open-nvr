@@ -512,9 +512,15 @@ function Invoke-Validate {
 function Get-SetupStateFromDb {
     param([array]$ComposeArgs)
     $query = 'SELECT (SELECT count(*) FROM users WHERE is_superuser AND is_active AND password_set), (SELECT count(*) FROM users WHERE NOT password_set), (SELECT count(*) FROM users)'
-    $sh = 'psql -X -q -tA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "' + $query + '"'
+    # The query goes in on stdin, and the sh -c argument holds no double
+    # quotes: Windows PowerShell 5.1 mangles double quotes inside an argument
+    # to a native program, so psql ran with a broken command line, printed
+    # nothing, and every install read "Could not ask the database whether
+    # first-time setup is done" (seen 2026-12-02 on a stack whose setup was
+    # complete). The two variables never hold spaces.
+    $sh = 'psql -X -q -tA -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB'
     try {
-        $out = (& docker compose @ComposeArgs exec -T db sh -c $sh 2>&1 | Out-String)
+        $out = ($query | & docker compose @ComposeArgs exec -T db sh -c $sh 2>&1 | Out-String)
         $rc = $LASTEXITCODE
     } catch {
         return 'unknown'
@@ -596,6 +602,7 @@ function Show-FirstTimeSetupToken {
                 Write-Color "  opennvr-core reported unhealthy. Inspect:" Yellow
                 Write-Color ("      docker compose " + ($ComposeArgs -join ' ') + " logs --tail 100 opennvr-core") DarkGray
                 Write-Color ""
+                $script:CoreReady = $false
                 return
             }
             "none" {
@@ -635,6 +642,7 @@ function Show-FirstTimeSetupToken {
         Write-Color "  Once healthy, retrieve the token manually:" DarkGray
         Write-Color ("      docker compose " + ($ComposeArgs -join ' ') + " logs opennvr-core | Select-String 'first-time setup token' -Context 0,6") DarkGray
         Write-Color ""
+        $script:CoreReady = $false
         return
     }
 
@@ -668,14 +676,25 @@ function Show-FirstTimeSetupToken {
     }
 
     Write-Color ""
+    # The code alone (core's banner prints it on its own line between two
+    # dashed lines); it is shown at the end, next to the address.
     if ($banner) {
-        Write-Color "  🔑 First-time setup token (one-time use — copy into the UI):" Yellow
+        foreach ($l in ($banner -split "`r?`n")) {
+            # A letter or digit in it: not the dashed lines around the code.
+            # (Captured first: a second -match would overwrite $Matches.)
+            if ($l -match '^\s*([A-Za-z0-9_-]{20,})\s*$') {
+                $candidate = $Matches[1]
+                if ($candidate -match '[A-Za-z0-9]') { $script:SetupCode = $candidate; break }
+            }
+        }
+    }
+    if ($script:SetupCode) {
+        Write-Color "  [OK] First-time setup code ready (shown at the end)." Green
+    } elseif ($banner) {
+        # A banner whose code could not be picked out: show it as it is.
         Write-Color ""
         foreach ($line in ($banner -split "
 ")) { Write-Color ("  " + $line) White }
-        Write-Color ""
-        Write-Color "  Rejected as missing or invalid? It may already be used - run" DarkGray
-        Write-Color "  .\start.ps1 restart and paste the fresh token it prints." DarkGray
         Write-Color ""
     } else {
         # Healthy and no banner. That is what an install whose setup is
@@ -728,24 +747,98 @@ function Show-Banner {
     Write-Color ""
 }
 
+# The last lines of up/build: where to open OpenNVR and, on a first start,
+# the setup code next to it, in plain words (not core's API banner).
 function Show-RunningInfo {
-    $u = Get-EnvVar "DEFAULT_ADMIN_USERNAME"
-    if ([string]::IsNullOrWhiteSpace($u)) { $u = 'admin' }
+    $ip = $env:OPENNVR_HOST_IP
+    if ([string]::IsNullOrWhiteSpace($ip)) { $ip = Get-EnvVar "OPENNVR_HOST_IP" }
     Write-Color ""
-    Write-Color "  ✓ OpenNVR is running!" Green
-    Write-Color "  Web UI (local) → http://localhost:8000  (login: $u)" Cyan
-    Write-Color "  Web UI (HTTPS) → https://localhost/" Cyan
-    Write-Color "  Web UI (LAN)   → https://<this-host-ip>/" Cyan
-    Write-Color "  API Docs       → http://localhost:8000/docs" Cyan
-    # If an agent example is active, surface its demo URL(s) too. The agents
-    # serve their own https on the LAN (sign in with your OpenNVR account).
+    Write-Host "    Open        " -NoNewline
+    if (-not [string]::IsNullOrWhiteSpace($ip)) {
+        Write-Host "https://$ip/" -NoNewline -ForegroundColor Cyan
+        Write-Host "      (on this machine: https://localhost/)" -ForegroundColor DarkGray
+    } else {
+        Write-Host "https://localhost/" -NoNewline -ForegroundColor Cyan
+        Write-Host "      (from another device: https://<this machine's address>/)" -ForegroundColor DarkGray
+    }
+    if ($script:SetupCode) {
+        Write-Host "    Setup code  " -NoNewline
+        Write-Host $script:SetupCode -ForegroundColor White
+    }
+    # An active agent example has its own page (sign in with your OpenNVR account).
     $exProfile = Get-EnvVar "OPENNVR_EXAMPLE_PROFILE"
     $example = Get-EnvVar "OPENNVR_EXAMPLE"
     if ($exProfile -in @('camera-agent', 'camera-agent-chat') -or $example -eq 'camera-agent') {
-        Write-Color "  Camera Agent   → https://localhost:9100/demo  (ask your cameras - voice or chat)" Cyan
-        Write-Color "  Camera Agent (LAN) → https://<this-host-ip>:9100/demo  (OpenNVR login)" Cyan
+        $agentHost = if ([string]::IsNullOrWhiteSpace($ip)) { 'localhost' } else { $ip }
+        Write-Color "    Camera Agent https://${agentHost}:9100/demo  (ask your cameras, by voice or chat)" Cyan
     }
-    Write-Color "  First-time setup page opens automatically on first visit." DarkGray
+    if ($script:SetupCode) {
+        Write-Color ""
+        Write-Color "    Paste the code on the first page to create your admin account; it works once."
+        Write-Color "    The browser warns about the certificate the first time: click Advanced, then Accept the risk." DarkGray
+        Write-Color "    Code refused? Run .\start.ps1 restart for a new one." DarkGray
+    }
+}
+
+# -- The verdict: one honest line at the end of up/build -----------------
+# Installation review (2026-12-02), P0-6: "OpenNVR is running!" was printed
+# before core was healthy, and a container stuck in a crash loop was never
+# mentioned. The last thing said is now the verdict: running only when core
+# is healthy, with every container that is not well named.
+# Lines of "name|status|health|exit code|restart count" (docker inspect).
+function Get-StackProblemsFrom([string[]]$Lines) {
+    $out = @()
+    foreach ($line in $Lines) {
+        if (-not $line) { continue }
+        $f = $line.Trim().Split('|')
+        if ($f.Count -lt 5) { continue }
+        $name = $f[0].TrimStart('/'); $status = $f[1]; $health = $f[2]
+        $code = $f[3]; $restarts = 0; [int]::TryParse($f[4], [ref]$restarts) | Out-Null
+        switch ($status) {
+            'restarting' { $out += "${name}: keeps crashing and restarting ($restarts restarts so far)" }
+            'dead'       { $out += "${name}: dead" }
+            'created'    { $out += "${name}: created but never started" }
+            'exited'     { if ($code -ne '0') { $out += "${name}: stopped with an error (exit $code)" } }
+            'running' {
+                if ($health -eq 'unhealthy') { $out += "${name}: running but unhealthy" }
+                elseif ($restarts -ge 3) { $out += "${name}: running, but has restarted $restarts times" }
+            }
+        }
+    }
+    return ,$out
+}
+
+function Get-StackProblems([array]$ComposeArgs) {
+    # This run's services only: `ps -a` alone also lists the project's
+    # containers this compose set no longer has, with their old exit codes.
+    $services = @(& docker compose @ComposeArgs config --services 2>$null | Where-Object { $_ })
+    $ids = @(& docker compose @ComposeArgs ps -aq @services 2>$null | Where-Object { $_ })
+    if ($ids.Count -eq 0) { return ,@() }
+    $lines = & docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}|{{.RestartCount}}' @ids 2>$null
+    return ,(Get-StackProblemsFrom @($lines))
+}
+
+# Returns $false when opennvr-core did not become healthy.
+function Show-Verdict([array]$ComposeArgs) {
+    $problems = Get-StackProblems -ComposeArgs $ComposeArgs
+    Write-Color ""
+    if ($script:CoreReady -and $problems.Count -eq 0) {
+        Write-Color "  ✓ OpenNVR is running." Green
+        Show-RunningInfo
+        return $true
+    }
+    if ($script:CoreReady) {
+        Write-Color "  ⚠ OpenNVR is running, but not everything is well:" Yellow
+    } else {
+        Write-Color "  X OpenNVR is not ready: opennvr-core did not become healthy." Red
+    }
+    if ($problems.Count -gt 0) {
+        foreach ($p in $problems) { Write-Color "      $p" }
+        Write-Color "  See why: docker logs --tail 50 <name>" DarkGray
+    }
+    if ($script:CoreReady) { Show-RunningInfo; return $true }
+    Write-Color "  Fix what the lines above point to, then run .\start.ps1 up again." DarkGray
+    return $false
 }
 
 # Where to find other OpenNVR users. Printed last by `up` and `build` so it is
@@ -757,6 +850,7 @@ function Show-CommunityLinks {
     Write-Color "  Discord        → https://opennvr.org/discord" Cyan
     Write-Color "  Discussions    → https://github.com/open-nvr/open-nvr/discussions" Cyan
     Write-Color "  Report a bug   → https://github.com/open-nvr/open-nvr/issues" Cyan
+    Write-Color "  Release notices → https://opennvr.org/notify/  (one short mail per release, if you want it)" Cyan
     Write-Color "  Like OpenNVR? A star on GitHub helps others find it." DarkGray
     Write-Color ""
 }
@@ -1019,7 +1113,57 @@ function Test-SetupUnfinished {
 function Show-SetupUnfinishedWarning {
     Write-Color "  ⚠ Setup did not finish: the installer stopped before its last question," Yellow
     Write-Color "    so the settings it never asked about kept their defaults (one-click apps," Yellow
-    Write-Color "    the host agent, the update runner, ...). Finish it: .\start.ps1 and choose 1." Yellow
+    Write-Color "    the host agent, the update runner, ...). Finish it: .\start.ps1" Yellow
+}
+
+# -- When a step fails: what failed and what to do -----------------------
+# Installation review (2026-12-02), P0-5: a failed pull or build ended with
+# Docker's raw error and nothing else. Windows PowerShell 5.1 transcripts do
+# not hold docker's own output, so the cause is not guessed here; the report
+# says which step, where the log is, and that running it again continues.
+function Show-FailureReport([string]$Step, [int]$Code) {
+    Write-Host ''
+    Write-Host "  X OpenNVR did not finish: `"$Step`" failed (exit $Code)." -ForegroundColor Red
+    Write-Host '    Check the network and free disk space; the lines above show what Docker said.'
+    if ($env:OPENNVR_LOG_FILE) { Write-Host "    This run's log: $env:OPENNVR_LOG_FILE" }
+    Write-Host '    Run the same command again: it continues where it stopped and keeps what was downloaded.'
+}
+
+# -- Missing images, downloaded before up --------------------------------
+# Installation review (2026-12-02), P0-11: the overlays' images were pulled
+# inside `up`, with no step of their own. The resolved set's missing images
+# are downloaded first; `--policy missing` contacts no registry when every
+# image is present. Services built from this folder are left to `up`.
+function Invoke-PullMissingImages([array]$ComposeArgs) {
+    $help = (& docker compose pull --help 2>$null) -join "`n"
+    if ($help -notmatch '--policy') { return }
+    Invoke-WithRetry 'Downloading the images' { docker compose @ComposeArgs pull --ignore-buildable --policy missing }
+    if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Downloading the images' $rc; exit $rc }
+}
+
+# Network steps (image pulls, builds that fetch base images, `compose up`)
+# are tried again: one DNS blip or one dropped connection used to end the
+# whole install with Docker's raw error. Docker keeps what was already
+# downloaded, so another attempt continues where the last one stopped.
+# OPENNVR_RETRY_DELAYS: seconds before each further attempt. Leaves
+# $LASTEXITCODE as the last attempt's, so callers check it as before.
+function Invoke-WithRetry([string]$What, [scriptblock]$Command) {
+    $delaysText = if ($env:OPENNVR_RETRY_DELAYS) { $env:OPENNVR_RETRY_DELAYS } else { '10 30' }
+    $delays = @($delaysText -split '\s+' | Where-Object { $_ } | ForEach-Object { [int]$_ })
+    $total = $delays.Count + 1
+    for ($attempt = 1; ; $attempt++) {
+        & $Command
+        $rc = $LASTEXITCODE
+        if ($rc -eq 0) { return }
+        if ($attempt -ge $total) {
+            Write-Host "  ✗ $What failed $total times (exit $rc)." -ForegroundColor Red
+            $global:LASTEXITCODE = $rc
+            return
+        }
+        $wait = $delays[$attempt - 1]
+        Write-Host "  ⚠ $What failed (attempt $attempt of $total). Trying again in ${wait}s; what was already downloaded is kept." -ForegroundColor Yellow
+        Start-Sleep -Seconds $wait
+    }
 }
 
 function Invoke-Up {
@@ -1044,21 +1188,24 @@ function Invoke-Up {
     # removed) and UP_BUILD=1 (images the release builds are rebuilt).
     # The updater's hand-off folders, bind-mounted into core.
     New-Item -ItemType Directory -Force "data\updates", "data\update-requests" | Out-Null
+    Invoke-PullMissingImages -ComposeArgs $ca
     $upFlags = @()
     if ($env:KEEP_ORPHANS -ne "1") { $upFlags += "--remove-orphans" }
     if ($env:UP_BUILD -eq "1") { $upFlags += "--build" }
-    docker compose @ca up -d @upFlags
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Show-RunningInfo
+    Invoke-WithRetry 'Starting OpenNVR' { docker compose @ca up -d @upFlags }
+    if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Starting OpenNVR' $rc; exit $rc }
+    $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
-    Test-EdgeReachable
+    if ($script:CoreReady) { Test-EdgeReachable }
     # An installed host agent follows the core it talks to (scripts\host-agent.ps1).
     . (Join-Path $PSScriptRoot "scripts\host-agent.ps1")
     Update-HostAgent
     # The runner behind OpenNVR Updates in the app (scripts\update-host.ps1).
     . (Join-Path $PSScriptRoot "scripts\update-host.ps1")
     Update-UpdateRunner
+    $ok = Show-Verdict -ComposeArgs $ca
     Show-CommunityLinks
+    if (-not $ok) { exit 1 }
 }
 
 function Invoke-Build {
@@ -1075,12 +1222,15 @@ function Invoke-Build {
     Save-ComposeSet $ca
     if (-not (Invoke-PreflightPublishedPorts -ComposeArgs $ca)) { exit 1 }
     Write-Color "  Building images and starting all services ..." Green
-    docker compose @ca build
-    docker compose @ca up -d --remove-orphans
-    Show-RunningInfo
+    Invoke-PullMissingImages -ComposeArgs $ca
+    Invoke-WithRetry 'Building images' { docker compose @ca build }
+    Invoke-WithRetry 'Starting OpenNVR' { docker compose @ca up -d --remove-orphans }
+    $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
-    Test-EdgeReachable
+    if ($script:CoreReady) { Test-EdgeReachable }
+    $ok = Show-Verdict -ComposeArgs $ca
     Show-CommunityLinks
+    if (-not $ok) { exit 1 }
 }
 
 # ── Smart front door (bare .\start.ps1) ────────────────────
@@ -1096,23 +1246,15 @@ function Invoke-Start {
     }
     $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
     if ($interactive -and (Test-SetupUnfinished)) {
-        # The installer stopped part-way (#1098): offer to finish it first.
-        # The installer on an existing .env asks every question again with
-        # the answers so far as defaults, then starts OpenNVR.
+        # The installer stopped part-way (#1098): continue it. On an existing
+        # .env it asks every question again with the answers so far as
+        # defaults, then starts OpenNVR. No menu: every question takes Enter,
+        # and `.\start.ps1 up` (the updater, scripts) still starts as is.
         Write-Color ""
-        Write-Color "  The last setup stopped before it finished. The questions after that point were never asked." Yellow
-        Write-Color "    1) Finish setup: your answers so far are the defaults, then start" Gray
-        Write-Color "    2) Start with the configuration as it is" Gray
-        Write-Color "    3) Quit" Gray
+        Write-Color "  Setup was not finished last time. Continuing it: the questions you" Yellow
+        Write-Color "  already answered show your answers; press Enter to keep each one." Yellow
         Write-Color ""
-        $resume = Read-Host "  Your choice [1]"
-        if ([string]::IsNullOrWhiteSpace($resume)) { $resume = "1" }
-        switch ($resume) {
-            "1" { & $installer; exit $LASTEXITCODE }
-            "2" { Invoke-Up; return }
-            "3" { Write-Color "  Nothing started." Gray; exit 0 }
-            default { Write-Color "  Invalid choice: $resume" Red; exit 1 }
-        }
+        & $installer; exit $LASTEXITCODE
     }
     if ($interactive) {
         Write-Color ""
@@ -1134,7 +1276,39 @@ function Invoke-Start {
     }
 }
 
+# -- A log of every install and start -----------------------------------
+# Installation review (2026-12-02), P0-4: after a failed install the user
+# had only the console's scrollback. Every install and start now keeps a
+# transcript in data\logs\<command>-<time>.log (the newest 20 kept) and
+# says where at the start. The first script of a run starts it; the ones it
+# hands over to find OPENNVR_LOG_FILE set and add to the same transcript.
+# Only the script that started it stops it (Stop-RunLog in a finally block,
+# which PowerShell runs on `exit` too). Windows PowerShell 5.1 transcripts
+# hold OpenNVR's own messages and prompts, not the output of docker itself.
+function Start-RunLog([string]$Kind) {
+    if ($env:OPENNVR_LOG_FILE) { return }
+    try {
+        $dir = Join-Path (Get-Location) 'data\logs'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $log = Join-Path $dir ('{0}-{1}.log' -f $Kind, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        Start-Transcript -Path $log -Append | Out-Null
+        $env:OPENNVR_LOG_FILE = $log
+        $script:StartedRunLog = $true
+        Write-Host "  Log of this run: $log"
+        Get-ChildItem $dir -Filter '*.log' | Sort-Object LastWriteTime -Descending |
+            Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch { }   # cannot log: carry on without
+}
+function Stop-RunLog {
+    if (-not $script:StartedRunLog) { return }
+    try { Stop-Transcript | Out-Null } catch { }
+    $env:OPENNVR_LOG_FILE = $null
+    $script:StartedRunLog = $false
+}
+
 # ── Run command ────────────────────────────────────────────
+if ($Command -in @('start', 'up', 'build', 'install', 'reconfigure')) { Start-RunLog $Command }
+try {
 switch ($Command) {
 
     "start" { Invoke-Start }
@@ -1195,6 +1369,7 @@ switch ($Command) {
         # reads what opennvr-core already printed. Says so if setup is complete.
         $ca = if (Test-Path ".env") { Get-ComposeArgs } else { @("-f", $ComposeFile) }
         Show-FirstTimeSetupToken -ComposeArgs $ca
+        if ($script:SetupCode) { Show-RunningInfo }
     }
 
     "refresh-net" {
@@ -1254,3 +1429,4 @@ switch ($Command) {
         exit 1
     }
 }
+} finally { Stop-RunLog }

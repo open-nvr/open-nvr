@@ -22,14 +22,28 @@ then remove the old one. The last working authenticator can't be removed or
 turned off; losing it is what an administrator's reset is for.
 
 Every change to an account that already has a working authenticator needs
-the account password and a current code (``X-MFA-Code``); while the account
-has none (the enrolment screen) the session alone is enough, as before.
+the account password and a current code (``X-MFA-Code``). While the account
+has none: on the enrolment screen (the site requires MFA of it) the session
+alone is enough, as before; where the site lets it go without MFA, adding
+one needs the password, or anyone holding a session could add their own
+authenticator and lock the owner out.
+
+Where the site's policy allows it (services.mfa_policy) an account can turn
+its two-step sign-in off, with its password and a current code.
 """
+
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_mfa_provisioning_uri
+from core.auth import (
+    create_access_token,
+    create_refresh_token,
+    get_current_active_user,
+    get_mfa_provisioning_uri,
+)
+from core.config import settings
 from core.database import get_db
 from core.logging_config import main_logger
 from models import User
@@ -44,10 +58,19 @@ from schemas import (
     MfaFactorPatch,
     MfaRecoveryCodesRequest,
     MfaRecoveryCodesResponse,
+    MfaTurnOffRequest,
+    MfaTurnOffResponse,
+    PasswordStepUpRequest,
+    PasswordStepUpResponse,
 )
-from services import mfa_service
+from services import mfa_policy, mfa_service
 from services.audit_service import write_audit_log
-from utils.mfa_guard import require_reauth
+from utils.mfa_guard import (
+    PASSWORD_STEP_UP_TTL_SECONDS,
+    issue_password_step_up,
+    password_only,
+    require_reauth,
+)
 
 router = APIRouter(prefix="/auth/mfa", tags=["authentication"])
 
@@ -71,8 +94,9 @@ def _refuse_sso(db: Session, user: User) -> None:
 def _step_up(db: Session, user: User, code: str | None, password: str | None) -> None:
     """Password + code once the account has a working authenticator. A
     recovery code stands in for the code here (and is used up): it is how
-    someone whose phone is gone adds the new one."""
-    if mfa_service.has_active_factor(db, user):
+    someone whose phone is gone adds the new one. An account the site lets go
+    without one, and that has none, gives its password."""
+    if mfa_service.has_active_factor(db, user) or password_only(db, user):
         require_reauth(user, code, password=password, need_password=True, allow_recovery=True)
 
 
@@ -86,6 +110,63 @@ def _audit(db, request, user: User, action: str, details: dict) -> None:
         )
     except Exception as e:
         main_logger.warning(f"Failed to write audit log ({action}): {e}")
+
+
+@router.post("/step-up", response_model=PasswordStepUpResponse)
+def password_step_up(
+    body: PasswordStepUpRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """For an account without two-step sign-in (where the site allows that):
+    confirm with your password and get a token that stands in for an MFA code
+    on sensitive actions for a few minutes (``X-MFA-Code: pw:<token>``). A
+    wrong password counts toward the account lockout."""
+    token = issue_password_step_up(db, current_user, body.password)
+    _audit(db, request, current_user, "mfa.password_step_up", {})
+    return PasswordStepUpResponse(token=token, expires_in=PASSWORD_STEP_UP_TTL_SECONDS)
+
+
+@router.delete("", response_model=MfaTurnOffResponse)
+def turn_off_mfa(
+    request: Request,
+    body: MfaTurnOffRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    mfa_code: str | None = Header(None, alias="X-MFA-Code"),
+):
+    """Turn off two-step sign-in for your own account, where the site's policy
+    does not require it of you. Needs your password and a current code (or a
+    recovery code). Every authenticator and recovery code goes, and every
+    session of the account ends: the answer carries a new one for this browser."""
+    if mfa_service.is_sso_account(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This account signs in through single sign-on; its identity provider owns two-factor sign-in.",
+        )
+    if mfa_policy.mfa_required_for(db, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Two-step sign-in is required for your account on this site.",
+        )
+    if not mfa_service.has_active_factor(db, current_user):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Two-step sign-in is already off for this account.")
+    require_reauth(current_user, mfa_code, password=body.current_password if body else None,
+                   need_password=True, allow_recovery=True)
+    try:
+        details = mfa_service.reset_mfa(db, current_user)
+    except mfa_service.MfaResetRefused as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _audit(db, request, current_user, "mfa.self_disabled", details)
+    claims = {"sub": current_user.username, "ver": int(current_user.token_version or 0)}
+    return MfaTurnOffResponse(
+        message="Two-step sign-in turned off",
+        access_token=create_access_token(
+            data=claims, expires_delta=timedelta(minutes=settings.access_token_expire_minutes)),
+        refresh_token=create_refresh_token(data=claims),
+    )
 
 
 @router.get("/factors", response_model=MfaFactorList)

@@ -288,3 +288,77 @@ async def test_get_frame_falls_back_to_the_source_when_the_pipeline_has_nothing(
     ctx2.set_latest_frame_fetch(broken)
     assert await ctx2.get_frame("front-porch") == b"rtsp-x"
 
+
+
+def test_latest_inference_skips_tier0_gate_records():
+    """A gate record shares Tier-0's adapter name and ring but has no tracks;
+    returned as the latest result it read as 'nothing there'."""
+    ctx = CameraContext(cameras=[])
+    frame = _parse_inference_event(
+        "opennvr.inference.tier0.front.completed",
+        {"schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "front",
+         "tracks": [{"id": 1, "label": "person"}]},
+    )
+    gate = _parse_inference_event(
+        "opennvr.inference.tier0.front.gate",
+        {"schema": "opennvr.tier0.gate.v1", "adapter": "tier0", "camera_id": "front",
+         "decisions": [{"id": 1, "label": "person", "escalate": False}]},
+    )
+    ctx.record_event(frame)
+    ctx.record_event(gate)
+    # Any other record without a tracks list is not a result either.
+    other = _parse_inference_event(
+        "opennvr.inference.tier0.front.audit",
+        {"schema": "opennvr.tier0.audit.v1", "adapter": "tier0", "camera_id": "front"},
+    )
+    ctx.record_event(other)
+    latest = ctx.latest_inference("front", adapter="tier0")
+    assert latest is frame
+    # Liveness does count them: the pipeline is publishing.
+    assert ctx.last_tier0_seen("front") == other.received_at
+    assert ctx.last_tier0_seen("nowhere") is None
+    # The gate record stays in the ring: it is still proof the pipeline is up.
+    assert len(ctx.recent_events(camera_id="front", window_seconds=60)) == 3
+
+
+def test_last_tier0_seen_with_only_gate_records():
+    """Frames dropped, gate records still arriving: no result to read, but
+    the pipeline is alive, and the health check must not call it down."""
+    ctx = CameraContext(cameras=[])
+    ctx.record_event(_parse_inference_event(
+        "opennvr.inference.tier0.front.gate",
+        {"schema": "opennvr.tier0.gate.v1", "adapter": "tier0", "camera_id": "front",
+         "decisions": []},
+    ))
+    assert ctx.latest_inference("front", adapter="tier0") is None
+    assert ctx.last_tier0_seen("front") is not None
+
+
+def test_latest_inference_keeps_a_v1_frame_with_null_tracks():
+    """A v1 record with tracks null is an empty scene, not a non-frame: it
+    is the newest result, and reads as nothing in view."""
+    ctx = CameraContext(cameras=[])
+    seen = _parse_inference_event(
+        "opennvr.inference.tier0.front.completed",
+        {"schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "front",
+         "tracks": [{"id": 1, "label": "person"}]},
+    )
+    empty = _parse_inference_event(
+        "opennvr.inference.tier0.front.completed",
+        {"schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "front",
+         "tracks": None},
+    )
+    ctx.record_event(seen)
+    ctx.record_event(empty)
+    assert ctx.latest_inference("front", adapter="tier0") is empty
+
+
+def test_the_sdk_the_agent_runs_on_has_the_frame_test():
+    """context.py imports is_tier0_frame at module top; pyproject asks for
+    the first SDK that has it."""
+    import pathlib
+
+    import opennvr_app_sdk
+    assert callable(opennvr_app_sdk.is_tier0_frame)
+    pyproject = (pathlib.Path(__file__).parent.parent / "pyproject.toml").read_text()
+    assert '"opennvr-app-sdk>=0.15.0"' in pyproject

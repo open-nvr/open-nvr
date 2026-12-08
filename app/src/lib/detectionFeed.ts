@@ -54,6 +54,10 @@ export interface OverlayFrame {
 
 type Listener = (frame: OverlayFrame) => void
 
+/** Where an overlay's frames come from: the live socket by default, or
+ *  stored frames replayed against a recording (lib/recordedDetections). */
+export type DetectionFeed = (cameraId: number, fn: Listener) => () => void
+
 const listeners = new Map<number, Set<Listener>>()
 let ws: WebSocket | null = null
 let connecting = false

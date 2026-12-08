@@ -8,6 +8,123 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Hardware video decoding on Qualcomm boards (opt-in).** On an Arduino
+  Ventuno Q, `DETECT_HWACCEL=qualcomm` decodes video on the board's own
+  decoder. One camera's detect feed from an H.265 1080p stream costs 8 % of
+  a core where software costs 68 %; H.264 1080p costs 12 % against 82 %.
+  - The decoder cannot be driven by ffmpeg or by stock GStreamer, so the
+    `-qualcomm` detector image now carries the needed part of Qualcomm's
+    GStreamer build (18 MB) and uses it for these streams only.
+  - It is limited on purpose. At most eight streams use the hardware at
+    once (`DETECT_HWACCEL_MAX_SESSIONS`), and only streams of 1280x720 or
+    more (`DETECT_HWACCEL_MIN_PIXELS`). Every other stream decodes in
+    software as before. In a test, 4, 8 and 12 hardware decodes at once ran
+    cleanly and the board reset itself as 16 started; the cause is not
+    known yet.
+  - A stream the hardware cannot decode moves to software by itself.
+  - Cameras keep detecting on their sub stream. The hardware takes the main
+    streams that are left: a camera with no sub stream, and evidence.
+  - `./start.sh` adds the new `docker-compose.accel-qualcomm-decode.yml`
+    when `.env` says `DETECT_HWACCEL=qualcomm` and the board has
+    `/dev/video32` and `/dev/video33`.
+  - Other boards are unaffected: Intel, NVIDIA, Jetson, Rockchip and
+    Raspberry Pi keep their existing settings.
+
+- **Prometheus metrics for the NVR itself.** `GET /api/v1/system/metrics`,
+  with the site key like search's metrics, reports what the dashboard, the
+  camera list and the bell show, for Prometheus to keep and alert on (#669):
+  - host CPU and memory, and the size, use and free space of the volume
+    recordings are written to;
+  - core's version and uptime, and whether core can read MediaMTX's path list;
+  - cameras registered, and per camera: online, the recording state the
+    camera list shows, when the newest segment started, and the footage of
+    the last 24 hours in bytes and seconds;
+  - unacknowledged alerts by severity.
+  - Per-camera series carry `camera="cam<id>"`, like the Tier-0 pipeline's.
+    A camera whose state is unknown (switched off, or core just restarted)
+    has no online sample rather than a 0.
+  - The scrape job and example alerts are in `docs/OBSERVABILITY.md`.
+
+- **Detection boxes in playback.** Recordings now play back with the boxes the
+  live view drew: the detector's objects and the boxes of apps allowed to draw,
+  over the frame they were detected on, as you play, pause or seek.
+  - Switch them on or off with the boxes button on the Playback toolbar (on by default).
+  - Layers switched off on Live View stay off in playback.
+  - Boxes are kept from this release on, so older footage has none.
+  - They are stored next to the recordings (`.tracks/`, gzip). A camera with
+    people in view around the clock uses about 15 MB a day; quiet hours cost
+    nothing. They are deleted with the footage they belong to.
+  - Whether they are kept is a switch under Settings → Recording, *Keep Detection
+    Boxes for Playback* (on by default). A camera can opt out in its detection
+    settings (*Detection boxes in playback → Never keep for this camera*), for
+    privacy or to save disk. Both apply within seconds, without restarting
+    detection. Boxes already kept stay until their footage is deleted.
+  - `DETECTION_TRACKS_HISTORY_ENABLED=false` in `.env` turns it off for the
+    whole server, whatever those settings say.
+  - Tier-0 frames now also carry `capture_wall_ts`, when the frame was
+    decoded. Boxes are placed by that time, not by when the detector
+    finished.
+
+- **App SDK 0.16.0: an app receives only its selected cameras' detections.**
+  A `Detector` was sent every camera's Tier-0 frames and dropped the ones
+  not selected for it after decoding them. It now subscribes one selected
+  camera at a time, and follows a change of selection within about a
+  second, without a restart.
+  - With one camera selected on a 16-camera site, an app receives 75
+    messages in 15 s where it received 1,200. It handles the same frames
+    as before, each once.
+  - One camera's frames arrive in order. Between two cameras the order
+    is the arrival order while the app keeps up; when frames are
+    waiting, one camera's can come ahead of another's earlier ones. An
+    app that compares frames across cameras should order by `wall_ts`.
+  - `--once` on an app connected to core ends on the first frame of a
+    selected camera, not on any camera's.
+  - With nothing selected, or the app switched off, it subscribes to no
+    detections at all.
+  - `/health`'s `events_seen` and `last_event_age_s` now count the
+    selected cameras' frames, not every camera's.
+  - Unchanged, on every camera as before: a standalone run, an app with
+    no camera selection, an app that replaces `camera_picked` or reads
+    events itself, any `subject_pattern` other than
+    `opennvr.inference.tier0.>`, and domain events.
+  - `per_camera_subscriptions: false` in an app's config turns it off.
+  - This reduces traffic. It is not access control: the apps bus still
+    allows an app to subscribe to any camera.
+
+- **App SDK 0.15.0: detections and domain events in one app.** An
+  application with two inputs (tracks, and another app's results such as a
+  plate read) had to open its own bus connection for the second one, and
+  then missed fixes made in the SDK's loop. Now:
+  - A `Detector` names the events it also consumes
+    (`event_subscriptions = ["plate.recognized.v1"]`) and gets them in
+    `on_domain_event(event)`, on the same connection and in arrival order
+    with its detections. On the facade: `@app.on_domain_event(...)`, which
+    also adds the event's scope to the manifest.
+  - `handlers_in_thread: true` in an app's config runs its handlers in one
+    worker thread of its own, in order, so one that blocks does not stall the bus.
+  - `start_in_thread()` / `stop_in_thread()` run the bus side beside a web
+    server that owns the main thread.
+  - `bus_status()` says whether the app is on the bus, what it subscribed
+    to, how many messages and the last error. `GET /health` carries it as
+    `bus`.
+  - `stop()` now ends the loop on a quiet bus. It used to be noticed only
+    when the next message arrived.
+
+- **App SDK 0.15.0: `is_tier0_frame` and `is_tier0_event`.** One test for
+  "is this Tier-0 record a detection frame", used by `Detector`, the cookbook
+  and the camera agent. See *Fixed* below for what it corrects.
+  - A stock `Detector` that subscribes to all of Tier-0
+    (`opennvr.inference.tier0.>`) is no longer sent the gate records on it.
+    They were decoded and dropped: about half of each app's Tier-0 messages.
+    It subscribes to `opennvr.inference.tier0.*.completed` and
+    `opennvr.inference.tier0.*.*.>` instead, so camera ids with a dot in
+    them keep working. No config or manifest changes.
+    - Only that exact subject is narrowed; any other is left as configured.
+    - An app that replaces `handle_event`, `_handle_raw` or
+      `_note_skipped_tier0` keeps the wide subject, gate records included.
+    - A record kind a later pipeline adds on `<camera>.<kind>` will need
+      the SDK's subjects updated.
+
 - **Trials for licensed apps.** A licensed app's card under Applications now offers the same trial controls as the Sites page:
   - *Start a N-day trial*, with the app's own terms;
   - the days left while a trial runs;
@@ -158,6 +275,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **App pages share one header.** Loitering, Perimeter, Occupancy, Vehicles and the other app pages in the sidebar now open with the same header as an app's catalog page (Footage Search, Attendly): the app icon, name, category, version, whether it's running and for how long, the On/Off switch, and the page's own buttons. The description is shown in full instead of being cut off at the card's edge.
 
 ### Fixed
+
+- **Apps counting from Tier-0 no longer drop to zero between frames.** The
+  detector publishes a gate decision record next to each detection frame, on
+  the same subjects. Apps read it as a frame with nothing in it:
+  - an SDK `Detector` with `consume_tier0` passed it to `on_detections` as an
+    empty frame, so an occupancy count flickered to zero;
+  - the camera agent answered "nothing detected right now" when the gate
+    record was the newest one.
+
+  Both now skip gate records, and a skipped record no longer keeps an app's
+  `/health` looking fresh. The agent's *detection events* self-check reports
+  degraded when detection frames have stopped but gate records still arrive.
 
 - **The App Catalog fits its cards, and a phone.** On a licensed app's card
   the licence key box kept its full width, so "Save & verify" and
@@ -399,6 +528,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a camera by address was not affected). The prober takes no lock: its
   container name already keeps it to one. The host agent on Docker
   Desktop keeps its lock.
+
+### Security
+
+- **Camera discovery follows a camera's HTTPS redirect only to that
+  camera (#302).** For cameras that answer ONVIF on HTTP with a redirect
+  to HTTPS, the scan followed the redirect to whatever host the device
+  named, without the Camera LAN and internal-range checks the scanned
+  address had passed, and returned that host's URL as the camera's ONVIF
+  service. A device on the camera network could make the server send a
+  request to any host. The redirect is now followed only to the scanned
+  address, on the port it names; force-HTTPS cameras are found as before.
 
 ## [0.1.12] — 2026-11-16
 

@@ -621,9 +621,9 @@
   name: Attendly
   summary: Attendance by face on your cameras — classroom rosters from a weekly timetable, hostel and mess flap barriers (or in/out alerts without one), meal bookings, and staff check-in/out per department. A full application with its own web UI (opens in a new tab) and OpenNVR login.
   category: attendance
-  version: "1.2.0"
-  image: ghcr.io/open-nvr/attendly:1.2.0
-  image_digest: sha256:467d362228da0d57adda7a032b7a0f85edb0925e48352b934902737eea1ff7cf
+  version: "1.5.0"
+  image: ghcr.io/open-nvr/attendly:1.5.0
+  image_digest: sha256:9d6177fccca156e17ac149ecf05af072a178ba349e448acbcfa533162fb835d2
   # First-party, closed source (docs/APP_LISTING_TERMS.md §1): no
   # build_context and no source — the image is built and signed by
   # OpenNVR's CI in a private open-nvr repository.
@@ -664,7 +664,7 @@
       services:
         attendly:
           profiles: [apps]
-          image: ${ATTENDLY_IMAGE:-ghcr.io/open-nvr/attendly:1.2.0}
+          image: ${ATTENDLY_IMAGE:-ghcr.io/open-nvr/attendly:1.5.0}
           restart: unless-stopped
           environment:
             - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
@@ -680,13 +680,66 @@
             - opennvr_internal
     command: docker compose up -d attendly
 
+- id: stockwise
+  name: Stockwise
+  summary: "For godowns and warehouses: cartons and sacks counted in, out and between areas by the cameras already there, a running stock, lorries checked against the challan, and every count with its picture."
+  category: warehouse
+  version: "0.1.0"
+  # Not released yet: this is the build of the private repository's main
+  # branch, pinned by its digest, so the one-click installer checks the
+  # signature of exactly this image. At its first release the tag becomes
+  # the version and the entry gains `updates: registry` and `signing`, as
+  # Attendly's has.
+  image: ghcr.io/open-nvr/stockwise:main
+  image_digest: sha256:e96e7af43bf150a18d391d2a252b52e86dc1b1d8cdfa249e9947e7fe41133c1b
+  # First-party, closed source (docs/APP_LISTING_TERMS.md §1): no
+  # build_context and no source — the image is built and signed by
+  # OpenNVR's CI in a private open-nvr repository.
+  license: proprietary
+  # A licensed app with a built-in trial (its manifest's terms: 14 days,
+  # 4 cameras). docs/apps/stockwise.md, "Licence and trial".
+  pricing: paid
+  price_note: 14-day trial built in; a licence per server
+  entitlement: license_key
+  trial_request_url: https://opennvr.org/trial
+  requires_tasks: [object_detection]
+  emits: [after_hours_movement, job_mismatch, low_stock]
+  docs_url: https://github.com/open-nvr/open-nvr/blob/main/docs/apps/stockwise.md
+  author: OpenNVR
+  contact: https://github.com/open-nvr/open-nvr/issues
+  network_egress: []
+  install:
+    compose: |
+      # INFORMATIONAL — this service already ships in
+      # docker-compose.apps.yml (with its data volume); you do NOT paste
+      # this anywhere. Run the command below and compose brings it up
+      # from the shipped overlay, which also publishes the app's page on
+      # host port 9360 (the catalog card opens it).
+      services:
+        stockwise:
+          profiles: [apps]
+          image: ${STOCKWISE_IMAGE:-ghcr.io/open-nvr/stockwise:main}
+          restart: unless-stopped
+          environment:
+            - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
+            - NATS_URL=nats://nats:4222
+            - OPENNVR_URL=http://opennvr-core:8000
+            - KAIC_URL=http://opennvr-core:8100
+          expose:
+            - "9360"
+          volumes:
+            - opennvr_stockwise_data:/data
+          networks:
+            - opennvr_internal
+    command: docker compose up -d stockwise
+
 - id: sites
   name: Remote sites
   summary: Cameras at other places (shops, branches, warehouses), sent here by a small agent at each place over an outgoing connection, so nothing is opened on their router. Each place shows as a site with its own health, cameras and agent. A licensed feature with a free trial; Administration → Sites starts it once installed.
   category: infrastructure
-  version: "0.1.0"
-  image: ghcr.io/open-nvr/sites:0.1.0
-  image_digest: sha256:80cf5f4167dbb9709aafce943c6404770995d157bbc0e98df4f48a8081d4e801
+  version: "0.1.4"
+  image: ghcr.io/open-nvr/sites:0.1.4
+  image_digest: sha256:d8cc532bd0abb717eee07199307dcdba9b9c4f78bb927685c4b2c334e81b3845
   # A plugin, not an app: the App Catalog does not list it (its id is in
   # core's feature table, services/pro_features.py); Administration → Sites
   # and Settings → Plugins install it. This entry is what they and the
@@ -721,7 +774,7 @@
       services:
         sites:
           profiles: [apps, sites]
-          image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.0}
+          image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.4}
           restart: unless-stopped
           environment:
             - OPENNVR_CORE_URL=http://opennvr-core:8000

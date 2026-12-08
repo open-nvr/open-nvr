@@ -97,7 +97,7 @@ def test_sources_listing_carries_the_record(env, monkeypatch):  # noqa: F811
     from routers import internal_camera_agent as ica
 
     monkeypatch.setattr(ica, "_mint_mediamtx_jwt", lambda *a, **k: None)
-    _put(env, fps=3, motion_enabled=False,
+    _put(env, fps=3, motion_enabled=False, keep_boxes=False,
          object_filters={"person": {"min_area": 0.001, "max_ratio": 1.5}})
     s = env.Session()
     try:
@@ -110,3 +110,38 @@ def test_sources_listing_carries_the_record(env, monkeypatch):  # noqa: F811
         "object_filters": {"person": {"min_area": 0.001, "max_ratio": 1.5}},
     }
     assert cams["2"]["detection"] == {}
+    # keep_boxes is core's own: the pipeline never sees it, so switching it
+    # is not a spec change that would restart the camera's worker.
+    assert "keep_boxes" not in cams["1"]["detection"]
+
+
+def test_keeping_boxes_is_a_per_camera_opt_out_that_refreshes_the_writer(env, monkeypatch):  # noqa: F811
+    from services import track_history
+
+    calls = []
+    monkeypatch.setattr(track_history, "invalidate_policy", lambda: calls.append(1))
+    r = _put(env, keep_boxes=False)
+    assert r.status_code == 200 and r.json()["detection"] == {"keep_boxes": False}
+    assert calls == [1], "the writer re-reads the policy at once"
+    _put(env, keep_boxes=False, fps=4)   # keep_boxes unchanged: no refresh needed
+    assert calls == [1]
+    assert _put(env).json()["detection"] == {}
+    assert calls == [1, 1]
+    # What the writer reads back: the site switch from Settings → Recording
+    # (default on) and the cameras that opted out.
+    _put(env, cam=2, keep_boxes=False)
+    s = env.Session()
+    try:
+        assert track_history.load_policy(s) == (True, frozenset({2}))
+        A = env.jwt("admin")
+        body = env.client.get("/api/v1/recordings/retention", headers=A).json()
+        assert body["keep_detection_boxes"] is True and body["detection_boxes_allowed"] is True
+        body["keep_detection_boxes"] = False
+        body.pop("effective_min_free_space_gb", None)
+        body.pop("detection_boxes_allowed", None)
+        r = env.client.put("/api/v1/recordings/retention", headers=A, json=body)
+        assert r.status_code == 200 and r.json()["keep_detection_boxes"] is False
+        s.expire_all()
+        assert track_history.load_policy(s) == (False, frozenset({2}))
+    finally:
+        s.close()

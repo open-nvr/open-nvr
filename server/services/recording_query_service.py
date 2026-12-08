@@ -143,6 +143,70 @@ def day_segments(
     return merge_contiguous(list(rows))
 
 
+# Hourly archive grid: one bar per this many seconds (30 bars an hour).
+FOOTAGE_BUCKET_SECONDS = 120
+
+
+def footage_buckets(
+    db: Session,
+    camera_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+    bucket_seconds: int = FOOTAGE_BUCKET_SECONDS,
+) -> dict[str, list[float]]:
+    """Footage stored per fixed bucket of [start_utc, end_utc).
+
+    Returns ``{"bytes": [...], "seconds": [...]}``, one entry per bucket.
+    Each clip's bytes and wall seconds are spread over the buckets it
+    overlaps in proportion to the overlap (clips are 60 s, so most fall in
+    one bucket). A clip with no recorded size adds seconds but no bytes.
+    """
+    span = (end_utc - start_utc).total_seconds()
+    n = max(0, int(-(-span // bucket_seconds)))
+    out_bytes = [0.0] * n
+    out_secs = [0.0] * n
+    if n == 0:
+        return {"bytes": out_bytes, "seconds": out_secs}
+
+    # A clip that starts just before the window can still spill into it.
+    rows = (
+        db.query(
+            Recording.start_time,
+            Recording.duration,
+            Recording.end_time,
+            Recording.file_size,
+        )
+        .filter(
+            Recording.camera_id == camera_id,
+            Recording.start_time >= start_utc - timedelta(minutes=5),
+            Recording.start_time < end_utc,
+        )
+        .all()
+    )
+    for start, duration, end, size in rows:
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=UTC)
+        if end is not None and end.tzinfo is None:
+            end = end.replace(tzinfo=UTC)
+        if end is None or end <= start:
+            end = start + timedelta(seconds=float(duration or 0))
+        clip_len = (end - start).total_seconds()
+        if clip_len <= 0:
+            continue
+        a = max(0.0, (start - start_utc).total_seconds())
+        b = min(span, (end - start_utc).total_seconds())
+        i = int(a // bucket_seconds)
+        while a < b and i < n:
+            edge = min(b, (i + 1) * bucket_seconds)
+            part = edge - a
+            out_secs[i] += part
+            if size:
+                out_bytes[i] += float(size) * part / clip_len
+            a = edge
+            i += 1
+    return {"bytes": out_bytes, "seconds": out_secs}
+
+
 def day_summaries(
     db: Session,
     camera_ids: list[int],

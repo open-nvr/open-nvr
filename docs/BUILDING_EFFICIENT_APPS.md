@@ -95,7 +95,10 @@ consume_tier0: true
 `consume_tier0` must be a field of the app's config class as well as a
 line in the YAML; the SDK reads it from the object. The wide subject
 `opennvr.inference.>` with Tier-0 consumed delivers every object twice
-on the day a heavy detector runs on the same camera. Read `stationary`
+on the day a heavy detector runs on the same camera. On exactly this
+subject the SDK also subscribes for the selected cameras only (0.16):
+the frames of the site's other cameras are never delivered to the app,
+and a change of selection is followed without a restart. Read `stationary`
 instead of deriving it, and `track_id` instead of matching boxes
 between frames. A class Tier-0 does not track by default (a bag, a
 parcel) goes in the manifest as `tier0_labels`, and the platform
@@ -263,6 +266,15 @@ controller acts on the plate app's decision, and neither reads a frame.
 `on_event(event)`; `event.typed()` gives the payload as its contract
 class. Publish with `DomainEventPublisher.publish_typed(...)`. A new
 event is added to EVENT_CONTRACTS.md first.
+
+An app that needs detections **and** domain events takes both on one
+bus connection: `event_subscriptions = [...]` and `on_domain_event(event)`
+on a `Detector`, or `@app.on_domain_event("plate.recognized.v1")` on the
+facade. It does not open a connection of its own for the second input.
+A full application (its own web server and database) sets
+`handlers_in_thread: true` so a handler that blocks does not stall the
+bus, starts the bus side with `start_in_thread()`, and reads
+`bus_status()` for its status page.
 
 **Reference.** [`examples/license-plate-recognition`](../examples/license-plate-recognition/)
 (consumes `plate.recognized.v1`, publishes `access.decided.v1`).

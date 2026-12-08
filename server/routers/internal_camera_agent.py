@@ -53,6 +53,11 @@ from services.stream_service import _build_stream_name
 
 logger = logging.getLogger(__name__)
 
+#: Decode backends under which a camera with a sub stream keeps it on the
+#: "auto" tap policy. Every other value means a decoder that can take
+#: full-resolution video from every camera.
+_SUB_STREAM_BACKENDS = frozenset({"", "cpu", "qualcomm"})
+
 router = APIRouter(prefix="/internal/camera-agent", tags=["internal-camera-agent"])
 
 
@@ -1193,6 +1198,7 @@ def list_camera_agent_sources(
     )
     # The operator's masks (services.masks), one query for the fleet: what
     # the detect-pipeline's motion gate and object filter must ignore.
+    from services.detection_settings import for_pipeline as detection_for_pipeline
     from services.detection_settings import normalize as normalize_detection
     from services.masks import masks_for_cameras
 
@@ -1266,7 +1272,12 @@ def list_camera_agent_sources(
                     if x_detect_hwaccel is not None
                     else (settings.detect_hwaccel or "cpu")
                 ).strip().lower()
-                use_sub = has_sub and hw in ("", "cpu")
+                # "qualcomm" decodes a couple of streams on the board's
+                # video hardware and the rest in software (detect-pipeline's
+                # qualcomm_decode), so it is not a licence to hand every
+                # caller of this endpoint full-resolution video: the camera
+                # agent and the apps decode what they are given themselves.
+                use_sub = has_sub and hw in _SUB_STREAM_BACKENDS
             tap_name = substream_name(stream_name) if use_sub else stream_name
             frame_url = f"{base}/{tap_name}"
             # Append JWT so the camera-agent can authenticate with MediaMTX.
@@ -1358,7 +1369,8 @@ def list_camera_agent_sources(
                 **masks.get(int(cam.id), {"motion_masks": [], "object_masks": []}),
                 # This camera's overrides of the pipeline's global knobs
                 # (services/detection_settings.py). {} = inherit all.
-                "detection": normalize_detection(cam.detection_settings),
+                # Core-only fields (keep_boxes) stay out of it.
+                "detection": detection_for_pipeline(cam.detection_settings),
                 # An app needs this camera watched closely right now
                 # (services.skill_assignments, stay-active leases): no
                 # idle decode while it is true.

@@ -622,6 +622,11 @@ async def get_retention(
         **{**RecordingRetentionSettings().model_dump(), **val}
     )
     out = obj.model_dump()
+    # False when DETECTION_TRACKS_HISTORY_ENABLED=false in .env: the form
+    # then says the switch is overridden instead of offering a dead toggle.
+    from services.track_history import history_enabled
+
+    out["detection_boxes_allowed"] = history_enabled()
     # The floor in force, so the form can show what "automatic" means here.
     try:
         from services.retention_service import RetentionService
@@ -645,7 +650,12 @@ async def update_retention(
     obj = RecordingRetentionSettings(**payload.model_dump())
     row.json_value = json.dumps(obj.model_dump())
     db.commit()
-    return obj.model_dump()
+    from services import track_history
+
+    track_history.invalidate_policy()   # keep_detection_boxes applies in ~2 s
+    out = obj.model_dump()
+    out["detection_boxes_allowed"] = track_history.history_enabled()
+    return out
 
 
 # =============================================================================
@@ -1135,6 +1145,24 @@ async def stream_playback_clip(
             detail="Clip not available for the requested range",
         )
 
+    disposition = "inline" if inline else "attachment"
+    headers = {
+        "Content-Disposition": f'{disposition}; filename="{filename}"',
+        "Cache-Control": "no-store",
+    }
+
+    if float(duration) <= CLIP_REMUX_MAX_S:
+        remuxed = await _whole_mp4(resp)
+        if remuxed is not None:
+            path_out, size, workdir = remuxed
+            return StreamingResponse(
+                _file_chunks(path_out, workdir),
+                media_type="video/mp4",
+                headers={**headers, "Content-Length": str(size)},
+            )
+        # _whole_mp4 consumed and closed the upstream; nothing left to send.
+        raise HTTPException(status_code=502, detail="Recording source unavailable")
+
     async def _stream():
         try:
             async for chunk in resp.aiter_bytes(chunk_size=256 * 1024):
@@ -1142,15 +1170,79 @@ async def stream_playback_clip(
         finally:
             await resp.aclose()
 
-    disposition = "inline" if inline else "attachment"
-    return StreamingResponse(
-        _stream(),
-        media_type="video/mp4",
-        headers={
-            "Content-Disposition": f'{disposition}; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
+    return StreamingResponse(_stream(), media_type="video/mp4", headers=headers)
+
+
+#: Clips up to this long are rewritten into an ordinary MP4 before they are
+#: sent. MediaMTX's /get answers with a FRAGMENTED MP4 whose header says the
+#: clip lasts 0 s: browsers cope, but Windows' players (and others) show the
+#: wrong length, refuse to seek, or stop early, so a downloaded screening
+#: looked cut short although every frame was in the file. The rewrite needs
+#: the whole clip on disk twice, which caps it; longer exports stream as
+#: before. Ten minutes of a 1080p camera is ~0.5 GB.
+CLIP_REMUX_MAX_S = 600.0
+
+
+async def _whole_mp4(resp) -> tuple[str, int, str] | None:
+    """Spool the upstream clip to disk and rewrite it as a plain MP4 with
+    its index first (``-c copy -movflags +faststart``: no re-encode).
+
+    Returns (path, size, workdir) for the file to send; if ffmpeg is
+    missing or fails, the clip as MediaMTX sent it. None only when the
+    upstream itself broke off. Always closes ``resp``.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    workdir = tempfile.mkdtemp(prefix="clip-export-")
+    raw = os.path.join(workdir, "raw.mp4")
+    out = os.path.join(workdir, "clip.mp4")
+    try:
+        with open(raw, "wb") as fh:
+            async for chunk in resp.aiter_bytes(chunk_size=256 * 1024):
+                fh.write(chunk)
+    except Exception as e:
+        recording_logger.warning(f"Clip export: upstream broke off: {e}")
+        shutil.rmtree(workdir, ignore_errors=True)
+        return None
+    finally:
+        await resp.aclose()
+
+    def _remux() -> bool:
+        try:
+            proc = subprocess.run(
+                ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", raw,
+                 "-map", "0", "-c", "copy", "-movflags", "+faststart", out],
+                capture_output=True, timeout=300,
+            )
+        except Exception as e:                      # no ffmpeg, timeout
+            recording_logger.warning(f"Clip export: remux skipped: {e}")
+            return False
+        if proc.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            recording_logger.warning(
+                f"Clip export: remux failed ({proc.returncode}): "
+                f"{proc.stderr.decode(errors='replace')[-300:]}")
+            return False
+        return True
+
+    send = out if await asyncio.to_thread(_remux) else raw
+    return send, os.path.getsize(send), workdir
+
+
+async def _file_chunks(path: str, workdir: str):
+    """Send a spooled clip, then delete it (also when the client leaves)."""
+    import shutil
+
+    try:
+        with open(path, "rb") as fh:
+            while True:
+                chunk = await asyncio.to_thread(fh.read, 256 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 # =============================================================================
@@ -1691,6 +1783,64 @@ async def get_playback_config(
     }
 
 
+@router.get("/tracks/{camera_id}")
+async def get_recorded_tracks(
+    camera_id: int,
+    start: str = Query(..., description="Window start (ISO 8601)"),
+    end: str = Query(..., description="Window end (ISO 8601); at most 15 minutes after start"),
+    request: Request = None,
+    db: Session = Depends(get_db),
+):
+    """The detection boxes kept for a camera over a window, for playback.
+
+    Each frame is what the live overlay drew at that instant: its capture
+    time ``t`` (epoch ms), its ``source`` (``tier0`` or ``app:<id>``) and
+    its ``tracks`` with boxes normalized to 0..1. Frames exist only where
+    something was detected, and only for footage recorded since boxes
+    began to be kept (``detection_tracks_history_enabled``).
+    """
+    from services import track_history
+
+    user_obj = await _authenticate_request(request, db)
+    if not user_obj:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    # Binned and paused cameras resolve too, as for their footage.
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    _require_camera_view(user_obj, camera, db)
+    # The last query is done: the file read below must not hold a pooled
+    # connection (playback asks for this about once a minute per tile).
+    from core.database import release
+
+    release(db)
+
+    try:
+        start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        end_dt = datetime.fromisoformat(end.replace("Z", "+00:00"))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid time format: {e}")
+    if start_dt.tzinfo is None:
+        start_dt = start_dt.replace(tzinfo=UTC)
+    if end_dt.tzinfo is None:
+        end_dt = end_dt.replace(tzinfo=UTC)
+    if end_dt <= start_dt:
+        raise HTTPException(status_code=400, detail="End time must be after start time")
+    if (end_dt - start_dt).total_seconds() > track_history.MAX_READ_WINDOW_S:
+        raise HTTPException(status_code=400, detail="Window is longer than 15 minutes")
+
+    start_ms = int(start_dt.timestamp() * 1000)
+    end_ms = int(end_dt.timestamp() * 1000)
+    frames = await asyncio.to_thread(track_history.read_frames, camera_id, start_ms, end_ms)
+    return {
+        "camera_id": camera_id,
+        "start": start_ms,
+        "end": end_ms,
+        "truncated": len(frames) >= track_history.MAX_READ_FRAMES,
+        "frames": frames,
+    }
+
+
 @router.get("/segments/{camera_id}")
 async def get_day_segments(
     camera_id: int,
@@ -1898,6 +2048,85 @@ async def get_day_segments(
             f"Failed to get day segments for camera {camera_id}: {e}"
         )
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/footage/{camera_id}")
+async def get_day_footage(
+    camera_id: int,
+    date: str | None = Query(
+        default=None,
+        description="Day in YYYY-MM-DD (interpreted in `tz`). Defaults to today.",
+    ),
+    start: str | None = Query(
+        default=None, description="Explicit day start (ISO 8601), overrides date"
+    ),
+    end: str | None = Query(
+        default=None, description="Explicit day end (ISO 8601), overrides date"
+    ),
+    tz: str | None = Query(
+        default=None,
+        description="IANA timezone for interpreting `date` (default: server local)",
+    ),
+    request: Request = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Footage stored for a camera on one LOCAL day, in fixed buckets.
+
+    Feeds the playback page's hourly archive grid: ``bytes[i]`` and
+    ``seconds[i]`` are the footage stored for the ``bucket_seconds`` slice
+    starting at ``start + i * bucket_seconds``. Served from the recordings DB
+    index only; an unindexed camera gets all-zero buckets and the grid falls
+    back to the day's segments for where footage exists.
+    """
+    user_obj = await _authenticate_request(request, db)
+    if not user_obj:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    _require_camera_view(user_obj, camera, db)
+
+    from services.recording_query_service import (
+        FOOTAGE_BUCKET_SECONDS,
+        footage_buckets,
+        local_day_bounds,
+        resolve_query_tz,
+    )
+
+    query_tz = resolve_query_tz(tz)
+    target_date = date or datetime.now(query_tz).strftime("%Y-%m-%d")
+    # The browser's own day bounds win: its zone name may be one the server's
+    # tz database lacks (Chrome reports "Asia/Calcutta"), which would shift
+    # every bucket by the UTC offset.
+    if start and end:
+        try:
+            range_start = datetime.fromisoformat(start.replace("Z", "+00:00"))
+            range_end = datetime.fromisoformat(end.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid start/end format")
+        if range_start.tzinfo is None or range_end.tzinfo is None:
+            raise HTTPException(status_code=400, detail="start/end need a UTC offset")
+        if not timedelta(hours=1) <= range_end - range_start <= timedelta(hours=26):
+            raise HTTPException(status_code=400, detail="start/end must span one day")
+    else:
+        try:
+            range_start, range_end = local_day_bounds(target_date, query_tz)
+        except (ValueError, IndexError):
+            raise HTTPException(status_code=400, detail="Invalid date format")
+
+    buckets = footage_buckets(
+        db, camera_id, range_start, range_end, FOOTAGE_BUCKET_SECONDS
+    )
+    return {
+        "camera_id": camera_id,
+        "date": target_date,
+        "start": range_start.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "bucket_seconds": FOOTAGE_BUCKET_SECONDS,
+        "bytes": [round(b) for b in buckets["bytes"]],
+        "seconds": [round(x, 1) for x in buckets["seconds"]],
+    }
 
 
 # =============================================================================

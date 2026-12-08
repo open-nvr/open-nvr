@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
@@ -157,10 +158,11 @@ export function PasswordPolicy() {
           <span>{t('admin.resetTokenTtl')}</span>
           <input type="number" min={1} max={1440} className="w-24 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={policy.reset_token_ttl_minutes} onChange={(e) => setPolicy({ ...policy, reset_token_ttl_minutes: Number(e.target.value) })} />
         </label>
-        <label className="flex items-center justify-between gap-2 border border-[var(--border)] bg-[var(--panel-2)] p-2">
-          <span>{t('admin.requireMfa')}</span>
-          <input type="checkbox" className="accent-[var(--accent)]" checked={policy.require_mfa_for_privileged} onChange={(e) => setPolicy({ ...policy, require_mfa_for_privileged: e.target.checked })} />
-        </label>
+        {/* Two-step sign-in is set under Access control > Authentication. */}
+        <Link to="/rbac/authentication" className="flex items-center justify-between gap-2 border border-[var(--border)] bg-[var(--panel-2)] p-2 hover:bg-[var(--panel)]">
+          <span>{t('mfaPolicy.title')}</span>
+          <span className="text-[var(--accent)] underline">{t('mfaPolicy.whereLink')}</span>
+        </Link>
       </div>
     </div>
   )

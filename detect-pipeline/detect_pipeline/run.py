@@ -29,7 +29,7 @@ Env:
                             "TensorrtExecutionProvider,CUDAExecutionProvider"
   DETECT_ONNX_PROVIDER_OPTIONS  extra provider options, key=value,key=value
                             (QNN: htp_performance_mode, vtcm_mb, ...)
-  DETECT_HWACCEL            cpu | vaapi | nvidia | qsv | rpi | rkmpp | jetson
+  DETECT_HWACCEL            cpu | vaapi | nvidia | qsv | rpi | rkmpp | jetson | qualcomm
   DETECT_NMS_CROSS_LABEL_IOU  IoU above which boxes of DIFFERENT labels are one
                             object (default 0.85; 0 or 1 = off). Off for
                             per-label benchmarking (evalcmp).
@@ -599,8 +599,10 @@ def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None) -> WorkerManager:
             "hwaccel %r unusable — reporting 'cpu' to core so it keeps us on "
             "the substream: %s", cfg.hwaccel, hw_downgrade,
         )
+    from .qualcomm_decode import reported_to_core
+
     provider = HttpCameraProvider(
-        cfg.core_url, api_key=cfg.api_key, hwaccel=effective_hwaccel.value,
+        cfg.core_url, api_key=cfg.api_key, hwaccel=reported_to_core(effective_hwaccel.value),
     )
     # Region crops match the detector input so the model sees full-detail crops.
     # Crop to the detector's real input. The rfdetr branch was missing, so

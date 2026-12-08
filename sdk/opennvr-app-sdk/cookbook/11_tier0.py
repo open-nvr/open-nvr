@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tier-0 — answer from the always-on detector, for free.
 
-Demonstrates: `consume_tier0`, `is_tier0_subject`, `snapshot_from_event`,
+Demonstrates: `consume_tier0`, `is_tier0_subject`, `is_tier0_frame`,
+`snapshot_from_event`,
 `Tier0Snapshot`, `.counts`, `.count`, `.present`, `.describe`,
 `.tracks_with_best`, `describe_counts`, `tier0_to_detections`,
 `BestFrameClient`, `make_best_frame_fetch`.
@@ -22,8 +23,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from opennvr_app_sdk import (
-    Alert, AppManifest, BaseAppConfig, Detector, is_tier0_subject, make_best_frame_fetch,
-    snapshot_from_event,
+    Alert, AppManifest, BaseAppConfig, Detector, is_tier0_frame, is_tier0_subject,
+    make_best_frame_fetch, snapshot_from_event,
 )
 
 MANIFEST = AppManifest(
@@ -79,6 +80,11 @@ def read_the_snapshot(subject: str, payload: dict[str, Any]) -> str | None:
     through detections at all. This is what the camera agent uses to
     answer 'what do you see?' with no inference call."""
     if not is_tier0_subject(subject):
+        return None
+    if not is_tier0_frame(payload):
+        # The same subject tree carries the gate's decision records. They
+        # have no tracks; read as a snapshot, one would say "nothing in
+        # view" right after a frame that showed two people.
         return None
     snapshot = snapshot_from_event(payload)      # -> Tier0Snapshot
     if not snapshot.total:

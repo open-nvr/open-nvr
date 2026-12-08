@@ -120,10 +120,11 @@ configure_value() {
     env_set "$key" "$REPLY"
 }
 
-# ── The admin login, release notices and the install count ─────────────
-# docs/WHAT_OPENNVR_SENDS.md is the promise these four functions keep:
-# nothing leaves this machine unless a person typed an address or answered
-# y, and a script is never asked.
+# ── The admin login and the install count ──────────────────────────────
+# docs/WHAT_OPENNVR_SENDS.md is the promise these functions keep: every
+# question has a default (Enter at the login is "admin"), no email address is
+# asked for or sent, and the only thing sent to the project is the anonymous
+# install count: on for a new installation, never on an air-gapped one.
 
 # A person is at the keyboard. OPENNVR_INSTALLER_INTERACTIVE=1/0 overrides
 # the terminal test (the tests drive the prompts through a pipe).
@@ -132,7 +133,7 @@ installer_interactive() {
         1) return 0 ;;
         0) return 1 ;;
     esac
-    [[ -t 0 && -t 1 ]]
+    [[ -t 0 ]] && stdout_tty
 }
 # Shape only; whether the address is real is what the confirmation mail is
 # for. The characters allowed are also safe inside the JSON sent below.
@@ -162,19 +163,21 @@ configure_admin_account() {
         return 0
     fi
     printf '\n'
-    printf '  Your email address is the login name of the first OpenNVR admin account.\n'
-    printf '    It stays on this machine. Type "admin" for a plain admin login instead.\n'
+    printf '  The first OpenNVR admin logs in as "admin", or with an email address you type.\n'
+    printf '    It stays on this machine. Press Enter for "admin".\n'
     while :; do
-        read -r -p "  Administrator email (your login): " answer || answer="admin"
+        read -r -p "  Administrator login [admin]: " answer || answer="admin"
         answer=$(trim_lower "$answer")
-        if [[ "$answer" == "admin" ]]; then
+        # Enter is "admin": the README promises every question has a
+        # default, and an installer that loops on Enter strands people.
+        if [[ -z "$answer" || "$answer" == "admin" ]]; then
             env_set DEFAULT_ADMIN_USERNAME admin
             env_set DEFAULT_ADMIN_EMAIL admin@opennvr.local
             ok "Admin login: admin"
             return 0
         fi
         if ! looks_like_email "$answer"; then
-            warn 'That is not an email address. Type one, or "admin".'
+            warn 'That is not an email address. Type one, or press Enter for "admin".'
         elif [[ ${#answer} -gt 50 ]]; then
             warn 'A login name can be at most 50 characters. Type a shorter address, or "admin".'
         else
@@ -186,124 +189,39 @@ configure_admin_account() {
     done
 }
 
-# POST one address to the notices service. 0 = accepted (a confirmation
-# mail is on its way), 1 = refused as not an address, 2 = not reachable.
-notices_post() {
-    local base="${OPENNVR_NOTIFY_URL:-https://updates.opennvr.org}" code
-    command -v curl >/dev/null 2>&1 || return 2
-    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
-        -H 'content-type: application/json' \
-        --data "{\"email\":\"$1\",\"source\":\"installer\"}" \
-        "${base%/}/v1/subscribe" 2>/dev/null) || code=000
-    case "$code" in
-        200) return 0 ;;
-        400) return 1 ;;
-        *)   return 2 ;;
-    esac
-}
-notices_subscribe() {
-    local rc=0
-    notices_post "$1" || rc=$?
-    case "$rc" in
-        0) env_set RELEASE_NOTICES subscribed
-           ok "Check $1 for a confirmation link from OpenNVR. Nothing is sent until you use it." ;;
-        1) warn "OpenNVR did not accept $1 as an email address. Nothing was stored. Sign up any time at https://opennvr.org/notify/" ;;
-        *) warn "Could not reach OpenNVR from here, so nothing was sent. Sign up any time at https://opennvr.org/notify/" ;;
-    esac
-    return 0
-}
-
-# Release notices by email. Asked once; typing an address is the consent.
-# The admin login is offered but never used unless the person says so.
-configure_release_notices() {
-    local answer admin_email same_hint=""
-    # A script says what it wants in the environment and is never asked.
-    if [[ -n "${OPENNVR_NOTIFY_EMAIL:-}" ]]; then
-        answer=$(trim_lower "$OPENNVR_NOTIFY_EMAIL")
-        case "$answer" in
-            no|off|false|0) env_set RELEASE_NOTICES declined ;;
-            *) if looks_like_email "$answer"; then notices_subscribe "$answer"
-               else warn "OPENNVR_NOTIFY_EMAIL is not an email address; no release notices were requested."; fi ;;
-        esac
-        return 0
-    fi
-    [[ -z "$(env_get RELEASE_NOTICES)" ]] || return 0    # answered on an earlier run
-    installer_interactive || return 0
-
-    admin_email=$(env_get DEFAULT_ADMIN_EMAIL)
-    if looks_like_email "$admin_email" && [[ "$admin_email" != *.local ]]; then
-        same_hint=", \"same\" for $admin_email"
-    else
-        admin_email=""
-    fi
-    cat <<'BOX'
-
-  ────────────────────────────────────────────────────────────────
-   Get more out of this box
-
-   OpenNVR is moving fast. One short mail per release tells you
-   what your installation can do next.
-
-     ✓ Security fixes, the day they ship
-     ✓ New releases and what they add
-     ✓ New apps, new camera and hardware support
-     ✓ Performance gains you get by updating
-
-   About 2 mails a month. Unsubscribe in one click.
-   Your email goes to OpenNVR only and is never shared or sold.
-  ────────────────────────────────────────────────────────────────
-BOX
-    while :; do
-        read -r -p "  Email (or type \"no\" to skip${same_hint}): " answer || answer="no"
-        answer=$(trim_lower "$answer")
-        case "$answer" in
-            no|n|skip)
-                env_set RELEASE_NOTICES declined
-                info "Skipped. You can sign up any time at https://opennvr.org/notify/"
-                return 0 ;;
-            same|y|yes)
-                if [[ -n "$admin_email" ]]; then answer="$admin_email"
-                else warn 'Type the address itself, or "no" to skip.'; continue; fi ;;
-        esac
-        if looks_like_email "$answer"; then
-            notices_subscribe "$answer"
-            return 0
-        fi
-        warn 'That is not an email address. Type one, or "no" to skip.'
-    done
+# An air-gapped site: nothing is sent to the project, and the install count
+# is never on (docs/WHAT_OPENNVR_SENDS.md). OPENNVR_AIR_GAPPED=on in the
+# environment says so for a scripted install and is kept in .env.
+air_gapped() {
+    local v="${OPENNVR_AIR_GAPPED:-}"
+    [[ -n "$v" ]] || v=$(env_get AIR_GAPPED)
+    case "$(trim_lower "$v")" in on|yes|true|1) return 0 ;; esac
+    return 1
 }
 
 # The install count: a random ID, the version and the platform, once a day
-# with the update check (server/updater/ping.py). Asked once, no default.
+# with the update check (server/updater/ping.py). On for a new install,
+# without a question, and never on an air-gapped one. An install made
+# before this default keeps what it has: one that was never asked stays
+# uncounted, as docs/WHAT_OPENNVR_SENDS.md promised it.
 configure_install_count() {
-    local answer
+    case "$(trim_lower "${OPENNVR_AIR_GAPPED:-}")" in on|yes|true|1) env_set AIR_GAPPED on ;; esac
+    if air_gapped; then
+        [[ "$(env_get INSTALL_COUNT)" == "off" ]] || env_set INSTALL_COUNT off
+        info "Air-gapped: nothing is sent to the OpenNVR project, and the install count is off."
+        return 0
+    fi
     case "$(trim_lower "${OPENNVR_INSTALL_COUNT:-}")" in
-        on|yes|true|1)  env_set INSTALL_COUNT on;  ok "Install count: on (OPENNVR_INSTALL_COUNT)"; return 0 ;;
+        on|yes|true|1)  env_set INSTALL_COUNT on;  return 0 ;;
         off|no|false|0) env_set INSTALL_COUNT off; return 0 ;;
     esac
-    [[ -z "$(env_get INSTALL_COUNT)" ]] || return 0      # answered on an earlier run
-    installer_interactive || return 0
-    cat <<'BOX'
-
-  May we count this installation?
-    It tells us how many OpenNVR boxes are running, on which versions and
-    hardware, which decides where the work goes.
-    Sends once a day: a random install ID, the version, the platform
-    (for example linux/arm64). No email, no camera data, and the IP
-    address is not stored.
-BOX
-    while :; do
-        read -r -p "  Count this installation? (y/n): " answer || answer="n"
-        case "$(trim_lower "$answer")" in
-            y|yes) env_set INSTALL_COUNT on
-                   ok "Counted from the next update check. Turn it off any time: INSTALL_COUNT=off in .env"
-                   return 0 ;;
-            n|no)  env_set INSTALL_COUNT off
-                   info "Not counted."
-                   return 0 ;;
-            *)     info "Please type y or n." ;;
-        esac
-    done
+    [[ -z "$(env_get INSTALL_COUNT)" ]] || return 0      # an earlier answer stands
+    # Only a new installation: a fresh .env, or one whose first run stopped
+    # before the end (SETUP_STATE). An existing install is left as it is.
+    [[ "${FRESH_ENV:-false}" == "true" || "${PRIOR_SETUP_STATE:-}" == "in_progress" ]] || return 0
+    env_set INSTALL_COUNT on
+    info "Anonymous install count: on (once a day: a random ID, the version, the platform; nothing else)."
+    info "  Off any time: INSTALL_COUNT=off in .env. What is sent: docs/WHAT_OPENNVR_SENDS.md"
 }
 
 banner() {
@@ -700,21 +618,37 @@ ensure_plain_value() {
     ask_value "$label" "$default"
     env_set "$key" "$REPLY"
 }
+# A secret nobody types or reads (database password, signing keys): a
+# missing or placeholder value is generated, without a question, on every
+# install. Five "missing or insecure… use a newly generated value?" prompts
+# on a fresh install read like errors and protected nothing (the answer was
+# always yes). Only `reconfigure` still offers to type one.
+SECRETS_GENERATED=0
+SECRETS_KEPT=0
 ensure_secret_value() {
     local key="$1" label="$2" generated="$3" current
     current=$(env_get "$key")
     if ! is_missing_or_placeholder "$current"; then
-        ok "$label already configured"
+        SECRETS_KEPT=$((SECRETS_KEPT + 1))
         return 0
     fi
-    if ask_yes_no "$label is missing or insecure. Use a newly generated value?" y; then
-        env_set "$key" "$generated"
-    else
+    if [[ "$MODE" == "reconfigure" ]] && ! ask_yes_no "$label is missing or insecure. Use a newly generated value?" y; then
         ask_secret "Enter $label"
         [[ -n "$REPLY" ]] || die "$label cannot be empty"
         env_set "$key" "$REPLY"
+        ok "$label configured"
+        return 0
     fi
-    ok "$label configured"
+    env_set "$key" "$generated"
+    SECRETS_GENERATED=$((SECRETS_GENERATED + 1))
+}
+report_secrets() {
+    if (( SECRETS_GENERATED > 0 )); then
+        ok "Generated $SECRETS_GENERATED secret(s) for this installation (kept in .env, never shown)"
+    fi
+    if (( SECRETS_KEPT > 0 )); then
+        ok "Kept $SECRETS_KEPT existing secret(s)"
+    fi
 }
 
 prepare_environment() {
@@ -730,6 +664,9 @@ prepare_environment() {
         ok "Using existing .env; existing values will be preserved"
         FRESH_ENV=false
     fi
+    # Whether an earlier run of this installer stopped part-way: such an
+    # install is still new (configure_install_count).
+    PRIOR_SETUP_STATE=$(env_get SETUP_STATE)
     # Until the last question is answered (main, just before start.sh up):
     # if this run stops part-way, ./start.sh knows and offers to finish it
     # instead of starting a half-configured install (#1098).
@@ -742,6 +679,7 @@ prepare_environment() {
     ensure_secret_value CREDENTIAL_ENCRYPTION_KEY "credential encryption key" "$(random_fernet)"
     ensure_secret_value INTERNAL_API_KEY "internal API key" "$(random_password)"
     ensure_secret_value MEDIAMTX_SECRET "MediaMTX webhook secret" "$(random_hex 32)"
+    report_secrets
 
     # Rarely-changed database identifiers — filled only if missing (no nagging
     # on a fresh install, editable in reconfigure mode).
@@ -766,9 +704,10 @@ prepare_environment() {
 
     mkdir -p "$(env_get RECORDINGS_PATH)" 2>/dev/null || warn "Could not create the recordings directory; Docker will try"
 
-    # The only two things that can leave this machine for the project, each
-    # asked once and each skipped for a script (docs/WHAT_OPENNVR_SENDS.md).
-    configure_release_notices
+    # What this installation sends the project: the anonymous install count,
+    # on without a question unless air-gapped (docs/WHAT_OPENNVR_SENDS.md).
+    # Release notices are not asked here: the "Community & help" lines at
+    # the end of every start carry the sign-up link.
     configure_install_count
 }
 
@@ -1983,6 +1922,30 @@ configure_embeddings_flag() {
     fi
 }
 
+# Network steps (image pulls, builds that fetch base images, `compose up`)
+# are tried again: one DNS blip or one dropped connection used to end the
+# whole install with Docker's raw error (installation review, 2026-12-02:
+# three of six fresh installs on a Wi-Fi board died that way). Docker keeps
+# what was already downloaded, so another attempt continues where the last
+# one stopped. OPENNVR_RETRY_DELAYS: seconds before each further attempt.
+with_retry() {
+    local what="$1"; shift
+    local delays attempt=1 rc total wait
+    read -r -a delays <<<"${OPENNVR_RETRY_DELAYS:-10 30}"
+    total=$(( ${#delays[@]} + 1 ))
+    while :; do
+        if "$@"; then return 0; else rc=$?; fi
+        if (( attempt >= total )); then
+            echo "  ✗ $what failed $total times (exit $rc)." >&2
+            return "$rc"
+        fi
+        wait=${delays[$((attempt - 1))]}
+        echo "  ⚠ $what failed (attempt $attempt of $total). Trying again in ${wait}s; what was already downloaded is kept." >&2
+        sleep "$wait"
+        attempt=$((attempt + 1))
+    done
+}
+
 pull_and_build() {
     printf '\n'
     info "First-time setup downloads several container images (and, for the"
@@ -1992,7 +1955,8 @@ pull_and_build() {
     check_image_architectures
     printf '\n'
     info "Pulling the OpenNVR core stack..."
-    docker compose -f "$BASE_COMPOSE" pull --ignore-buildable
+    run_step "Downloading the OpenNVR images"
+    with_retry "Downloading the OpenNVR images" docker compose -f "$BASE_COMPOSE" pull --ignore-buildable
 
     choose_example
     configure_descriptions_and_search
@@ -2016,7 +1980,8 @@ pull_and_build() {
         fi
         for p in ${EXAMPLE_PROFILE//,/ }; do COMPOSE_ARGS+=(--profile "$p"); done
         info "Pulling images for $EXAMPLE_NAME..."
-        docker compose "${COMPOSE_ARGS[@]}" pull --ignore-buildable
+        run_step "Downloading the images for $EXAMPLE_NAME"
+        with_retry "Downloading the images for $EXAMPLE_NAME" docker compose "${COMPOSE_ARGS[@]}" pull --ignore-buildable
     fi
     # The app-installer has no published image; build it here with the
     # rest rather than at the first ``start.sh up``.
@@ -2024,10 +1989,120 @@ pull_and_build() {
         COMPOSE_ARGS+=(-f docker-compose.installer.yml --profile app-installer)
     fi
     info "Building services that do not publish a pre-built image..."
-    docker compose "${COMPOSE_ARGS[@]}" build
+    run_step "Building the services that have no published image"
+    with_retry "Building the services that have no published image" docker compose "${COMPOSE_ARGS[@]}" build
+    run_step ""
+}
+
+# ── A log of every install and start ─────────────────────
+# Installation review (2026-12-02), P0-4: after a failed install the user
+# had only the terminal's scrollback. Every install and start now writes
+# what the terminal showed to data/logs/<command>-<time>.log (mode 600,
+# colour codes stripped, the newest 20 kept) and says where at the start.
+# What a person types is not in it: input is not captured, so a typed
+# secret never reaches the file. The first script of a run starts the log;
+# the ones it hands over to (start.sh → install.sh → start.sh up) find
+# OPENNVR_LOG_FILE set and append to the same file.
+#
+# Whether output was a terminal is decided BEFORE it is sent through tee;
+# the prompts' terminal checks use stdout_tty, not `[ -t 1 ]`, which is
+# false from then on.
+stdout_tty() { [ "${OPENNVR_STDOUT_TTY:-}" = 1 ] || [ -t 1 ]; }
+start_run_log() {
+    local kind="$1" dir="data/logs" log old
+    # Whatever happens below, a failure is reported and the log closed.
+    trap on_run_exit EXIT
+    # Handed over by an earlier script of this run: the log is already open.
+    [ -n "${OPENNVR_LOG_FILE:-}" ] && return 0
+    # Cannot log (a missing tool, a read-only folder): carry on without.
+    command -v date >/dev/null 2>&1 && command -v tee >/dev/null 2>&1 \
+        && command -v sed >/dev/null 2>&1 || return 0
+    mkdir -p "$dir" 2>/dev/null || return 0
+    log="$dir/$kind-$(date +%Y%m%d-%H%M%S).log"
+    ( umask 077; : > "$log" ) 2>/dev/null || return 0
+    [ -t 1 ] && export OPENNVR_STDOUT_TTY=1
+    export OPENNVR_LOG_FILE="$PWD/$log"
+    exec > >(tee -a "$log") 2>&1
+    export OPENNVR_LOG_PID=$!
+    echo "  Log of this run: $log"
+    ls -1t "$dir"/*.log 2>/dev/null | tail -n +21 | while IFS= read -r old; do rm -f -- "$old"; done
+    return 0
+}
+# At exit: stop writing, let tee take the last lines, then strip the colour
+# codes from the file. Without the wait the terminal saw everything and the
+# file lost the end: the shell exited (and a terminal session closed) before
+# tee had written it. A run handed over with exec keeps the same process but
+# not its children, so this waits by PID, not with `wait`.
+close_run_log() {
+    local i log="${OPENNVR_LOG_FILE:-}"
+    exec 1>&- 2>&-
+    if [ -n "${OPENNVR_LOG_PID:-}" ]; then
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+            kill -0 "$OPENNVR_LOG_PID" 2>/dev/null || break
+            sleep 0.2
+        done
+    fi
+    [ -n "$log" ] && [ -f "$log" ] || return 0
+    ( umask 077
+      sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r$//' "$log" > "$log.tmp" 2>/dev/null && mv -f "$log.tmp" "$log"
+    ) 2>/dev/null
+    return 0
+}
+
+# ── When a step fails: what failed and what to do ────────
+# Installation review (2026-12-02), P0-5: a failed pull or build ended the
+# install with Docker's raw error and nothing else. The long steps that can
+# fail are named (run_step); if the script exits with an error while one is
+# running, a short report says which step, the likely cause read from the
+# log, where the log is, and that running the same command again continues.
+# Failures outside a named step already print their own message.
+RUN_STEP=""
+run_step() { RUN_STEP="$1"; }
+failure_cause() {   # $1: the log file. Prints one sentence, or nothing.
+    local tail
+    tail=$(tail -n 300 "$1" 2>/dev/null) || return 0
+    case "$tail" in
+        *"o space left on device"*)
+            echo "the disk is full. Free some space (\`docker system df\` shows what Docker holds), then run it again." ;;
+        *"toomanyrequests"*|*"rate limit"*)
+            echo "the image registry is refusing for now (rate limit). Wait a few minutes, then run it again." ;;
+        *"permission denied while trying to connect to the Docker daemon"*|*"docker.sock: connect: permission denied"*)
+            echo "this user may not use Docker. Log out and in again after joining the docker group, then run it again." ;;
+        *"port is already allocated"*|*"address already in use"*)
+            echo "a port OpenNVR needs is taken by another program. Stop that program, then run it again." ;;
+        *"server misbehaving"*|*"Temporary failure in name resolution"*|*"no such host"*|*"i/o timeout"*|*"connection timed out"*|*"connection reset by peer"*|*"TLS handshake timeout"*|*"failed to do request"*|*"failed to copy"*|*"unexpected EOF"*)
+            echo "the network: a download could not reach its server. Check this machine's internet connection and DNS, then run it again." ;;
+    esac
+}
+report_failure() {  # $1: the exit status
+    local rc="$1" cause=""
+    [ "$rc" -ne 0 ] && [ -n "$RUN_STEP" ] || return 0
+    if [ -n "${OPENNVR_LOG_FILE:-}" ]; then
+        sleep 0.5                                   # let tee catch up with the error
+        cause=$(failure_cause "$OPENNVR_LOG_FILE")
+    fi
+    echo ""
+    if [ "$rc" -eq 130 ]; then                       # Ctrl-C: nothing to diagnose
+        echo "  ✗ OpenNVR did not finish: \"$RUN_STEP\" was stopped."
+        cause=""
+    else
+        echo "  ✗ OpenNVR did not finish: \"$RUN_STEP\" failed (exit $rc)."
+    fi
+    [ -n "$cause" ] && echo "    Likely cause: $cause"
+    [ -n "${OPENNVR_LOG_FILE:-}" ] && echo "    Everything above is in ${OPENNVR_LOG_FILE#"$PWD"/}"
+    echo "    Run the same command again: it continues where it stopped and keeps what was downloaded."
+    return 0
+}
+on_run_exit() {
+    local rc=$?
+    report_failure "$rc"
+    close_run_log
+    return 0
 }
 
 main() {
+    # Run on its own (./scripts/install.sh); from start.sh the log is open.
+    start_run_log install
     banner
     printf '  OpenNVR interactive installer\n\n'
     # Over SSH, a dropped connection kills this run part-way (#1098).

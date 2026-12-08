@@ -2,11 +2,11 @@
 
 <img src=".github/opennvr-logo.svg" alt="OpenNVR" width="300" />
 
-### Your cameras. Your hardware. Your AI. Your audit.
+### Put intelligence where your cameras are: on walls, robots, drones and vehicles. On hardware you own.
 
-**The open platform for AI on your cameras — new capabilities arrive as software, not new boxes.**
+**The open vision AI platform for the cameras you already have — new capabilities arrive as software, not new boxes.**
 
-OpenNVR is open-source video infrastructure for organisations and people who cannot hand their cameras to a vendor. It records and streams like any NVR, puts any AI model you choose behind the cameras, ships ready-made applications, and lets you write your own — on hardware you own, air-gapped if you need, with every inference audited.
+OpenNVR is open-source video infrastructure for organisations and people who cannot hand their cameras to a vendor. It records and streams like any NVR, puts any AI model you choose behind the cameras, ships ready-made applications, and lets you write your own — on hardware you own, air-gapped if you need, with every inference audited. Plates, safety kit, intrusion, search by description and a camera agent you can talk to ship today, on a plain CPU, Intel graphics or a Qualcomm NPU, and [robots read what the cameras see over ROS 2](examples/ros2-bridge).
 
 [![CI](https://github.com/open-nvr/open-nvr/actions/workflows/ci.yml/badge.svg)](https://github.com/open-nvr/open-nvr/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/open-nvr/open-nvr?label=release&color=2ea44f)](https://github.com/open-nvr/open-nvr/releases)
@@ -110,7 +110,7 @@ git clone https://github.com/open-nvr/open-nvr.git && cd open-nvr
 
 | Step | What happens |
 |---|---|
-| **1. Answer the wizard** | Every question has a working default in `[brackets]`, so Enter through all of them gives a running stack. It generates the secrets, pulls the images, and prints your URL and a one-time setup token. |
+| **1. Answer the wizard** | Every question has a working default in `[brackets]`, so Enter through all of them gives a running stack. A few questions come after the first download, and on Linux it may ask once for your `sudo` password (to install Docker, or the update runner). It generates the secrets, pulls the images, and prints your URL and a one-time setup token. If a step fails it says which, and running the same command again continues. |
 | **2. Open the URL** | Accept the self-signed certificate and paste the token. |
 | **3. Add a camera** | Detection overlays appear within about 30 seconds. |
 
@@ -323,7 +323,7 @@ The three-tier model, the wire contracts and the offline-first design are in [`d
 
 Nineteen of the twenty-three shipped examples are listed above; [`inference-listener`](examples/inference-listener) and [`alerts-subscriber`](examples/alerts-subscriber) are minimal subscriber templates, [`home-assistant-relay`](examples/home-assistant-relay) is kept only as a NATS-to-MQTT bridge example now that Home Assistant support is [built in](docs/HOME_ASSISTANT_USER_GUIDE.md), and [`ros2-bridge`](examples/ros2-bridge) publishes OpenNVR's events and alerts on ROS 2 topics for robots (phase 1, read-only). Every app is a copy-as-template starting point. Replace the predicate and you have a purpose-built NVR for your domain. Gallery and roadmap: [`examples/README.md`](examples/README.md), [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-OpenNVR also ships first-party software whose source is not published, installed as a signed image: [Attendly](docs/apps/attendly.md), an app in the App Catalog for attendance by face (classroom rosters, hostel and mess barriers, meal bookings, staff check-in), and [Remote sites](docs/apps/sites.md), a plugin installed from Administration → Sites that brings in cameras at other places through a small agent at each place, licensed with a free trial. See [`docs/APP_LISTING_TERMS.md`](docs/APP_LISTING_TERMS.md) for how they are listed.
+OpenNVR also ships first-party software whose source is not published, installed as a signed image: [Attendly](docs/apps/attendly.md), an app in the App Catalog for attendance by face (classroom rosters, hostel and mess barriers, meal bookings, staff check-in), [Stockwise](docs/apps/stockwise.md), an app in the App Catalog that counts cartons and sacks in and out of a godown into a running stock, licensed with a built-in trial, and [Remote sites](docs/apps/sites.md), a plugin installed from Administration → Sites that brings in cameras at other places through a small agent at each place, licensed with a free trial. See [`docs/APP_LISTING_TERMS.md`](docs/APP_LISTING_TERMS.md) for how they are listed.
 
 <a id="home-assistant"></a>
 

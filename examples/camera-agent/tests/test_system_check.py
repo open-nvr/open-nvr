@@ -183,3 +183,40 @@ def test_infer_backoff_honours_server_retry_after():
         _resp({"detail": {"error": {"retry_after_ms": 200}}})) == 1.5
     assert c._backoff_for(
         _resp({"detail": {"error": {"retry_after_ms": 9_000_000}}})) == 10.0
+
+
+# ── tier0_flow_status: frames and gate records are two different signs ──
+
+def test_tier0_flow_nothing_received_is_degraded():
+    from system_check import tier0_flow_status
+    status, detail = tier0_flow_status(None, None)
+    assert status == DEGRADED and "no Tier-0 events received yet" in detail
+
+
+def test_tier0_flow_fresh_frames_are_ok():
+    from system_check import tier0_flow_status
+    status, detail = tier0_flow_status(2.0, 1.0)
+    assert status == OK and "newest frame 2s ago" in detail
+
+
+def test_tier0_flow_gate_records_only_is_degraded_not_down_or_ok():
+    """The pipeline is publishing, so not "no events"; but nothing can
+    answer "what is there", so not OK either."""
+    from system_check import tier0_flow_status
+    status, detail = tier0_flow_status(None, 1.0)
+    assert status == DEGRADED and "no detection frame has arrived" in detail
+
+
+def test_tier0_flow_frames_stopped_while_gate_records_continue():
+    from system_check import tier0_flow_status
+    status, detail = tier0_flow_status(45.0, 1.0)
+    assert status == DEGRADED and "detection frames stopped" in detail
+    assert "45s" in detail and "1s" in detail
+
+
+def test_tier0_flow_quiet_scene_is_still_ok():
+    """Frames and gate records stop together when the scene empties; an old
+    frame with nothing newer is quiet, not broken."""
+    from system_check import tier0_flow_status
+    assert tier0_flow_status(300.0, 300.0)[0] == OK
+    assert tier0_flow_status(9.0, 1.0)[0] == OK      # inside the allowance

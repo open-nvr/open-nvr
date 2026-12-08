@@ -55,6 +55,21 @@ def test_matched_defaults_true_for_a_track_without_the_flag():
     assert p["tracks"][0]["matched"] is True
 
 
+def test_capture_wall_ts_is_the_frame_time_not_publish_time():
+    """Playback draws stored boxes over recorded video, so the payload
+    names when its frame was decoded — wall_ts is later, after inference."""
+    import time
+
+    frame = SimpleNamespace(seq=7, ts=time.monotonic() - 0.5, width=1920, height=1080)
+    p = build_payload("cam3", FrameResult(tracks=[]), frame)
+    assert 0.4 < p["wall_ts"] - p["capture_wall_ts"] < 0.6
+
+
+def test_capture_wall_ts_is_none_without_a_frame_stamp():
+    frame = SimpleNamespace(seq=7, ts=None, width=1920, height=1080)
+    assert build_payload("cam3", FrameResult(tracks=[]), frame)["capture_wall_ts"] is None
+
+
 def test_a_fresh_track_object_defaults_to_coasting_until_matched():
     """The dataclass default is False on purpose: a Track nobody has
     matched yet is not 'seen this frame'. Only _spawn/_match set True."""

@@ -716,6 +716,15 @@ upd_restore_cmd() {
 # hours, and in auto mode installs it when updater/policy.py says it is due.
 
 upd_queue() {
+    # Nothing until this folder's setup is finished (installation review,
+    # 2026-12-02, P0-7). An uninstall that could not remove the timer left it
+    # firing every minute in the folder; the next clone there had no .env
+    # yet, and the runner's `docker compose run` made Docker create
+    # data/host-agent, data/net-hints and data/plugin-keys as root, so the
+    # new install could not write them. An install still answering questions
+    # (SETUP_STATE=in_progress) is not updated under it either. An older
+    # .env with no SETUP_STATE counts as finished, as in setup_unfinished.
+    upd_setup_finished || return 0
     mkdir -p "$UPD_DIR" data/update-requests
     chmod 755 "$UPD_DIR" 2>/dev/null || true
     echo "LAST_SEEN=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$UPD_DIR/runner.env"
@@ -806,6 +815,11 @@ run_update_runner_refresh() {
     else
         upd_warn "The update runner is not installed. Install it with: ./start.sh auto-update enable"
     fi
+}
+
+upd_setup_finished() {
+    [ -f .env ] || return 1
+    [ "$(get_env_var SETUP_STATE 2>/dev/null)" != in_progress ]
 }
 
 # ./start.sh auto-update enable|disable|status: the timer that runs the tick.

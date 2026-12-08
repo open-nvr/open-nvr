@@ -112,9 +112,11 @@ def test_rings_and_prompt_roster_follow_the_scope():
     rt, _ = _client()
     now = time.time()
     rt.context.record_event(EventRecord(
-        received_at=now, camera_id="cam1", adapter="tier0", summary="1 car"))
+        received_at=now, camera_id="cam1", adapter="tier0", summary="1 car",
+        raw={"tracks": [{"label": "car"}]}))
     rt.context.record_event(EventRecord(
-        received_at=now, camera_id="cam2", adapter="tier0", summary="1 person"))
+        received_at=now, camera_id="cam2", adapter="tier0", summary="1 person",
+        raw={"tracks": [{"label": "person"}]}))
     rt.context.record_plate(PlateRecord(
         received_at=now, camera_id="cam2", plate_text="KA01AB1234", confidence=0.9))
     rt.context.record_app_alert(AlertRecord(

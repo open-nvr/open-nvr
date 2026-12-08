@@ -36,15 +36,94 @@ from typing import Any, Awaitable, Callable
 
 TIER0_ADAPTER = "tier0"
 TIER0_SUBJECT_PREFIX = "opennvr.inference.tier0."
+TIER0_SUBJECT = "opennvr.inference.tier0.>"
+"""Everything Tier-0 publishes: detection frames and gate decision records."""
+
+TIER0_FRAMES_SUBJECT = "opennvr.inference.tier0.*.completed"
+"""Detection frames alone (``<camera>.completed``), for a camera id that is one
+subject token. Core issues ``cam<N>``, and its own Tier-0 consumer subscribes
+to this same pattern."""
+
+TIER0_LONG_SUBJECT = "opennvr.inference.tier0.*.*.>"
+"""Every Tier-0 subject of three or more tokens after ``tier0``: a camera id
+that contains a dot (a detect-pipeline run outside core), or a longer subject
+shape a later pipeline adds. No subject matches both this and
+``TIER0_FRAMES_SUBJECT``.
+
+The two together are what a stock ``Detector`` subscribes to in place of
+``TIER0_SUBJECT``. What they leave out: ``<camera>.gate``, and any other
+subject of one or two tokens after ``tier0`` that is not ``<camera>.completed``.
+Today the pipeline publishes no such subject but ``<camera>.gate``."""
+
+#: The gate's decision record: published on ``<camera>.gate``, in the same
+#: subject tree and with the same ``adapter`` as detection frames, but it is
+#: an audit of what the gate decided and carries no ``tracks``.
+TIER0_GATE_SCHEMA = "opennvr.tier0.gate.v1"
+#: The detection frame's schema, and the prefix every Tier-0 schema shares.
+TIER0_FRAME_SCHEMA = "opennvr.tier0.v1"
+TIER0_SCHEMA_PREFIX = "opennvr.tier0."
 
 # Irregular plurals worth getting right for the COCO labels detectors emit most;
 # everything else takes a trailing 's'.
 _IRREGULAR_PLURALS = {"person": "people", "man": "men", "woman": "women"}
 
 
+def tier0_camera_subjects(camera_id: int) -> list[str]:
+    """The two Tier-0 subjects of one camera, by core's id for it:
+    ``TIER0_FRAMES_SUBJECT`` and ``TIER0_LONG_SUBJECT`` with the camera
+    named in place of the ``*``. Core, and the pipeline it runs, name
+    camera 3 ``cam3`` on the bus; no other spelling is subscribed."""
+    token = f"cam{int(camera_id)}"
+    return [f"{TIER0_SUBJECT_PREFIX}{token}.completed", f"{TIER0_SUBJECT_PREFIX}{token}.*.>"]
+
+
 def is_tier0_subject(subject: str) -> bool:
-    """True if a NATS subject is a Tier-0 inference event."""
+    """True if a NATS subject is in the Tier-0 tree.
+
+    The tree carries detection frames (``<camera>.completed``) and gate
+    decision records (``<camera>.gate``). Check the payload with
+    :func:`is_tier0_frame` before reading it as "what is in view"."""
     return subject.startswith(TIER0_SUBJECT_PREFIX)
+
+
+def is_tier0_event(payload: Any) -> bool:
+    """True if a decoded bus payload comes from Tier-0, whatever kind of
+    record it is: ``adapter`` is ``tier0``, or the schema is in the
+    ``opennvr.tier0.`` family. Either is enough, so a record that lacks one
+    of the two fields is still recognised."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("adapter") == TIER0_ADAPTER:
+        return True
+    schema = payload.get("schema")
+    return isinstance(schema, str) and schema.startswith(TIER0_SCHEMA_PREFIX)
+
+
+def is_tier0_frame(payload: Any) -> bool:
+    """True if a Tier-0 payload is a detection frame, the record that says
+    what is in view.
+
+    * The gate decision record (``opennvr.tier0.gate.v1``) is never a frame.
+    * ``opennvr.tier0.v1``, or no schema at all (older pipelines), is always
+      a frame. ``tracks`` that is null or missing means an empty scene, as
+      it did before this check existed.
+    * Any other schema is a frame only if it carries a ``tracks`` list. So a
+      later detection schema keeps working, and a new kind of audit record
+      does not read as an empty scene.
+
+    Read as a frame, a non-frame record looks like "nothing in view", and an
+    app that counts what is in view drops to zero until the next real frame.
+    Use this on payloads from the Tier-0 tree (:func:`is_tier0_subject`,
+    :func:`is_tier0_event`); it does not itself tell Tier-0 from other
+    adapters."""
+    if not isinstance(payload, dict):
+        return False
+    schema = payload.get("schema")
+    if schema == TIER0_GATE_SCHEMA:
+        return False
+    if schema is None or schema == TIER0_FRAME_SCHEMA:
+        return True
+    return isinstance(payload.get("tracks"), list)
 
 
 @dataclass
@@ -97,7 +176,11 @@ class Tier0Snapshot:
 
 
 def snapshot_from_event(payload: dict[str, Any]) -> Tier0Snapshot:
-    """Parse a Tier-0 event payload (``opennvr.tier0.v1``) into a snapshot."""
+    """Parse a Tier-0 event payload (``opennvr.tier0.v1``) into a snapshot.
+
+    Any other record parses to an empty snapshot, which reads as "nothing in
+    view". On a subscription that also receives gate records, check
+    :func:`is_tier0_frame` first."""
     payload = payload or {}
     # Keep only dict tracks — the payload is whatever JSON arrived on the bus, so a
     # junk `tracks` (a string, or a list of ints) must degrade, not raise.

@@ -41,7 +41,8 @@ dependencies = [
     # crossing watches instantiate SDK detectors (the occupancy-counting
     # and line-crossing example rule classes) via monitor_host.MonitorHost
     # instead of the bespoke poll loops.
-    "opennvr-app-sdk",
+    # 0.15.0 is the first with is_tier0_frame, which context.py imports.
+    "opennvr-app-sdk>=0.15.0",
 ]
 
 [tool.uv.sources]

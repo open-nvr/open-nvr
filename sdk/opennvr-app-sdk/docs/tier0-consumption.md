@@ -45,6 +45,150 @@ flag when one is available.
 `GET <pipeline_metrics_origin>/best_frame?camera=<camera>&track=<id>` (JPEG, `404`
 if none yet). Omit `&track=` to get the camera's most-recent best frame.
 
+## The other record on the same subjects: gate decisions
+
+The Tier-0 tree carries a second kind of record. For each processed frame the
+gate may publish its decisions to `opennvr.inference.tier0.<camera>.gate`:
+
+```jsonc
+{
+  "schema": "opennvr.tier0.gate.v1",
+  "adapter": "tier0",
+  "camera_id": "front",
+  "escalated": 0, "suppressed": 1, "shadow": true,
+  "decisions": [ { "id": 1, "label": "person", "escalate": false, "reason": "..." } ]
+}
+```
+
+It has **no `tracks`**. A subscription to `opennvr.inference.tier0.>` receives
+it, and `snapshot_from_event` turns it into an empty snapshot, which reads as
+"nothing in view" right after a frame that showed two people.
+
+* A `Detector` with `consume_tier0` skips it for you. It never reaches
+  `on_detections` and does not count towards `/health`.
+* Code that reads payloads itself checks first:
+
+```python
+from opennvr_app_sdk import is_tier0_frame, snapshot_from_event
+
+if is_tier0_frame(event_payload):
+    snap = snapshot_from_event(event_payload)
+```
+
+`is_tier0_frame` is true for `opennvr.tier0.v1` and for schema-less records
+from older pipelines (null or missing `tracks` there means an empty scene),
+false for the gate record, and for any other schema true only when it carries
+a `tracks` list. Subscribing to `opennvr.inference.tier0.*.completed` avoids
+receiving gate records at all.
+
+A stock `Detector` does that for you. A `subject_pattern` of
+`opennvr.inference.tier0.>` is subscribed as two subjects:
+
+* `opennvr.inference.tier0.*.completed`, the detection frames;
+* `opennvr.inference.tier0.*.*.>`, every longer Tier-0 subject: a camera id
+  with a dot in it (a detect-pipeline run outside core), or a longer subject
+  shape a later pipeline adds.
+
+No message matches both. For the app, the only change is the traffic: about
+half as many Tier-0 messages.
+
+What the two leave out, exactly: `<camera>.gate`, and any other subject of the
+form `<camera>.<kind>` that is not `<camera>.completed`. Tier-0 publishes no
+such subject today. If a later pipeline adds one (say `<camera>.audit`), a stock
+`Detector` will not receive it, and will not log a warning about it, until the
+SDK's two subjects are updated.
+
+Conditions, so you know when gate records still arrive:
+
+* Only the exact subject `opennvr.inference.tier0.>` is narrowed. On
+  `opennvr.inference.>`, `opennvr.inference.tier0.cam1.>` or anything else, the
+  app gets what it asked for.
+* An app that replaces `handle_event`, `_handle_raw` or `_note_skipped_tier0`
+  (including one that calls `super()`) keeps the wide subject: it reads events
+  itself and may want the gate records. It still needs `is_tier0_frame`.
+* A gate record for a dotted camera id (`front.door.gate`) is still delivered,
+  and dropped in `handle_event` as before.
+
+### Only the selected cameras (0.16)
+
+Once core has told the app which cameras are selected for it, the two subjects
+are subscribed per selected camera, not for every camera:
+
+* `opennvr.inference.tier0.cam3.completed`
+* `opennvr.inference.tier0.cam3.*.>`
+
+The frames of the other cameras are not delivered. Before, they were delivered,
+decoded and dropped by `camera_picked`. Measured on one app with one camera
+selected, the detector publishing at 5 fps per camera:
+
+| Cameras on the site | Delivered in 15 s, before | Delivered in 15 s, now |
+|---|---|---|
+| 16 | 1,200 | 75 |
+| 64 | 4,800 | 75 |
+
+The app's own CPU for this went from about 0.7 % of a core to 0.2 % at 16
+cameras, and from 2 to 3 % to under 0.3 % at 64 (a laptop; small either way,
+and it grows with cameras times apps).
+
+What stays the same: `on_detections` gets the same frames, each once, and
+`camera_picked` still checks each one.
+
+**Order.** One camera's frames arrive in the order they were sent. The order
+between two cameras is the arrival order as long as the app keeps up. When
+several frames are waiting (a handler slower than the frame rate, a burst), the
+bus client hands over one camera's waiting frames before it turns to the next
+camera's, so a frame of camera 4 can come ahead of an earlier frame of camera 3.
+Measured with two cameras: none out of place while keeping up; with a handler
+slower than the frame rate, 45 of 300 frames one place late; with 4,000 waiting
+at once, up to 349 places. Before 0.16 (one subscription for every camera) the
+order was the arrival order in every case. An app that compares frames across
+cameras should order them by `wall_ts`, or set
+`per_camera_subscriptions: false`.
+
+**`--once`.** It ends after the first message. Connected to core, that is now
+the first frame of a selected camera; before, a frame of any camera ended it,
+handled or not. With nothing selected it waits. A standalone run is unchanged.
+
+The loop asks the app about once a second what it should be subscribed to, and
+subscribes or unsubscribes the difference:
+
+* A camera selected in the catalog is followed without a restart; one taken
+  away is released. A camera that stays selected keeps its subscription
+  untouched, so it misses nothing.
+* A frame already delivered for a camera just taken away is dropped by
+  `camera_picked`, as before.
+* Before core's first answer, with nothing selected, or with the app switched
+  off, no Tier-0 subject is subscribed.
+* `bus_status()["subjects"]` names the current subscriptions; each change logs
+  one `subscriptions changed` line.
+* `/health`'s `events_seen` and `last_event_age_s` now count the selected
+  cameras' frames. They used to count every camera's.
+
+Every camera is subscribed, as before 0.16, when any of these holds:
+
+* no config poll is running (a standalone run);
+* the manifest says `camera_picker=False`;
+* the app replaces `camera_picked` (the SDK cannot know its answer), or one of
+  the handlers above;
+* `subject_pattern` is not exactly `opennvr.inference.tier0.>`;
+* the config says `per_camera_subscriptions: false`.
+
+Only the spelling `cam<N>` is subscribed, which is what core and the pipeline
+it runs put on the bus. `camera_picked` also accepts `3` and `cam-3`; a site
+whose pipeline publishes under one of those needs
+`per_camera_subscriptions: false`.
+
+`event_subscriptions` are not narrowed: domain events are few, and their camera
+token is the publishing app's to spell.
+
+This is a saving, not a permission: the apps bus still allows an app to
+subscribe to any camera's detections.
+
+`/manifest` and `cfg.subject_pattern` keep saying `opennvr.inference.tier0.>`:
+they are what the app asked for. The `started: subject=` log line names the
+subjects actually subscribed, which is what to use with `nats sub` when
+debugging.
+
 ## Using the SDK helpers
 
 The App SDK provides both primitives so you don't re-implement them:
@@ -52,7 +196,8 @@ The App SDK provides both primitives so you don't re-implement them:
 ```python
 from opennvr_app_sdk import snapshot_from_event, BestFrameClient
 
-# 1) Metadata — parse a Tier-0 event you received on the bus:
+# 1) Metadata — parse a Tier-0 event you received on the bus
+#    (a detection frame: check is_tier0_frame on a tier0.> subscription):
 snap = snapshot_from_event(event_payload)   # event_payload = decoded JSON dict
 snap.counts            # {"person": 1, "car": 2}
 snap.present("person") # True

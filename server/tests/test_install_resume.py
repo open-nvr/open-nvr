@@ -65,15 +65,23 @@ def test_the_installer_marks_it_done_only_after_its_last_question():
     assert done < main.index('exec "$PROJECT_ROOT/start.sh" up')
 
 
-def test_the_front_door_offers_to_finish_first():
+def test_the_front_door_continues_the_setup():
+    """No menu: a choice between finishing and skipping confused people
+    (2026-12-02), and finishing takes no longer, as every question accepts
+    Enter. `start.sh up` still starts a half-configured install."""
     start = _function(START_SH, "run_start")
     resume = start.index("if setup_unfinished")
     assert resume < start.index("An existing OpenNVR configuration")
     branch = start[resume:start.index("An existing OpenNVR configuration")]
-    # 1 (the default) runs the installer in install mode: it asks every
-    # question with the answers so far as defaults, then starts OpenNVR.
-    assert 'resume="${resume:-1}"' in branch
-    assert re.search(r'1\) exec bash "\$INSTALLER" ;;', branch)
+    # The installer in install mode asks every question with the answers so
+    # far as defaults, then starts OpenNVR.
+    assert 'exec bash "$INSTALLER"' in branch
+    assert "read " not in branch and "run_up" not in branch
+    assert "choose 1" not in START_SH
+    ps1 = (REPO_ROOT / "start.ps1").read_text(encoding="utf-8-sig")
+    ps_branch = ps1[ps1.index("(Test-SetupUnfinished)) {"):ps1.index("An existing OpenNVR configuration")]
+    assert "& $installer; exit $LASTEXITCODE" in ps_branch and "Read-Host" not in ps_branch
+    assert "choose 1" not in ps1
 
 
 def test_up_warns_but_still_starts():
