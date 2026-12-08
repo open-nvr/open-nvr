@@ -477,6 +477,22 @@ async def test_unprovision_removes_the_substream_regardless_of_setting(monkeypat
         async def __aexit__(self, *a):
             return None
 
+        async def get(self, url, **kw):
+            # Teardown asks whether the path is still configured after the
+            # delete; MediaMTX answers this once the path is gone.
+            class _R:
+                status_code = 404
+                is_success = False
+
+                def json(self):
+                    return {"error": "path configuration not found"}
+
+                @property
+                def text(self):
+                    return '{"error": "path configuration not found"}'
+
+            return _R()
+
         async def delete(self, url, **kw):
             deleted.append(url.rsplit("/", 1)[-1])
 
