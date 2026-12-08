@@ -291,6 +291,31 @@ class OccupancyFootfall(TypedPayload):
 
 
 @dataclass(frozen=True)
+class VehiclePose(TypedPayload):
+    """``vehicle.pose.v1`` — where a vehicle carrying a camera is (a drone,
+    an ROV, a robot), on that camera's subject."""
+
+    SCHEMA: ClassVar[str] = "vehicle.pose.v1"
+    REQUIRED: ClassVar[tuple[str, ...]] = ("vehicle", "kind", "frame", "observed_at",
+                                           "fix", "armed")
+    vehicle: str = ""
+    kind: str = "unknown"            # air | ground | surface | underwater | unknown
+    frame: str = "wgs84"
+    observed_at: str = ""
+    lat: float | None = None
+    lon: float | None = None
+    alt_m: float | None = None
+    rel_alt_m: float | None = None
+    depth_m: float | None = None
+    heading_deg: float | None = None
+    ground_speed_mps: float | None = None
+    fix: str = "none"                # none | 2d | 3d | dgps | rtk
+    armed: bool = False
+    mode: str | None = None
+    battery_pct: int | None = None
+
+
+@dataclass(frozen=True)
 class ScreeningCompleted(TypedPayload):
     """``screening.completed.v1`` — one entry screening, ruled on.
 
@@ -334,7 +359,7 @@ EVENT_TYPES: dict[str, type[TypedPayload]] = {
     cls.SCHEMA: cls for cls in (
         DetectionObserved, VisitRecorded, VisitEnriched, PlateRecognized, FaceRecognized, AccessDecided,
         OccupancyChanged, OccupancyHeatmap, OccupancyFootfall, OverlayBoxes,
-        ScreeningCompleted,
+        ScreeningCompleted, VehiclePose,
     )
 }
 

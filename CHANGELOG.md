@@ -8,6 +8,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Drone and ROV positions over MAVLink** (`examples/mavlink-bridge/`)
+  and the **`vehicle.pose.v1`** contract. The bridge listens to PX4,
+  ArduPilot and ArduSub vehicles (UDP, TCP or a telemetry radio) and
+  publishes each one's position, depth, heading, speed, fix, mode, armed
+  state and battery on its camera's subject, at a set rate and at once on
+  arm, disarm or a mode change. Read-only: it asks for telemetry rates
+  and never commands a vehicle. `VehiclePose` in the SDK. Tested on real
+  MAVLink messages and end to end on ArduPilot SITL.
+
 - **Several roles per user (#1154).** A user keeps their role and can
   also hold extra roles, and they get every permission of all their roles
   added together. Set them under Settings → Users → *Edit* → **Extra

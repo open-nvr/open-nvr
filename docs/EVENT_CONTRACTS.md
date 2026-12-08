@@ -109,7 +109,7 @@ fields; producers may add optional ones under the additive-only rule.
 Every v1 payload below is also a class in the App SDK
 (`opennvr_app_sdk.event_types`: `DetectionObserved`, `VisitRecorded`,
 `PlateRecognized`, `AccessDecided`, `OccupancyChanged`,
-`OccupancyHeatmap`, `OccupancyFootfall`). `event.typed()` on a
+`OccupancyHeatmap`, `OccupancyFootfall`, `VehiclePose`). `event.typed()` on a
 `DomainEvent` parses the payload — required fields enforced, additive
 fields kept in `.extra`, off-contract payloads returned as `None` and
 logged — and `DomainEventPublisher.publish_typed(...)` writes one. The
@@ -441,6 +441,41 @@ behind the Occupancy page's flow chart and stay figures.
 | `dwell_max_seconds` | number | The longest stay finished this period. |
 | `period_seconds` | int | The producer's publish cadence. |
 | `labels` | list[string] | The watched labels tracked. Additive. |
+
+### `vehicle.pose.v1`
+
+Subject: `opennvr.events.vehicle.pose.v1.<camera_id>`
+Producer: `app:mavlink-bridge` (drones and ROVs over MAVLink: PX4,
+ArduPilot, ArduSub), and later the ROS 2 bridge's robots (any app
+reporting where a moving camera is — consumers must not branch on the
+producer).
+
+Where a vehicle carrying a camera is, published on **that camera's**
+subject, so its position sits beside what the camera records and
+detects. At most once a second per vehicle by default (the producer's
+rate), and at once when the vehicle arms, disarms or changes mode.
+The ROS 2 RFC's `robot.pose.v1` (#985), generalised to anything that
+moves: one contract for robots, drones and ROVs.
+
+`payload`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `vehicle` | string | The vehicle's name, as the producer is configured (stable across restarts). |
+| `kind` | string | `air`, `ground`, `surface`, `underwater`, or `unknown`. Additive. |
+| `frame` | string | The coordinates' frame: `wgs84` (lat/lon, the only one today). Additive: `map` (x/y metres) is reserved for indoor robots. |
+| `observed_at` | string | ISO-8601 UTC time the producer received the position. MAVLink carries the vehicle's boot time, not a clock; this is the closest honest wall-clock time. |
+| `lat` | number \| null | Degrees, WGS84. Null without a position fix. |
+| `lon` | number \| null | Degrees, WGS84. |
+| `alt_m` | number \| null | Altitude above mean sea level, metres. |
+| `rel_alt_m` | number \| null | Altitude above the home (take-off) point, metres. |
+| `depth_m` | number \| null | Depth below the surface, metres, positive down; `underwater` vehicles only. |
+| `heading_deg` | number \| null | 0-360, clockwise from true north. |
+| `ground_speed_mps` | number \| null | Metres a second over the ground (or the sea bed). |
+| `fix` | string | Position fix: `none`, `2d`, `3d`, `dgps`, `rtk`. Additive. |
+| `armed` | bool | Motors armed. |
+| `mode` | string \| null | The autopilot's mode as it names it (`AUTO`, `LOITER`, `MANUAL`...). |
+| `battery_pct` | int \| null | Remaining battery, 0-100, when the vehicle reports it. |
 
 ## Out of contract (deliberately)
 

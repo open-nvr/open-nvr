@@ -208,6 +208,7 @@ jobs:
           - { app: license-plate-recognition,  module: license_plate_recognition }
           - { app: line-crossing,              module: line_crossing }
           - { app: loitering-detection,        module: loitering_detection }
+          - { app: mavlink-bridge,             module: mavlink_bridge }
           - { app: occupancy-counting,         module: occupancy_counting }
           - { app: package-delivery,           module: package_delivery }
           - { app: ros2-bridge,                module: ros2_bridge }
