@@ -48,6 +48,9 @@ STEP_UP_PREFIX = "sso:"            # how a step-up token travels in X-MFA-Code
 STEP_UP_TTL_SECONDS = 300          # one re-sign-in confirms changes for this long
 REAUTH_MAX_AGE_SECONDS = 300       # the provider's auth_time must be this fresh
 _DISCOVERY_TTL = 600.0
+#: The role a new single sign-on user gets when no role mapping matches and
+#: no default role is set: the built-in read-only role.
+NO_MATCH_ROLE = "viewer"
 
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
@@ -91,6 +94,10 @@ def save(db, patch: dict[str, Any]) -> dict[str, Any]:
     for key in DEFAULTS:
         if key in patch and patch[key] is not None:
             raw[key] = patch[key]
+    # An explicit empty default role clears it: new users whom no mapping
+    # matches then get NO_MATCH_ROLE. Every other None means "unchanged".
+    if "default_role_id" in patch and patch["default_role_id"] is None:
+        raw.pop("default_role_id", None)
     if "client_secret" in patch:
         if patch["client_secret"] is None:
             raw.pop("client_secret_enc", None)
@@ -330,7 +337,10 @@ def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
             raise ValueError("the identity provider sent no e-mail address")
         role_id = mapped_role.id if mapped_role else cfg.get("default_role_id")
         if not role_id:
-            fallback = db.query(Role).order_by(Role.id).first()
+            # No mapping matched and no default role is set: the least
+            # privileged built-in role, never "whichever role came first"
+            # (on every install that is the admin role).
+            fallback = db.query(Role).filter(Role.name == NO_MATCH_ROLE).first()
             role_id = fallback.id if fallback else None
         if not role_id:
             raise ValueError("no role to give new single sign-on users; set a default role")

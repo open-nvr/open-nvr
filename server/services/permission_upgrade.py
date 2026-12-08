@@ -14,6 +14,9 @@ site upgrading in one jump from before #1155 got ``alerts.sound`` for every
 role but Viewer, whose ``alerts.view`` only arrived afterwards: Viewers saw
 alarms and no longer heard them. :func:`_repair_viewer_alarm_sound` mends
 sites that already started in that order; it runs once.
+
+Last, once, services.admin_role_notice names the ordinary accounts that hold
+an all-access role.
 """
 from __future__ import annotations
 
@@ -48,6 +51,9 @@ def run(db: Session) -> None:
     except Exception:
         log.warning("Alarm sound repair failed", exc_info=True)
         db.rollback()
+    from services.admin_role_notice import announce_once as announce_all_access
+
+    announce_all_access(db)
 
 
 def _repair_viewer_alarm_sound(db: Session) -> list[str]:

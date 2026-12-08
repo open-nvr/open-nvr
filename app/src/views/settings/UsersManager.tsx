@@ -101,7 +101,14 @@ export function UsersManager() {
   const [permsUser, setPermsUser] = useState<User | null>(null)
   const [camsUser, setCamsUser] = useState<User | null>(null)
 
-  const [form, setForm] = useState<UserForm>({ username: '', email: '', password: '', role_id: 1, first_name: '', last_name: '', is_superuser: false })
+  // A new account starts on the built-in read-only role. Role ids are not
+  // fixed (id 1 is the admin role on every install), so look it up by name.
+  const blankForm = (list: { id: number; name: string }[]): UserForm => ({
+    username: '', email: '', password: '',
+    role_id: list.find((r) => r.name === 'viewer')?.id ?? 0,
+    first_name: '', last_name: '', is_superuser: false,
+  })
+  const [form, setForm] = useState<UserForm>(() => blankForm([]))
   // TOTP code for the MFA-gated writes inside the create/edit dialogs
   // (creating a superuser, promoting or demoting one).
   const [formMfaCode, setFormMfaCode] = useState('')
@@ -121,7 +128,9 @@ export function UsersManager() {
   setTotal(data.total ?? 0)
   // Load roles for dropdown
   const rolesRes = await apiService.getRoles()
-  setRoles((rolesRes.data && (rolesRes.data as any).roles) ? (rolesRes.data as any).roles : (Array.isArray(rolesRes.data) ? rolesRes.data : []))
+  const loadedRoles = (rolesRes.data && (rolesRes.data as any).roles) ? (rolesRes.data as any).roles : (Array.isArray(rolesRes.data) ? rolesRes.data : [])
+  setRoles(loadedRoles)
+  setForm((f) => (f.role_id ? f : { ...f, role_id: blankForm(loadedRoles).role_id }))
       } catch (e: any) {
         setError(extractApiError(e, 'Failed to load users'))
       } finally {
@@ -130,7 +139,7 @@ export function UsersManager() {
     })()
   }, [canAdmin, skip, limit, isActiveView])
 
-  const resetForm = () => { setForm({ username: '', email: '', password: '', role_id: 1, first_name: '', last_name: '', is_superuser: false }); setFormMfaCode('') }
+  const resetForm = () => { setForm(blankForm(roles)); setFormMfaCode('') }
 
   const onCreate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -343,7 +352,8 @@ export function UsersManager() {
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-[var(--text-dim)]">Role *</span>
-                <select className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.role_id} onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })} required>
+                <select className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.role_id || ''} onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })} required>
+                  <option value="" disabled>Choose a role</option>
                   {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                 </select>
               </label>
@@ -400,7 +410,8 @@ export function UsersManager() {
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-[var(--text-dim)]">Role *</span>
-                <select className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.role_id} onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })} required>
+                <select className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.role_id || ''} onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })} required>
+                  <option value="" disabled>Choose a role</option>
                   {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                 </select>
               </label>

@@ -522,3 +522,28 @@ def test_role_claims_may_be_a_list_a_string_or_a_map_of_roles():
     auth0 = {"https://example.com/roles": ["admin"]}
     assert oidc._claim_values(auth0, {"role_claim": "https://example.com/roles"}) == ["admin"]
     assert oidc._claim_values(keycloak, {"role_claim": "realm_access.missing"}) == []
+
+
+def test_oidc_new_user_matching_no_mapping_gets_the_viewer_role_not_the_first_role(env, idp):
+    # The admin role has the lowest id here, as on every install.
+    assert env.admin_role.id < env.viewer_role.id
+    r = env.client.put("/api/v1/auth-settings/oidc", json={"default_role_id": None}, headers=_auth("root"))
+    assert r.status_code == 200, r.text
+    assert r.json()["default_role_id"] is None
+    idp.claims = {"sub": "u-9", "email": "nomap@example.com", "email_verified": True,
+                  "preferred_username": "nomap", "groups": ["somewhere-else"]}
+    q = _finish(env, idp, _start(env, idp))
+    assert "sso" in q, q
+    r = env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]})
+    me = env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
+    assert me["role_id"] == env.viewer_role.id and me["is_superuser"] is False
+
+
+def test_oidc_with_no_viewer_role_and_no_default_refuses_rather_than_guess(env, idp):
+    env.client.put("/api/v1/auth-settings/oidc", json={"default_role_id": None}, headers=_auth("root"))
+    env.viewer_role.name = "renamed"
+    env.db.commit()
+    idp.claims = {"sub": "u-10", "email": "nomap2@example.com", "email_verified": True,
+                  "preferred_username": "nomap2", "groups": []}
+    q = _finish(env, idp, _start(env, idp))
+    assert "sso_error" in q and "sso" not in q, q

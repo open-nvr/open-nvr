@@ -146,7 +146,7 @@ function OidcSection() {
         <label className="flex flex-col gap-1">
           <span className={label}>{t('authSettings.defaultRole')}</span>
           <select className={input} value={cfg.default_role_id ?? ''} onChange={(e) => setCfg({ ...cfg, default_role_id: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">—</option>
+            <option value="">{t('authSettings.defaultRoleNone')}</option>
             {cfg.roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         </label>
