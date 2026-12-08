@@ -43,7 +43,7 @@ from core.auth import get_current_superuser, get_current_user, verify_token
 from core.config import settings
 from core.database import get_db
 from core.logging_config import recording_logger
-from core.permissions import user_has_permission
+from core.permissions import RequirePermission, user_has_permission
 from core.policy import require_outbound_allowed
 from models import Camera, SecuritySetting, User
 from schemas import (
@@ -67,6 +67,7 @@ from services.storage_service import (
 from services.stream_service import _build_stream_name
 
 router = APIRouter(prefix="/recordings", tags=["recordings"])
+_require_cameras_view = RequirePermission("cameras.view")
 
 # How far behind "now" the playable edge of a still-recording file sits. Only the
 # unfinished tail is withheld: MediaMTX flushes fragments continuously, so
@@ -377,10 +378,11 @@ def _require_camera_view(user: User, camera: Camera, db: Session) -> None:
 def _require_recordings_view(user: User) -> None:
     """Recorded footage takes the role's ``recordings.view`` as well as the
     camera grant (#1155); signed-in users used to pass on the grant alone.
-    Applied where footage (or a way to it) is handed out: playback URLs, HLS
-    sessions, frames and export tickets. The session-scoped HLS routes are
-    covered by the session they need, which only this check lets a user
-    create. Same message as ``RequirePermission``."""
+    Applied wherever footage, a way to it, or what is recorded is handed
+    out: playback URLs, HLS sessions, frames, export tickets, the recording
+    listings and detection tracks, and flagging. The session-scoped HLS
+    routes are covered by the session they need, which only this check lets
+    a user create. Same message as ``RequirePermission``."""
     if not user_has_permission(user, "recordings.view"):
         raise HTTPException(
             status_code=403, detail="Requires the 'recordings.view' permission"
@@ -725,9 +727,14 @@ async def stop_recording(
 async def recording_status(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(_require_cameras_view),
 ):
-    """Get recording status for a camera."""
+    """Get recording status for a camera: whether it is recording, as the
+    camera list shows it, so ``cameras.view`` and the camera grant."""
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    _require_camera_view(current_user, camera, db)
     try:
         status = await MediaMtxAdminService.get_recording_status(camera_id, db)
         return {
@@ -762,6 +769,7 @@ async def list_recordings(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Sanitize path to prevent traversal attacks against MediaMTX
     # Force alphanumeric and dashes/underscores only for camera path
@@ -814,6 +822,7 @@ async def list_recording_cameras(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Only cameras this user may view — never the whole estate.
     cameras = _viewable_cameras(db, user_obj, deleted_only=deleted_only)
@@ -937,6 +946,7 @@ async def set_recording_flag(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
@@ -1822,6 +1832,7 @@ async def get_recorded_tracks(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
     # Binned and paused cameras resolve too, as for their footage.
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
@@ -1898,6 +1909,7 @@ async def get_day_segments(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Paused and binned cameras resolve too — the DVR timeline is recorded
     # history, and the Deleted Cameras page plays through it.
@@ -2100,6 +2112,7 @@ async def get_day_footage(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
@@ -2301,6 +2314,7 @@ async def list_recordings_by_date(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Check if MediaMTX is available (async + TTL-cached)
     mediamtx_available = await _check_mediamtx_available()
@@ -2490,6 +2504,7 @@ async def get_recording_stats(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     cameras = db.query(Camera).filter(Camera.deleted_at.is_(None)).all()
     cameras = [c for c in cameras if _can_view_camera(user_obj, c, db)]
@@ -2807,6 +2822,7 @@ async def get_recording_sessions_for_ai(
     user_obj = await _authenticate_request(request, db)
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_recordings_view(user_obj)
 
     # Check if MediaMTX is available
     mediamtx_available = await _check_mediamtx_available()
