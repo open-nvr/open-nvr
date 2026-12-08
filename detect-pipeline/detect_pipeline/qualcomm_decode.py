@@ -106,8 +106,9 @@ def stream_reason(width: int, height: int, *, fps: int = 1,
                 "frame and would put all of them on the pipe at full size")
     if width * height < min_pixels:
         return (f"{width}x{height} is under the {min_pixels} pixel floor "
-                f"(DETECT_HWACCEL_MIN_PIXELS): a small stream saves little and the "
-                f"board has few hardware sessions")
+                f"(DETECT_HWACCEL_MIN_PIXELS): a small stream saves little, and the "
+                f"hardware sessions (DETECT_HWACCEL_MAX_SESSIONS) are kept for the "
+                f"large ones")
     if width % 8 or height % 2:
         return (f"{width}x{height}: the hardware path needs a width that is a multiple "
                 f"of 8 and an even height (GStreamer pads other sizes on the pipe)")
