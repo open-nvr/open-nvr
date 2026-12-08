@@ -123,9 +123,10 @@ Every camera has an owner; other users see it only through a grant.
 | Check | `GET /cameras/{id}/permissions/check` |
 | Cameras I may hear | `GET /streams/audio-access` — `{"camera_ids": [...]}` |
 
-`can_hear` (default `true`) lets the user hear the camera's audio, if their
+`can_hear` lets the user hear the camera's audio, if their
 role also holds `live.audio`; otherwise the dashboard plays the camera muted
-and hides its sound controls. The owner and administrators pass the
+and hides its sound controls. Left out, a new grant gets `true` and an
+existing grant keeps its value. The owner and administrators pass the
 `can_hear` check on every camera they can see, and an administrator can turn
 a camera's audio off for everyone with `audio_enabled` on `PUT /cameras/{id}`.
 This is a dashboard setting: the stream URLs still carry the audio track.

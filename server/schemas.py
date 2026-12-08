@@ -642,9 +642,11 @@ class CameraPermissionAssign(BaseModel):
     user_id: int
     can_view: bool = True
     can_manage: bool = False
-    # May hear the camera's audio. Sound only; defaults to yes, as watching a
-    # camera always included its sound.
-    can_hear: bool = True
+    # May hear the camera's audio. Sound only. Left out (or null): a new grant
+    # gets yes, as watching a camera always included its sound, and an
+    # existing grant keeps its value, so a client that does not know the
+    # field never undoes an administrator's restriction.
+    can_hear: bool | None = None
 
 
 class RolePermissionsSet(BaseModel):

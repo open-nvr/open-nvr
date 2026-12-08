@@ -239,12 +239,37 @@ def test_assigning_a_grant_sets_can_hear(env):
     assert _audio_ids(env, "gus") == [2, 3]
     rows = env.client.get("/api/v1/cameras/1/permissions", headers=env.jwt("admin")).json()
     assert next(x for x in rows if x["user_id"] == uid)["can_hear"] is False
-    # Leaving it out means yes, as watching a camera always included its sound.
+    # Re-assigning without can_hear (a client that does not know the field,
+    # or a change to can_manage only) keeps the restriction.
     r = env.client.post("/api/v1/cameras/1/permissions",
-                        json={"user_id": uid, "can_view": True},
+                        json={"user_id": uid, "can_view": True, "can_manage": False},
+                        headers=env.jwt("admin"))
+    assert r.status_code == 200 and r.json()["can_hear"] is False
+    assert _audio_ids(env, "gus") == [2, 3]
+    # Only an explicit true gives it back.
+    r = env.client.post("/api/v1/cameras/1/permissions",
+                        json={"user_id": uid, "can_view": True, "can_hear": True},
                         headers=env.jwt("admin"))
     assert r.status_code == 200 and r.json()["can_hear"] is True
     assert _audio_ids(env, "gus") == [1, 2, 3]
+
+
+def test_a_new_grant_without_can_hear_may_hear(env):
+    _with_streams(env)
+    _add_user(env, "hal", ["cameras.view", "live.audio"])
+    uid = _user_id(env, "hal")
+    s = env.Session()
+    try:
+        s.query(env.models.CameraPermission).filter_by(user_id=uid, camera_id=2).delete()
+        s.commit()
+    finally:
+        s.close()
+    assert _audio_ids(env, "hal") == [1, 3]
+    r = env.client.post("/api/v1/cameras/2/permissions",
+                        json={"user_id": uid, "can_view": True},
+                        headers=env.jwt("admin"))
+    assert r.status_code == 200 and r.json()["can_hear"] is True
+    assert _audio_ids(env, "hal") == [1, 2, 3]
 
 
 def test_null_column_reads_as_on(env):

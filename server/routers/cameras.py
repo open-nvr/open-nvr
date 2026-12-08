@@ -2349,7 +2349,7 @@ def assign_camera_permission(
                 "target_user_id": payload.user_id,
                 "can_view": payload.can_view,
                 "can_manage": payload.can_manage,
-                "can_hear": payload.can_hear,
+                "can_hear": perm.can_hear is not False,
             },
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,

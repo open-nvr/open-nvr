@@ -16,7 +16,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     permission *Hear camera audio* (`live.audio`) says whether a user may
     hear camera audio at all, and *Can hear audio* on a camera grant says on
     which cameras (Cameras → Actions → Assign permissions; `can_hear` on
-    `POST /api/v1/cameras/{id}/permissions`, on by default). A user hears a
+    `POST /api/v1/cameras/{id}/permissions`; on for a new grant when left out,
+    unchanged on an existing one). A user hears a
     camera only when both allow it. A camera's owner and administrators pass
     the per-camera check on every camera they can see.
   - Players (live view, dashboard wall, tour, playback, sync playback, alert
