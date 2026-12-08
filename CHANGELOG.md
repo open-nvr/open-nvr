@@ -764,6 +764,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (GHSA-jw33-mhrx-x4r7).** Any signed-in user could re-register an
   installed app: replace its address and manifest, and be issued its key.
 
+Reported by [@bnahmedsoumaya00](https://github.com/bnahmedsoumaya00) (GHSA-25qp, GHSA-c8mq, GHSA-jw33), [@orshih6](https://github.com/orshih6) (GHSA-25qp, GHSA-mj57, GHSA-3hf9), [@Jayavijayan-Technieum](https://github.com/Jayavijayan-Technieum) (GHSA-q3h3) and [@baby407](https://github.com/baby407) (GHSA-q98c); they are credited in [SECURITY.md](SECURITY.md#reporters).
+
 ## [0.1.12] — 2026-11-16
 
 Setup, updates and apps without hand edits. `./start.sh uninstall` gives a clean slate; a new site installs releases by itself; first-time setup confirms the authenticator before it finishes; the installers offer one-click app install, search by meaning and voice search, none of which needs the Camera Agent any more. A recorder's channels are added in one go from discovery. A search result opens paused. The storage floor is 5 % of the disk (5 to 20 GB) and a full disk that rotates is not Degraded. WebRTC addresses are applied at core startup. Apps subscribe to the always-on detector by default, and the rules for building an efficient app are one guide, read by people, coding assistants and `opennvr-app validate --strict`. Adapter pins at `0.1.12`: the same adapters as `0.1.11`, renumbered so both repositories match. App SDK 0.13.0 (`sdk-v0.13.0`).
