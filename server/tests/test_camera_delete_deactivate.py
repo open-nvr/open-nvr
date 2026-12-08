@@ -200,6 +200,31 @@ def test_delete_stamps_tombstone_and_unprovisions(env):
     assert env.unprovision_calls == [(cam.id, cam.ip_address)]
 
 
+def test_delete_audit_says_what_mediamtx_answered(env, monkeypatch):
+    """#926: two deletes were audited as stream_teardown "error" and nothing
+    said why. The audit keeps both HTTP statuses and MediaMTX's own text."""
+    import json
+
+    from models import AuditLog
+
+    async def _failed(camera_id, camera_ip):
+        return {"status": "error", "http_status": 500, "sub_http_status": 404,
+                "details": {"error": "reload in progress"}}
+
+    monkeypatch.setattr(MediaMtxAdminService, "unprovision_path", staticmethod(_failed))
+    cam = env.make_camera()
+    resp = env.client.delete(f"/api/v1/cameras/{cam.id}", headers=_auth())
+    assert resp.status_code == 200, resp.text                  # the tombstone still lands
+
+    row = (env.db.query(AuditLog).filter(AuditLog.action == "camera.delete")
+           .order_by(AuditLog.id.desc()).first())
+    details = json.loads(row.details)
+    assert details["stream_teardown"] == "error"
+    assert details["stream_teardown_http_status"] == 500
+    assert details["stream_teardown_sub_http_status"] == 404
+    assert details["stream_teardown_details"] == {"error": "reload in progress"}
+
+
 def test_deleted_camera_is_not_editable_or_redeletable(env):
     cam = env.make_camera()
     env.client.delete(f"/api/v1/cameras/{cam.id}", headers=_auth())
