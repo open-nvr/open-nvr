@@ -6,8 +6,8 @@ An override sets one permission for one user over their role: allow or
 deny (core.permission_rule decides with it). This is the only writer, so its
 refusals hold everywhere:
 
-* only a superuser sets overrides (user and role administration is already
-  superuser-only);
+* a superuser, or a delegated administrator (services.delegation) on a
+  user below them, and then only to give what they hold themselves;
 * never on a superuser: they hold everything regardless, so an override
   would be a setting that does nothing;
 * never an allow on ``full_access``: making someone an administrator goes
@@ -54,8 +54,15 @@ def set_override(db: Session, actor: User, user: User, permission: str,
     """Set ``permission`` for ``user``: ``True`` allows, ``False`` denies,
     ``None`` clears it (the role decides again). Returns the override now in
     force, or ``None`` when there is none. Raises ``OverrideRefusedError``."""
-    if not getattr(actor, "is_superuser", False):
-        raise OverrideRefusedError("Only an administrator can set a user's permissions.", 403)
+    from services import delegation
+
+    delegated = not getattr(actor, "is_superuser", False)
+    if delegated:
+        try:
+            delegation.require(db, actor, "users.manage")
+            delegation.check_target(db, actor, user)
+        except delegation.DelegationRefusedError as e:
+            raise OverrideRefusedError(e.detail, 403) from e
     if user.is_superuser:
         raise OverrideRefusedError(
             "This account is a superuser and holds every permission; "
@@ -72,6 +79,11 @@ def set_override(db: Session, actor: User, user: User, permission: str,
            .filter(UserPermissionOverride.user_id == user.id,
                    UserPermissionOverride.permission_id == perm.id).first())
     before = None if row is None else bool(row.allow)
+    if delegated:
+        try:
+            delegation.check_override(actor, permission, allow, before)
+        except delegation.DelegationRefusedError as e:
+            raise OverrideRefusedError(e.detail, 403) from e
     if before == allow:
         return None if allow is None else OverrideView(permission, allow)
 
