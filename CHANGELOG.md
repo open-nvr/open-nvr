@@ -8,6 +8,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **One sign-in per person, if you want it.** Off by default. A
+  superuser can turn it on under Settings → Authentication → One sign-in
+  per person, for everyone or only for chosen roles. Two modes:
+  *newest sign-in wins* (signing in ends the person's other sessions;
+  the old screen returns to the login page with a note saying why), or
+  *ask first* (the second sign-in stops and shows the other session:
+  device, IP address, when it started and was last active, with a
+  "Sign out the other session and continue" button). A session idle for
+  more than 10 minutes, or signed out, does not count. API tokens are
+  not sessions and are not affected.
+
 - **Two-person approval for footage (RBAC P6-5).** Off by default. A
   superuser can make exporting a clip, deleting recordings, or both, need
   a second person (Governance → Footage approvals). The export or delete

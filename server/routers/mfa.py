@@ -164,6 +164,9 @@ def turn_off_mfa(
 
     # A new sign-in: the reset ended every session, this one included.
     claims = _token_claims(current_user)
+    from services import sessions
+
+    sessions.register(db, current_user, claims["sid"], request, "mfa_reset")
     return MfaTurnOffResponse(
         message="Two-step sign-in turned off",
         access_token=create_access_token(

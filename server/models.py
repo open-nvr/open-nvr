@@ -1753,6 +1753,27 @@ class RevokedSession(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
     revoked_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Why, when not a plain sign-out: "replaced" by a newer sign-in of the
+    # same account under the single sign-in policy.
+    reason = Column(String(20), nullable=True)
+
+
+class UserSession(Base):
+    """One sign-in of an account (its ``sid``): where from and when last
+    used, so the account's open sessions can be listed, and ended or asked
+    about under the single sign-in policy (services.sessions)."""
+
+    __tablename__ = "user_sessions"
+
+    sid = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    # The account's token_version at sign-in: a password or MFA reset ends it.
+    token_version = Column(Integer, nullable=False, default=0)
+    method = Column(String(20), nullable=True)
+    ip = Column(String(64), nullable=True)
+    user_agent = Column(String(300), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
 class ApiToken(Base):

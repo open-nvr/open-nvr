@@ -297,18 +297,27 @@ def get_current_user(
         raise credentials_exception
     from services import sessions
 
-    if sessions.is_revoked(db, token_data.sid):
+    ended = sessions.revoked_reason(db, token_data.sid)
+    if ended:
         # Signed out: this sign-in's tokens end with it.
         auth_logger.log_action(
             "auth.user_auth_failed",
             user_id=user.id,
             message=f"User authentication failed: session ended - {user.username}",
-            extra_data={"username": user.username, "reason": "session_revoked"},
+            extra_data={"username": user.username, "reason": "session_revoked", "why": ended},
         )
+        if ended == sessions.REPLACED:
+            # Single sign-in: say why, so the login page can.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Signed out: this account signed in somewhere else.",
+                headers={"WWW-Authenticate": "Bearer", "X-Session-Ended": "replaced"},
+            )
         raise credentials_exception
     # The session this request signed in with: logout ends it, and the
     # event sockets remember it (not a column).
     user.auth_session_id = token_data.sid
+    sessions.touch(db, token_data.sid, user)
     if not user.is_active:
         auth_logger.log_action(
             "auth.user_auth_failed",
