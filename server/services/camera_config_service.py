@@ -46,7 +46,7 @@ class CameraConfigService:
         )
         if not cam:
             raise HTTPException(status_code=404, detail="Camera not found")
-        if user.is_superuser or cam.owner_id == user.id:
+        if user.is_superuser:
             return cam
         if manage_required:
             perm = (

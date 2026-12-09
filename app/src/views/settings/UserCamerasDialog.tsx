@@ -125,23 +125,22 @@ export function UserCamerasDialog({ user, onClose }: Props) {
                     <tr key={r.camera_id} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]" data-testid={`cam-row-${r.camera_id}`}>
                       <td className="p-2">{r.name}</td>
                       <td className="p-2">
-                        {r.is_owner ? (
-                          <span className="text-xs text-[var(--text-dim)]">{t('userCams.owner')}</span>
-                        ) : (
-                          <div className="flex flex-wrap gap-3">
-                            {BOXES.map(({ key, label }) => (
-                              <Checkbox
-                                key={key}
-                                className="!items-center !text-[13px]"
-                                label={t(label)}
-                                checked={current[key]}
-                                disabled={busy || !r.editable || !canTurnOn(r, key, current)}
-                                title={!r.editable ? t('userCams.locked') : !canTurnOn(r, key, current) ? t('userCams.beyondYou') : undefined}
-                                onChange={(e) => setEdits((all) => ({ ...all, [r.camera_id]: { ...current, [key]: e.target.checked } }))}
-                              />
-                            ))}
-                          </div>
-                        )}
+                        <div className="flex flex-wrap items-center gap-3">
+                          {BOXES.map(({ key, label }) => (
+                            <Checkbox
+                              key={key}
+                              className="!items-center !text-[13px]"
+                              label={t(label)}
+                              checked={current[key]}
+                              disabled={busy || !r.editable || !canTurnOn(r, key, current)}
+                              title={!r.editable ? t('userCams.locked') : !canTurnOn(r, key, current) ? t('userCams.beyondYou') : undefined}
+                              onChange={(e) => setEdits((all) => ({ ...all, [r.camera_id]: { ...current, [key]: e.target.checked } }))}
+                            />
+                          ))}
+                          {r.is_owner && (
+                            <span className="text-xs text-[var(--text-dim)]">{t('userCams.owner')}</span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-2 text-xs text-[var(--text-dim)]">{dirty ? t('userPerms.unsaved') : can(r)}</td>
                     </tr>

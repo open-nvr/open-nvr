@@ -147,7 +147,7 @@ def get_assignable_users(
     current_user: User = Depends(get_current_active_user),
 ):
     """Active users someone may give camera access to: id and name only.
-    For superusers, camera owners and holders of cameras.assign, who could
+    For superusers, camera creators and holders of cameras.assign, who could
     not search the full user list (superuser-only) to pick a user (#1154)."""
     from services.camera_grants import may_assign_anywhere
 
@@ -752,8 +752,8 @@ def get_user_cameras(
     """One user's access to each camera (#1154, step 4): their grant and
     what they can actually do once their permissions are counted too.
 
-    Superusers see every camera; a camera owner or a holder of
-    cameras.assign sees the cameras they may give access to. ``may_give``
+    Superusers see every camera; a holder of cameras.assign, or the
+    person who added a camera (while they manage it), sees the cameras they may give access to. ``may_give``
     is the most the caller may turn on there."""
     from core.permissions import user_has_permission
     from services.camera_audio import audible_camera_ids
@@ -804,7 +804,7 @@ def get_user_cameras(
                 "manage": may_manage and (manageable is None or c.id in manageable),
                 "hear": c.id in audible,
             },
-            "editable": not own and not target.is_superuser and c.owner_id != target.id,
+            "editable": not own and not target.is_superuser,
             "may_give": {"view": top.view, "manage": top.manage, "hear": top.hear},
         })
     return {

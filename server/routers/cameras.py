@@ -1020,15 +1020,6 @@ def get_cameras_by_ip(
             ip_address=request.client.host if request and request.client else None,
         )
     else:
-        # Get own cameras
-        own_query = db.query(Camera).filter(
-            and_(Camera.ip_address == ip_address, Camera.owner_id == current_user.id),
-            Camera.deleted_at.is_(None),
-        )
-        if active_only:
-            own_query = own_query.filter(Camera.is_active == True)
-        own_cameras = own_query.all()
-
         # Get permitted cameras
         permitted_subq = (
             db.query(CameraPermission.camera_id)
@@ -1048,21 +1039,14 @@ def get_cameras_by_ip(
             permitted_query = permitted_query.filter(Camera.is_active == True)
         permitted_cameras = permitted_query.all()
 
-        # Merge unique cameras by id
-        seen = set()
-        cameras = []
-        for c in own_cameras + permitted_cameras:
-            if c.id not in seen:
-                seen.add(c.id)
-                cameras.append(c)
+        cameras = permitted_cameras
 
         camera_logger.log_action(
             "camera.list_by_ip_success_user",
             user_id=current_user.id,
-            message=f"User retrieved {len(cameras)} cameras for IP {ip_address} ({len(own_cameras)} owned, {len(permitted_cameras)} permitted)",
+            message=f"User retrieved {len(cameras)} cameras for IP {ip_address} ({len(permitted_cameras)} granted)",
             extra_data={
                 "camera_count": len(cameras),
-                "own_count": len(own_cameras),
                 "permitted_count": len(permitted_cameras),
                 "ip_address": ip_address,
             },
@@ -1340,14 +1324,19 @@ def get_deleted_cameras(
 ):
     """List binned (soft-deleted) cameras — the Deleted Cameras page.
 
-    Superusers see every binned camera, other users only their own. These
+    Superusers see every binned camera, other users those they hold a
+    view grant on (their history outlives the camera). These
     cameras can never be edited or reactivated; their recordings remain
     playable (via the returned ``path``) until retention removes them, and a
     superuser can purge them permanently via the hard-delete endpoint.
     """
     query = db.query(Camera).filter(Camera.deleted_at.isnot(None))
     if not current_user.is_superuser:
-        query = query.filter(Camera.owner_id == current_user.id)
+        granted = db.query(CameraPermission.camera_id).filter(
+            CameraPermission.user_id == current_user.id,
+            CameraPermission.can_view == True,  # noqa: E712
+        )
+        query = query.filter(Camera.id.in_(granted))
     cameras = query.order_by(Camera.deleted_at.desc()).all()
 
     items = [
@@ -2309,7 +2298,8 @@ def _assignable_camera(
     db: Session = Depends(get_db),
 ) -> Camera:
     """The camera, when the requester may give access to it: a superuser,
-    its owner, or a holder of cameras.assign who manages it (#1154)."""
+    the person who added it while they manage it, or a holder of
+    cameras.assign who manages it (#1154)."""
     from services.camera_grants import may_assign
 
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -2366,8 +2356,8 @@ def list_camera_permissions(
     camera: Camera = Depends(_assignable_camera),
     db: Session = Depends(get_db),
 ):
-    """Every grant on a camera — who may view it, who may manage it —
-    with the owner listed first. The same gate as assigning; the
+    """Every grant on a camera — who may view it, who may manage it; the
+    person who added it is flagged ``is_owner``. The same gate as assigning; the
     assignment API was write-only before this, so an
     admin could grant but never audit."""
     rows = (
@@ -2377,19 +2367,15 @@ def list_camera_permissions(
         .order_by(User.username.asc())
         .all()
     )
+    # owner_id only records who added the camera; their access is the
+    # grant row like anyone else's, flagged so the dialog can say so.
     out: list[CameraPermissionEntry] = []
-    if camera.owner_id is not None:
-        owner = db.query(User).filter(User.id == camera.owner_id).first()
-        out.append(CameraPermissionEntry(
-            user_id=camera.owner_id, username=owner.username if owner else None,
-            can_view=True, can_manage=True, can_hear=True, is_owner=True))
     for perm, username in rows:
-        if perm.user_id == camera.owner_id:
-            continue
         out.append(CameraPermissionEntry(
             user_id=perm.user_id, username=username,
             can_view=bool(perm.can_view), can_manage=bool(perm.can_manage),
-            can_hear=perm.can_hear is not False, is_owner=False))
+            can_hear=perm.can_hear is not False,
+            is_owner=perm.user_id == camera.owner_id))
     return out
 
 
