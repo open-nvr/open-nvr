@@ -122,6 +122,16 @@ subscribe to anything. Now:
   gate decision; the table is `PROVIDES_PUBLISHES` in
   `server/services/nats_users.py`), plus `overlay.boxes` when it declares
   `overlay`.
+* **Scopes and published families are approved at install.** The first
+  registration records what the manifest asks for as approved (whoever
+  deployed the app deployed that). A later version that asks for more —
+  a new `requires_scopes` entry, or a `provides` that publishes another
+  event family — keeps only what was approved: the extra shows on the
+  app's card as "Event access — waiting for approval", is audited once as
+  `app.scope_pending`, and reaches the bus when a superuser approves it
+  (`POST /api/v1/apps/{id}/scopes/approve`, audited `app.scope_approved`).
+  Asking for less applies at once. Apps registered before approvals
+  existed keep what their manifest asked for until then.
 * Core renders the users file (bcrypt of each key — the key itself is
   never on disk) on start-up and on every key issue, rotate or revoke;
   `nats-apps` reloads within seconds. **Revoking an app's key

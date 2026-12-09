@@ -297,7 +297,13 @@ export type RegisteredApp = {
   /** The copy-paste that removes this app's container from the OpenNVR
    *  host, shown when one-click removal is off or refused. */
   remove_command?: string | null
+  /** What the app may do on the apps bus beyond the base set (event
+   *  scopes it reads, event families it publishes), and what a newer
+   *  manifest asks for that waits for a superuser's approval. */
+  scopes?: { approved?: AppBusGrants; pending?: AppBusGrants } | null
 }
+
+export type AppBusGrants = { scopes?: string[]; families?: string[] }
 
 // GET /apps/{id}/egress — apps live on an internal network and leave it
 // only through the egress proxy, which allows what the listing declared
@@ -1914,6 +1920,55 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
 /** Per-app permission to draw on the live video. Shown only for apps
  *  whose manifest declares `overlay`; off by default because an app
  *  painting on every operator's screen is a privilege, not a default. */
+/** An update of this app asked to read or publish more events than it
+ *  was approved for. Until a superuser approves, the apps bus keeps it to
+ *  what it had: the app runs, the new part is refused. Shown only while
+ *  something waits. */
+export function ScopesPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
+  const queryClient = useQueryClient()
+  const { showSuccess, showError } = useSnackbar()
+  const approve = useMutation({
+    mutationFn: () => apiService.approveAppScopes(app.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['apps'] })
+      showSuccess(`${app.name}: new event access approved`)
+    },
+    onError: (e) => showError(extractApiError(e, 'Could not approve the new event access.')),
+  })
+  const reads = app.scopes?.pending?.scopes ?? []
+  const publishes = app.scopes?.pending?.families ?? []
+  if (reads.length === 0 && publishes.length === 0) return null
+  return (
+    <div className="border border-[var(--warning,var(--border))] p-2 space-y-1 text-xs">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="font-medium text-[var(--text)]">Event access</span>
+        <Badge variant="warning">waiting for approval</Badge>
+        {isAdmin && (
+          <Button
+            variant="outline"
+            className="ml-auto"
+            onClick={() => approve.mutate()}
+            disabled={approve.isPending}
+          >
+            Approve
+          </Button>
+        )}
+      </div>
+      <ul className="list-disc pl-4 text-[var(--text)]">
+        {reads.map((s) => <li key={`r-${s}`}>Read {s.replace(/^events:/, '')} events</li>)}
+        {publishes.map((f) => <li key={`p-${f}`}>Publish {f} events</li>)}
+      </ul>
+      <PanelHelp>
+        This version of the app asks for more than it was approved for when
+        it was installed. It keeps running with what it had; the new access
+        is refused on the event bus until a superuser approves it. Publishing
+        matters most: other apps act on these events (a gate relay opens on
+        an access decision).
+      </PanelHelp>
+    </div>
+  )
+}
+
 function OverlayPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
@@ -2240,6 +2295,8 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
         )}
 
         <NetworkPanel app={app} isAdmin={isAdmin} />
+
+        <ScopesPanel app={app} isAdmin={isAdmin} />
 
         {app.manifest?.overlay && <OverlayPanel app={app} isAdmin={isAdmin} />}
 
