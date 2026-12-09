@@ -139,6 +139,11 @@ def env(monkeypatch):
     db.add(manage)
     db.flush()
     db.add(RolePermission(role_id=role.id, permission_id=manage.id))
+    # Reading cameras is gated on cameras.view (RBAC P3).
+    view = Permission(name="cameras.view", description="")
+    db.add(view)
+    db.flush()
+    db.add(RolePermission(role_id=role.id, permission_id=view.id))
     owner = User(mfa_enabled=True, 
         username="owner",
         email="owner@example.com",

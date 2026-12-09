@@ -470,6 +470,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cameras, so nobody loses search; a role without it no longer searches
   through the API. Home Assistant tokens keep the scopes they have. The
   Search page also needs `search.view`.
+- **Seeing cameras needs *See cameras* (RBAC P3).** Listing cameras and
+  reading their details, configuration, zones, masks, detection settings
+  and device settings took no permission (each person still saw only the
+  cameras granted to them); they now need `cameras.view`. On upgrade every
+  role that can watch live, play back recordings, see alarms or manage
+  cameras gets
+  `cameras.view`, so nobody who uses cameras loses them; each grant can be
+  undone under Settings → Permissions. API tokens keep the scopes they
+  have.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

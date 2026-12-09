@@ -58,7 +58,7 @@ import services.camera_status_service as css  # noqa: E402
 import services.mediamtx_admin_service as mas  # noqa: E402
 from core.auth import create_access_token, get_password_hash  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Camera, CameraPermission, Role, User  # noqa: E402
+from models import Camera, CameraPermission, Permission, Role, RolePermission, User  # noqa: E402
 from routers import cameras as cameras_router  # noqa: E402
 from services.camera_status_service import CameraStatusService  # noqa: E402
 from services.mediamtx_admin_service import MediaMtxAdminService  # noqa: E402
@@ -94,6 +94,11 @@ def env(monkeypatch):
     role = Role(name="admin", description="test role")
     db.add(role)
     db.flush()
+    # Reading cameras is gated on cameras.view (RBAC P3).
+    view = Permission(name="cameras.view", description="")
+    db.add(view)
+    db.flush()
+    db.add(RolePermission(role_id=role.id, permission_id=view.id))
 
     def make_user(username: str, superuser: bool) -> User:
         u = User(mfa_enabled=True, 

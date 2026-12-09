@@ -41,7 +41,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.permissions import RequirePermission, get_camera_or_403
+from core.permissions import RequirePermission, RequirePersonPermission, get_camera_or_403
 from models import Camera, CameraCapability, CameraEvent, User
 from services.camera_drivers.capabilities import get_or_probe, probe_and_store
 from services.audit_service import write_audit_log
@@ -191,6 +191,7 @@ def _serialize_capability(row: CameraCapability) -> dict:
 @router.get("/{camera_id}/capabilities")
 async def get_capabilities(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Cached capability snapshot (probes once if never probed)."""
@@ -212,6 +213,7 @@ async def refresh_capabilities(
 @router.get("/{camera_id}/info")
 async def get_info(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Live device identity read (manufacturer/model/firmware/serial)."""
@@ -228,6 +230,7 @@ async def get_info(
 @router.get("/{camera_id}/network")
 async def get_network(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """READ-ONLY network configuration. There is no corresponding PUT."""
@@ -244,6 +247,7 @@ async def get_network(
 @router.get("/{camera_id}/storage")
 async def get_storage(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """READ-ONLY SD/HDD storage status."""
@@ -260,6 +264,7 @@ async def get_storage(
 @router.get("/{camera_id}/imaging")
 async def get_imaging(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read image settings (brightness/contrast/…, day-night, WDR) + ranges."""
@@ -293,6 +298,7 @@ async def set_imaging(
 @router.get("/{camera_id}/encoder")
 async def get_encoder(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read the video-encoder configurations (main/sub) + their option ranges."""
@@ -332,6 +338,7 @@ async def set_encoder(
 @router.get("/{camera_id}/osd")
 async def get_osd(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read on-screen overlays (date/time, channel name, custom text)."""
@@ -364,6 +371,7 @@ async def set_osd(
 @router.get("/{camera_id}/motion")
 async def get_motion(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read motion-detection state (enabled, sensitivity)."""
@@ -396,6 +404,7 @@ async def set_motion(
 @router.get("/{camera_id}/smart")
 async def get_smart(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read analytics detectors (line crossing, intrusion, face, tamper)."""
@@ -430,6 +439,7 @@ async def set_smart(
 @router.get("/{camera_id}/services")
 async def get_camera_services(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read the camera's network services (UPnP, SNMP, FTP, DDNS, email, …)."""
@@ -520,6 +530,7 @@ async def export_camera_config(
 @router.get("/{camera_id}/security")
 async def get_camera_security(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read camera-side security posture (IP filter, cloud, login lock,
@@ -600,6 +611,7 @@ async def set_camera_cloud(
 @router.get("/{camera_id}/analytics-source")
 async def get_analytics_source(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Where this camera's detections come from (OpenNVR, the camera's own
@@ -636,6 +648,7 @@ async def unsubscribe_events(
 @router.get("/{camera_id}/events/status")
 async def events_status(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     return {
         "camera_id": camera.id,
@@ -647,6 +660,7 @@ async def events_status(
 async def list_events(
     limit: int = 50,
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Recent camera-native alarm history (most recent first)."""
@@ -673,6 +687,7 @@ async def list_events(
 @router.get("/{camera_id}/camera-users")
 async def list_camera_users(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """List on-camera user accounts (the one OpenNVR uses is flagged)."""
@@ -743,6 +758,7 @@ async def reboot_camera(
 @router.get("/{camera_id}/time")
 async def get_time(
     camera: Camera = Depends(get_camera_or_403),
+    _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
     """Read the camera clock (mode, UTC/local time, timezone, NTP server)."""

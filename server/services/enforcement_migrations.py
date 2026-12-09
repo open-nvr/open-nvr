@@ -151,6 +151,13 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="p3-firmware-manage", permission="firmware.manage",
         what="apply host OS updates and set the auto-update policy", strip=True),
+    # cameras.view for people: listing and reading cameras (still only the
+    # ones a person is granted) took no permission. Everyone who watches,
+    # plays back or answers alarms keeps it.
+    EnforcementMigration(
+        id="p3-cameras-view", permission="cameras.view",
+        what="list and read the cameras they are granted",
+        sources=("live.view", "recordings.view", "alerts.view", "cameras.manage")),
 )
 
 

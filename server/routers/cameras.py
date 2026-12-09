@@ -50,7 +50,7 @@ from core.camera_source import SOURCE_PUBLISHER, is_publisher
 from core.config import _host_is_internal, settings
 from core.database import get_db, release
 from core.logging_config import camera_logger
-from core.permissions import RequirePermission, get_camera_or_403
+from core.permissions import RequirePermission, RequirePersonPermission, get_camera_or_403
 from models import (
     Camera,
     CameraConfig,
@@ -790,7 +790,7 @@ def get_cameras(
     # active_only (kept for every older caller).
     status: Literal["all", "active", "inactive"] | None = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
     request: Request = None,
 ):
     """Get list of cameras (user's own cameras + permitted cameras; superusers see all).
@@ -977,7 +977,7 @@ def get_cameras_by_ip(
     ip_address: str,
     active_only: bool = True,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
     request: Request = None,
 ):
     """Get all cameras for a specific IP address (user's own cameras + permitted cameras; superusers see all)."""
@@ -1287,7 +1287,7 @@ def camera_import_job(job_id: str, current_user: User = Depends(require_cameras_
 def get_camera_locations(
     active_only: bool = True,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Every Location among the cameras the caller can see, with how many
     cameras each has, for the Cameras page's Location filter. Spellings that
@@ -1358,7 +1358,7 @@ def get_deleted_cameras(
 def camera_used_by(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """The apps that picked this camera — read-only, for the camera page.
 
@@ -1382,7 +1382,7 @@ def camera_used_by(
 def get_camera(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
     request: Request = None,
 ):
     """Get camera by ID (owner, superuser, or permitted users)."""
@@ -2474,7 +2474,7 @@ def check_camera_permission(
     camera_id: int,
     require_manage: bool = False,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Check if current user has permission to view/manage a camera."""
     allowed = CameraService.user_has_permission(
@@ -2491,7 +2491,7 @@ def check_camera_permission(
 async def get_camera_mediamtx_status(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Get MediaMTX status for a camera including recording configuration."""
     from services.mediamtx_admin_service import MediaMtxAdminService
@@ -2926,7 +2926,7 @@ def stream_urls(
 async def get_camera_stats(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Health numbers for one camera: stream up, bitrate, detection fps,
     inference time, skipped frames, recording state, days of footage kept.
