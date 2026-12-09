@@ -72,7 +72,6 @@
   "GET /api/v1/auth/recovery-options",
   "GET /api/v1/device-firewall/status",
   "GET /health",
-  "GET /{file_path:path}",
   "POST /api/v1/auth/check-setup",
   "POST /api/v1/auth/first-time-setup",
   "POST /api/v1/auth/first-time-setup/verify",
