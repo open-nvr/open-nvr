@@ -31,6 +31,7 @@ import { extractApiError } from '../lib/apiError'
 import { useTranslation, useDateFormat } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useSnackbar } from '../components/Snackbar'
+import { usePermissions } from '../hooks/usePermissions'
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, ErrorCard, PageHeader, Skeleton, type BadgeVariant } from '../components/ui'
 import { MetricPanel, Sparkline, SparkRow, StatTile } from '../components/ui/stats'
 
@@ -881,14 +882,15 @@ function formatPct(v: number | null | undefined): string {
  * explainer of what Tier-0 is doing), ready (evidence + Enable button),
  * enforcing (live savings + always-visible revert). The server owns the
  * thresholds (promotion_evidence); this renders them. Enforcement is a
- * product decision, so Enable talks to a superuser-gated endpoint — other
- * users see the evidence without the button doing anything for them.
+ * product decision, so Enable needs ai.manage (RBAC P3) — other users see
+ * the evidence with the buttons disabled.
  */
 function PromotionCard({ d }: { d: Tier0MetricsResp }) {
   const fmt = useDateFormat()
   const { showSuccess, showError } = useSnackbar()
   const queryClient = useQueryClient()
   const promo = d.promotion
+  const canSetGate = usePermissions().hasPermission('ai.manage')
   const setGate = useMutation({
     mutationFn: async (mode: 'shadow' | 'enforce') => {
       await apiService.setTier0Gate(mode)
@@ -919,7 +921,7 @@ function PromotionCard({ d }: { d: Tier0MetricsResp }) {
             looks skipped so far.
           </span>
           <Button variant="ghost" className="text-xs shrink-0"
-            disabled={setGate.isPending}
+            disabled={!canSetGate || setGate.isPending}
             onClick={() => setGate.mutate('shadow')}>
             Revert to shadow
           </Button>
@@ -940,7 +942,7 @@ function PromotionCard({ d }: { d: Tier0MetricsResp }) {
           have skipped <strong>{formatPct(promo.would_save_ratio)}</strong> of
           expensive model calls. Critical classes (e.g. person) always escalate.
         </div>
-        <Button variant="primary" disabled={setGate.isPending}
+        <Button variant="primary" disabled={!canSetGate || setGate.isPending}
           onClick={() => setGate.mutate('enforce')}>
           {setGate.isPending ? 'Enabling…' : 'Enable enforcement'}
         </Button>

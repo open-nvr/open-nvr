@@ -112,6 +112,12 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="p3-recordings-manage", permission="recordings.manage",
         what="change the recording schedule, storage and retention, and attach "
              "orphaned footage", strip=True),
+    # AI area: ai.manage already approved adapter permissions; it now also
+    # sets the tier-0 gate, which was superuser-only. ai.view needs nothing:
+    # the reads it now gates were every signed-in user's.
+    EnforcementMigration(
+        id="p3-ai-manage", permission="ai.manage",
+        what="turn the tier-0 detection gate on or off", announce=True),
 )
 
 

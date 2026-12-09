@@ -409,6 +409,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `recordings.manage`, which gated nothing before, is taken from every role
   but the administrator's; each can be restored under Settings →
   Permissions.
+- **AI pages follow permissions (RBAC P3, AI area).** AI engine and model
+  lists, health, metrics, tasks and inference were open to any signed-in
+  user through the API; they now need *See AI engines and models*
+  (`ai.view`), which the AI pages already needed in the dashboard. The AI
+  capabilities the App Catalog shows need `ai.view` or `apps.view`.
+  Turning the tier-0 detection gate on or off was for superusers only and
+  now needs *Configure AI engines and models* (`ai.manage`). On upgrade
+  nothing is granted or taken: an Incidents notice names who holds
+  `ai.manage`, and each can be undone under Settings → Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

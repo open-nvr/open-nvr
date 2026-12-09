@@ -166,3 +166,24 @@ class RequirePermission:
                 ),
             )
         return current_user
+
+class RequireAnyPermission(RequirePermission):
+    """Like :class:`RequirePermission`, but any one of ``names`` will do.
+
+    For a read two areas share, such as the AI capabilities the app
+    catalogue shows (``ai.view`` or ``apps.view``)."""
+
+    def __init__(self, *names: str):
+        super().__init__("|".join(names))
+        self.names = names
+
+    def __call__(
+        self,
+        current_user: User = Depends(get_current_active_user),
+    ) -> User:
+        if not any(user_has_permission(current_user, n) for n in self.names):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Requires one of: " + ", ".join(f"'{n}'" for n in self.names),
+            )
+        return current_user

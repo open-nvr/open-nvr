@@ -25,7 +25,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user
 from core.permissions import RequirePermission
 from core.database import get_db
 from models import AIModel, Camera, CameraConfig, User
@@ -179,7 +178,7 @@ async def get_ai_models(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     enabled_only: bool = False,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """Get all AI model configurations."""
@@ -195,7 +194,7 @@ async def get_ai_models(
 # List Recording Sessions for AI Processing (MUST be before /{model_id} routes)
 @router.get("/recording-sessions")
 async def list_recording_sessions_for_ai(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
     camera_id: int | None = Query(None, description="Filter by camera ID"),
     date: str | None = Query(None, description="Filter by date (YYYY-MM-DD)"),
@@ -232,7 +231,7 @@ async def list_recording_sessions_for_ai(
 # Legacy endpoint - kept for backward compatibility
 @router.get("/recordings")
 async def list_recordings_for_ai(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
     camera_id: int | None = Query(None, description="Filter by camera ID"),
     limit: int = Query(100, ge=1, le=500),
@@ -310,7 +309,7 @@ async def list_recordings_for_ai(
 @router.get("/{model_id}", response_model=AIModelResponse)
 async def get_ai_model(
     model_id: int,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """Get a specific AI model by ID."""
@@ -527,7 +526,7 @@ async def stop_inference(
 @router.get("/{model_id}/inference-status")
 async def get_inference_status(
     model_id: int,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """Get inference status for a model."""
@@ -548,7 +547,7 @@ async def get_inference_status(
 # Get All Running Inference Tasks
 @router.get("/inference/running")
 async def get_running_inference(
-    current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
+    current_user: User = Depends(RequirePermission("ai.view")), db: Session = Depends(get_db)
 ):
     """Get all models with running inference."""
     inference_manager = get_inference_manager()
