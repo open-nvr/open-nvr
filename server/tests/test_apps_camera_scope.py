@@ -102,6 +102,14 @@ def env():
     role = Role(name="admin")
     s.add(role)
     s.flush()
+    # App pages and actions need apps.view / apps.actions (RBAC P3); the
+    # guard shares this role, so apps.manage is what it lacks.
+    from models import Permission, RolePermission
+    for name in ("apps.view", "apps.actions"):
+        perm = Permission(name=name, description=name)
+        s.add(perm)
+        s.flush()
+        s.add(RolePermission(role_id=role.id, permission_id=perm.id))
     admin = User(username="admin", email="a@x", hashed_password="x",
                  role_id=role.id, is_superuser=True)
     guard = User(username="guard", email="g@x", hashed_password="x",
@@ -131,6 +139,9 @@ def env():
     ))
     s.commit()
     ids = {"gate": gate.id, "yard": yard.id, "lobby": lobby.id}
+    # Permission checks read these after the session closes.
+    for u in (admin, guard):
+        _ = u.role.permissions, u.permission_overrides, u.extra_roles
     s.close()
 
     app = FastAPI()
@@ -269,7 +280,7 @@ def test_put_config_non_superuser_may_only_edit_manageable_cameras(env):
     assert r.status_code == 200 and r.json()["config"]["max_occupancy"] == 99
 
 
-def test_enable_disable_is_superuser_only(env):
+def test_enable_disable_needs_apps_manage(env):
     tc, current, admin, guard, ids = env
     assert tc.post("/apps/occupancy-counting/disable").status_code == 403
     assert tc.post("/apps/occupancy-counting/enable").status_code == 403

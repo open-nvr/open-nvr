@@ -118,6 +118,12 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="p3-ai-manage", permission="ai.manage",
         what="turn the tier-0 detection gate on or off", announce=True),
+    # Apps area: app actions were any signed-in user's (camera actions also
+    # needed the camera's manage right). Roles that manage cameras keep them;
+    # everyone else loses camera-less actions (D11).
+    EnforcementMigration(
+        id="p3-apps-actions", permission="apps.actions",
+        what="trigger app actions", sources=("cameras.manage",)),
 )
 
 

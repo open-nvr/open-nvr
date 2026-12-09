@@ -418,6 +418,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   now needs *Configure AI engines and models* (`ai.manage`). On upgrade
   nothing is granted or taken: an Incidents notice names who holds
   `ai.manage`, and each can be undone under Settings → Permissions.
+- **Apps follow permissions (RBAC P3, apps area).** App pages, the App
+  Catalog index, the camera picker and the apps bus were open to any
+  signed-in user through the API; they now need *Browse the App Catalog*
+  (`apps.view`), which the dashboard already needed. App actions now need
+  *Trigger app actions* (`apps.actions`); an action aimed at a camera still
+  needs the right to manage that camera. Enabling and disabling an app,
+  its licence, network access, overlay and site-wide settings were for
+  superusers only and now need the new *Enable, disable and configure
+  apps* (`apps.manage`); app keys stay superuser-only. On upgrade every
+  role that manages cameras (Operator by default) gets `apps.actions`, so
+  people who could act on their cameras' apps still can; others lose app
+  actions with no camera, which were open to everyone. Only administrators
+  get `apps.manage`. Each grant can be undone under Settings → Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

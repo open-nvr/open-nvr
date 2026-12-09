@@ -77,6 +77,7 @@ CATALOGUE: tuple[CataloguePermission, ...] = (
     _p("apps.view", "Apps", "Browse the App Catalog and installed apps", "view"),
     _p("apps.actions", "Apps", "Trigger app actions", "admin"),
     _p("apps.install", "Apps", "Install and uninstall apps", "admin"),
+    _p("apps.manage", "Apps", "Enable, disable and configure apps", "admin"),
     _p("workflows.view", "Workflows", "See workflows and their runs", "view"),
     _p("workflows.manage", "Workflows", "Create, edit and switch workflows", "admin"),
     _p("workflows.approve", "Workflows", "Answer workflow approvals", "admin"),

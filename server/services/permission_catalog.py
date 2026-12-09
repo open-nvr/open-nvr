@@ -106,6 +106,12 @@ NEW_PERMISSIONS_ALARM_SOUND: tuple[NewPermission, ...] = (
                   on_create=_carry_over_silenced_users),
 )
 
+#: RBAC P3, apps area: enabling, disabling and configuring an app was
+#: superuser-only, so it is a new ability for everyone but admins.
+NEW_PERMISSIONS_APPS: tuple[NewPermission, ...] = (
+    NewPermission("apps.manage", "Enable, disable and configure apps"),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
@@ -114,6 +120,7 @@ UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *NEW_PERMISSIONS_AUDIO,
     *NEW_PERMISSIONS_CAMERA_RIGHTS,
     *NEW_PERMISSIONS_ALARM_SOUND,
+    *NEW_PERMISSIONS_APPS,
 )
 
 
