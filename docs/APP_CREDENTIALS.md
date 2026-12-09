@@ -13,7 +13,7 @@ a catalog of third-party apps.
 
 | Credential | Who holds it | What it opens |
 |---|---|---|
-| **App key** `oak_<app-id>_<32 hex>` | one installed app | its own `GET /apps/{id}/config` and `/status`, re-registering itself, and the internal door (`/internal/camera-agent/cameras`, `/events`, evidence, `/recordings/frame`) **for its own camera roster** |
+| **App key** `oak_<app-id>_<32 hex>` | one installed app | its own `GET /apps/{id}/config` and `/status`, re-registering itself, and the internal door (`/internal/camera-agent/cameras`, `/events`, evidence, `/recordings/frame`) **for its own camera roster**; KAI-C inference and its capabilities view |
 | **Site key** `INTERNAL_API_KEY` | platform components (detect-pipeline, KAI-C, the OpenNVR Agent) and bootstrap | everything the internal door serves, unscoped; the pipeline's write routes |
 | **User JWT** | people | the operator API, per-camera RBAC applied |
 
@@ -173,6 +173,23 @@ the site token: that silently trades every app's manifest-scoped
 permissions for the unrestricted bus the apps bus exists to take away.
 An unlinked apps bus is an outage to surface, not a path to route
 around.
+
+## KAI-C: inference with your own key, not the site key
+
+KAI-C (the AI router in core's container, `KAIC_URL`) accepts an app key
+on the routes an app uses: `POST /api/v1/infer/{adapter}`, its WebSocket
+stream and `GET /api/v1/ai/capabilities`. It asks core whose the key is
+(`POST /api/v1/apps/keys/introspect`, which only the site key may call)
+and remembers the answer for 60 seconds, a refusal for 10: a revoked
+or rotated key stops working there within a minute, and a disabled
+app's key is refused. Adapter registration, permission grants, refresh
+and the audit log keep requiring the site key.
+
+A core whose KAI-C does this says so at registration
+(`registry.kaic = {"auth": "app_key"}`). The SDK remembers it next to the
+key file (`<key file>.kaic`) and from then on sends the app key to
+KAI-C; before that, or against an older core, it sends the site key as
+it always has. `KAIC_API_KEY` (or `kaic_api_key=`) still wins when set.
 
 ## Version negotiation
 

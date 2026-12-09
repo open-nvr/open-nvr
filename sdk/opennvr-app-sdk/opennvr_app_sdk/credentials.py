@@ -127,6 +127,55 @@ def forget_bus_url() -> None:
         pass
 
 
+# ── KAI-C ──────────────────────────────────────────────────────────────
+#
+# A core whose KAI-C checks app keys says so at registration
+# (``registry.kaic = {auth: "app_key"}``); from then on the app runs
+# inference with its own key rather than the site key. Remembered next to
+# the key (and in memory, should the file not be writable) so a restart
+# keeps using it. An older core says nothing and the site key is sent.
+
+_KAIC_TAKES_APP_KEY: dict[str, bool] = {}
+
+
+def kaic_file() -> Path:
+    return key_file().with_name(key_file().name + ".kaic")
+
+
+def kaic_takes_app_key() -> bool:
+    if _KAIC_TAKES_APP_KEY.get(str(key_file())):
+        return True
+    return kaic_file().exists()
+
+
+def store_kaic_takes_app_key(yes: bool) -> None:
+    path = kaic_file()
+    if yes:
+        _KAIC_TAKES_APP_KEY[str(key_file())] = True
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("app_key\n", encoding="utf-8")
+        except OSError:
+            pass
+        return
+    _KAIC_TAKES_APP_KEY.pop(str(key_file()), None)
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def kaic_key(creds: "AppCredentials", explicit: str | None = None) -> str | None:
+    """What to send KAI-C: an explicit KAI-C key when configured, else the
+    app's own key when core's KAI-C takes it, else the site key."""
+    if explicit:
+        return explicit
+    own = creds.app_key
+    if own and kaic_takes_app_key():
+        return own
+    return (os.environ.get("OPENNVR_INTERNAL_API_KEY") or "").strip() or None
+
+
 def app_id_from_key(key: str | None) -> str | None:
     """``oak_<app-id>_<hex>`` → ``<app-id>``; the bus user name."""
     if not key or not is_app_key(key):

@@ -80,7 +80,7 @@ from typing import Any, Callable
 import httpx
 
 from ._version import __version__ as _sdk_version
-from .credentials import AppCredentials
+from .credentials import AppCredentials, store_kaic_takes_app_key
 from .usercontext import (
     CALL_TOKEN_HEADER, USER_CONTEXT_HEADER, bind_user, signing_secret, unbind_user,
     verify_call_token, verify_user_context,
@@ -832,6 +832,9 @@ class ContractMixin:
         if isinstance(bus, dict) and bus.get("auth") == "app_key" and bus.get("url") \
                 and self.credentials.has_app_key:
             self.credentials.adopt_bus(str(bus["url"]))
+        if isinstance(registry, dict) and registry:
+            kaic = registry.get("kaic")
+            store_kaic_takes_app_key(isinstance(kaic, dict) and kaic.get("auth") == "app_key")
         min_sdk = registry.get("min_sdk_version") if isinstance(registry, dict) else None
         if min_sdk and _version_tuple(_sdk_version) < _version_tuple(str(min_sdk)):
             logger.warning(

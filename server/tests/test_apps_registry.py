@@ -1579,3 +1579,44 @@ def test_a_bootstrap_token_that_is_not_text_is_refused_cleanly(auth_client, plug
     resp = auth_client.post("/apps/register", json={"url": "http://sites:9400", "manifest": _manifest(id="sites")},
                             headers={"X-OpenNVR-Plugin-Token": "töken".encode("latin-1")})
     assert resp.status_code == 401
+
+
+# ─── KAI-C asks core whose an app key is ────────────────────────────────
+
+
+def _site_registered_key(client) -> str:
+    resp = client.post(
+        "/apps/register",
+        json={"url": "http://loitering:9200", "manifest": _manifest(), "wants_key": True},
+        headers={"X-Internal-Api-Key": _effective_internal_key()},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["api_key"]
+
+
+def test_registration_tells_the_app_kaic_takes_its_key(auth_client):
+    resp = auth_client.post(
+        "/apps/register",
+        json={"url": "http://loitering:9200", "manifest": _manifest(), "wants_key": True},
+        headers={"X-Internal-Api-Key": _effective_internal_key()},
+    )
+    assert resp.json()["registry"]["kaic"] == {"auth": "app_key"}
+
+
+def test_introspect_answers_whose_key_it_is(auth_client):
+    key = _site_registered_key(auth_client)
+    site = {"X-Internal-Api-Key": _effective_internal_key()}
+    live = auth_client.post("/apps/keys/introspect", json={"key": key}, headers=site)
+    assert live.status_code == 200
+    assert live.json() == {"active": True, "app_id": "loitering-detection", "enabled": True}
+    for other in ("oak_loitering-detection_" + "0" * 32, "not-a-key"):
+        dead = auth_client.post("/apps/keys/introspect", json={"key": other}, headers=site)
+        assert dead.json()["active"] is False
+
+
+def test_only_the_site_key_may_introspect(auth_client):
+    key = _site_registered_key(auth_client)
+    for headers in ({}, {"X-Internal-Api-Key": key}, {"X-Internal-Api-Key": "wrong"},
+                    {"Authorization": f"Bearer {create_access_token({'sub': 'operator'})}"}):
+        resp = auth_client.post("/apps/keys/introspect", json={"key": key}, headers=headers)
+        assert resp.status_code == 401, headers

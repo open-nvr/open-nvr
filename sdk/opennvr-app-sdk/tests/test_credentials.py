@@ -222,3 +222,42 @@ def test_app_id_from_key():
     assert creds_mod.app_id_from_key("oak_a.b_c_" + "0" * 32) == "a.b_c"     # ids may contain _
     assert creds_mod.app_id_from_key("not-a-key") is None
     assert creds_mod.app_id_from_key(None) is None
+
+
+# ── KAI-C: the app's own key once core says KAI-C takes it ────────────
+
+
+def test_kaic_gets_the_app_key_only_after_core_says_it_takes_it(monkeypatch):
+    from opennvr_app_sdk.client import OpenNVR
+
+    monkeypatch.setenv("OPENNVR_INTERNAL_API_KEY", "site-secret")
+    monkeypatch.delenv("KAIC_API_KEY", raising=False)
+    own = "oak_my-app_" + "k" * 32
+    old_core = _FakePost([(200, {"id": "my-app", "api_key": own,
+                                 "registry": {"server_version": "0.1.4"}})])
+    monkeypatch.setattr(contract_mod.httpx, "post", old_core)
+    app = _app()
+    assert app.register_with_opennvr() is True
+    nvr = OpenNVR("http://core:8000", kaic_url="http://kaic:8100")
+    assert nvr.ai._key == "site-secret"      # an older core: KAI-C knows only the site key
+    new_core = _FakePost([(200, {"id": "my-app", "registry": {"kaic": {"auth": "app_key"}}})])
+    monkeypatch.setattr(contract_mod.httpx, "post", new_core)
+    assert app.register_with_opennvr() is True
+    assert creds_mod.kaic_file().exists()
+    assert nvr.ai._key == own                # asked per call: no new client needed
+    client = nvr.ai._client_for("yolo")
+    assert nvr.ai._client_for("yolo") is client
+    # A core that stops saying so (downgrade) brings the site key back.
+    monkeypatch.setattr(contract_mod.httpx, "post", _FakePost([(200, {"id": "my-app", "registry": {"server_version": "x"}})]))
+    assert app.register_with_opennvr() is True
+    assert nvr.ai._key == "site-secret"
+    assert nvr.ai._client_for("yolo") is not client
+
+
+def test_an_explicit_kaic_key_always_wins(monkeypatch):
+    from opennvr_app_sdk.client import OpenNVR
+
+    monkeypatch.setenv("OPENNVR_APP_KEY", "oak_my-app_" + "m" * 32)
+    creds_mod.store_kaic_takes_app_key(True)
+    assert OpenNVR("http://core:8000", kaic_url="http://k", kaic_api_key="kaic-only").ai._key == "kaic-only"
+    assert OpenNVR("http://core:8000", kaic_url="http://k").ai._key == "oak_my-app_" + "m" * 32
