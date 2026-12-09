@@ -310,33 +310,14 @@ async def lifespan(app: FastAPI):
                         )
                         create_initial_data()
 
-            # Idempotently seed permissions added in later releases (e.g.
-            # apps.install); the full seed above only runs on an empty table.
-            # Grants that preserve behaviour happen only on the creating boot
-            # (see services/permission_catalog.py).
-            try:
-                from services.permission_catalog import seed_new_permissions
+            # Permissions on upgrade, in order: enforcement grants first
+            # (#1155: the Viewer role gets alerts.view), then permissions
+            # added in later releases with their behaviour-preserving
+            # backfills, which read those grants (alerts.sound follows
+            # alerts.view). See services/permission_upgrade.py.
+            from services.permission_upgrade import run as upgrade_permissions
 
-                for _pname, _granted, _source in seed_new_permissions(db):
-                    main_logger.info(
-                        "Seeded new permission %r (upgrade path)%s", _pname,
-                        f"; granted to {_granted} role(s) holding {_source}"
-                        if _source else "",
-                    )
-            except Exception:
-                main_logger.warning(
-                    "Upgrade-path permission seeding failed", exc_info=True
-                )
-                # The rest of startup reuses this session; a failed flush
-                # would otherwise leave it unusable (PendingRollbackError).
-                db.rollback()
-
-            # Media routes now enforce role permissions for signed-in users
-            # (#1155): tell administrators once which roles lost access.
-            # Best-effort and idempotent (services/permission_enforcement_notice).
-            from services.permission_enforcement_notice import announce_once
-
-            announce_once(db)
+            upgrade_permissions(db)
 
             # Apps bus: (re)render the per-app NATS users file so the
             # nats-apps leaf server knows every app that holds a key —
