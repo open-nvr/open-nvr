@@ -23,6 +23,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
+import { EnforcementChanges } from './EnforcementChanges'
 
 type Role = { id: number; name: string; description?: string }
 type Permission = { id: number; name: string; description?: string }
@@ -37,6 +38,8 @@ export function PermissionsManager() {
   const [permissions, setPermissions] = useState<Permission[]>([])
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null)
   const [assignedIds, setAssignedIds] = useState<number[]>([])
+  // Bumped when an undo below changes what roles hold, to read the role again.
+  const [reloads, setReloads] = useState(0)
 
   const { hasPermission, hasAnyPermission } = usePermissions()
   // Reading a role's permissions: roles.view (or neighbours); changing
@@ -86,7 +89,7 @@ export function PermissionsManager() {
         setLoading(false)
       }
     })()
-  }, [canAdmin, selectedRoleId])
+  }, [canAdmin, selectedRoleId, reloads])
 
   const toggle = (pid: number) => {
     setAssignedIds((prev) => prev.includes(pid) ? prev.filter(id => id !== pid) : [...prev, pid])
@@ -125,6 +128,8 @@ export function PermissionsManager() {
       </div>
 
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
+
+      <EnforcementChanges onChanged={() => setReloads(n => n + 1)} />
 
       <div className="grid grid-cols-2 gap-3 text-sm">
         {permissions.map(p => (
