@@ -443,6 +443,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Incidents notice names who holds `cloud.view`, and `cloud.manage`, which
   gated nothing before, is taken from every role but the administrator's.
   Each change can be undone under Settings → Permissions.
+- **Integrations follow permissions (RBAC P3, integrations area).**
+  Integrations (MQTT, webhooks and the rest) were for superusers only.
+  Roles with *See integrations* (`integrations.view`) now list them, with
+  secrets masked as before, and roles with *Configure integrations*
+  (`integrations.manage`) add, change, test and remove them. An MQTT
+  integration runs commands with the rights of the API token it names, so
+  anyone but a superuser may name only their own token, and may not change
+  an integration that acts as another user's. On upgrade an Incidents
+  notice names who holds `integrations.view`, and `integrations.manage`,
+  which gated nothing before, is taken from every role but the
+  administrator's. Each change can be undone under Settings → Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

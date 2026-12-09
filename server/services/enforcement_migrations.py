@@ -134,6 +134,14 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="p3-cloud-manage", permission="cloud.manage",
         what="change cloud settings and credentials, and use cloud AI providers",
         strip=True),
+    # Integrations area: the same split as cloud.
+    EnforcementMigration(
+        id="p3-integrations-view", permission="integrations.view",
+        what="see integrations (MQTT, webhooks and the rest), secrets masked",
+        announce=True),
+    EnforcementMigration(
+        id="p3-integrations-manage", permission="integrations.manage",
+        what="add, change, test and remove integrations", strip=True),
 )
 
 

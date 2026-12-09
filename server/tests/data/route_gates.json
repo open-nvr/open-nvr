@@ -46,8 +46,6 @@
   "cameras.assign",
   "firmware.manage",
   "firmware.view",
-  "integrations.manage",
-  "integrations.view",
   "live.audio",
   "onvif.discover",
   "recordings.pause"
