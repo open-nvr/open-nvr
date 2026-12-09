@@ -810,11 +810,24 @@ class RoleResponse(RoleBase):
     #: Set for the built-in roles (admin, operator, viewer): stable across
     #: renames, and such a role cannot be deleted.
     key: str | None = None
+    #: Every camera, including ones added later, per tier.
+    all_cameras_view: bool = False
+    all_cameras_manage: bool = False
+    all_cameras_hear: bool = False
     created_at: datetime
     updated_at: datetime | None = None
 
     class Config:
         from_attributes = True
+
+
+class RoleCameras(BaseModel):
+    """``PUT /roles/{id}/cameras``: which tiers the role holds on every
+    camera, including ones added later."""
+
+    view: bool = False
+    manage: bool = False
+    hear: bool = False
 
 
 class PermissionResponse(PermissionBase):

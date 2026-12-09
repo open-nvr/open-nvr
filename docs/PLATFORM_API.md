@@ -79,6 +79,14 @@ Roles are named bundles of permissions; `init_db` seeds `admin`,
 `PUT /permissions/roles/{role_id}` sets a role's bundle, `POST /roles/`
 creates a new role.
 
+A role may also hold **every camera**, including ones added later, per
+tier: `PUT /roles/{role_id}/cameras` with `{"view", "manage", "hear"}`
+(superuser only; audited as `role.cameras`). Each works like a grant on
+every camera; what the role may do there still comes from its
+permissions. The flags (`all_cameras_view`, `all_cameras_manage`,
+`all_cameras_hear`) come back on every role, and count for extra roles
+too. All are off after upgrade.
+
 The catalogue is `resource.action` strings. The ones that gate what a
 developer or integrator usually needs:
 
@@ -115,8 +123,10 @@ A superuser implicitly holds every permission.
 | PTZ | `/cameras/{id}/ptz/*` | `ptz.control` + manage tier |
 
 Each per-camera route checks two layers: the permission for the action,
-and the camera at a **tier**. *View*: a `can_view` grant or a
-superuser. *Manage*: a `can_manage` grant or a superuser. An
+and the camera at a **tier**. *View*: a `can_view` grant, a role with
+every camera to see, or a superuser. *Manage*: a `can_manage` grant, a
+role with every camera to manage, or a superuser. *Hear*: sight, then
+`can_hear` on the grant or a role with every camera to hear. An
 API token reaches only the cameras in its allow-list, within its
 owner's. `GET /cameras/{id}/permissions/check?require_manage=` answers
 the same question.
@@ -134,7 +144,8 @@ id itself) — [CAMERA_ASSIGNMENTS.md](CAMERA_ASSIGNMENTS.md),
 
 ### Per-camera access — who may *see* a camera
 
-Access to a camera comes from a grant alone. The camera's `owner_id`
+Access to a camera comes from a grant, or from a role that holds every
+camera (see *Roles*). The camera's `owner_id`
 records who added it and gives nothing by itself: adding a camera writes
 its creator an ordinary view+manage grant, which an administrator can
 lower or revoke like any other. Upgrading converts each existing owner
