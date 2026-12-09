@@ -368,6 +368,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Settings follow permissions (RBAC P3, settings area).** WebRTC, media
+  source and uplink settings were for superusers only. Roles with *See
+  settings* (`settings.view`, which Operator has) now read them, and roles
+  with *Change settings* (`settings.manage`) change them. The media
+  server's credentials and the TLS private key stay superuser-only: masked
+  for everyone else, refused if changed, and the certificate upload stays
+  superuser-only. The Live View window layout, one for the whole site, now
+  needs `settings.manage` to change; any signed-in user could change it
+  before. On upgrade nothing is granted or taken: an Incidents notice names
+  the roles and users this reaches, and each can be undone under Settings →
+  Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

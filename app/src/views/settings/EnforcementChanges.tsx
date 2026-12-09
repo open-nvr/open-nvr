@@ -15,7 +15,7 @@ import { useSnackbar } from '../../components/Snackbar'
 
 type Change = {
   n: number
-  kind: 'role_grant' | 'user_allow' | 'role_strip'
+  kind: 'role_grant' | 'user_allow' | 'role_strip' | 'role_holds' | 'user_holds'
   role?: string
   user?: string
   permission: string
@@ -63,6 +63,8 @@ export function EnforcementChanges({ onChanged }: { onChanged?: () => void }) {
   const label = (c: Change) => {
     if (c.kind === 'role_grant') return t('admin.enforcement.roleGrant', { role: c.role ?? '', permission: c.permission })
     if (c.kind === 'user_allow') return t('admin.enforcement.userAllow', { user: c.user ?? '', permission: c.permission })
+    if (c.kind === 'role_holds') return t('admin.enforcement.roleHolds', { role: c.role ?? '', permission: c.permission })
+    if (c.kind === 'user_holds') return t('admin.enforcement.userHolds', { user: c.user ?? '', permission: c.permission })
     return t('admin.enforcement.roleStrip', { role: c.role ?? '', permission: c.permission })
   }
 

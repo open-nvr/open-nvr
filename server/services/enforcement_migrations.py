@@ -20,6 +20,12 @@ in :data:`MIGRATIONS`, which runs once per id on startup
 * **strip**: the target is taken from every role except the built-in
   admin role. For a name that was superuser-only and now gives real
   power: a role that held the name held nothing with it until now.
+* **announce**: nothing is changed, but every role (except admin) and
+  every allow override holding the target is recorded, because the
+  target now reaches more than it did. Undoing such a record takes the
+  permission away from that role or user. For a name that already meant
+  something (``settings.manage`` gated site mode) and now gates more, where
+  a strip would take away what it already gave.
 
 Every grant and strip is recorded (``security_settings``, one row per
 site) with who it reached. A system event names the migration and how
@@ -48,6 +54,8 @@ _STORE_KEY = "enforcement_migrations"
 ROLE_GRANT = "role_grant"
 USER_ALLOW = "user_allow"
 ROLE_STRIP = "role_strip"
+ROLE_HOLDS = "role_holds"
+USER_HOLDS = "user_holds"
 
 
 @dataclass(frozen=True)
@@ -61,10 +69,23 @@ class EnforcementMigration:
     sources: tuple[str, ...] = ()
     users: Callable[[Session], Iterable[int]] | None = field(default=None, compare=False)
     strip: bool = False
+    announce: bool = False
 
 
 #: Shipped with the PR that enforces each permission, in the order they ran.
-MIGRATIONS: tuple[EnforcementMigration, ...] = ()
+MIGRATIONS: tuple[EnforcementMigration, ...] = (
+    # P3 settings: WebRTC, media source and uplink settings were
+    # superuser-only, window layout was any signed-in user's to change.
+    # Holders of settings.view now read them (secrets masked) and holders of
+    # settings.manage change them; the window layout needs settings.manage.
+    EnforcementMigration(
+        id="p3-settings-view", permission="settings.view",
+        what="see WebRTC, media source and uplink settings", announce=True),
+    EnforcementMigration(
+        id="p3-settings-manage", permission="settings.manage",
+        what="change WebRTC, media source, uplink and Live View layout settings",
+        announce=True),
+)
 
 
 # ── storage ────────────────────────────────────────────────────────────
@@ -131,6 +152,18 @@ def _apply(db: Session, m: EnforcementMigration, target) -> list[dict]:
             changes.append({"kind": ROLE_STRIP, "role_id": role.id, "role": role.name})
 
     holding = _role_ids_holding(db, (m.permission,))
+    if m.announce:
+        for rid in sorted(holding):
+            role = roles.get(rid)
+            if role is None or getattr(role, "key", None) == ADMIN:
+                continue
+            changes.append({"kind": ROLE_HOLDS, "role_id": rid, "role": role.name})
+        for _override, user in (db.query(UserPermissionOverride, User)
+                         .join(User, User.id == UserPermissionOverride.user_id)
+                         .filter(UserPermissionOverride.permission_id == target.id,
+                                 UserPermissionOverride.allow == True)  # noqa: E712
+                         .order_by(User.id).all()):
+            changes.append({"kind": USER_HOLDS, "user_id": user.id, "user": user.username})
     for rid in sorted(_role_ids_holding(db, m.sources) - holding):
         role = roles.get(rid)
         if role is None:
@@ -176,7 +209,14 @@ def describe(m: EnforcementMigration, changes: list[dict]) -> str:
     granted = sorted({c["role"] for c in changes if c["kind"] == ROLE_GRANT})
     allowed = sum(1 for c in changes if c["kind"] == USER_ALLOW)
     stripped = sorted({c["role"] for c in changes if c["kind"] == ROLE_STRIP})
+    widened = sorted({c["role"] for c in changes if c["kind"] == ROLE_HOLDS})
+    widened_users = sum(1 for c in changes if c["kind"] == USER_HOLDS)
     parts = [f"{m.permission} is now needed to {m.what}."]
+    if widened or widened_users:
+        who = ", ".join(widened) if widened else ""
+        if widened_users:
+            who = (who + "; " if who else "") + f"{widened_users} user(s) allowed it directly"
+        parts.append(f"Who holds it can now do that too: {who}.")
     if granted:
         parts.append(f"Given to role(s) that used it: {', '.join(granted)}.")
     if allowed:
@@ -248,7 +288,7 @@ def _undo_one(db: Session, change: dict, target) -> bool:
     from models import RolePermission, UserPermissionOverride
 
     kind = change.get("kind")
-    if kind == ROLE_GRANT:
+    if kind in (ROLE_GRANT, ROLE_HOLDS):
         rp = (db.query(RolePermission)
               .filter(RolePermission.role_id == change.get("role_id"),
                       RolePermission.permission_id == target.id).first())
@@ -256,7 +296,7 @@ def _undo_one(db: Session, change: dict, target) -> bool:
             return False
         db.delete(rp)
         return True
-    if kind == USER_ALLOW:
+    if kind in (USER_ALLOW, USER_HOLDS):
         ov = (db.query(UserPermissionOverride)
               .filter(UserPermissionOverride.user_id == change.get("user_id"),
                       UserPermissionOverride.permission_id == target.id).first())

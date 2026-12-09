@@ -241,7 +241,6 @@
   "PUT /api/v1/apps/{app_id}/config",
   "PUT /api/v1/camera-config/{camera_id}",
   "PUT /api/v1/cameras/{camera_id}/transport-security",
-  "PUT /api/v1/general/window-settings",
   "PUT /api/v1/sites",
   "PUT /api/v1/sites/{rest:path}",
   "PUT /api/v1/skills/{skill_id}/cameras/{camera_id}",

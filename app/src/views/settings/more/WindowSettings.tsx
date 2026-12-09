@@ -18,6 +18,7 @@
 
 import { useEffect, useState } from 'react'
 import { apiService } from '../../../lib/apiService'
+import { usePermissions } from '../../../hooks/usePermissions'
 import { Plus, Trash2, Grid, LayoutGrid, Eye, EyeOff } from 'lucide-react'
 import { Modal } from '../../../components/Modal'
 import { firstAvailableLayoutId, PREDEFINED_LAYOUTS } from '../../../lib/liveLayouts'
@@ -54,6 +55,8 @@ const defaultSettings: WindowDivisionSettings = {
 }
 
 export function WindowSettings() {
+  // One layout for the whole site: changing it needs settings.manage (RBAC P3).
+  const canSave = usePermissions().hasPermission('settings.manage')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [settings, setSettings] = useState<WindowDivisionSettings>(defaultSettings)
@@ -331,7 +334,8 @@ export function WindowSettings() {
       {/* Save Button */}
       <div className="flex justify-end pt-4 border-t border-[var(--border)]">
         <button
-          disabled={saving}
+          disabled={saving || !canSave}
+          title={canSave ? undefined : 'Needs the settings.manage permission'}
           onClick={onSave}
           className="px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-50"
         >

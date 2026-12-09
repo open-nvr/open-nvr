@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_superuser
 from core.database import get_db
 from core.net_hints import read_host_ips
+from core.permissions import RequirePermission
 from models import Camera, CameraConfig, FirewallRule, SecuritySetting
 from schemas import NetworkConfig
 from services.audit_service import write_audit_log
@@ -345,7 +346,7 @@ async def isolate_camera_lan(
 
 @router.get("/uplink")
 async def get_uplink(
-    db: Session = Depends(get_db), current_user=Depends(get_current_superuser)
+    db: Session = Depends(get_db), current_user=Depends(RequirePermission("settings.view"))
 ):
     row = _get_or_init(db, "network_uplink", _default_uplink())
     val = {**_default_uplink(), **_load_json(row)}
@@ -356,7 +357,7 @@ async def get_uplink(
 async def update_uplink(
     payload: NetworkConfig,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("settings.manage")),
     request: Request = None,
 ):
     row = _get_or_init(db, "network_uplink", _default_uplink())
