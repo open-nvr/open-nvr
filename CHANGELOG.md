@@ -8,6 +8,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Signing out ends the session on the server (RBAC P5).** Signing out
+  used to only forget the tokens in the browser; a copied refresh token
+  kept working for 30 days. Each sign-in is now a session that its tokens
+  and refreshes share, and signing out ends it on the server: its access
+  and refresh tokens are refused and its live event connections close.
+  Settings → My account has *Sign out everywhere*, which ends every session
+  of the account (API tokens keep working). A signed-in person's event
+  connection is also re-checked every 30 seconds, as an API token's is: a
+  password or two-factor reset, a deactivation, or a change to the cameras
+  or alarms they may see closes it, and the dashboard reconnects with what
+  the account may see now. Routes that read the sign-in token themselves
+  (apps, recordings) now apply the same checks as every other route.
 - **My account page, grouped permissions and single sign-on markers (RBAC
   P4b).** Settings → My account lets anyone change their own name, e-mail
   address and password; a new e-mail address or password is confirmed with

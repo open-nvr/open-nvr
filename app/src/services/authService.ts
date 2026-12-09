@@ -84,6 +84,7 @@ export const authService = {
   // An account without MFA confirms sensitive actions with its password:
   // the answer's token goes in X-MFA-Code as "pw:<token>".
   passwordStepUp: (password: string) => api.post('/api/v1/auth/mfa/step-up', { password }),
-  logout: () => api.post('/api/v1/auth/logout', ''),
+  // Ends this sign-in server-side; everywhere ends all of the account's.
+  logout: (body?: { everywhere: boolean }) => api.post('/api/v1/auth/logout', body ?? {}),
   refreshToken: (refresh_token: string) => api.post('/api/v1/auth/refresh', { refresh_token }),
 }

@@ -1653,6 +1653,19 @@ class TenantQuota(Base):
     )
 
 
+class RevokedSession(Base):
+    """A signed-in session that was ended (logout): its access and refresh
+    tokens carry this ``sid`` and are refused until they would have expired
+    anyway, when the row is pruned (services.sessions)."""
+
+    __tablename__ = "revoked_sessions"
+
+    sid = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class ApiToken(Base):
     """A long-lived API credential for a non-browser client (HA-101).
 

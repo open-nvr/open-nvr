@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import JWTError, jwt
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth import (
@@ -261,11 +262,12 @@ async def first_time_setup_verify(
         user_agent=request.headers.get("user-agent") if request else None,
     )
 
+    claims = _token_claims(user)
     access_token = create_access_token(
-        data=_token_claims(user),
+        data=claims,
         expires_delta=timedelta(minutes=settings.access_token_expire_minutes),
     )
-    refresh_token = create_refresh_token(data=_token_claims(user))
+    refresh_token = create_refresh_token(data=claims)
     try:
         write_audit_log(
             db,
@@ -399,10 +401,15 @@ def _refuse_if_local_login_off(db: Session, user: User | None) -> None:
         )
 
 
-def _token_claims(user: User) -> dict:
-    """What every token carries: who, and the password generation it was
-    issued under (a reset bumps it and ends the old sessions)."""
-    return {"sub": user.username, "ver": int(user.token_version or 0)}
+def _token_claims(user: User, sid: str | None = None) -> dict:
+    """What every token carries: who, the password generation it was
+    issued under (a reset bumps it and ends the old sessions), and the
+    sign-in it belongs to (``sid``, which a logout ends; services.sessions).
+    A sign-in passes no ``sid`` and gets a new one; a refresh keeps its own."""
+    from services import sessions
+
+    return {"sub": user.username, "ver": int(user.token_version or 0),
+            "sid": sid or sessions.new_sid()}
 
 
 def _mfa_login_required(db: Session, user: User) -> bool:
@@ -574,10 +581,9 @@ async def login_for_access_token(
         db.commit()
 
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data=_token_claims(user), expires_delta=access_token_expires
-    )
-    refresh_token = create_refresh_token(data=_token_claims(user))
+    claims = _token_claims(user)
+    access_token = create_access_token(data=claims, expires_delta=access_token_expires)
+    refresh_token = create_refresh_token(data=claims)
 
     auth_logger.log_action(
         "auth.login_success",
@@ -731,10 +737,9 @@ async def login_with_json(
         db.commit()
 
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data=_token_claims(user), expires_delta=access_token_expires
-    )
-    refresh_token = create_refresh_token(data=_token_claims(user))
+    claims = _token_claims(user)
+    access_token = create_access_token(data=claims, expires_delta=access_token_expires)
+    refresh_token = create_refresh_token(data=claims)
     try:
         write_audit_log(
             db,
@@ -868,9 +873,15 @@ async def refresh_access_token(
         raise credentials_exception
     if int(payload.get("ver") or 0) != int(user.token_version or 0):
         raise credentials_exception                   # password changed since (no ver = 0): sign in again
+    from services import sessions
 
-    new_access_token = create_access_token(data=_token_claims(user))
-    new_refresh_token = create_refresh_token(data=_token_claims(user))
+    if sessions.is_revoked(db, payload.get("sid")):
+        raise credentials_exception                   # signed out of this session
+
+    # The same sign-in carries on: a logout of it ends the new pair too.
+    claims = _token_claims(user, sid=payload.get("sid"))
+    new_access_token = create_access_token(data=claims)
+    new_refresh_token = create_refresh_token(data=claims)
     return {
         "access_token": new_access_token,
         "refresh_token": new_refresh_token,
@@ -878,13 +889,31 @@ async def refresh_access_token(
     }
 
 
+class LogoutRequest(BaseModel):
+    # End every session of the account (every browser and device), not
+    # just this one. API tokens are not sessions and keep working.
+    everywhere: bool = False
+
+
 @router.post("/logout")
 async def logout(
+    body: LogoutRequest | None = Body(None),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
     request: Request = None,
 ):
-    """Stateless logout endpoint. Frontend can call this to record a logout event."""
+    """End this sign-in: its access and refresh tokens are refused from now
+    on, and its event sockets close (services.sessions). With
+    ``everywhere`` every sign-in of the account ends (``token_version``)."""
+    from services import sessions
+
+    everywhere = bool(body and body.everywhere)
+    if everywhere:
+        current_user.token_version = int(current_user.token_version or 0) + 1
+        db.commit()
+    sid = getattr(current_user, "auth_session_id", None)
+    if sid:
+        sessions.revoke(db, sid, current_user.id)
     try:
         write_audit_log(
             db,
@@ -892,7 +921,7 @@ async def logout(
             user_id=current_user.id,
             entity_type="user",
             entity_id=current_user.id,
-            details={"username": current_user.username},
+            details={"username": current_user.username, "everywhere": everywhere},
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
         )

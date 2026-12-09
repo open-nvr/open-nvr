@@ -455,7 +455,7 @@ export function AppShell() {
                   <button
                     role="menuitem"
                     className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_10%,transparent)]"
-                    onClick={logout}
+                    onClick={() => void logout()}
                   >
                     <LogOut size={16} /> {t('header.logout')}
                   </button>

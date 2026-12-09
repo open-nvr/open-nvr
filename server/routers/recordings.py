@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser, get_current_user, verify_token
+from core.auth import get_current_superuser, get_current_user, session_user, verify_token
 from core.config import settings
 from core.database import get_db
 from core.logging_config import recording_logger
@@ -445,9 +445,7 @@ async def _authenticate_request(request: Request, db: Session) -> User | None:
                 # Same route table, permission and camera checks as
                 # core.auth; raises 401/403 itself.
                 return api_tokens.authorize_request(request, db, tok)
-            td = verify_token(tok)
-            if td:
-                user_obj = db.query(User).filter(User.username == td.username).first()
+            user_obj = session_user(db, verify_token(tok))
 
     if user_obj and user_obj.is_active:
         return user_obj

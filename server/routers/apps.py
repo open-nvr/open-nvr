@@ -53,7 +53,7 @@ from pydantic import BaseModel, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser, verify_token
+from core.auth import get_current_active_user, get_current_superuser, session_user, verify_token
 from core.database import get_db
 from core.permissions import RequirePermission
 from models import AppInstallIntent, InstalledApp, User
@@ -658,15 +658,9 @@ def _service_or_user_principal(
             # An API token (HA-101): same route table, permission and
             # camera checks as core.auth. Raises 401/403 itself.
             return api_tokens.authorize_request(request, db, credentials.credentials)
-        token_data = verify_token(credentials.credentials)
-        if token_data is not None:
-            user = (
-                db.query(User)
-                .filter(User.username == token_data.username)
-                .first()
-            )
-            if user is not None and user.is_active:
-                return user
+        user = session_user(db, verify_token(credentials.credentials))
+        if user is not None:
+            return user
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",

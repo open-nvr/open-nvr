@@ -1085,6 +1085,9 @@ class Token(BaseModel):
 class TokenData(BaseModel):
     username: str | None = None
     ver: int | None = None
+    # The sign-in this token belongs to (services.sessions); None on tokens
+    # from before sessions existed.
+    sid: str | None = None
 
 
 class UserLogin(BaseModel):

@@ -23,7 +23,7 @@ Two other doors exist and are *not* this page:
 | Is this a fresh install? | `POST /auth/check-setup` | Returns `needs_setup`, `registration_open` |
 | First administrator | `POST /auth/first-time-setup`, then `POST /auth/first-time-setup/verify` | One-shot, needs the setup token printed by `init_db`. Step 1 sets the password and returns the TOTP secret plus a `setup_session`; step 2 takes that session and a code from the secret, confirms the authenticator, returns the recovery codes and signs the operator in. Until step 2 the account signs in with its password alone and lands on the MFA enrolment wall |
 | Log in | `POST /auth/login` (form) / `POST /auth/login-json` | Returns access + refresh JWTs; MFA-enrolled users pass the TOTP too |
-| Refresh / log out | `POST /auth/refresh`, `POST /auth/logout` | |
+| Refresh / log out | `POST /auth/refresh`, `POST /auth/logout` | A refresh keeps the sign-in's session; logging out ends that session (its access and refresh tokens and its event sockets). `{"everywhere": true}` ends every session of the account. API tokens are not sessions and keep working. |
 | Who am I | `GET /auth/me`, `GET /users/me/permissions` | The second one is what the UI uses to hide controls |
 | MFA | `POST /auth/mfa/setup`, `/mfa/verify` | `/mfa/setup` only before enrolment (409 after); `/mfa/disable` is retired (410) |
 | Your authenticator apps | `GET /auth/mfa/factors`, `POST /auth/mfa/factors/totp`, `POST /auth/mfa/factors/{id}/confirm`, `PATCH`/`DELETE /auth/mfa/factors/{id}` | Several apps per account. Once you have a working one, adding, renaming, turning off or removing needs `current_password` in the body and a code in `X-MFA-Code`; the last working app can't be removed or turned off |
