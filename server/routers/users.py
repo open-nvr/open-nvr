@@ -19,12 +19,15 @@ Users router for user management operations.
 Handles CRUD operations for users with proper authentication and authorization.
 """
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db
+from core.permissions import RequireAnyPermission
 from core.logging_config import main_logger
 from models import Camera, CameraPermission, Permission, User
 from routers.mfa import factor_out
@@ -905,6 +908,55 @@ def get_user_cameras(
         "is_superuser": bool(target.is_superuser),
         "cameras": rows,
     }
+
+
+# ── time-limited access (RBAC P6-4) ──────────────────────────────────────
+
+
+class _Expiry(BaseModel):
+    kind: str
+    key: str
+    expires_at: datetime | None = None
+
+
+@router.get("/{user_id}/access-expiry")
+def get_user_access_expiry(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_VIEW),
+):
+    """What ``user_id`` was given that can carry an end date (overrides,
+    extra roles, camera grants, camera-group access), with the end dates."""
+    from services.access_expiry import list_for
+
+    target = _override_target(db, user_id)
+    return {"user_id": target.id, "items": [e.as_dict() for e in list_for(db, target)]}
+
+
+@router.put("/{user_id}/access-expiry")
+def set_user_access_expiry(
+    user_id: int,
+    body: _Expiry,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireAnyPermission("users.manage", "cameras.assign")),
+):
+    """Set or clear (``expires_at: null``) when one item of the user's access
+    ends. Ending it sooner needs the right to change that item; ending it
+    later or never needs the right to give it. Audited; the server removes
+    the item, and audits that too, once the end date passes."""
+    from services.access_expiry import ExpiryRefusedError, set_expiry
+    from services.api_tokens import is_token_principal
+
+    if is_token_principal(current_user):
+        raise HTTPException(status_code=403, detail="API tokens cannot change access.")
+    target = _override_target(db, user_id)
+    try:
+        entry = set_expiry(db, current_user, target, body.kind, body.key, body.expires_at,
+                           request=request)
+    except ExpiryRefusedError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
+    return entry.as_dict()
 
 
 # ── several roles per user (#1154 step 6) ───────────────────────────────

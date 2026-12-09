@@ -8,6 +8,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Time-limited access (RBAC P6-4).** Users → End dates: give a
+  person's permission overrides, extra roles, camera grants and camera
+  groups an end date (a contractor for one week). The server removes each
+  item within half a minute of its date and records it in the audit log.
+  Ending access sooner needs only the right to change it; keeping it
+  longer needs the right to give it (a deny override that ends gives the
+  permission back, so it counts as giving). Nothing has an end date after
+  upgrade.
 - **Camera groups (RBAC P6-1).** Access Control → Camera groups: named
   sets of cameras ("Floor 2", "Entrances"). Give a group to a role or to a
   person with See, Manage and Hear, and they reach every camera in it,

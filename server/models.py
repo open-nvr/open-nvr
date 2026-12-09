@@ -147,6 +147,8 @@ class UserPermissionOverride(Base):
     allow = Column(Boolean, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
     # Joined: the rule needs the name on every check, never a query each.
     permission = relationship("Permission", lazy="joined")
@@ -170,6 +172,8 @@ class UserExtraRole(Base):
                      nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
 
 class User(Base):
@@ -574,6 +578,8 @@ class CameraPermission(Base):
     # before the column keeps its audio and the additive self-heal can add it.
     can_hear = Column(Boolean, nullable=True, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
     # Relationships
     camera = relationship("Camera", back_populates="permissions")
@@ -1701,6 +1707,8 @@ class CameraGroupAccess(Base):
     can_view = Column(Boolean, nullable=False, default=False, server_default=sa_false())
     can_manage = Column(Boolean, nullable=False, default=False, server_default=sa_false())
     can_hear = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
 
 class RevokedSession(Base):

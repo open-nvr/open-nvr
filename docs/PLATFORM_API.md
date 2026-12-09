@@ -127,6 +127,16 @@ Writes are superuser only and audited (`camera_group.*`); reading needs
 `roles.view`, `users.view` or `cameras.assign`. The access report names
 the group that gave a camera.
 
+**Time-limited access.** `GET /users/{id}/access-expiry` (`users.view`)
+lists what one person was given that can end: `kind` `override` (key: the
+permission), `extra_role`, `camera` or `camera_group` (key: the id), each
+with `expires_at`. `PUT /users/{id}/access-expiry`
+`{"kind", "key", "expires_at"}` sets the end (a future UTC instant) or
+clears it (`null`); audited as `user.access_expiry.set`. Ending sooner
+needs the right to change the item, ending later or never needs the right
+to give it; API tokens are refused. Within 30 s of the date the server
+deletes the item and audits `user.access_expired`.
+
 The catalogue is `resource.action` strings. The ones that gate what a
 developer or integrator usually needs:
 

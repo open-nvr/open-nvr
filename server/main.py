@@ -826,6 +826,18 @@ async def lifespan(app: FastAPI):
 
     spawn_background(background_entity_states(), name="entity-state-publisher")
 
+    # Time-limited access (RBAC P6-4): expired grants, extra roles and
+    # overrides are removed, and audited, within half a minute.
+    async def background_access_expiry():
+        async def _loop():
+            from services.access_expiry import run_forever
+
+            await run_forever()
+
+        await run_consumer_forever("access-expiry sweeper", _loop)
+
+    spawn_background(background_access_expiry(), name="access-expiry-sweeper")
+
     # The camera graph (journey_transition_learning, on by default).
     # learn_transitions had no caller outside its tests, so
     # camera_transitions was empty on every deployment and every

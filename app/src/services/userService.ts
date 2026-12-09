@@ -45,6 +45,10 @@ export const userService = {
   setUserExtraRoles: (userId: number, roleIds: number[]) =>
     api.put(`/api/v1/users/${userId}/roles`, { extra_role_ids: roleIds }),
   userCameras: (userId: number) => api.get(`/api/v1/users/${userId}/cameras`),
+  // Time-limited access (RBAC P6-4): end dates on what one person was given.
+  getUserAccessExpiry: (userId: number) => api.get(`/api/v1/users/${userId}/access-expiry`),
+  setUserAccessExpiry: (userId: number, kind: string, key: string, expiresAt: string | null) =>
+    api.put(`/api/v1/users/${userId}/access-expiry`, { kind, key, expires_at: expiresAt }),
   assignableUsers: (params: { q?: string; limit?: number }) => api.get('/api/v1/users/assignable', { params }),
   setUserMfaFactor: (userId: number, factorId: number, enabled: boolean, mfaCode: string) =>
     api.patch(`/api/v1/users/${userId}/mfa/factors/${factorId}`, { enabled }, { headers: { 'X-MFA-Code': mfaCode } }),
