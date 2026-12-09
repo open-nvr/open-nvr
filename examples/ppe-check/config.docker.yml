@@ -28,4 +28,5 @@ contract_bind_host: "0.0.0.0"
 contract_host: "ppe-check"   # the compose service name
 opennvr_url: "http://opennvr-core:8000"
 kaic_url: "http://opennvr-core:8100"
-kaic_api_key: "${INTERNAL_API_KEY}"
+# kaic_api_key: unset, so the app sends KAI-C its own app key once core
+# says KAI-C takes it, and the site key before that.
