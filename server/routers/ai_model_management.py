@@ -87,6 +87,16 @@ class AIModelResponse(BaseModel):
         from_attributes = True
 
 
+def _require_model_cameras(db: Session, user: User, *camera_ids: int | None) -> None:
+    """A model runs on its assigned camera, so changing or removing it, or
+    pointing it at another camera, configures those cameras: the manage tier
+    on each (services.camera_scope.require_camera)."""
+    from services.camera_scope import require_camera
+
+    for cid in {c for c in camera_ids if c is not None}:
+        require_camera(db, user, cid, "manage", include_binned=True)
+
+
 # Create AI Model
 @router.post("", response_model=AIModelResponse)
 async def create_ai_model(
@@ -130,6 +140,9 @@ async def create_ai_model(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="recording_path is required for recording source type",
             )
+
+        # Running a model on a camera configures that camera: the manage tier.
+        _require_model_cameras(db, current_user, model_data.assigned_camera_id)
 
         # Create model
         ai_model = AIModel(
@@ -359,6 +372,8 @@ async def update_ai_model(
 
         # Update fields
         update_data = model_data.dict(exclude_unset=True)
+        _require_model_cameras(db, current_user, ai_model.assigned_camera_id,
+                               update_data.get("assigned_camera_id"))
         for field, value in update_data.items():
             setattr(ai_model, field, value)
 
@@ -406,6 +421,7 @@ async def delete_ai_model(
             detail=f"AI model with ID {model_id} not found",
         )
 
+    _require_model_cameras(db, current_user, ai_model.assigned_camera_id)
     try:
         model_name = ai_model.name
 
