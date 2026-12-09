@@ -8,6 +8,10 @@
 2. **New permissions** (services.permission_catalog): each is created with
    its backfill, which gives it to every role holding the permission it
    follows (``alerts.sound`` follows ``alerts.view``).
+3. **Enforcement migrations** (services.enforcement_migrations): for each
+   permission newly enforced, the grants and strips that keep yesterday's
+   users working, recorded so an administrator can undo them. After step 2,
+   because a migration's target may be one of the new permissions.
 
 Step 2 reads what step 1 grants, so step 1 goes first. In the other order a
 site upgrading in one jump from before #1155 got ``alerts.sound`` for every
@@ -50,6 +54,13 @@ def run(db: Session) -> None:
                      if source else "")
     except Exception:
         log.warning("Upgrade-path permission seeding failed", exc_info=True)
+        db.rollback()
+    try:
+        from services.enforcement_migrations import run_pending
+
+        run_pending(db)
+    except Exception:
+        log.warning("Enforcement migrations failed", exc_info=True)
         db.rollback()
     try:
         _repair_viewer_alarm_sound(db)

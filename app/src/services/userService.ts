@@ -64,6 +64,10 @@ export const userService = {
   deletePermission: (permissionId: number) => api.delete(`/api/v1/permissions/${permissionId}`),
   getRolePermissions: (roleId: number) => api.get(`/api/v1/permissions/roles/${roleId}`),
   setRolePermissions: (roleId: number, permissionIds: number[]) => api.put(`/api/v1/permissions/roles/${roleId}`, { permission_ids: permissionIds }),
+  getEnforcementMigrations: () => api.get('/api/v1/permissions/enforcement-migrations'),
+  revertEnforcementMigration: (id: string, change?: number) =>
+    api.post(`/api/v1/permissions/enforcement-migrations/${encodeURIComponent(id)}/revert`, null,
+      { params: change === undefined ? {} : { change } }),
 
   // Self
   usersMe: () => api.get('/api/v1/users/me'),
