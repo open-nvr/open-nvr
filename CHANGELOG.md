@@ -8,6 +8,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Vehicle tracks and geotagged detections.** Core consumes
+  `vehicle.pose.v1` into a vehicle camera's track (`vehicle_poses`,
+  30-day retention). `GET /api/v1/vehicles` lists the vehicle cameras with
+  their last pose; `/vehicles/{camera_id}/track` returns the poses over a
+  window and what they add up to (distance, time, highest, deepest);
+  `/vehicles/{camera_id}/findings` returns that camera's detections, each
+  placed by the nearest pose within 3 s (`where: null` when none is that
+  close). Tested end to end on ArduPilot SITL: a flight of about 100 m at
+  20 m read back as 101.5 m, highest 20 m.
+
 - **Drone and ROV positions over MAVLink** (`examples/mavlink-bridge/`)
   and the **`vehicle.pose.v1`** contract. The bridge listens to PX4,
   ArduPilot and ArduSub vehicles (UDP, TCP or a telemetry radio) and
