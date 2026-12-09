@@ -19,13 +19,14 @@ Roles router for listing and retrieving roles.
 Primarily used by admin UI to populate role selectors.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_superuser
 from core.database import get_db
 from models import Role, User
 from schemas import RoleCreate, RoleList, RoleResponse, RoleUpdate
+from services.audit_service import audit_request
 
 router = APIRouter(prefix="/roles", tags=["roles"])
 
@@ -62,6 +63,7 @@ async def get_role(
 @router.post("/", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
 async def create_role(
     payload: RoleCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_superuser),
 ):
@@ -75,6 +77,8 @@ async def create_role(
     db.add(role)
     db.commit()
     db.refresh(role)
+    audit_request(db, request, action="role.create", user_id=current_user.id,
+                  entity_type="role", entity_id=role.id, details={"name": role.name})
     return role
 
 
@@ -82,6 +86,7 @@ async def create_role(
 async def update_role(
     role_id: int,
     payload: RoleUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_superuser),
 ):
@@ -91,6 +96,7 @@ async def update_role(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
+    old_name = role.name
     # If renaming, ensure unique
     if payload.name and payload.name != role.name:
         exists = db.query(Role).filter(Role.name == payload.name).first()
@@ -104,12 +110,19 @@ async def update_role(
         role.description = payload.description
     db.commit()
     db.refresh(role)
+    if role.name != old_name:
+        # A built-in role keeps its key, so code and single sign-on maps
+        # that use the key or the id still find it.
+        audit_request(db, request, action="role.rename", user_id=current_user.id,
+                      entity_type="role", entity_id=role.id,
+                      details={"from": old_name, "to": role.name, "key": role.key})
     return role
 
 
 @router.delete("/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_role(
     role_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_superuser),
 ):
@@ -118,6 +131,11 @@ async def delete_role(
     if not role:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
+        )
+    if role.key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Built-in roles cannot be deleted; rename the role instead.",
         )
     # Prevent deleting if any users hold it, as their primary role or an
     # extra one (#1154 step 6): deleting it would silently take permissions.
@@ -129,6 +147,9 @@ async def delete_role(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot delete role assigned to users",
         )
+    name = role.name
     db.delete(role)
     db.commit()
+    audit_request(db, request, action="role.delete", user_id=current_user.id,
+                  entity_type="role", entity_id=role_id, details={"name": name})
     return None
