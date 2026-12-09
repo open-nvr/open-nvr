@@ -379,6 +379,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before. On upgrade nothing is granted or taken: an Incidents notice names
   the roles and users this reaches, and each can be undone under Settings →
   Permissions.
+- **Network pages follow permissions (RBAC P3, network area).** The camera
+  LAN, firewall rules and the device firewall were for superusers only, and
+  any signed-in user could read the intrusion-detection logs. Roles with
+  *See network* (`network.view`) now see all four, and roles with *Manage
+  network* (`network.manage`) change the camera LAN, isolate cameras, edit
+  firewall rules and approve or block devices. The Alerts page shows its
+  intrusion-detection tab only to `network.view`. On upgrade
+  `network.view` stays where it was, and an Incidents notice names who
+  holds it; `network.manage`, which gated nothing before, is taken from
+  every role but the administrator's. Each change can be undone under
+  Settings → Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

@@ -85,6 +85,18 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="p3-settings-manage", permission="settings.manage",
         what="change WebRTC, media source, uplink and Live View layout settings",
         announce=True),
+    # P3 network: camera LAN, firewall rules and the device firewall were
+    # superuser-only, the intrusion-detection logs any signed-in user's.
+    # network.view (Operator holds it) now reads them. network.manage gated
+    # nothing until now, so it is taken from every role but admin (with a
+    # one-click restore) rather than reaching roles that carried it idle.
+    EnforcementMigration(
+        id="p3-network-view", permission="network.view",
+        what="see the camera LAN, firewall rules, the device firewall and "
+             "intrusion-detection logs", announce=True),
+    EnforcementMigration(
+        id="p3-network-manage", permission="network.manage",
+        what="change the camera LAN, firewall rules and the device firewall", strip=True),
 )
 
 

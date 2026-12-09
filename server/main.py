@@ -33,6 +33,9 @@ from core.config import settings
 # (ONVIF camera control and Suricata intrusion logs/stream were previously open).
 from dependencies import get_current_active_user
 
+# Intrusion-detection logs need network.view (RBAC P3).
+from core.permissions import RequirePermission
+
 # Auto-provision imports
 from core.database import SessionLocal, init_db, mark_schema_ready, schema_ready, wait_for_database
 
@@ -1243,12 +1246,14 @@ app.include_router(compliance.router, prefix=settings.api_prefix)
 app.include_router(
     suricata_logs,
     prefix=settings.api_prefix,
-    dependencies=[Depends(get_current_active_user)],
+    # Intrusion-detection logs are network security data (RBAC P3).
+    dependencies=[Depends(RequirePermission("network.view"))],
 )
 app.include_router(
     suricata_stream,
     prefix=settings.api_prefix,
-    dependencies=[Depends(get_current_active_user)],
+    # Intrusion-detection logs are network security data (RBAC P3).
+    dependencies=[Depends(RequirePermission("network.view"))],
 )
 app.include_router(system, prefix=settings.api_prefix)
 app.include_router(events_router, prefix=settings.api_prefix)
