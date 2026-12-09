@@ -189,7 +189,7 @@ def get_assignable_users(
     current_user: User = Depends(get_current_active_user),
 ):
     """Active users someone may give camera access to: id and name only.
-    For superusers, camera owners and holders of cameras.assign, who could
+    For superusers, camera creators and holders of cameras.assign, who could
     not search the full user list (superuser-only) to pick a user (#1154)."""
     from services.camera_grants import may_assign_anywhere
 
@@ -373,6 +373,8 @@ def update_user(
         except OverrideRefusedError as e:
             raise HTTPException(status_code=e.status_code, detail=str(e)) from e
         db.refresh(user)
+    if user_update.password and user.id != current_user.id:
+        _suspend_tokens(db, request, current_user, user.id, "password_reset")
     try:
         write_audit_log(
             db,
@@ -405,6 +407,26 @@ def _check_role(db: Session, current_user: User, role_id: int) -> None:
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
     delegation.check_role_assignable(db, current_user, role)
+
+
+def _suspend_tokens(db: Session, request: Request | None, actor: User, target_id: int,
+                    reason: str) -> None:
+    """An administrator reset someone's password or two-factor sign-in:
+    suspend that user's API tokens until they resume them (D17)."""
+    from services.api_tokens import suspend_user_tokens
+
+    ids = suspend_user_tokens(db, target_id, reason)
+    if ids:
+        try:
+            write_audit_log(
+                db, action="api_token.suspend", user_id=actor.id,
+                entity_type="user", entity_id=target_id,
+                details={"reason": reason, "token_ids": ids},
+                ip=request.client.host if request and request.client else None,
+                user_agent=request.headers.get("user-agent") if request else None,
+            )
+        except Exception as e:
+            main_logger.warning(f"Failed to write audit log (api_token.suspend): {e}")
 
 
 def _require_mfa_code(current_user: User, mfa_code: str | None) -> None:
@@ -600,6 +622,7 @@ async def reset_user_mfa(
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (mfa.admin_reset): {e}")
     delegation.notify(db, current_user, "mfa.admin_reset", target)
+    _suspend_tokens(db, request, current_user, target.id, "mfa_reset")
 
     notified = False
     if target.email:
@@ -821,8 +844,8 @@ def get_user_cameras(
     """One user's access to each camera (#1154, step 4): their grant and
     what they can actually do once their permissions are counted too.
 
-    Superusers see every camera; a camera owner or a holder of
-    cameras.assign sees the cameras they may give access to. ``may_give``
+    Superusers see every camera; a holder of cameras.assign, or the
+    person who added a camera (while they manage it), sees the cameras they may give access to. ``may_give``
     is the most the caller may turn on there."""
     from core.permissions import user_has_permission
     from services.camera_audio import audible_camera_ids
@@ -873,7 +896,7 @@ def get_user_cameras(
                 "manage": may_manage and (manageable is None or c.id in manageable),
                 "hear": c.id in audible,
             },
-            "editable": not own and not target.is_superuser and c.owner_id != target.id,
+            "editable": not own and not target.is_superuser,
             "may_give": {"view": top.view, "manage": top.manage, "hear": top.hear},
         })
     return {

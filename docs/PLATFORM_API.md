@@ -108,6 +108,14 @@ and after are all theirs — never `full_access`. A role single sign-on
 gives (default role or role map) is renamed or deleted only by a
 superuser. Deleting a custom permission row stays superuser-only.
 
+A role may also hold **every camera**, including ones added later, per
+tier: `PUT /roles/{role_id}/cameras` with `{"view", "manage", "hear"}`
+(superuser only; audited as `role.cameras`). Each works like a grant on
+every camera; what the role may do there still comes from its
+permissions. The flags (`all_cameras_view`, `all_cameras_manage`,
+`all_cameras_hear`) come back on every role, and count for extra roles
+too. All are off after upgrade.
+
 The catalogue is `resource.action` strings. The ones that gate what a
 developer or integrator usually needs:
 
@@ -134,11 +142,23 @@ A superuser implicitly holds every permission.
 
 | | Route | Who |
 |---|---|---|
-| Create | `POST /cameras/` | `cameras.manage`; the creator becomes the camera's **owner** |
+| Create | `POST /cameras/` | `cameras.manage`; the creator gets a view+manage grant on it |
 | List / read | `GET /cameras/`, `GET /cameras/{id}` | scoped — see below |
-| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | owner, `can_manage` grantee, or superuser |
-| Discover | `GET /cameras/by-ip/{ip}`, `POST /cameras/{id}/test-connection`, `POST /cameras/{id}/probe-transport` | |
-| Streams | `GET /cameras/{id}/stream/urls`, `GET /cameras/{id}/snapshot`, PTZ routes | |
+| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | `cameras.manage` + the camera at the manage tier |
+| Discover | `GET /cameras/by-ip/{ip}` | signed in |
+| Connection and transport | `POST /cameras/{id}/test-connection`, `POST /cameras/{id}/probe-transport`, `PUT /cameras/{id}/transport-security`, `POST /cameras/{id}/provision-mediamtx` | `cameras.manage` + manage tier |
+| Media server status | `GET /cameras/{id}/mediamtx-status` | `cameras.view` + view tier |
+| Streams | `GET /cameras/{id}/stream/urls`, `GET /cameras/{id}/snapshot` | `live.view` + view tier |
+| PTZ | `/cameras/{id}/ptz/*` | `ptz.control` + manage tier |
+
+Each per-camera route checks two layers: the permission for the action,
+and the camera at a **tier**. *View*: a `can_view` grant, a role with
+every camera to see, or a superuser. *Manage*: a `can_manage` grant, a
+role with every camera to manage, or a superuser. *Hear*: sight, then
+`can_hear` on the grant or a role with every camera to hear. An
+API token reaches only the cameras in its allow-list, within its
+owner's. `GET /cameras/{id}/permissions/check?require_manage=` answers
+the same question.
 | Skills | `GET /cameras/assignable-skills`; `assignments` on create/update | `cameras.manage` |
 
 ### Assignments — what a camera *does*
@@ -153,12 +173,17 @@ id itself) — [CAMERA_ASSIGNMENTS.md](CAMERA_ASSIGNMENTS.md),
 
 ### Per-camera access — who may *see* a camera
 
-Every camera has an owner; other users see it only through a grant.
+Access to a camera comes from a grant, or from a role that holds every
+camera (see *Roles*). The camera's `owner_id`
+records who added it and gives nothing by itself: adding a camera writes
+its creator an ordinary view+manage grant, which an administrator can
+lower or revoke like any other. Upgrading converts each existing owner
+into that grant (migration `d3e5f7a9b1c2`), so nobody loses access.
 
 | | Route |
 |---|---|
 | Grant / update | `POST /cameras/{id}/permissions` — `{"user_id", "can_view", "can_manage", "can_hear"}` |
-| List grants | `GET /cameras/{id}/permissions` |
+| List grants | `GET /cameras/{id}/permissions` — grant rows only; `is_owner` marks the person who added the camera |
 | Revoke | `DELETE /cameras/{id}/permissions/{user_id}` |
 | One user's access to every camera | `GET /users/{user_id}/cameras` — per camera: `grant`, `effective` (`view`, `live`, `manage`, `hear` once the user's permissions count too), `editable`, `may_give` |
 | Users one may give access to | `GET /users/assignable?q=` — active users, `id` and names only |
@@ -166,8 +191,8 @@ Every camera has an owner; other users see it only through a grant.
 | Cameras I may hear | `GET /streams/audio-access` — `{"camera_ids": [...]}` |
 
 Granting, changing, listing and revoking are open to a superuser, the
-camera's owner, or a holder of `cameras.assign` who manages that camera
-(owns it or has a `can_manage` grant). Nobody turns on a right they lack
+person who added the camera while they still manage it, or a holder of
+`cameras.assign` who manages that camera (has a `can_manage` grant). Nobody turns on a right they lack
 on that camera themselves (`can_view` on a camera they cannot see,
 `can_hear` on one they cannot hear: 403), and only a superuser changes
 their own grants. Keeping or removing a right is never refused.
@@ -175,8 +200,8 @@ their own grants. Keeping or removing a right is never refused.
 `can_hear` lets the user hear the camera's audio, if their
 role also holds `live.audio`; otherwise the dashboard plays the camera muted
 and hides its sound controls. Left out, a new grant gets `true` when the
-assigner may hear the camera, and an existing grant keeps its value. The owner and administrators pass the
-`can_hear` check on every camera they can see, and an administrator can turn
+assigner may hear the camera, and an existing grant keeps its value. Administrators pass the
+`can_hear` check on every camera, and an administrator can turn
 a camera's audio off for everyone with `audio_enabled` on `PUT /cameras/{id}`.
 This is a dashboard setting: the stream URLs still carry the audio track.
 
@@ -184,7 +209,7 @@ The scope this produces is applied
 everywhere a camera appears — timeline, recordings, occupancy, alerts,
 app config and state — and is forwarded to apps as the signed user
 context ([APP_SURFACES.md §5](APP_SURFACES.md)). Superusers see all
-cameras; owner-less cameras are superuser-only.
+cameras; a camera nobody holds a grant on is superuser-only.
 
 ## 4. Apps and licences — `/apps`
 

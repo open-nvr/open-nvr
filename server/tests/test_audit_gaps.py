@@ -110,14 +110,12 @@ class _DB:
 
 
 def _ptz_setup(monkeypatch):
-    from routers import cameras as cameras_router
-    from services.camera_service import CameraService
     import services.ptz_service as ptz
+    from routers import cameras as cameras_router
 
     cam = types.SimpleNamespace(id=3, username="u", password="p",
                                 ip_address="192.0.2.3", port=80)
-    monkeypatch.setattr(CameraService, "get_camera_by_id",
-                        staticmethod(lambda db, cid, uid: cam))
+    monkeypatch.setattr(cameras_router, "_camera_at", lambda db, user, cid, tier: cam)
 
     async def _ok(**kw):
         return {"success": True, "camera_id": kw["camera_id"]}
