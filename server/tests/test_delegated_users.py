@@ -190,3 +190,11 @@ def test_superuser_unchanged_with_the_switch_off(ctx):
     r = ctx.client.put(f"/api/v1/users/{ctx.uid['wilma']}", json={"first_name": "W"},
                        headers=ctx.jwt("admin"))
     assert r.status_code == 200, r.text
+
+
+def test_my_permissions_says_whether_delegation_is_on(ctx):
+    me = ctx.client.get("/api/v1/users/me/permissions", headers=ctx.jwt("dee")).json()
+    assert me["delegated_admin"] is False and "users.manage" in me["permissions"]
+    _switch(ctx, True)
+    me = ctx.client.get("/api/v1/users/me/permissions", headers=ctx.jwt("dee")).json()
+    assert me["delegated_admin"] is True

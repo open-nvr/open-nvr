@@ -21,6 +21,8 @@ import { KeyRound, Trash2, UserCheck, UserPlus, UserCog } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
+import { DelegationSwitch } from './DelegationSwitch'
 import { useTranslation } from '../../i18n'
 import { Modal } from '../../components/Modal'
 import { Switch } from '../../components/ui/Switch'
@@ -107,7 +109,14 @@ export function UsersManager() {
   const [formMfaCode, setFormMfaCode] = useState('')
   const [roles, setRoles] = useState<Role[]>([])
 
-  const canAdmin = !!me?.is_superuser
+  const { hasPermission } = usePermissions()
+  // A superuser, or (with delegated administration on) users.view to see
+  // people and users.manage to change those below you. The server decides
+  // who is below; these only hide what it would refuse anyway.
+  const isSuper = !!me?.is_superuser
+  const canAdmin = hasPermission('users.view')
+  const canManage = hasPermission('users.manage')
+  const canTouch = (u: User) => isSuper || (canManage && !u.is_superuser && u.id !== me?.id)
   const isActiveView = userView === 'active'
 
   useEffect(() => {
@@ -268,7 +277,7 @@ export function UsersManager() {
   }
 
   if (!canAdmin) {
-    return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
+    return <div className="text-sm text-[var(--warn)]">{isSuper ? t('admin.only') : t('admin.needsPermission', { perm: 'users.view' })}</div>
   }
 
   const totalPages = Math.max(1, Math.ceil(total / limit))
@@ -276,13 +285,14 @@ export function UsersManager() {
 
   return (
     <div className="space-y-3">
+      {isSuper && <DelegationSwitch />}
       <div className="flex items-center gap-2">
         <h2 className="text-base font-semibold">{t('admin.users')}</h2>
         <div className="ml-auto flex items-center gap-2 text-sm">
           <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }}>
             {[10, 20, 50].map(n => <option key={n} value={n}>{n}/page</option>)}
           </select>
-          <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={() => { setShowCreateDialog(true); setEditing(null); resetForm(); setError(null) }}>{t('admin.addUser')}</button>
+          {canManage && <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={() => { setShowCreateDialog(true); setEditing(null); resetForm(); setError(null) }}>{t('admin.addUser')}</button>}
         </div>
       </div>
 
@@ -347,9 +357,9 @@ export function UsersManager() {
                   {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                 </select>
               </label>
-              <label className="flex items-center gap-2 mt-5 text-sm" title="A superuser holds every permission and sees every camera, regardless of role">
+              {isSuper && <label className="flex items-center gap-2 mt-5 text-sm" title="A superuser holds every permission and sees every camera, regardless of role">
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_superuser} onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })} /> Superuser
-              </label>
+              </label>}
               {form.is_superuser && (
                 <label className="flex flex-col gap-1">
                   <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you' : 'Your MFA code'} * (required to create a superuser)</span>
@@ -431,9 +441,9 @@ export function UsersManager() {
               <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot deactivate your own account' : !editing.is_active ? 'Use the Activate button to reactivate (requires MFA code)' : undefined}>
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} disabled={me?.id === editing.id || !editing.is_active} /> Active
               </label>
-              <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot change your own superuser status' : 'A superuser holds every permission and sees every camera, regardless of role'}>
+              {isSuper && <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot change your own superuser status' : 'A superuser holds every permission and sees every camera, regardless of role'}>
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_superuser} onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })} disabled={me?.id === editing.id} /> Superuser
-              </label>
+              </label>}
               <label className="flex flex-col gap-1 col-span-2">
                 <span className="text-xs text-[var(--text-dim)]">{t('admin.newPassword')}</span>
                 <input type="password" autoComplete="new-password" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder={t('admin.newPasswordHint')} value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} minLength={8} />
@@ -597,28 +607,29 @@ export function UsersManager() {
                       checked={u.alarm_sound_enabled !== false}
                       onChange={(on) => void setAlarmSound(u, on)}
                       label={t('admin.alarmSoundFor', { user: u.username })}
+                      disabled={!canTouch(u)}
                     />
                   )}
                 </td>
                 <td className="p-2 space-x-2">
-                  <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>
+                  {canTouch(u) && <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>}
                   {!u.is_superuser && (
                     <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userPerms.openHelp')} onClick={() => { setPermsUser(u); setError(null) }} data-testid={`user-perms-${u.id}`}>{t('userPerms.open')}</button>
                   )}
                   {!u.is_superuser && (
                     <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userCams.openHelp')} onClick={() => { setCamsUser(u); setError(null) }} data-testid={`user-cams-${u.id}`}>{t('userCams.open')}</button>
                   )}
-                  {isActiveView ? (
+                  {!canTouch(u) ? null : isActiveView ? (
                     me?.id !== u.id && (
                       <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)]" onClick={() => { setConfirmAction({ kind: 'delete', user: u }); setMfaCode(''); setError(null) }}>Delete</button>
                     )
                   ) : (
                     <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--ok)_45%,var(--border))] bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)]" onClick={() => { setConfirmAction({ kind: 'activate', user: u }); setMfaCode(''); setError(null) }}>{t('admin.activateUser')}</button>
                   )}
-                  {me?.id !== u.id && u.mfa_enabled && !isSsoOnly(u) && (
+                  {canTouch(u) && me?.id !== u.id && u.mfa_enabled && !isSsoOnly(u) && (
                     <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title="Their authenticator apps: turn one off, remove it, or reset all" onClick={() => { setMfaUser(u); setError(null) }}>2FA…</button>
                   )}
-                  {!isActiveView && me?.id !== u.id && (
+                  {isSuper && !isActiveView && me?.id !== u.id && (
                     <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)]" onClick={() => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }}>Delete permanently</button>
                   )}
                 </td>
