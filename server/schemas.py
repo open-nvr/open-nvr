@@ -806,6 +806,9 @@ class MfaAdminFactorPatch(BaseModel):
 # Response schemas
 class RoleResponse(RoleBase):
     id: int
+    #: Set for the built-in roles (admin, operator, viewer): stable across
+    #: renames, and such a role cannot be deleted.
+    key: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
 
