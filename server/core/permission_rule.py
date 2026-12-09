@@ -26,6 +26,7 @@ is about the person.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import NamedTuple
 
 #: The role permission that stands for every permission.
 WILDCARD = "full_access"
@@ -63,17 +64,43 @@ def overrides(user) -> dict[str, bool]:
     return out
 
 
-def holds(user, permission: str) -> bool:
-    """True if the signed-in ``user`` holds ``permission``."""
+class Decision(NamedTuple):
+    """Whether a user holds a permission, and what decided it.
+
+    ``source`` is one of ``superuser``, ``override`` (a per-user allow or
+    deny), ``role`` (a role holds the permission itself), ``wildcard`` (a
+    role holds ``full_access``), ``wildcard_denied`` (``full_access`` on a
+    role, cancelled by a deny override on it) or ``none``. ``roles`` names
+    the roles that gave it, for ``role`` and ``wildcard``."""
+
+    allowed: bool
+    source: str
+    roles: tuple[str, ...] = ()
+
+
+def explain(user, permission: str) -> Decision:
+    """The rule above, step by step, saying which step decided."""
     if getattr(user, "is_superuser", False):
-        return True
+        return Decision(True, "superuser")
     own = overrides(user)
     if permission in own and not (permission == WILDCARD and own[permission]):
-        return own[permission]
-    names = role_permission_names(user)
-    if permission in names:
-        return True
-    return WILDCARD in names and own.get(WILDCARD) is not False
+        return Decision(own[permission], "override")
+    giving = tuple(getattr(r, "name", "") for r in roles_of(user)
+                   if permission in {p.name for p in (getattr(r, "permissions", None) or [])})
+    if giving:
+        return Decision(True, "role", giving)
+    wild = tuple(getattr(r, "name", "") for r in roles_of(user)
+                 if WILDCARD in {p.name for p in (getattr(r, "permissions", None) or [])})
+    if wild:
+        if own.get(WILDCARD) is False:
+            return Decision(False, "wildcard_denied", wild)
+        return Decision(True, "wildcard", wild)
+    return Decision(False, "none")
+
+
+def holds(user, permission: str) -> bool:
+    """True if the signed-in ``user`` holds ``permission``."""
+    return explain(user, permission).allowed
 
 
 def effective_permissions(user, catalogue: Iterable[str]) -> list[str]:
