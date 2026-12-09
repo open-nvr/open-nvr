@@ -190,3 +190,12 @@ may view and manage). The SDK verifies it against `sha256(app key)` and
 exposes it as `current_user()` — see
 [APP_SURFACES.md](APP_SURFACES.md#who-is-asking-current_user). No key
 issued → no identity forwarded.
+
+The token is a versioned contract (claim `v`). Version 2 adds
+`permissions`: every permission the operator holds, after their role and
+their own allow/deny. Ask `current_user().has_permission("apps.install")`
+rather than checking `is_superuser`, so an administrator can hand one
+person one power without making them a superuser. The contract only gains
+claims: an app built for version 1 keeps working, and an app built for
+version 2 that runs against an older core sees `permissions` as `None`,
+where `has_permission` answers with the superuser flag.
