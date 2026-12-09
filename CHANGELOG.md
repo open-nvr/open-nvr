@@ -8,6 +8,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Camera groups (RBAC P6-1).** Access Control → Camera groups: named
+  sets of cameras ("Floor 2", "Entrances"). Give a group to a role or to a
+  person with See, Manage and Hear, and they reach every camera in it,
+  including cameras added to the group later; what they may do there still
+  comes from their permissions. Superusers change groups, and every change
+  is audited. The access report names the group behind each right. A new
+  feature: nothing changes on upgrade.
 - **Access report (RBAC P6-2).** Access Control → Access report answers
   the two questions an auditor asks: who can see, watch live, play back,
   hear or manage a camera, and what a person can do. Each right names what

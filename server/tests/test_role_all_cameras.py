@@ -142,8 +142,8 @@ def test_explain_names_the_role(ctx):
     try:
         u = s.query(ctx.models.User).filter_by(username="rhea").one()
         cam = s.get(ctx.models.Camera, 1)
-        assert camera_scope.explain_camera(s, u, cam, "manage") == (True, "role")
-        assert camera_scope.explain_camera(s, u, cam, "view") == (False, "none")
+        assert camera_scope.explain_camera(s, u, cam, "manage")[:2] == (True, "role")
+        assert camera_scope.explain_camera(s, u, cam, "view")[:2] == (False, "none")
     finally:
         s.close()
 

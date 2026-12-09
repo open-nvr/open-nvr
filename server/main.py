@@ -86,6 +86,7 @@ from routers import (
     cloud_streaming,
     compliance,
     access_report,
+    camera_groups,
     events as events_router,
     firmware as firmware_router,
     integrations,
@@ -1245,6 +1246,8 @@ app.include_router(cloud_inference.router, prefix=settings.api_prefix)
 app.include_router(compliance.router, prefix=settings.api_prefix)
 # Who can do what, and why (RBAC P6-2), under audit.view.
 app.include_router(access_report.router, prefix=settings.api_prefix)
+# Named sets of cameras that roles and people reach per tier (RBAC P6-1).
+app.include_router(camera_groups.router, prefix=settings.api_prefix)
 
 app.include_router(
     suricata_logs,

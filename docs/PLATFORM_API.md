@@ -116,6 +116,17 @@ permissions. The flags (`all_cameras_view`, `all_cameras_manage`,
 `all_cameras_hear`) come back on every role, and count for extra roles
 too. All are off after upgrade.
 
+**Camera groups** (`/camera-groups`) are named sets of cameras. A role
+(`PUT /camera-groups/{id}/roles/{role_id}`) or a person
+(`PUT /camera-groups/{id}/users/{user_id}`) is given a group with
+`{"view", "manage", "hear"}` (hear needs view; all false takes it away)
+and reaches every camera in it, including cameras added later, like a
+grant on each. `POST /camera-groups/`, `PUT /camera-groups/{id}`
+(`name`, `description`, `camera_ids`) and `DELETE /camera-groups/{id}`.
+Writes are superuser only and audited (`camera_group.*`); reading needs
+`roles.view`, `users.view` or `cameras.assign`. The access report names
+the group that gave a camera.
+
 The catalogue is `resource.action` strings. The ones that gate what a
 developer or integrator usually needs:
 

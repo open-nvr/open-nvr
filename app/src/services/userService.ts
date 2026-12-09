@@ -63,6 +63,18 @@ export const userService = {
   // Every camera, including ones added later, per tier (superuser only).
   setRoleCameras: (roleId: number, tiers: { view: boolean; manage: boolean; hear: boolean }) =>
     api.put(`/api/v1/roles/${roleId}/cameras`, tiers),
+  // Camera groups (RBAC P6-1): named sets of cameras that roles and people
+  // reach per tier. Changing them is superuser-only.
+  getCameraGroups: () => api.get('/api/v1/camera-groups/'),
+  createCameraGroup: (body: { name: string; description?: string; camera_ids: number[] }) =>
+    api.post('/api/v1/camera-groups/', body),
+  updateCameraGroup: (groupId: number, body: { name?: string; description?: string; camera_ids?: number[] }) =>
+    api.put(`/api/v1/camera-groups/${groupId}`, body),
+  deleteCameraGroup: (groupId: number) => api.delete(`/api/v1/camera-groups/${groupId}`),
+  setCameraGroupRole: (groupId: number, roleId: number, tiers: { view: boolean; manage: boolean; hear: boolean }) =>
+    api.put(`/api/v1/camera-groups/${groupId}/roles/${roleId}`, tiers),
+  setCameraGroupUser: (groupId: number, userId: number, tiers: { view: boolean; manage: boolean; hear: boolean }) =>
+    api.put(`/api/v1/camera-groups/${groupId}/users/${userId}`, tiers),
 
   // Permissions
   getPermissions: () => api.get('/api/v1/permissions/'),

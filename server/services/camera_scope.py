@@ -115,6 +115,7 @@ def visible_camera_ids(db: Session, user) -> set[int] | None:
     if "view" in role_wide_tiers(user):
         return _all_camera_ids(db)
     from models import Camera, CameraPermission
+    from services.camera_groups import group_camera_ids
 
     granted = (
         db.query(Camera.id)
@@ -122,7 +123,8 @@ def visible_camera_ids(db: Session, user) -> set[int] | None:
         .filter(CameraPermission.user_id == user.id,
                 CameraPermission.can_view == True)  # noqa: E712
     )
-    return {row[0] for row in granted.all()}
+    # Camera groups (RBAC P6-1) given to the person or one of their roles.
+    return {row[0] for row in granted.all()} | group_camera_ids(db, user, "view")
 
 
 def manageable_camera_ids(db: Session, user) -> set[int] | None:
@@ -141,6 +143,7 @@ def manageable_camera_ids(db: Session, user) -> set[int] | None:
     if "manage" in role_wide_tiers(user):
         return _all_camera_ids(db)
     from models import Camera, CameraPermission
+    from services.camera_groups import group_camera_ids
 
     granted = (
         db.query(Camera.id)
@@ -148,7 +151,7 @@ def manageable_camera_ids(db: Session, user) -> set[int] | None:
         .filter(CameraPermission.user_id == user.id,
                 CameraPermission.can_manage == True)  # noqa: E712
     )
-    return {row[0] for row in granted.all()}
+    return {row[0] for row in granted.all()} | group_camera_ids(db, user, "manage")
 
 
 def can_view_camera(db: Session, user, camera_id: int) -> bool:
@@ -169,12 +172,15 @@ TIERS = ("view", "manage", "hear")
 
 class CameraDecision(NamedTuple):
     """Whether a user reaches a camera at a tier, and why: ``superuser``,
-    ``role`` (a role's every-camera tier), ``grant``, ``audio_off_for_user`` (a grant that sees but does
+    ``role`` (a role's every-camera tier), ``group`` (a camera group
+    given to the person or a role; ``via`` names it), ``grant``, ``audio_off_for_user`` (a grant that sees but does
     not hear), ``token_allow_list`` (an API token not listing the camera),
     or ``none``."""
 
     allowed: bool
     source: str
+    #: For ``group``: the camera group's name.
+    via: str = ""
 
 
 def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecision:
@@ -196,6 +202,7 @@ def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecis
     if _is_superuser(user):
         return CameraDecision(True, "superuser")
     from models import CameraPermission
+    from services.camera_groups import group_giving
 
     wide = role_wide_tiers(user)
     if tier in ("view", "manage") and tier in wide:
@@ -204,16 +211,26 @@ def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecis
              .filter(CameraPermission.user_id == user.id,
                      CameraPermission.camera_id == camera.id).first())
     if tier == "manage":
-        managed = grant is not None and bool(grant.can_manage)
-        return CameraDecision(managed, "grant" if managed else "none")
+        if grant is not None and bool(grant.can_manage):
+            return CameraDecision(True, "grant")
+        group = group_giving(db, user, camera.id, "manage")
+        return CameraDecision(True, "group", group) if group else CameraDecision(False, "none")
     granted_view = grant is not None and bool(grant.can_view)
     if tier == "view":
-        return CameraDecision(granted_view, "grant" if granted_view else "none")
-    # hear: sight first (role or grant), then sound (role or the grant).
-    if not (granted_view or "view" in wide):
+        if granted_view:
+            return CameraDecision(True, "grant")
+        group = group_giving(db, user, camera.id, "view")
+        return CameraDecision(True, "group", group) if group else CameraDecision(False, "none")
+    # hear: sight first (role, grant or group), then sound (role, group or
+    # the grant).
+    group_view = group_giving(db, user, camera.id, "view")
+    if not (granted_view or "view" in wide or group_view):
         return CameraDecision(False, "none")
     if "hear" in wide:
         return CameraDecision(True, "role")
+    group_hear = group_giving(db, user, camera.id, "hear")
+    if group_hear:
+        return CameraDecision(True, "group", group_hear)
     if not granted_view:
         return CameraDecision(False, "none")
     if grant.can_hear is False:

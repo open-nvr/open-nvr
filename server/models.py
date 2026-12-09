@@ -1659,6 +1659,50 @@ class TenantQuota(Base):
     )
 
 
+class CameraGroup(Base):
+    """A named set of cameras ("Floor 2", "Entrances", RBAC P6-1). Roles and
+    people given the group reach every camera in it at the tiers of their
+    CameraGroupAccess row, like a grant on each, including cameras added to
+    the group later. The permission for the action still comes from roles."""
+
+    __tablename__ = "camera_groups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False, unique=True)
+    description = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CameraGroupMember(Base):
+    """A camera in a group."""
+
+    __tablename__ = "camera_group_members"
+
+    group_id = Column(Integer, ForeignKey("camera_groups.id", ondelete="CASCADE"), primary_key=True)
+    camera_id = Column(Integer, ForeignKey("cameras.id", ondelete="CASCADE"), primary_key=True,
+                       index=True)
+
+
+class CameraGroupAccess(Base):
+    """A role's or a person's tiers on every camera of a group: exactly one
+    of ``role_id`` and ``user_id`` is set."""
+
+    __tablename__ = "camera_group_access"
+    __table_args__ = (
+        UniqueConstraint("group_id", "role_id", name="uq_camera_group_role"),
+        UniqueConstraint("group_id", "user_id", name="uq_camera_group_user"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    group_id = Column(Integer, ForeignKey("camera_groups.id", ondelete="CASCADE"), nullable=False,
+                      index=True)
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="CASCADE"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    can_view = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_manage = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_hear = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+
+
 class RevokedSession(Base):
     """A signed-in session that was ended (logout): its access and refresh
     tokens carry this ``sid`` and are refused until they would have expired

@@ -23,6 +23,7 @@ import { PermissionsManager } from './settings/PermissionsManager'
 import { PasswordPolicy } from './settings/PasswordPolicy'
 import { AuthenticationSettings } from './settings/AuthenticationSettings'
 import { AccessReport } from './settings/AccessReport'
+import { CameraGroupsManager } from './settings/CameraGroupsManager'
 import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation } from '../i18n'
 
@@ -33,6 +34,7 @@ export function AccessControl() {
     { key: 'users', label: t('admin.users') },
     { key: 'roles', label: t('admin.roles') },
     { key: 'permissions', label: t('admin.permissions') },
+    { key: 'camera-groups', label: t('cameraGroups.tab') },
     { key: 'password-policy', label: t('admin.passwordPolicy') },
     { key: 'authentication', label: t('admin.authentication') },
     // Who can do what, and why: for auditors (audit.view).
@@ -71,6 +73,8 @@ export function AccessControl() {
           <PasswordPolicy />
         ) : active === 'authentication' ? (
           <AuthenticationSettings />
+        ) : active === 'camera-groups' ? (
+          <CameraGroupsManager />
         ) : active === 'access-report' ? (
           <AccessReport />
         ) : (

@@ -78,7 +78,7 @@ def test_sources(env):  # noqa: F811
         granted = next(c for c, v in cams.items() if not v[0] and v[1] and v[3] is False)
         cam = lambda c: s.get(env.models.Camera, c)  # noqa: E731
         assert camera_scope.explain_camera(s, admin, cam(owned)).source == "superuser"
-        assert camera_scope.explain_camera(s, pat, cam(owned)) == (False, "none")
+        assert camera_scope.explain_camera(s, pat, cam(owned))[:2] == (False, "none")
         assert camera_scope.explain_camera(s, pat, cam(granted)).source == "grant"
         assert camera_scope.explain_camera(s, pat, cam(granted), "hear").source == "audio_off_for_user"
         with pytest.raises(ValueError):
