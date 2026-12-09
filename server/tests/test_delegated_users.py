@@ -70,6 +70,18 @@ def test_switch_is_superuser_only_and_lists_all_access_people(ctx):
     assert _switch(ctx, True)["enabled"] is True
 
 
+def test_switch_lists_who_gains_administration_with_it(ctx):
+    """users.*, roles.* and permissions.manage did nothing for these people
+    until now; the superuser sees who holds them, and which, before turning
+    delegation on. Full-access holders are listed separately."""
+    view = ctx.client.get("/api/v1/admin/delegation", headers=ctx.jwt("admin")).json()
+    held = {p["username"]: p["permissions"] for p in view["administering_people"]}
+    assert held["dee"] == ["users.view", "users.manage"]
+    assert held["peer"] == ["users.view", "users.manage"]
+    assert "low" not in held and "wide" not in held
+    assert "wilma" not in held and "admin" not in held
+
+
 # ── reading ────────────────────────────────────────────────────────────
 
 def test_users_view_lists_people(ctx):

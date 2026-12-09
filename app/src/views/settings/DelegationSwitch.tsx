@@ -13,6 +13,9 @@ import { Switch } from '../../components/ui/Switch'
 type Delegation = {
   enabled: boolean
   all_access_people: { id: number; username: string; role: string | null; single_sign_on: boolean }[]
+  /** Hold users.*, roles.* or permissions.manage without full access (an
+   *  older server leaves it out). */
+  administering_people?: { id: number; username: string; role: string | null; permissions: string[] }[]
 }
 
 /**
@@ -63,6 +66,14 @@ export function DelegationSwitch() {
         </div>
       ) : (
         <div className="text-xs text-[var(--text-dim)]">{t('delegation.noAllAccess')}</div>
+      )}
+      {(state.administering_people ?? []).length > 0 && (
+        <div className="text-xs">
+          <span className="text-[var(--warn)]">{t('delegation.administering')}</span>{' '}
+          {(state.administering_people ?? [])
+            .map((p) => `${p.username}${p.role ? ` (${p.role})` : ''}: ${p.permissions.join(', ')}`)
+            .join('; ')}
+        </div>
       )}
       {error && <div className="text-xs text-[var(--danger)]">{error}</div>}
     </div>

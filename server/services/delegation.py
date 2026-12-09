@@ -75,6 +75,30 @@ def all_access_people(db: Session) -> list[User]:
     return [u for u in people if holds(u, WILDCARD)]
 
 
+#: The names that do nothing for a non-superuser until delegation is on.
+ADMINISTRATION = ("users.view", "users.manage", "roles.view", "roles.manage",
+                  "permissions.manage")
+
+
+def administering_people(db: Session) -> list[tuple[User, list[str]]]:
+    """Active non-superusers without full_access who hold any administration
+    name (through a role, an extra role or an allow override), with the
+    names. Those names did nothing until now, so a role may carry one
+    ticked long ago: switching delegation on gives it effect. Shown before
+    switching, with :func:`all_access_people`."""
+    people = (db.query(User)
+              .filter(User.is_active == True, User.is_superuser == False)  # noqa: E712
+              .order_by(User.username).all())
+    out = []
+    for u in people:
+        if holds(u, WILDCARD):
+            continue
+        names = [n for n in ADMINISTRATION if holds(u, n)]
+        if names:
+            out.append((u, names))
+    return out
+
+
 # ── comparing rights ───────────────────────────────────────────────────
 
 def expanded(user: User) -> frozenset[str]:

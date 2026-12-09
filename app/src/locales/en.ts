@@ -615,6 +615,7 @@ export const translations: TranslationCatalog = {
   'delegation.help': 'Lets people whose role gives users, roles or permissions administration manage people below them, giving only what they hold. Off: only superusers administer.',
   'delegation.allAccess': 'These people hold full access through their role and become administrators while this is on:',
   'delegation.noAllAccess': 'No one but superusers holds full access.',
+  'delegation.administering': 'These people hold administration permissions that only act while this is on; check their roles give them on purpose:',
   'delegation.failed': 'Could not change delegated administration',
   'admin.users': 'Users',
   'admin.roles': 'Roles',

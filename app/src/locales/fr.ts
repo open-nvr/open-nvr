@@ -590,6 +590,7 @@ export const translations: TranslationCatalog = {
   'delegation.help': 'Permet aux personnes dont le rôle donne l’administration des utilisateurs, des rôles ou des permissions de gérer les personnes en dessous d’elles, en ne donnant que ce qu’elles détiennent. Désactivée : seuls les superutilisateurs administrent.',
   'delegation.allAccess': 'Ces personnes ont l’accès complet par leur rôle et deviennent administrateurs tant que cette option est active :',
   'delegation.noAllAccess': 'Personne d’autre que les superutilisateurs n’a l’accès complet.',
+  'delegation.administering': 'Ces personnes ont des permissions d’administration qui n’agissent que lorsque ceci est activé ; vérifiez que leurs rôles les donnent volontairement :',
   'delegation.failed': 'Impossible de modifier l’administration déléguée',
   'admin.users': 'Utilisateurs',
   'admin.roles': 'Rôles',
