@@ -115,7 +115,8 @@ def env(monkeypatch, tmp_path):
     s = Session()
     perms = {n: models.Permission(name=n, description=n) for n in (
         "full_access", "cameras.view", "cameras.manage", "live.view",
-        "recordings.view", "settings.view", "ptz.control", "api_tokens.manage")}
+        "recordings.view", "settings.view", "ptz.control", "api_tokens.manage",
+        "search.view")}
     s.add_all(perms.values())
     s.commit()
     admin_role = models.Role(name="admin")
@@ -123,8 +124,9 @@ def env(monkeypatch, tmp_path):
     s.add_all([admin_role, viewer_role])
     s.commit()
     s.add(models.RolePermission(role_id=admin_role.id, permission_id=perms["full_access"].id))
+    # search.view follows cameras.view, as the upgrade backfills it (RBAC P3).
     for n in ("cameras.view", "live.view", "recordings.view", "settings.view",
-              "api_tokens.manage"):
+              "api_tokens.manage", "search.view"):
         s.add(models.RolePermission(role_id=viewer_role.id, permission_id=perms[n].id))
     admin = models.User(mfa_enabled=True, username="admin", email="a@x", hashed_password="h",
                         is_active=True, is_superuser=True, role_id=admin_role.id)

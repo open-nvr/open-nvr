@@ -61,6 +61,7 @@ CATALOGUE: tuple[CataloguePermission, ...] = (
     _p("recordings.manage", "Recordings", "Recording schedule, storage and retention", "admin"),
     _p("recordings.pause", "Recordings", "Pause recording", "admin"),
     _p("events.create", "Recordings", "Create and end manual events", "admin"),
+    _p("search.view", "Recordings", "Search visits, people and journeys", "view"),
     # Alerts
     _p("alerts.view", "Alerts", "See alarms", "view"),
     _p("alerts.sound", "Alerts", "Hear alarm sounds", "view"),

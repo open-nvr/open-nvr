@@ -191,7 +191,8 @@ const router = createBrowserRouter([
           // The old per-camera list; recordings live on the multi-camera page.
           { path: 'playback', element: <Navigate to="/playback/sync" replace /> },
           { path: 'playback/sync', element: gated('/playback/sync', <SyncPlayback />) },
-          { path: 'search', element: gated('/search', <Search />) },
+          // The recordings tier, and search.view for the search API (RBAC P3).
+          { path: 'search', element: gated('/search', <RouteGate permission="search.view"><Search /></RouteGate>) },
           { path: 'cameras', element: gated('/cameras', <Cameras />) },
           { path: 'cameras/:cameraId/publish', element: <WebcamPublisher /> },
           { path: 'vehicles', element: gated('/vehicles', <Vehicles />) },

@@ -30,6 +30,7 @@ from models import Permission, Role, RolePermission, User
 from services.permission_catalog import (
     NEW_PERMISSIONS_ALARM_SOUND,
     NEW_PERMISSIONS_APPS,
+    NEW_PERMISSIONS_SEARCH,
     NEW_PERMISSIONS_AUDIO,
     NEW_PERMISSIONS_CAMERA_RIGHTS,
     NEW_PERMISSIONS_HA,
@@ -199,7 +200,8 @@ def create_initial_data():
         # OpenNVR updates (UPD-301): admins only, like every new ability.
         for _perm in (*NEW_PERMISSIONS_HA, *NEW_PERMISSIONS_UPDATE, *NEW_PERMISSIONS_WORKFLOWS,
                       *NEW_PERMISSIONS_AUDIO, *NEW_PERMISSIONS_CAMERA_RIGHTS,
-                      *NEW_PERMISSIONS_ALARM_SOUND, *NEW_PERMISSIONS_APPS):
+                      *NEW_PERMISSIONS_ALARM_SOUND, *NEW_PERMISSIONS_APPS,
+                      *NEW_PERMISSIONS_SEARCH):
             get_or_create_perm(_perm.name, _perm.description)
 
         # Helper to set role permissions (replace)
@@ -219,6 +221,7 @@ def create_initial_data():
                 "cameras.manage",
                 "live.view",
                 "recordings.view",
+                "search.view",
                 "settings.view",
                 "network.view",
                 "onvif.discover",
@@ -246,6 +249,8 @@ def create_initial_data():
                 "cameras.view",
                 "live.view",
                 "recordings.view",
+                # Search follows cameras.view (RBAC P3).
+                "search.view",
                 "ptz.control",
                 "workflows.view",
                 "live.audio",

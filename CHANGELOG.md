@@ -463,6 +463,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   names who holds `firmware.view`, and `firmware.manage`, which gated
   nothing before, is taken from every role but the administrator's. Each
   change can be undone under Settings → Permissions.
+- **Search has its own permission (RBAC P3, search area).** Search, people
+  and journeys were open to any signed-in user (within the cameras they
+  can see). They now need the new *Search visits, people and journeys*
+  (`search.view`), which the upgrade gives to every role that can see
+  cameras, so nobody loses search; a role without it no longer searches
+  through the API. Home Assistant tokens keep the scopes they have. The
+  Search page also needs `search.view`.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

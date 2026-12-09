@@ -112,6 +112,13 @@ NEW_PERMISSIONS_APPS: tuple[NewPermission, ...] = (
     NewPermission("apps.manage", "Enable, disable and configure apps"),
 )
 
+#: RBAC P3, search area: search, people and journeys were every signed-in
+#: user's (within their cameras). Everyone who sees cameras keeps them.
+NEW_PERMISSIONS_SEARCH: tuple[NewPermission, ...] = (
+    NewPermission("search.view", "Search visits, people and journeys",
+                  backfill_from="cameras.view"),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
@@ -121,6 +128,7 @@ UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *NEW_PERMISSIONS_CAMERA_RIGHTS,
     *NEW_PERMISSIONS_ALARM_SOUND,
     *NEW_PERMISSIONS_APPS,
+    *NEW_PERMISSIONS_SEARCH,
 )
 
 

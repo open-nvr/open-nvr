@@ -167,6 +167,23 @@ class RequirePermission:
             )
         return current_user
 
+class RequirePersonPermission(RequirePermission):
+    """Like :class:`RequirePermission`, for people only. An API token passes
+    through: tokens reach a route only through ``TOKEN_ROUTES``, which names
+    the scope each one needs, so a new person-side name (``search.view``)
+    does not strand the tokens Home Assistant already holds."""
+
+    def __call__(
+        self,
+        current_user: User = Depends(get_current_active_user),
+    ) -> User:
+        from services.api_tokens import is_token_principal
+
+        if is_token_principal(current_user):
+            return current_user
+        return super().__call__(current_user)
+
+
 class RequireAnyPermission(RequirePermission):
     """Like :class:`RequirePermission`, but any one of ``names`` will do.
 

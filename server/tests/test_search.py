@@ -197,6 +197,11 @@ def db():
     # stands in for the fleet's.
     session.add(Role(id=1, name="admin", description="test"))
     session.commit()
+    # Search needs search.view (RBAC P3).
+    from models import Permission, RolePermission
+    session.add(Permission(id=1, name="search.view", description="search.view"))
+    session.add(RolePermission(role_id=1, permission_id=1))
+    session.commit()
     session.add(User(id=1, username="owner", email="o@x.test",
                      hashed_password="x", is_active=True, role_id=1))
     session.commit()
