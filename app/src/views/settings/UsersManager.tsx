@@ -51,12 +51,18 @@ type User = {
   // The site's two-step sign-in policy requires this account to have MFA.
   mfa_required?: boolean
   auth_provider?: string | null
+  // Signs in through the site's identity provider (linked by subject).
+  sso_linked?: boolean
   // Alarm sounds on this user's dashboard (absent from an older server: on).
   alarm_sound_enabled?: boolean
 }
 
 // A single sign-on account's identity provider owns its MFA: nothing to reset here.
 const isSsoOnly = (u: User) => u.auth_provider === 'oidc' && !u.mfa_enabled
+// Whether single sign-on may set this account's role: it is linked to the
+// identity provider and the site maps provider groups to roles, which
+// replaces the role at each sign-in (services/oidc.resolve_user).
+const roleFromSso = (u: User, siteMapsRoles: boolean) => siteMapsRoles && (!!u.sso_linked || u.auth_provider === 'oidc')
 
 type UserForm = {
   username: string
@@ -108,6 +114,8 @@ export function UsersManager() {
   // (creating a superuser, promoting or demoting one).
   const [formMfaCode, setFormMfaCode] = useState('')
   const [roles, setRoles] = useState<Role[]>([])
+  // The site maps identity-provider groups to roles (users list answer).
+  const [ssoRoleMap, setSsoRoleMap] = useState(false)
 
   const { hasPermission } = usePermissions()
   // A superuser, or (with delegated administration on) users.view to see
@@ -126,7 +134,7 @@ export function UsersManager() {
         setLoading(true)
         setError(null)
   const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
-  setUsers(data.users)
+  setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
   // Load roles for dropdown
   const rolesRes = await apiService.getRoles()
@@ -161,7 +169,7 @@ export function UsersManager() {
       resetForm()
       // refresh
   const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
-  setUsers(data.users)
+  setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
     } catch (e: any) {
       setError(extractApiError(e, 'Failed to create user'))
@@ -200,7 +208,7 @@ export function UsersManager() {
       setEditing(null)
       resetForm()
   const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
-  setUsers(data.users)
+  setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
     } catch (e: any) {
       setError(extractApiError(e, 'Failed to update user'))
@@ -227,7 +235,7 @@ export function UsersManager() {
       setConfirmAction(null)
       setMfaCode('')
       const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
-      setUsers(data.users)
+      setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
       setTotal(data.total ?? 0)
     } catch (e: any) {
       const fallback = confirmAction.kind === 'delete'
@@ -413,6 +421,9 @@ export function UsersManager() {
                 <select className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.role_id} onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })} required>
                   {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                 </select>
+                {editing && roleFromSso(editing, ssoRoleMap) && (
+                  <span className="text-xs text-[var(--warn)]" data-testid="user-role-sso-note">{t('admin.sso.roleNote')}</span>
+                )}
               </label>
               {!form.is_superuser && roles.length > 1 && (
                 <fieldset className="col-span-full flex flex-col gap-1" data-testid="user-extra-roles">
@@ -529,7 +540,7 @@ export function UsersManager() {
           onClose={() => setPermsUser(null)}
           onChanged={async () => {
             const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
-            setUsers(data.users)
+            setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
             setTotal(data.total ?? 0)
           }}
         />
@@ -541,7 +552,7 @@ export function UsersManager() {
           onReset={() => { const u = mfaUser; setMfaUser(null); setConfirmAction({ kind: 'reset-mfa', user: u }); setMfaCode(''); setError(null) }}
           onChanged={async () => {
             const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
-            setUsers(data.users)
+            setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
             setTotal(data.total ?? 0)
           }}
         />
@@ -580,6 +591,15 @@ export function UsersManager() {
                       data-testid={`user-extra-roles-${u.id}`}
                     >
                       {t('userRoles.badge', { count: u.extra_role_ids?.length ?? 0 })}
+                    </span>
+                  )}
+                  {roleFromSso(u, ssoRoleMap) && (
+                    <span
+                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 border border-[var(--border)] text-[var(--text-dim)]"
+                      title={t('admin.sso.roleNote')}
+                      data-testid={`user-role-sso-${u.id}`}
+                    >
+                      {t('admin.sso.badge')}
                     </span>
                   )}
                   {(u.permission_override_count ?? 0) > 0 && (

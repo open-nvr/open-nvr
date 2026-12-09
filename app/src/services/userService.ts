@@ -75,7 +75,10 @@ export const userService = {
 
   // Self
   usersMe: () => api.get('/api/v1/users/me'),
-  updateUsersMe: (payload: any) => api.put('/api/v1/users/me', payload),
+  // A new password or e-mail address carries current_password in the body
+  // and, once the account has an authenticator, a code in X-MFA-Code.
+  updateUsersMe: (payload: any, mfaCode?: string) =>
+    api.put('/api/v1/users/me', payload, mfaCode ? { headers: { 'X-MFA-Code': mfaCode } } : undefined),
 
   // Password Policy
   getPasswordPolicy: () => api.get('/api/v1/password-policy/'),

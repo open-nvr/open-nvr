@@ -8,6 +8,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **My account page, grouped permissions and single sign-on markers (RBAC
+  P4b).** Settings → My account lets anyone change their own name, e-mail
+  address and password; a new e-mail address or password is confirmed with
+  the current password and, once the account has an authenticator, a code.
+  Single sign-on accounts change those at their identity provider, and
+  usernames stay an administrator's change. Settings → Permissions now lists
+  permissions by area with plain names, marks *Everything* and the
+  permissions that change things, and shows that the admin role always keeps
+  *Everything*. The users list marks a role that single sign-on can replace
+  at each sign-in; `GET /users` answers carry `sso_linked` per user and
+  `sso_role_map` for the site.
 - **Drone and ROV positions over MAVLink** (`examples/mavlink-bridge/`)
   and the **`vehicle.pose.v1`** contract. The bridge listens to PX4,
   ArduPilot and ArduSub vehicles (UDP, TCP or a telemetry radio) and

@@ -892,6 +892,8 @@ class UserResponse(UserBase):
     # second factor (services.mfa_policy).
     mfa_required: bool = True
     auth_provider: str | None = None
+    # Linked to the site's identity provider (models.User.sso_linked).
+    sso_linked: bool = False
     # Whether this account's dashboard plays alarm sounds (visual alerts
     # always show): the account holds alerts.sound.
     alarm_sound_enabled: bool = True
@@ -1163,6 +1165,10 @@ class SecuritySettingResponse(BaseModel):
 class UserList(BaseModel):
     users: list[UserResponse]
     total: int
+    # Single sign-on is on and maps provider groups to roles (or to
+    # superuser): a linked account's role then follows the provider at
+    # each sign-in, so the dashboard marks it as set by single sign-on.
+    sso_role_map: bool = False
 
 
 class CameraList(BaseModel):

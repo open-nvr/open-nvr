@@ -132,7 +132,17 @@ def get_users(
     total = UserService.count_users(
         db=db, active_only=active_only, is_active=is_active, q=q
     )
-    return UserList(users=users, total=total)
+    return UserList(users=users, total=total, sso_role_map=_sso_maps_roles(db))
+
+
+def _sso_maps_roles(db: Session) -> bool:
+    from services import oidc
+
+    try:
+        cfg = oidc.load(db)
+    except Exception:
+        return False
+    return bool(cfg.get("enabled")) and bool(cfg.get("role_map") or cfg.get("superuser_values"))
 
 
 @router.get("/me", response_model=UserResponse)

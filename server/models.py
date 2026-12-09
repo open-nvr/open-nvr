@@ -218,6 +218,12 @@ class User(Base):
     oidc_subject = Column(String(255), nullable=True, index=True)
 
     @property
+    def sso_linked(self) -> bool:
+        """Linked to the site's identity provider: signs in through it, and
+        a role map there may replace this account's role at each sign-in."""
+        return self.oidc_subject is not None
+
+    @property
     def mfa_factor_count(self) -> int:
         """How many working authenticators the account has (confirmed and
         enabled). Read for the users list; changes go through mfa_service."""
