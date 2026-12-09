@@ -8,6 +8,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Two-person approval for footage (RBAC P6-5).** Off by default. A
+  superuser can make exporting a clip, deleting recordings, or both, need
+  a second person (Governance → Footage approvals). The export or delete
+  is then sent for approval instead of happening. Someone else holding
+  the new `recordings.approve` permission, who can see that camera,
+  approves it, and the person who asked does it once within 30 minutes.
+  Unanswered requests expire after 24 hours; every step is audited. The
+  new permission goes to nobody but administrators on upgrade.
 - **Time-limited access (RBAC P6-4).** Users → End dates: give a
   person's permission overrides, extra roles, camera grants and camera
   groups an end date (a contractor for one week). The server removes each

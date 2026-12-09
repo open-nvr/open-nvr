@@ -1711,6 +1711,37 @@ class CameraGroupAccess(Base):
     expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
 
+
+class FootageRequest(Base):
+    """A footage export or deletion waiting for a second person (RBAC P6-5).
+
+    Made by the server when the site's two-person policy is on and someone
+    asks for the action. A holder of ``recordings.approve`` who is not the
+    requester approves or denies it; an approval lets the requester do
+    exactly that action, once, within ``use_by``. services.footage_approval.
+    """
+
+    __tablename__ = "footage_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # export | delete_segment | delete_orphan
+    kind = Column(String(20), nullable=False)
+    camera_id = Column(Integer, ForeignKey("cameras.id", ondelete="SET NULL"), nullable=True,
+                       index=True)
+    # What exactly: {"start", "duration"} | {"segment"} | {"orphan_id"}
+    params = Column(JSON, nullable=False)
+    requested_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+                          index=True)
+    # pending | approved | denied | used | expired
+    state = Column(String(16), nullable=False, default="pending", index=True)
+    decided_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+    note = Column(String(300), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    use_by = Column(DateTime(timezone=True), nullable=True)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class RevokedSession(Base):
     """A signed-in session that was ended (logout): its access and refresh
     tokens carry this ``sid`` and are refused until they would have expired

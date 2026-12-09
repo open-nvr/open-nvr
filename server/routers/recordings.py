@@ -986,6 +986,15 @@ async def create_export_ticket(
         raise HTTPException(status_code=404, detail="Camera not found")
     _require_camera_view(user_obj, camera, db)
 
+    # Two-person approval (RBAC P6-5), when the site turned it on.
+    from routers.footage_requests import raise_for
+    from services import footage_approval
+
+    try:
+        footage_approval.gate(db, user_obj, "export", camera.id, {"start": start, "duration": duration}, request=request)
+    except (footage_approval.ApprovalNeededError, footage_approval.ApprovalRefusedError) as e:
+        raise_for(e)
+
     # Sanitize the download filename (header-injection / path chars).
     safe_name = "clip.mp4"
     if filename:

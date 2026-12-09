@@ -137,6 +137,21 @@ needs the right to change the item, ending later or never needs the right
 to give it; API tokens are refused. Within 30 s of the date the server
 deletes the item and audits `user.access_expired`.
 
+**Two-person approval for footage.** A site policy, off by default:
+`PUT /footage-requests/policy` `{"export", "delete"}` (superuser). When a
+part is on, `POST /recordings/export/ticket`, `DELETE
+/mediamtx/admin/recordings/{camera_id}/{segment}` and `DELETE
+/recordings/orphans/{id}` answer **409** with an `X-Footage-Request` header
+and record a pending request for exactly what was asked (asking again
+reuses it). A holder of `recordings.approve` who is not the requester and
+can see the camera calls `POST /footage-requests/{id}/approve` (or
+`/deny`, optional `{"note"}`); the requester then repeats the same call
+within 30 minutes and it goes through once. Pending requests expire after
+24 hours. `GET /footage-requests` (`recordings.view` or
+`recordings.approve`) returns the policy, your requests and those waiting
+for you. API tokens cannot ask for approval, so they get 403 while the
+policy covers the action. Audited as `footage_request.*`.
+
 The catalogue is `resource.action` strings. The ones that gate what a
 developer or integrator usually needs:
 

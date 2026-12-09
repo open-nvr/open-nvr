@@ -128,4 +128,17 @@ export const recordingService = {
   deleteRecordingOrphan: (orphanId: string) =>
     api.delete(`/api/v1/recordings/orphans/${encodeURIComponent(orphanId)}`),
   rescanRecordingOrphans: () => api.post('/api/v1/recordings/orphans/rescan'),
+
+  // Two-person approval for footage (RBAC P6-5). Requests are made by the
+  // export and delete calls themselves (409 "sent for approval"); these
+  // list, approve and deny them, and set the site policy (superuser).
+  getFootageRequests: () => api.get('/api/v1/footage-requests'),
+  approveFootageRequest: (id: number, note?: string) =>
+    api.post(`/api/v1/footage-requests/${id}/approve`, { note: note || null }),
+  denyFootageRequest: (id: number, note?: string) =>
+    api.post(`/api/v1/footage-requests/${id}/deny`, { note: note || null }),
+  setFootagePolicy: (policy: { export: boolean; delete: boolean }) =>
+    api.put('/api/v1/footage-requests/policy', policy),
+  deleteRecordingSegment: (cameraId: number, segment: string) =>
+    api.delete(`/api/v1/mediamtx/admin/recordings/${cameraId}/${encodeURIComponent(segment)}`),
 }
