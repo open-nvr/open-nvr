@@ -142,6 +142,15 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="p3-integrations-manage", permission="integrations.manage",
         what="add, change, test and remove integrations", strip=True),
+    # Firmware (host OS updates): firmware.view gated the Firmware and
+    # Updates pages; firmware.manage gated nothing and now applies updates.
+    EnforcementMigration(
+        id="p3-firmware-view", permission="firmware.view",
+        what="see the host system, its pending OS updates and the auto-update policy",
+        announce=True),
+    EnforcementMigration(
+        id="p3-firmware-manage", permission="firmware.manage",
+        what="apply host OS updates and set the auto-update policy", strip=True),
 )
 
 

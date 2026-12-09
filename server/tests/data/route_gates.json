@@ -44,8 +44,6 @@
   "alerts.sound",
   "byok.manage",
   "cameras.assign",
-  "firmware.manage",
-  "firmware.view",
   "live.audio",
   "onvif.discover",
   "recordings.pause"

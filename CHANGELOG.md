@@ -454,6 +454,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   notice names who holds `integrations.view`, and `integrations.manage`,
   which gated nothing before, is taken from every role but the
   administrator's. Each change can be undone under Settings → Permissions.
+- **Firmware follows permissions (RBAC P3, firmware area).** The host
+  system's details, pending OS updates and the auto-update policy were for
+  superusers only. Roles with *See firmware and update status*
+  (`firmware.view`) now see them and can check for updates, which changes
+  nothing; roles with *Apply firmware updates* (`firmware.manage`) apply
+  OS updates and set the auto-update policy. On upgrade an Incidents notice
+  names who holds `firmware.view`, and `firmware.manage`, which gated
+  nothing before, is taken from every role but the administrator's. Each
+  change can be undone under Settings → Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped
