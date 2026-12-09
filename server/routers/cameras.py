@@ -50,7 +50,7 @@ from core.camera_source import SOURCE_PUBLISHER, is_publisher
 from core.config import _host_is_internal, settings
 from core.database import get_db, release
 from core.logging_config import camera_logger
-from core.permissions import RequirePermission, get_camera_or_403
+from core.permissions import RequireCamera, RequirePermission
 from models import (
     Camera,
     CameraConfig,
@@ -309,13 +309,24 @@ def _check_duplicate_ips(db: Session, user_id: int, cam: Camera):
 #: and the viewer role does not (scripts/init_db.py), and the one the
 #: UI already keys its Add Camera button on.
 require_cameras_manage = RequirePermission("cameras.manage")
-# PTZ needs the permission AND the camera (ownership, via get_camera_by_id).
+# PTZ needs the permission AND the camera at the manage tier (owner, a
+# can_manage grant or superuser), as the IP-keyed /onvif PTZ routes do.
 # HA-004 granted ptz.control to every role that had live.view, so nobody who
 # could steer a camera before lost that.
 require_ptz_control = RequirePermission("ptz.control")
 # A camera's live picture (stream URLs, current still) needs live.view AND
 # the camera grant (#1155).
 require_live_view = RequirePermission("live.view")
+
+
+def _camera_at(db: Session, user, camera_id: int, tier: str) -> Camera:
+    """The camera, if ``user`` reaches it at ``tier`` (view: owner, can_view
+    grant; manage: owner, can_manage grant; superuser always; an API token
+    within its allow-list). 404 for no such camera, 403 otherwise. The
+    permission for the action is the route's other layer."""
+    from services.camera_scope import require_camera
+
+    return require_camera(db, user, camera_id, tier)
 
 
 def _reject_external_camera_hosts(camera_create) -> None:
@@ -1396,78 +1407,25 @@ def get_camera(
     )
 
     try:
-        # Reuse existing logic; raises 403 if not allowed
-        camera = CameraService.get_camera_by_id(
-            db=db, camera_id=camera_id, user_id=current_user.id
-        )
-        if camera is None:
-            raise HTTPException(status_code=404, detail="Camera not found")
-
+        camera = _camera_at(db, current_user, camera_id, "view")
+    except HTTPException as e:
         camera_logger.log_action(
-            "camera.get_success",
+            "camera.get_forbidden" if e.status_code == 403 else "camera.get_not_found",
             user_id=current_user.id,
             camera_id=camera_id,
-            message=f"Camera details retrieved: {camera.name}",
-            extra_data={"camera_name": camera.name, "camera_ip": camera.ip_address},
+            message=f"Camera {camera_id}: {e.detail}",
             ip_address=request.client.host if request and request.client else None,
         )
-
-        return camera
-    except HTTPException as e:
-        # If not owner, check explicit permission
-        if e.status_code == status.HTTP_403_FORBIDDEN:
-            allowed = CameraService.user_has_permission(
-                db, camera_id, current_user.id, require_manage=False
-            )
-            if not allowed:
-                camera_logger.log_action(
-                    "camera.get_forbidden",
-                    user_id=current_user.id,
-                    camera_id=camera_id,
-                    message=f"Access denied to camera {camera_id}: insufficient permissions",
-                    ip_address=request.client.host
-                    if request and request.client
-                    else None,
-                )
-                raise
-            camera = (
-                db.query(Camera)
-                .filter(Camera.id == camera_id, Camera.deleted_at.is_(None))
-                .first()
-            )
-            if not camera:
-                camera_logger.log_action(
-                    "camera.get_not_found",
-                    user_id=current_user.id,
-                    camera_id=camera_id,
-                    message=f"Camera not found: ID {camera_id}",
-                    ip_address=request.client.host
-                    if request and request.client
-                    else None,
-                )
-                raise HTTPException(status_code=404, detail="Camera not found")
-
-            camera_logger.log_action(
-                "camera.get_success_permitted",
-                user_id=current_user.id,
-                camera_id=camera_id,
-                message=f"Camera details retrieved via permission: {camera.name}",
-                extra_data={"camera_name": camera.name, "camera_ip": camera.ip_address},
-                ip_address=request.client.host if request and request.client else None,
-            )
-
-            return camera
-        else:
-            camera_logger.error(
-                f"Error retrieving camera {camera_id}: {e.detail}",
-                extra={
-                    "user_id": current_user.id,
-                    "camera_id": camera_id,
-                    "status_code": e.status_code,
-                    "action": "camera.get_error",
-                },
-            )
         raise
+    camera_logger.log_action(
+        "camera.get_success",
+        user_id=current_user.id,
+        camera_id=camera_id,
+        message=f"Camera details retrieved: {camera.name}",
+        extra_data={"camera_name": camera.name, "camera_ip": camera.ip_address},
+        ip_address=request.client.host if request and request.client else None,
+    )
+    return camera
 
 
 #: Fields that describe where an IP camera is. A webcam has none of them.
@@ -1516,7 +1474,7 @@ def _strip_webcam_stream_fields(camera: Camera, update_fields: dict) -> None:
 async def update_camera(
     camera_id: int,
     camera_update: CameraUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_cameras_manage),
     request: Request = None,
@@ -2095,7 +2053,7 @@ async def update_camera(
 @router.delete("/{camera_id}")
 async def delete_camera(
     camera_id: int,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_cameras_manage),
     request: Request = None,
@@ -2106,7 +2064,7 @@ async def delete_camera(
     stamps ``deleted_at`` and moves the camera to the bin: it disappears from
     every normal list, can never be edited or reactivated, and its recordings
     stay viewable only through the bin until retention ages them out. The
-    already-deleted case 404s via get_camera_or_403.
+    already-deleted case 404s via RequireCamera.
     """
     camera_logger.log_action(
         "camera.delete_start",
@@ -2477,9 +2435,12 @@ def check_camera_permission(
     current_user: User = Depends(get_current_active_user),
 ):
     """Check if current user has permission to view/manage a camera."""
-    allowed = CameraService.user_has_permission(
-        db, camera_id, current_user.id, require_manage=require_manage
-    )
+    from models import Camera as _Cam
+    from services.camera_scope import explain_camera
+
+    cam = db.query(_Cam).filter(_Cam.id == camera_id, _Cam.deleted_at.is_(None)).first()
+    allowed = cam is not None and explain_camera(
+        db, current_user, cam, "manage" if require_manage else "view").allowed
     return {
         "camera_id": camera_id,
         "allowed": allowed,
@@ -2491,15 +2452,13 @@ def check_camera_permission(
 async def get_camera_mediamtx_status(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("cameras.view")),
 ):
     """Get MediaMTX status for a camera including recording configuration."""
     from services.mediamtx_admin_service import MediaMtxAdminService
 
     # Get camera and check permissions
-    camera = CameraService.get_camera_by_id(
-        db=db, camera_id=camera_id, user_id=current_user.id
-    )
+    camera = _camera_at(db, current_user, camera_id, "view")
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
@@ -2586,7 +2545,7 @@ async def provision_camera_mediamtx(
     recording_segment_seconds: int = settings.recording_segment_seconds,
     recording_path: str | None = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_cameras_manage),
     request: Request = None,
 ):
     """Manually provision a camera in MediaMTX.
@@ -2613,9 +2572,7 @@ async def provision_camera_mediamtx(
 
     try:
         # Get camera and check permissions
-        camera = CameraService.get_camera_by_id(
-            db=db, camera_id=camera_id, user_id=current_user.id
-        )
+        camera = _camera_at(db, current_user, camera_id, "manage")
         if not camera:
             raise HTTPException(status_code=404, detail="Camera not found")
 
@@ -2732,9 +2689,9 @@ async def provision_camera_mediamtx(
 @router.post("/{camera_id}/test-connection")
 def test_camera_connection(
     camera_id: int,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_cameras_manage),
 ):
     """Test camera connection."""
     # Since we have the camera object via dependency, we could refactor the service to take camera obj
@@ -2772,7 +2729,7 @@ async def set_camera_recording(
     camera_id: int,
     payload: RecordingSwitch,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -2908,7 +2865,7 @@ def stream_urls(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_live_view),
 ):
-    cam = CameraService.get_camera_by_id(db, camera_id, current_user.id)
+    cam = _camera_at(db, current_user, camera_id, "view")
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
     # Build secure WHEP
@@ -3015,7 +2972,7 @@ async def ptz_stop(
 
 
 def _ptz_camera(db: Session, camera_id: int, current_user) -> Camera:
-    cam = CameraService.get_camera_by_id(db, camera_id, current_user.id)
+    cam = _camera_at(db, current_user, camera_id, "manage")
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
     if not cam.username or not cam.password:
@@ -3138,7 +3095,7 @@ async def probe_camera_transport(
         ),
     ),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_cameras_manage),
     request: Request = None,
 ):
     """V-003: re-run the RTSPS reachability probe against the camera
@@ -3167,9 +3124,7 @@ async def probe_camera_transport(
         policy_for_outcome,
     )
 
-    camera = CameraService.get_camera_by_id(
-        db=db, camera_id=camera_id, user_id=current_user.id
-    )
+    camera = _camera_at(db, current_user, camera_id, "manage")
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
     if not camera.rtsp_url:
@@ -3254,7 +3209,7 @@ async def set_camera_transport_security(
     camera_id: int,
     payload: TransportSecurityUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_cameras_manage),
     request: Request = None,
 ):
     """V-003: explicitly set the camera's transport_security policy.
@@ -3274,9 +3229,7 @@ async def set_camera_transport_security(
     """
     from models import CameraConfig
 
-    camera = CameraService.get_camera_by_id(
-        db=db, camera_id=camera_id, user_id=current_user.id
-    )
+    camera = _camera_at(db, current_user, camera_id, "manage")
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
@@ -3344,7 +3297,7 @@ async def get_camera_snapshot(
 
     from services.kai_c_service import get_kai_c_service
 
-    camera = CameraService.get_camera_by_id(db, camera_id, current_user.id)
+    camera = _camera_at(db, current_user, camera_id, "view")
     if not camera:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Camera not found"
