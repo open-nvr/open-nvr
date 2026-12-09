@@ -107,6 +107,11 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="p3-compliance-view", permission="compliance.view",
         what="see and export compliance reports for their cameras", announce=True),
+    # Recordings area: the name gated nothing, so it is taken from idle roles.
+    EnforcementMigration(
+        id="p3-recordings-manage", permission="recordings.manage",
+        what="change the recording schedule, storage and retention, and attach "
+             "orphaned footage", strip=True),
 )
 
 
