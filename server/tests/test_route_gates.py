@@ -42,11 +42,15 @@ MACHINE = {
 #: plugin gateway: the plugin's own client token).
 OWN_CHECK_PREFIXES = ("/api/v1/recordings/", "/api/v1/mediamtx/", "/api/v1/media/s/",
                       "/api/v1/events/ws", "/api/v1/site-agent")
-#: Routes meant to answer without a credential: sign-in, health, the SPA,
-#: the public signing keys, and a browser asking about its own firewall
-#: state (reachable while blocked, by design).
-PUBLIC_PREFIXES = ("/api/v1/auth/", "/health", "/{file_path:path}", "/.well-known/",
+#: Routes meant to answer without a credential: sign-in, health, the
+#: public signing keys, and a browser asking about its own firewall state
+#: (reachable while blocked, by design).
+PUBLIC_PREFIXES = ("/api/v1/auth/", "/health", "/.well-known/",
                    "/api/v1/device-firewall/status")
+#: The dashboard's own routes. main.py registers ``/{file_path:path}`` when
+#: the app is built and ``/`` when it is not (CI, API-only), so they are
+#: left out of the map: they serve the public page, never data.
+DASHBOARD_PATHS = frozenset({"/", "/{file_path:path}"})
 
 
 def _deps(dependant, out: set[str]) -> None:
@@ -87,6 +91,8 @@ def _route_gates() -> dict[str, str]:
     gates: dict[str, str] = {}
     for route in main.app.routes:
         if not isinstance(route, (APIRoute, APIWebSocketRoute)):
+            continue
+        if route.path in DASHBOARD_PATHS:
             continue
         deps: set[str] = set()
         _deps(route.dependant, deps)
