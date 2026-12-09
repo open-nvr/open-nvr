@@ -73,8 +73,10 @@ python mavlink_bridge.py --config config.yml      # dry_run: true to see poses i
 
 ## What is next
 
-- **Use the poses:** store them with the vehicle camera's recordings, and
-  geotag its detections, for a map of findings and a report per mission.
+- **A report per mission:** a map of the track and the findings, with
+  clips. Core already keeps the poses as the camera's track and places
+  each detection by the nearest pose: `GET /api/v1/vehicles/{camera}/track`
+  (distance flown, time, highest, deepest) and `.../findings`.
 - **Dispatch:** an alert on a fixed camera sends the drone, after a guard
   says yes (the workflow safety rule).
 - **ROS 2 robots** publish the same `vehicle.pose.v1` from the ROS 2 bridge.
