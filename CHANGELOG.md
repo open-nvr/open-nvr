@@ -390,6 +390,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   holds it; `network.manage`, which gated nothing before, is taken from
   every role but the administrator's. Each change can be undone under
   Settings → Permissions.
+- **Audit log and compliance reports follow permissions (RBAC P3, audit
+  area).** The audit log and the camera access log on Compliance &
+  Reports were for superusers only; the other compliance reports were open
+  to any signed-in user through the API. Roles with *See the audit log*
+  (`audit.view`) now read the audit log and the access log, and roles with
+  *See compliance reports* (`compliance.view`) read the reports and export
+  the CSV, which now covers only the cameras they can see. Compliance &
+  Reports shows the access log only to `audit.view`. On upgrade nothing is
+  granted or taken: an Incidents notice names who holds each, and each can
+  be undone under Settings → Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

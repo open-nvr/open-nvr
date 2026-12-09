@@ -366,8 +366,10 @@ def test_recording_coverage_for_an_invisible_camera_is_404(db):
     assert e.value.status_code == 404
 
 
-def test_access_audit_requires_a_superuser():
+def test_access_audit_requires_audit_view():
+    # A slice of the audit log, so it needs what the audit log needs (RBAC P3).
     import inspect
     dep = inspect.signature(comp.get_access_audit).parameters["current_user"].default
-    from core.auth import get_current_superuser
-    assert dep.dependency is get_current_superuser
+    from core.permissions import RequirePermission
+    assert isinstance(dep.dependency, RequirePermission)
+    assert dep.dependency.permission_name == "audit.view"

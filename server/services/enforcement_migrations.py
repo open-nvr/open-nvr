@@ -97,6 +97,16 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="p3-network-manage", permission="network.manage",
         what="change the camera LAN, firewall rules and the device firewall", strip=True),
+    # Audit area: both names gated pages in the dashboard only; the audit log
+    # and the access log were superuser-only, and most compliance reports
+    # any signed-in user's. Holders get the data their page showed them, so
+    # nothing is taken: the notice names them, each one-click undoable.
+    EnforcementMigration(
+        id="p3-audit-view", permission="audit.view",
+        what="read the audit log and the camera access log", announce=True),
+    EnforcementMigration(
+        id="p3-compliance-view", permission="compliance.view",
+        what="see and export compliance reports for their cameras", announce=True),
 )
 
 

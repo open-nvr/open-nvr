@@ -24,6 +24,7 @@ import secrets
 import sys
 import types as _types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
@@ -245,7 +246,8 @@ def test_audit_log_api_returns_and_filters_by_correlation_id(session_factory):
             s.close()
 
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[auth_mod.get_current_superuser] = lambda: object()
+    # audit.view gates the log (RBAC P3): a superuser holds it.
+    app.dependency_overrides[auth_mod.get_current_active_user] = lambda: SimpleNamespace(is_superuser=True)
     c = TestClient(app)
 
     body = c.get("/api/v1/audit-logs/", params={"correlation_id": "ha-ctx-1"}).json()
