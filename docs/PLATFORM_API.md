@@ -125,7 +125,7 @@ developer or integrator usually needs:
 | `apps.install` | One-click install of catalog apps (superuser still enables them) |
 | `users.view` / `users.manage`, `roles.view` / `roles.manage`, `permissions.manage` | Identity administration |
 | `settings.view` / `settings.manage` | Site settings |
-| `audit.view`, `compliance.view` | Read the audit log / compliance reports |
+| `audit.view`, `compliance.view` | Read the audit log / compliance reports. `audit.view` also reads the access report: `GET /access-report/cameras/{id}` (who can see, watch, play back, hear or manage a camera, and why) and `GET /access-report/users/{id}` (every permission and camera an account reaches, and why); `?format=csv` exports (audited) |
 | `network.*`, `onvif.discover`, `firmware.*`, `integrations.*`, `cloud.*`, `byok.manage` | The corresponding admin pages |
 
 A superuser implicitly holds every permission.

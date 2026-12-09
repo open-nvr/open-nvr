@@ -8,6 +8,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Access report (RBAC P6-2).** Access Control → Access report answers
+  the two questions an auditor asks: who can see, watch live, play back,
+  hear or manage a camera, and what a person can do. Each right names what
+  gave it: superuser, a role (by name), *Everything*, a per-person override,
+  ownership or a camera grant, read from the same rules the server
+  enforces. It needs `audit.view`, is linked from the audit log, exports CSV
+  (each export is audited) and prints to PDF.
 - **Signing out ends the session on the server (RBAC P5).** Signing out
   used to only forget the tokens in the browser; a copied refresh token
   kept working for 30 days. Each sign-in is now a session that its tokens

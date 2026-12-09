@@ -22,16 +22,21 @@ import { RolesManager } from './settings/RolesManager'
 import { PermissionsManager } from './settings/PermissionsManager'
 import { PasswordPolicy } from './settings/PasswordPolicy'
 import { AuthenticationSettings } from './settings/AuthenticationSettings'
+import { AccessReport } from './settings/AccessReport'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation } from '../i18n'
 
 export function AccessControl() {
   const { t } = useTranslation()
+  const { hasPermission } = usePermissions()
   const subtabs = [
     { key: 'users', label: t('admin.users') },
     { key: 'roles', label: t('admin.roles') },
     { key: 'permissions', label: t('admin.permissions') },
     { key: 'password-policy', label: t('admin.passwordPolicy') },
     { key: 'authentication', label: t('admin.authentication') },
+    // Who can do what, and why: for auditors (audit.view).
+    ...(hasPermission('audit.view') ? [{ key: 'access-report', label: t('accessReport.tab') }] : []),
   ]
   const location = useLocation()
   const active = (location.pathname.split('/rbac/')[1] || '').replace(/\/$/, '') || 'users'
@@ -66,6 +71,8 @@ export function AccessControl() {
           <PasswordPolicy />
         ) : active === 'authentication' ? (
           <AuthenticationSettings />
+        ) : active === 'access-report' ? (
+          <AccessReport />
         ) : (
           <div className="text-sm text-[var(--text-dim)]">{t('admin.selectSection')}</div>
         )}

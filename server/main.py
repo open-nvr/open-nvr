@@ -85,6 +85,7 @@ from routers import (
     cloud_providers,
     cloud_streaming,
     compliance,
+    access_report,
     events as events_router,
     firmware as firmware_router,
     integrations,
@@ -1242,6 +1243,8 @@ app.include_router(skills_router.router, prefix=settings.api_prefix)
 app.include_router(cloud_providers.router, prefix=settings.api_prefix)
 app.include_router(cloud_inference.router, prefix=settings.api_prefix)
 app.include_router(compliance.router, prefix=settings.api_prefix)
+# Who can do what, and why (RBAC P6-2), under audit.view.
+app.include_router(access_report.router, prefix=settings.api_prefix)
 
 app.include_router(
     suricata_logs,
