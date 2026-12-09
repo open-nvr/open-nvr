@@ -70,6 +70,12 @@ their own clients take headers from `opennvr_app_sdk.AppCredentials`
   key itself is never readable back.
 * Audit rows: `app.register` carries `key_issued` and `sdk_version`;
   `app.key.rotate` / `app.key.revoke` name the administrator.
+* Who still uses the site key: each caller that presents
+  `INTERNAL_API_KEY` to core is recorded once a day as `site_key.used`,
+  with its address, the container name Docker's DNS gives for it and the
+  path it called (callers inside core's own container, such as KAI-C, are
+  left out). Filter the audit log on that action to see which apps still
+  depend on the site key before it stops being given to them.
 
 ## Core calling your app, without the site key
 
