@@ -587,6 +587,15 @@ class OpenNVR:
         return self._http.get_bytes(
             f"/api/v1/internal/app/cameras/{_camera_id(camera)}/snapshot")
 
+    def track_frame(self, camera, track=None) -> bytes | None:
+        """The detector's picture of one tracked object on the camera
+        (``track``, as the Tier-0 tracks name it), else the camera's newest
+        decoded frame, as JPEG; ``None`` when there is neither. The picture
+        to keep as evidence of what the detector saw."""
+        params = {} if track is None else {"track": str(track)}
+        return self._http.get_bytes(
+            f"/api/v1/internal/app/cameras/{_camera_id(camera)}/track-frame", **params)
+
     def description(self, camera, *, max_age_s: float = 30.0,
                     prefer_store: bool = False) -> dict | None:
         """What is on this camera now, in words — the platform's one
