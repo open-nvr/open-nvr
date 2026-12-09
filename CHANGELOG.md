@@ -431,6 +431,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   people who could act on their cameras' apps still can; others lose app
   actions with no camera, which were open to everyone. Only administrators
   get `apps.manage`. Each grant can be undone under Settings → Permissions.
+- **Cloud settings follow permissions (RBAC P3, cloud area).** Cloud
+  streaming and recording settings, stream targets and cloud uploads were
+  for superusers only. Roles with *See cloud settings* (`cloud.view`) now
+  read them, and roles with *Configure cloud settings* (`cloud.manage`)
+  change them. Cloud AI providers and cloud inference, open to any
+  signed-in user through the API, now need `cloud.manage`; owners can
+  still delete their own provider credentials and models. Cloud
+  credentials (storage keys, the streaming token) are shown only to
+  superusers, and the audit log no longer records them. On upgrade an
+  Incidents notice names who holds `cloud.view`, and `cloud.manage`, which
+  gated nothing before, is taken from every role but the administrator's.
+  Each change can be undone under Settings → Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

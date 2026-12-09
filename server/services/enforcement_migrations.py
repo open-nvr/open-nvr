@@ -124,6 +124,16 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="p3-apps-actions", permission="apps.actions",
         what="trigger app actions", sources=("cameras.manage",)),
+    # Cloud area: cloud.view gated the Cloud page; cloud.manage gated nothing
+    # and now writes cloud credentials, so idle roles lose it.
+    EnforcementMigration(
+        id="p3-cloud-view", permission="cloud.view",
+        what="see cloud streaming, cloud recording and cloud upload settings",
+        announce=True),
+    EnforcementMigration(
+        id="p3-cloud-manage", permission="cloud.manage",
+        what="change cloud settings and credentials, and use cloud AI providers",
+        strip=True),
 )
 
 

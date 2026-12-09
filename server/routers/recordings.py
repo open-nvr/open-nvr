@@ -135,7 +135,7 @@ async def queue_cloud_upload_for_day(
     camera_id: int = Query(..., description="Camera ID"),
     date: str = Query(..., description="Date in YYYY-MM-DD format"),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.manage")),
 ):
     """Queue cloud upload for all DB recordings of a camera for a selected day."""
     from models import Recording
@@ -294,7 +294,7 @@ async def queue_cloud_upload_for_day(
 @router.get("/cloud-upload/status")
 async def get_cloud_upload_status(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.view")),
 ):
     """Get current cloud upload worker and queue status."""
     service = CloudRecordingService.get_instance()

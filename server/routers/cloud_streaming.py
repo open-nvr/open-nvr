@@ -31,8 +31,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.database import get_db
+from core.permissions import RequirePermission
 from core.policy import require_outbound_allowed
 from models import Camera
 from services.audit_service import write_audit_log
@@ -112,7 +112,7 @@ class ServerPresetResponse(BaseModel):
 
 @router.get("/presets")
 async def get_server_presets(
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.view")),
 ):
     """Get available server type presets (RTMP, RTMPS, SRT)."""
     return {
@@ -134,7 +134,7 @@ async def get_server_presets(
 @router.get("/targets")
 async def list_stream_targets(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.view")),
 ):
     """List all configured cloud stream targets."""
     targets = get_cloud_stream_targets(db)
@@ -176,7 +176,7 @@ async def list_stream_targets(
 async def get_stream_target(
     target_id: str,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.view")),
 ):
     """Get a specific cloud stream target."""
     targets = get_cloud_stream_targets(db)
@@ -222,7 +222,7 @@ async def get_stream_target(
 async def create_or_update_stream_target(
     payload: CloudStreamTargetCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.manage")),
     request: Request = None,
 ):
     """Create or update a cloud stream target. Multiple targets per camera are supported."""
@@ -299,7 +299,7 @@ async def create_or_update_stream_target(
 async def delete_stream_target(
     target_id: str,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.manage")),
     request: Request = None,
 ):
     """Delete a cloud stream target and stop streaming."""
@@ -341,7 +341,7 @@ async def delete_stream_target(
 async def start_stream(
     target_id: str,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.manage")),
     request: Request = None,
 ):
     """Start streaming to a configured target."""
@@ -388,7 +388,7 @@ async def start_stream(
 async def stop_stream(
     target_id: str,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.manage")),
     request: Request = None,
 ):
     """Stop streaming to a target."""
@@ -422,7 +422,7 @@ async def stop_stream(
 @router.get("/targets/{target_id}/status")
 async def get_stream_status(
     target_id: str,
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.view")),
 ):
     """Get the current status of a stream target."""
     service = CloudStreamingService.get_instance()
@@ -432,7 +432,7 @@ async def get_stream_status(
 
 @router.get("/status")
 async def get_all_stream_statuses(
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.view")),
 ):
     """Get status of all active streams."""
     service = CloudStreamingService.get_instance()
