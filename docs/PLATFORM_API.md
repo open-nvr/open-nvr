@@ -97,6 +97,17 @@ Roles are named bundles of permissions; `init_db` seeds `admin`,
 `PUT /permissions/roles/{role_id}` sets a role's bundle, `POST /roles/`
 creates a new role.
 
+Reading roles and the catalogue needs `roles.view` (or `roles.manage`,
+`permissions.manage`, `users.manage`); creating, renaming and deleting a
+role needs `roles.manage`; setting a role's bundle needs
+`permissions.manage`. A superuser always; anyone else only under delegated
+administration (above). A role is shared, so a delegated administrator
+changes one only when they do not hold it, everyone holding it (as a
+primary or extra role) is strictly below them, and its permissions before
+and after are all theirs — never `full_access`. A role single sign-on
+gives (default role or role map) is renamed or deleted only by a
+superuser. Deleting a custom permission row stays superuser-only.
+
 The catalogue is `resource.action` strings. The ones that gate what a
 developer or integrator usually needs:
 

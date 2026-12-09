@@ -117,16 +117,16 @@ def is_above_or_equal(db: Session, actor: User, target: User) -> tuple[bool, str
 
 # ── checks the routes call ─────────────────────────────────────────────
 
-def require(db: Session, actor: User, permission: str) -> None:
-    """The route-level gate: a superuser, or a holder of ``permission`` on a
-    site where delegated administration is on."""
+def require(db: Session, actor: User, permission: str, *also: str) -> None:
+    """The route-level gate: a superuser, or a holder of ``permission`` (or
+    any of ``also``) on a site where delegated administration is on."""
     if getattr(actor, "is_superuser", False):
         return
     from services.api_tokens import is_token_principal
 
     if is_token_principal(actor):
         raise DelegationRefusedError("API tokens cannot administer users.")
-    if not holds(actor, permission):
+    if not any(holds(actor, p) for p in (permission, *also)):
         raise DelegationRefusedError(f"This needs the {permission} permission.")
     if not enabled(db):
         raise DelegationRefusedError(
@@ -138,13 +138,14 @@ class RequireDelegated(RequirePermission):
     """Route dependency: :func:`require` for ``permission``. A
     ``RequirePermission`` so the route-gate map reads its permission."""
 
-    def __init__(self, permission_name: str):
+    def __init__(self, permission_name: str, *also: str):
         super().__init__(permission_name)
-        self.__name__ = f"require_delegated[{permission_name}]"
+        self.also = also
+        self.__name__ = f"require_delegated[{'|'.join((permission_name, *also))}]"
 
     def __call__(self, db: Session = Depends(get_db),
                  current_user: User = Depends(get_current_active_user)) -> User:
-        require(db, current_user, self.permission_name)
+        require(db, current_user, self.permission_name, *self.also)
         return current_user
 
 
@@ -197,3 +198,68 @@ def notify(db: Session, actor: User, action: str, target: User) -> None:
         description=f"{actor.username} ({action}) on {target.username}"[:300],
         data={"actor_id": actor.id, "target_id": target.id, "action": action},
     )
+
+
+# ── roles (roles.manage, permissions.manage) ──────────────────────────
+
+def role_holders(db: Session, role: Role) -> list[User]:
+    """Everyone holding ``role``, as their primary role or an extra one."""
+    from models import UserExtraRole
+
+    extra = {uid for (uid,) in db.query(UserExtraRole.user_id)
+             .filter(UserExtraRole.role_id == role.id).all()}
+    q = db.query(User).filter((User.role_id == role.id) | (User.id.in_(extra or {-1})))
+    return q.all()
+
+
+def sso_references(db: Session, role: Role) -> bool:
+    """True when single sign-on gives ``role``: as the default role or a
+    role-map target (by id, key or name, as services.oidc resolves them)."""
+    from services import oidc
+
+    cfg = oidc.load(db)
+    if cfg.get("default_role_id") == role.id:
+        return True
+    for target in (cfg.get("role_map") or {}).values():
+        found = oidc._mapped_role(db, Role, target)
+        if found is not None and found.id == role.id:
+            return True
+    return False
+
+
+def check_role_editable(db: Session, actor: User, role: Role, *, renaming: bool = False) -> None:
+    """Refuse unless ``actor`` may change ``role`` (rename, delete, set its
+    permissions). A role is shared: every holder must be strictly below the
+    actor, the actor must not hold it, and its permissions must be within
+    the actor's. Single sign-on's roles keep their name (D-section 3.2)."""
+    if getattr(actor, "is_superuser", False):
+        return
+    check_role_assignable(db, actor, role)
+    holders = role_holders(db, role)
+    if any(u.id == actor.id for u in holders):
+        raise DelegationRefusedError(f"You hold the {role.name} role, so you cannot change it.")
+    for holder in holders:
+        above, why = is_above_or_equal(db, actor, holder)
+        if above:
+            raise DelegationRefusedError(
+                f"You cannot change the {role.name} role: {holder.username} holds it and "
+                f"they are {why}.")
+    if renaming and sso_references(db, role):
+        raise DelegationRefusedError(
+            f"Single sign-on gives the {role.name} role; only a superuser can rename or "
+            "delete it.")
+
+
+def check_role_permissions(db: Session, actor: User, role: Role, after: set[str]) -> None:
+    """Refuse setting ``role``'s permissions to ``after`` unless the role is
+    editable and ``after`` is within what ``actor`` holds."""
+    if getattr(actor, "is_superuser", False):
+        return
+    check_role_editable(db, actor, role)
+    if WILDCARD in after:
+        raise DelegationRefusedError("Only a superuser can give a role full access.")
+    missing = sorted(after - expanded(actor))
+    if missing:
+        raise DelegationRefusedError(
+            f"You cannot give the {role.name} role permissions you do not hold "
+            f"({', '.join(missing[:5])}).")

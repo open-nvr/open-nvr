@@ -59,11 +59,8 @@
   "network.manage",
   "network.view",
   "onvif.discover",
-  "permissions.manage",
   "recordings.manage",
-  "recordings.pause",
-  "roles.manage",
-  "roles.view"
+  "recordings.pause"
  ],
  "public": [
   "GET /.well-known/jwks.json",
