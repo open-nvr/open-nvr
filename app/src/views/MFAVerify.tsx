@@ -22,6 +22,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useTranslation } from '../i18n'
 import { AlertCircle, ArrowLeft, Clock, Loader2, ShieldCheck } from 'lucide-react'
 import { AuthAlert, AuthLayout, authButton, authLink } from '../components/AuthLayout'
+import { SessionConflict, sessionConflictOf, type SessionConflictInfo } from '../components/SessionConflict'
 
 type LocationState = {
   username?: string
@@ -39,6 +40,7 @@ export function MFAVerify() {
   // A one-time recovery code instead of the app's six digits.
   const [useRecovery, setUseRecovery] = useState(false)
   const [retryAfterSeconds, setRetryAfterSeconds] = useState(0)
+  const [conflict, setConflict] = useState<SessionConflictInfo | null>(null)
 
   const formatRetryTime = (seconds: number) => {
     if (seconds <= 0) return '0s'
@@ -67,6 +69,8 @@ export function MFAVerify() {
       if (e?.accountLocked) {
         setRetryAfterSeconds(Math.max(0, Number(e?.retryAfterSeconds || 0)))
       }
+      const c = sessionConflictOf(e)
+      if (c) setConflict(c)
     }
   }
 
@@ -77,6 +81,10 @@ export function MFAVerify() {
       <ArrowLeft size={14} /> {t('mfa.differentAccount')}
     </Link>
   )
+
+  if (conflict) {
+    return shell(<SessionConflict conflict={conflict} onCancel={() => navigate('/login')} />)
+  }
 
   if (!username || !password) {
     return shell(

@@ -15,6 +15,7 @@ import { useSnackbar } from '../../components/Snackbar'
 import { useTranslation } from '../../i18n'
 import type { MailSettings, OidcSettings } from '../../services/authSettingsService'
 import { MfaPolicySection } from './MfaPolicySection'
+import { SingleSessionSection } from './SingleSessionSection'
 
 const input = 'bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm w-full'
 const label = 'text-xs text-[var(--text-dim)]'
@@ -25,6 +26,7 @@ export function AuthenticationSettings() {
   return (
     <div className="space-y-8">
       <MfaPolicySection />
+      <SingleSessionSection />
       <OidcSection />
       <MailSection />
     </div>
