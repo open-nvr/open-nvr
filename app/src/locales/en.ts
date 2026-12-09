@@ -610,6 +610,7 @@ export const translations: TranslationCatalog = {
   'camera.error': 'Error',
   'camera.offline': 'Camera offline',
   'admin.only': 'Admin only',
+  'access.pageDenied': 'You can’t open this page', 'access.pageNeeds': 'It needs the {{perm}} permission. Ask an administrator if you should have it.',
   'admin.needsPermission': 'This needs the {{perm}} permission, and a superuser must switch delegated administration on (Access Control > Users).',
   'delegation.title': 'Delegated administration',
   'delegation.help': 'Lets people whose role gives users, roles or permissions administration manage people below them, giving only what they hold. Off: only superusers administer.',

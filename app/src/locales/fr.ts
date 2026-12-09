@@ -585,6 +585,7 @@ export const translations: TranslationCatalog = {
   'camera.error': 'Erreur',
   'camera.offline': 'Caméra hors ligne',
   'admin.only': 'Réservé à l’administrateur',
+  'access.pageDenied': 'Vous ne pouvez pas ouvrir cette page', 'access.pageNeeds': 'Il faut la permission {{perm}}. Demandez à un administrateur si vous devriez l’avoir.',
   'admin.needsPermission': 'Il faut la permission {{perm}}, et un superutilisateur doit activer l’administration déléguée (Contrôle d’accès > Utilisateurs).',
   'delegation.title': 'Administration déléguée',
   'delegation.help': 'Permet aux personnes dont le rôle donne l’administration des utilisateurs, des rôles ou des permissions de gérer les personnes en dessous d’elles, en ne donnant que ce qu’elles détiennent. Désactivée : seuls les superutilisateurs administrent.',
