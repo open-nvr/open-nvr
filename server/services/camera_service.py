@@ -517,9 +517,8 @@ class CameraService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Camera not found"
             )
 
-        # Check ownership
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user.is_superuser and camera.owner_id != user_id:
+        # Owner, a can_manage grant, or superuser (the route checks first).
+        if not CameraService.user_has_permission(db, camera_id, user_id, require_manage=True):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not enough permissions to test this camera",
