@@ -88,6 +88,41 @@ When to: a LAN-only deployment where an app must speak a protocol the
 proxy cannot carry (see below) and the operator accepts that the app
 sees the LAN. Not for "the alert is annoying" — the Allow button is.
 
+## Apps with a page
+
+Attendly and Stockwise serve their own web page on a host port (9300,
+9360). Docker publishes nothing from an `internal` network, and joining
+`opennvr_internal` to get a port would also give the app a route to the
+LAN and the internet that skips the proxy, and to platform services that
+take no credential. So the app stays on `opennvr_apps` and a separate
+forwarder publishes the port:
+
+```
+   LAN :9300 ──► attendly-edge ──────────► attendly:9301 (TLS ends here)
+                 opennvr_apps_edge          opennvr_apps
+                 + opennvr_apps
+```
+
+`attendly-edge` / `stockwise-edge` (`nginx/app-edge`, stock
+`nginx:1.27-alpine`) is a TCP forward and nothing else: it never sees
+plaintext, holds no key, and has no other listener. The app sees every
+connection come from the forwarder's address, which neither app uses.
+The catalog entry says `edge: true` and the app installer starts and
+removes `<id>-edge` with the app.
+
+What the app used to read on `opennvr_internal` it now asks core for:
+the detector's picture of a track is
+`GET /internal/app/cameras/{id}/track-frame?track=<id>` (app key; the
+app's own cameras only).
+
+### Exceptions
+
+`sites` (the remote-sites plugin) is on `opennvr_internal`: its setup
+check opens nginx's TLS port and nginx is not on `opennvr_apps`. It is
+therefore not held to the egress proxy. `server/tests/test_app_networks.py`
+fails if any other catalog app joins that network or publishes a port
+itself.
+
 ## What an app developer has to do
 
 For HTTP(S): **nothing**. Declare every host you talk to in the
@@ -148,7 +183,8 @@ needs it turns enforcement off, knowingly.
 | Piece | Where |
 |---|---|
 | Networks, core/nats membership | `docker-compose.yml` (`opennvr_apps`) |
-| App env, proxy service | `docker-compose.apps.yml` |
+| App env, proxy service, page forwarders | `docker-compose.apps.yml` (`<id>-edge`, `opennvr_apps_edge`) |
+| Forwarder config | `nginx/app-edge/nginx.conf.template` |
 | The proxy | `scripts/egress-proxy/proxy.py`, `Dockerfile`, `tests/` |
 | Policy, identity, denial memory, inbox alert | `server/services/app_egress.py` |
 | Routes | `POST /apps/egress/check`, `GET`/`PUT /apps/{id}/egress` (`server/routers/apps.py`) |

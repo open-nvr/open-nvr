@@ -14,86 +14,12 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
 
-from typing import TypeVar
-
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user
 from core.database import get_db
 from models import Camera, User
-
-T = TypeVar("T")
-
-
-class PermissionChecker:
-    """
-    Reusable dependency for checking ownership and permissions.
-    Reduces code duplication in routers.
-    """
-
-    def __init__(self, model_class: type[T], ownership_field: str = "owner_id"):
-        self.model_class = model_class
-        self.ownership_field = ownership_field
-
-    def check(self, resource_id: int, current_user: User, db: Session) -> T:
-        resource = (
-            db.query(self.model_class)
-            .filter(self.model_class.id == resource_id)
-            .first()
-        )
-
-        if not resource:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"{self.model_class.__name__} not found",
-            )
-
-        # An API token is judged by its OWNER's rights (a token of an admin
-        # reaches the cameras the admin can), narrowed to its allow-list.
-        # The token's scopes are checked separately (RequirePermission).
-        from services.api_tokens import is_token_principal
-
-        subject = current_user
-        if is_token_principal(current_user):
-            allow = current_user.camera_ids
-            if allow is not None and resource_id not in allow:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="This API token is not allowed to use that camera",
-                )
-            subject = current_user.user
-
-        # Superuser bypass
-        if subject.is_superuser:
-            return resource
-
-        # Check ownership
-        if getattr(resource, self.ownership_field) != subject.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
-            )
-
-        return resource
-
-
-# Specific dependency for Camera (matches "camera_id" path parameter)
-def get_camera_or_403(
-    camera_id: int,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
-) -> Camera:
-    checker = PermissionChecker(Camera)
-    camera = checker.check(camera_id, current_user, db)
-    # A soft-deleted (binned) camera is dead to every per-camera endpoint that
-    # goes through this dependency — edit, delete, permissions, PTZ, snapshot.
-    # Only the bin's own endpoints (which do their own lookup) may touch it.
-    if camera.deleted_at is not None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Camera not found",
-        )
-    return camera
 
 
 class RequireCamera:

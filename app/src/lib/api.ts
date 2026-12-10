@@ -53,6 +53,9 @@ export function getDeviceToken(): string | null {
 
 let authToken: string | null = null
 let enrolmentRedirected = false
+/** Why the last session ended, for the login page (sessionStorage). */
+export const SESSION_ENDED_KEY = 'opennvr.sessionEnded'
+
 let isRefreshing = false
 let pendingRequests: Array<(token: string | null) => void> = []
 
@@ -78,6 +81,10 @@ async function tryRefreshToken(): Promise<string | null> {
   })
 
   if (!resp.ok) {
+    // Single sign-in ended this session: the login page says why.
+    if (resp.headers.get('x-session-ended') === 'replaced') {
+      try { sessionStorage.setItem(SESSION_ENDED_KEY, 'replaced') } catch { /* storage off */ }
+    }
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(REFRESH_KEY)
     authToken = null

@@ -12,9 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user
 from core.database import get_db
-from core.permissions import RequirePermission, get_camera_or_403
+from core.permissions import RequireCamera, RequirePermission, RequirePersonPermission
 from models import Camera, User
 from services import evidence_escalation as esc
 from services.audit_service import audit_request
@@ -34,7 +33,7 @@ async def get_escalation(
     camera_id: int,
     fresh: bool = False,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     cam = db.query(Camera).filter(Camera.id == camera_id, Camera.deleted_at.is_(None)).first()
     if cam is None or not can_view_camera(db, current_user, camera_id):
@@ -46,7 +45,7 @@ async def get_escalation(
 async def accept_escalation(
     camera_id: int,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -62,7 +61,7 @@ async def dismiss_escalation(
     camera_id: int,
     request: Request,
     payload: DismissIn | None = None,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -78,7 +77,7 @@ async def dismiss_escalation(
 async def reset_escalation(
     camera_id: int,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):

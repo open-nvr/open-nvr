@@ -67,6 +67,8 @@ def db():
     s.add(Camera(id=10, name="gate", ip_address="10.0.0.10", owner_id=OWNER))
     s.add(Camera(id=20, name="vault", ip_address="10.0.0.20", owner_id=ADMIN))
     s.commit()
+    # OWNER added camera 10: adding a camera grants its creator view+manage.
+    s.add(CameraPermission(user_id=OWNER, camera_id=10, can_view=True, can_manage=True))
     s.add(CameraPermission(user_id=VIEWER, camera_id=10, can_view=True, can_manage=False))
     s.add(CameraPermission(user_id=MANAGER, camera_id=10, can_view=True, can_manage=True))
     s.add(AIModel(id=1, name="det", model_name="yolov8", task="person_detection", source_type="live"))
