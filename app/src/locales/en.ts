@@ -1823,7 +1823,6 @@ export const translations: TranslationCatalog = {
   'userPerms.badgeHelp': 'Permissions set for this user alone, over their role. Click to see or change them.',
   'userRoles.extra': 'Extra roles',
   'userRoles.extraHelp': 'The user also holds every permission of these roles. Permissions set for this user alone still win.',
-  'userRoles.chipHelp': 'Extra role. Click to change this user’s roles.',
   'userRoles.addPlaceholder': 'Type to find a role and add it',
   'userRoles.noMatch': 'No other role matches',
   'userRoles.none': 'None. Click to add a role.',

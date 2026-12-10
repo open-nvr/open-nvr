@@ -1712,7 +1712,6 @@ export const translations: TranslationCatalog = {
   'userPerms.badgeHelp': 'Permissions réglées pour cet utilisateur seul, au-delà de son rôle. Cliquez pour les voir ou les modifier.',
   'userRoles.extra': 'Rôles supplémentaires',
   'userRoles.extraHelp': 'L’utilisateur a aussi toutes les permissions de ces rôles. Les permissions réglées pour lui seul l’emportent toujours.',
-  'userRoles.chipHelp': 'Rôle supplémentaire. Cliquez pour modifier les rôles de cet utilisateur.',
   'userRoles.addPlaceholder': 'Tapez pour trouver un rôle et l’ajouter',
   'userRoles.noMatch': 'Aucun autre rôle ne correspond',
   'userRoles.none': 'Aucun. Cliquez pour ajouter un rôle.',

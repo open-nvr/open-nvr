@@ -606,19 +606,13 @@ export function UsersManager() {
                 <td className="p-2 whitespace-nowrap">{u.username}</td>
                 <td className="p-2 whitespace-nowrap">{u.email}</td>
                 <td className="p-2">
+                  {/* Every role the user holds reads the same: plain names, comma-separated. */}
                   {roles.find(r => r.id === u.role_id)?.name ?? u.role_id}
                   {(u.extra_role_ids?.length ?? 0) > 0 && (
-                    <span className="inline-flex flex-wrap gap-1 ml-1.5 align-middle" data-testid={`user-extra-roles-${u.id}`}>
+                    <span data-testid={`user-extra-roles-${u.id}`}>
                       {(u.extra_role_ids ?? []).map((id, i) => {
                         const name = roles.find(r => r.id === id)?.name ?? u.extra_role_names?.[i] ?? String(id)
-                        const chip = 'inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--panel-2)] text-[var(--text)] border border-[var(--border)]'
-                        return canTouch(u) ? (
-                          <button key={id} type="button" className={`${chip} hover:border-[var(--accent)] cursor-pointer`} title={t('userRoles.chipHelp')} onClick={() => startEdit(u)}>
-                            + {name}
-                          </button>
-                        ) : (
-                          <span key={id} className={chip} title={t('userRoles.extra')}>+ {name}</span>
-                        )
+                        return <span key={id}>, {name}</span>
                       })}
                     </span>
                   )}
