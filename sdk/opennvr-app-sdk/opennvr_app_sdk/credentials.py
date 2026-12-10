@@ -12,10 +12,16 @@ An app has, in order of preference:
    (``OPENNVR_APP_KEY_FILE``, default ``.opennvr/app.key`` under the
    working directory — mount a volume there to survive restarts) or
    supplied outright by the operator in ``OPENNVR_APP_KEY``;
-2. the deployment's **site key** (``OPENNVR_INTERNAL_API_KEY`` or the
-   config's ``opennvr_token``) — the bootstrap credential: an app that
-   holds no key of its own registers with it and asks core for one
-   (``wants_key``), after which every call switches to the app key.
+2. its **bootstrap token**, a file core writes for each catalog app and
+   its compose service mounts read-only
+   (``OPENNVR_APP_BOOTSTRAP_TOKEN_FILE``, default
+   ``/run/opennvr-plugin/token``): an app that holds no key of its own
+   registers with it and asks core for one (``wants_key``). It is good
+   for that one app's registration and nothing else;
+3. the deployment's **site key** (``OPENNVR_INTERNAL_API_KEY`` or the
+   config's ``opennvr_token``) — the older bootstrap credential, used
+   when there is no token file or core does not know the token yet.
+   After registration every call switches to the app key.
 
 Every SDK client that talks to core (registration, the config poll,
 camera discovery, the events store) takes its headers from
@@ -32,10 +38,23 @@ logger = logging.getLogger("opennvr.app.credentials")
 
 APP_KEY_PREFIX = "oak_"
 DEFAULT_KEY_FILE = ".opennvr/app.key"
+DEFAULT_BOOTSTRAP_TOKEN_FILE = "/run/opennvr-plugin/token"
+#: The header core reads a bootstrap token from (routers/apps.py).
+BOOTSTRAP_TOKEN_HEADER = "X-OpenNVR-Plugin-Token"
 
 
 def key_file() -> Path:
     return Path(os.environ.get("OPENNVR_APP_KEY_FILE") or DEFAULT_KEY_FILE)
+
+
+def bootstrap_token() -> str | None:
+    """This app's one-time registration token, if its container mounts one."""
+    path = Path(os.environ.get("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE") or DEFAULT_BOOTSTRAP_TOKEN_FILE)
+    try:
+        value = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return value or None
 
 
 #: Keys core issued during THIS run, by the file they belong to, so

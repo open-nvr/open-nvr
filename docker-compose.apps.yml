@@ -231,6 +231,7 @@ services:
       - "9200"
     volumes:
       - opennvr_loitering_config:/app/config:ro
+      - ./data/plugin-keys/loitering-detection:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -325,6 +326,7 @@ services:
       - "9201"
     volumes:
       - opennvr_occupancy_config:/app/config:ro
+      - ./data/plugin-keys/occupancy-counting:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -410,6 +412,7 @@ services:
       - "9202"
     volumes:
       - opennvr_line_crossing_config:/app/config:ro
+      - ./data/plugin-keys/line-crossing:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -492,6 +495,7 @@ services:
       - "9203"
     volumes:
       - opennvr_abandoned_object_config:/app/config:ro
+      - ./data/plugin-keys/abandoned-object:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -583,6 +587,7 @@ services:
       - "9204"
     volumes:
       - opennvr_intrusion_detection_config:/app/config:ro
+      - ./data/plugin-keys/intrusion-detection:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -677,6 +682,7 @@ services:
       - "9212"
     volumes:
       - opennvr_camera_tamper_config:/app/config:ro
+      - ./data/plugin-keys/camera-tamper:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -771,6 +777,7 @@ services:
       - "9214"
     volumes:
       - opennvr_gate_watch_config:/app/config:ro
+      - ./data/plugin-keys/gate-watch:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -865,6 +872,7 @@ services:
       - "9215"
     volumes:
       - opennvr_garbage_dumping_config:/app/config:ro
+      - ./data/plugin-keys/garbage-dumping:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -947,6 +955,7 @@ services:
       - "9216"
     volumes:
       - opennvr_ppe_check_config:/app/config:ro
+      - ./data/plugin-keys/ppe-check:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -1273,6 +1282,7 @@ services:
       - "9205"
     volumes:
       - opennvr_license_plate_recognition_config:/app/config:ro
+      - ./data/plugin-keys/license-plate-recognition:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -1349,6 +1359,7 @@ services:
       - "9211"
     volumes:
       - opennvr_alert_notifier_config:/app/config:ro
+      - ./data/plugin-keys/alert-notifier:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -1426,6 +1437,7 @@ services:
       - "9210"
     volumes:
       - opennvr_gate_controller_config:/app/config:ro
+      - ./data/plugin-keys/gate-controller:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -1729,6 +1741,7 @@ services:
     volumes:
       - opennvr_attendly_data:/data
       - ./nginx-certs:/certs:ro
+      - ./data/plugin-keys/attendly:/run/opennvr-plugin:ro
     networks:
       - opennvr_internal
       - opennvr_apps
@@ -1798,6 +1811,7 @@ services:
     volumes:
       - opennvr_stockwise_data:/data
       - ./nginx-certs:/certs:ro
+      - ./data/plugin-keys/stockwise:/run/opennvr-plugin:ro
     networks:
       - opennvr_internal
       - opennvr_apps
@@ -1928,6 +1942,7 @@ services:
       - "9206"
     volumes:
       - opennvr_smart_doorbell_config:/app/config:ro
+      - ./data/plugin-keys/smart-doorbell:/run/opennvr-plugin:ro
     # ``--config`` is a global option of this CLI and argparse requires
     # it BEFORE the ``daemon`` subcommand (``daemon --config …`` exits 2
     # with "the following arguments are required: --config") — verified
@@ -2168,6 +2183,7 @@ services:
       - "9207"
     volumes:
       - opennvr_package_delivery_config:/app/config:ro
+      - ./data/plugin-keys/package-delivery:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -2268,6 +2284,7 @@ services:
       - opennvr_footage_search_config:/app/config:ro
       # No data volume: the app is stateless between restarts. Anything
       # it can tell you, it reads from core when asked.
+      - ./data/plugin-keys/footage-search:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -2367,6 +2384,7 @@ services:
       - "9209"
     volumes:
       - opennvr_home_assistant_relay_config:/app/config:ro
+      - ./data/plugin-keys/home-assistant-relay:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -2453,6 +2471,7 @@ services:
       # training set for a learned model later. Its own volume so a
       # prune can find it: the evidence store's sweep only deletes JPEGs.
       - opennvr_guard_scan_sessions:/data/sessions
+      - ./data/plugin-keys/guard-scan-compliance:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -2514,6 +2533,7 @@ services:
       - "9213"
     volumes:
       - opennvr_xray_screening_config:/app/config:ro
+      - ./data/plugin-keys/xray-screening:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
@@ -2608,6 +2628,7 @@ services:
     volumes:
       - opennvr_gold_bar_desk_config:/app/config:ro
       - opennvr_fastsam_weights:/weights:ro
+      - ./data/plugin-keys/gold-bar-desk:/run/opennvr-plugin:ro
     command:
       - --config
       - /app/config/config.yml
