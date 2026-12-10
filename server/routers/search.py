@@ -51,12 +51,14 @@ from models import AppAlert, Camera, CameraZone, EventText, TimelineEvent, User,
 # The internal door is defined once, next to the pipeline's write routes;
 # the metrics scrape is the same door and should not grow a second lock.
 from routers.internal_camera_agent import _platform_only, _require_internal_key
-from services import search_metrics as metrics
+from services import search_exact_count as _exact, search_metrics as metrics
 from services.camera_scope import scope_query, visible_camera_ids
 from services.search_query import ParsedQuery, parse_query
 from services.search_service import (
+    COUNT_CAP,
+    CountResult,
     anchor_for,
-    count_search_events,
+    count_search_events_capped,
     search_page,
     summarise_hits,
 )
@@ -466,6 +468,11 @@ async def search(
         None, ge=0, le=20,
         description="Re-rank the first N results with the box's own language model "
                     "(matching captions first); unset = SEARCH_RERANK_TOP; 0 = off."),
+    exact_count: bool = Query(
+        False,
+        description="Count every match exactly instead of stopping at COUNT_CAP "
+                    "(see `total_kind`). Bounded by a timeout; when it cannot run "
+                    "the capped count is returned with `exact_count.status`."),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
@@ -589,10 +596,30 @@ async def search(
     # whole point of opennvr_search_count_seconds — the exact total is
     # the one cost this API added over the old app store. The result is
     # handed to search_page so the count is not paid for twice.
+    #
+    # Capped (#1220): exact up to COUNT_CAP, an estimate or a lower bound
+    # past it, so the cost no longer grows with the store. `exact_count`
+    # asks for the real figure, which the UI does when the operator
+    # clicks an estimated number.
+    exact_status: str | None = None
+
+    async def _count(**kw) -> CountResult:
+        nonlocal exact_status
+        if exact_count:
+            try:
+                return CountResult(await _exact.exact_count(current_user.id, **kw))
+            except _exact.ExactCountUnavailableError as e:
+                exact_status = e.reason
+            except Exception:  # noqa: BLE001 — fall back to the capped count
+                logger.warning("search: exact count failed", exc_info=True)
+                exact_status = "error"
+        return count_search_events_capped(db, **kw)
+
     with metrics.Timer() as count_timer:
-        total = count_search_events(
-            db, labels=labels, camera_ids=cams, text=words or "", attrs=attrs, **filters
-        )
+        counted = await _count(labels=labels, camera_ids=cams, text=words or "",
+                               attrs=attrs, **filters)
+    total = counted.value
+    total_kind = counted.kind
     with metrics.Timer() as page_timer:
         page = search_page(
             db, labels=labels, camera_ids=cams, text=words or "", attrs=attrs,
@@ -608,6 +635,9 @@ async def search(
     # is the fused pool when two arms ran. They differ only with
     # embeddings on, and `semantic.text_total` carries the other one.
     text_total = total
+    if page.total != total:
+        # Two arms ran: the fused pool is the total, and it is counted.
+        total_kind = CountResult(page.total).kind
     total = page.total
 
     # ── A LEFTOVER WORD MUST NOT EMPTY THE PAGE ────────────────────
@@ -651,14 +681,15 @@ async def search(
                        filters.get("to"), filters.get("plate")))
     if not hits and words and parse and not text and _structural:
         try:
-            without = count_search_events(
-                db, labels=labels, camera_ids=cams, text="", attrs=attrs,
-                **filters)
+            without_count = await _count(labels=labels, camera_ids=cams, text="",
+                                         attrs=attrs, **filters)
         except Exception:  # noqa: BLE001 — a fallback must never 500 a search
             logger.debug("relax-on-empty count failed", exc_info=True)
-            without = 0
+            without_count = CountResult(0)
+        without = without_count.value
         if without > 0:
-            relaxed = {"dropped": words, "matched": 0, "without": without}
+            relaxed = {"dropped": words, "matched": 0, "without": without,
+                       "without_kind": without_count.kind}
             page = search_page(
                 db, labels=labels, camera_ids=cams, text="", attrs=attrs,
                 query_vector=query_vector, caption_query_vector=caption_query_vector,
@@ -667,6 +698,8 @@ async def search(
                 caption_min_similarity=caption_floor,
                 arm_weights=arm_weights, labels_soft=labels_soft, **filters)
             hits = page.hits
+            total_kind = (without_count.kind if page.total == without
+                          else CountResult(page.total).kind)
             total = page.total
             # The interpretation reports what was APPLIED, so the words
             # move to `ignored` — the field whose whole purpose is
@@ -703,8 +736,10 @@ async def search(
     lookalike: dict | None = None
     if labels_soft and hits and labels and skip == 0:
         try:
-            detected = count_search_events(
-                db, labels=labels, camera_ids=cams, text="", attrs=None, **filters)
+            # Zero or not is all this needs: stop at the first row.
+            detected = count_search_events_capped(
+                db, labels=labels, camera_ids=cams, text="", attrs=None, cap=1,
+                **filters).value
         except Exception:  # noqa: BLE001 — a notice must never fail a search
             logger.debug("lookalike count failed", exc_info=True)
             detected = None
@@ -755,7 +790,8 @@ async def search(
     # narrow with one click instead of scrolling a year.
     scope_note = None
     if start is None and end is None:
-        scope_note = _all_time_scope(db, cams or sorted(scope) if scope else cams, total)
+        scope_note = _all_time_scope(db, cams or sorted(scope) if scope else cams, total,
+                                     total_kind)
 
     return {
         "query": q,
@@ -796,6 +832,13 @@ async def search(
         ],
         "count": len(hits),
         "total": total,
+        # How far `total` can be trusted (#1220): "exact"; "estimate" (the
+        # planner's figure, above COUNT_CAP); or "lower_bound" (more than
+        # `total`, which is COUNT_CAP). Ask again with exact_count=true
+        # for the real figure.
+        "total_kind": total_kind,
+        "count_cap": COUNT_CAP,
+        **({"exact_count": {"status": exact_status}} if exact_status else {}),
         # Counted facts about the results above — what matched, where,
         # when, what the skills claimed, and how many were never
         # described at all. Data, not a sentence: the UI composes the
@@ -1046,11 +1089,11 @@ def _why_empty(db, *, labels, cams, words, attrs, filters, limit: int = 5) -> li
                 filters.get("to"), filters.get("plate"))):
         return []
 
-    def count(**over) -> int:
+    def count(**over) -> CountResult:
         base = dict(labels=labels, camera_ids=cams, text=words or "",
                     attrs=attrs, **filters)
         base.update(over)
-        return count_search_events(db, **base)
+        return count_search_events_capped(db, **base)
 
     # Ordered by how often each one is the culprit, so the first
     # suggestion is usually the right one.
@@ -1073,8 +1116,9 @@ def _why_empty(db, *, labels, cams, words, attrs, filters, limit: int = 5) -> li
         except Exception:  # noqa: BLE001 — a hint must never break a search
             logger.debug("empty-search hint failed for %s", field, exc_info=True)
             continue
-        if found > 0:
-            out.append({"drop": field, "value": value, "would_match": found})
+        if found.value > 0:
+            out.append({"drop": field, "value": value, "would_match": found.value,
+                        "would_match_kind": found.kind})
     return out
 
 
@@ -1159,7 +1203,7 @@ def _matching_alerts(db, scope, current_user, *, words: str, labels, camera_ids,
         })
     return out
 
-def _all_time_scope(db, camera_ids, total: int) -> dict | None:
+def _all_time_scope(db, camera_ids, total: int, total_kind: str = "exact") -> dict | None:
     """How far back an all-time search reached: the oldest visit's day in
     scope and the span in days. The query itself is cheap (an index); what
     a long span costs is the operator's time scrolling, and the describing
@@ -1174,7 +1218,8 @@ def _all_time_scope(db, camera_ids, total: int) -> dict | None:
     if oldest is None:
         return None
     days = max(1, (newest - oldest).days + 1) if newest else 1
-    return {"all_time": True, "oldest": oldest.isoformat(), "days": days, "total": int(total)}
+    return {"all_time": True, "oldest": oldest.isoformat(), "days": days, "total": int(total),
+            "total_kind": total_kind}
 
 def _alert_camera_num(handle: str | None) -> int | None:
     from services.alerts_inbox import _camera_num
