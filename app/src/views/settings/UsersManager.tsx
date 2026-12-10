@@ -27,6 +27,7 @@ import { useTranslation } from '../../i18n'
 import { Modal } from '../../components/Modal'
 import { Switch } from '../../components/ui/Switch'
 import { InfoTip } from '../../components/ui/InfoTip'
+import { ChipPicker } from '../../components/ui/ChipPicker'
 import { UserMfaDialog } from './UserMfaDialog'
 import { UserPermissionsDialog } from './UserPermissionsDialog'
 import { UserCamerasDialog } from './UserCamerasDialog'
@@ -431,24 +432,16 @@ export function UsersManager() {
                 <fieldset className="col-span-full flex flex-col gap-1" data-testid="user-extra-roles">
                   <legend className="text-xs text-[var(--text-dim)]">{t('userRoles.extra')}</legend>
                   <span className="text-[11px] text-[var(--text-dim)]">{t('userRoles.extraHelp')}</span>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    {roles.filter(r => r.id !== Number(form.role_id)).map(r => (
-                      <label key={r.id} className="inline-flex items-center gap-1.5 text-sm">
-                        <input
-                          type="checkbox"
-                          className="accent-[var(--accent)]"
-                          checked={(form.extra_role_ids ?? []).includes(r.id)}
-                          onChange={(e) => setForm({
-                            ...form,
-                            extra_role_ids: e.target.checked
-                              ? [...(form.extra_role_ids ?? []), r.id]
-                              : (form.extra_role_ids ?? []).filter(id => id !== r.id),
-                          })}
-                        />
-                        {r.name}
-                      </label>
-                    ))}
-                  </div>
+                  <ChipPicker
+                    options={roles.filter(r => r.id !== Number(form.role_id)).map(r => ({ id: r.id, label: r.name, hint: r.description || undefined }))}
+                    value={(form.extra_role_ids ?? []).filter(id => id !== Number(form.role_id))}
+                    onChange={(ids) => setForm({ ...form, extra_role_ids: ids })}
+                    placeholder={t('userRoles.addPlaceholder')}
+                    noMatch={t('userRoles.noMatch')}
+                    emptyText={t('userRoles.none')}
+                    removeLabel={(role) => t('userRoles.remove', { role })}
+                    testId="user-extra-roles-picker"
+                  />
                 </fieldset>
               )}
               <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot deactivate your own account' : !editing.is_active ? 'Use the Activate button to reactivate (requires MFA code)' : undefined}>
@@ -588,12 +581,18 @@ export function UsersManager() {
                 <td className="p-2">
                   {roles.find(r => r.id === u.role_id)?.name ?? u.role_id}
                   {(u.extra_role_ids?.length ?? 0) > 0 && (
-                    <span
-                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--panel-2)] text-[var(--text)]"
-                      title={t('userRoles.badgeHelp', { roles: (u.extra_role_names ?? []).join(', ') })}
-                      data-testid={`user-extra-roles-${u.id}`}
-                    >
-                      {t('userRoles.badge', { count: u.extra_role_ids?.length ?? 0 })}
+                    <span className="inline-flex flex-wrap gap-1 ml-1.5 align-middle" data-testid={`user-extra-roles-${u.id}`}>
+                      {(u.extra_role_ids ?? []).map((id, i) => {
+                        const name = roles.find(r => r.id === id)?.name ?? u.extra_role_names?.[i] ?? String(id)
+                        const chip = 'inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--panel-2)] text-[var(--text)] border border-[var(--border)]'
+                        return canTouch(u) ? (
+                          <button key={id} type="button" className={`${chip} hover:border-[var(--accent)] cursor-pointer`} title={t('userRoles.chipHelp')} onClick={() => startEdit(u)}>
+                            + {name}
+                          </button>
+                        ) : (
+                          <span key={id} className={chip} title={t('userRoles.extra')}>+ {name}</span>
+                        )
+                      })}
                     </span>
                   )}
                   {roleFromSso(u, ssoRoleMap) && (
@@ -606,13 +605,15 @@ export function UsersManager() {
                     </span>
                   )}
                   {(u.permission_override_count ?? 0) > 0 && (
-                    <span
-                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--accent)]/15 text-[var(--text)]"
+                    <button
+                      type="button"
+                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--accent)]/15 text-[var(--text)] border border-transparent hover:border-[var(--accent)] cursor-pointer underline decoration-dotted underline-offset-2"
                       title={t('userPerms.badgeHelp')}
+                      onClick={() => { setPermsUser(u); setError(null) }}
                       data-testid={`user-overrides-${u.id}`}
                     >
                       {t('userPerms.badge', { count: u.permission_override_count ?? 0 })}
-                    </span>
+                    </button>
                   )}
                 </td>
                 <td className="p-2">
