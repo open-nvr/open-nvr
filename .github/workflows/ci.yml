@@ -109,7 +109,11 @@ jobs:
               tests/test_readme_lists_the_apps.py tests/test_event_contracts.py \
               tests/test_sdk_sync_async_parity.py tests/test_attendly_wiring.py
           else
-            uv run pytest tests/ -q
+            # In parallel, one worker per runner core (pytest-xdist).
+            # --dist loadfile keeps each test file on one worker, in its
+            # usual order: some suites purge and re-import ``core`` and
+            # expect their own later tests to see that (tests/conftest.py).
+            uv run pytest tests/ -q -n auto --dist loadfile
           fi
       # The two stdlib-only sidecars next to core: the privileged
       # installer's reconciler and the apps' egress proxy. Same venv —
