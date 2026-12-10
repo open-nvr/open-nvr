@@ -55,6 +55,11 @@ class Role(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(50), unique=True, nullable=False, index=True)
+    #: The built-in roles' stable key (``admin``, ``operator``, ``viewer``;
+    #: core.roles). Code and single sign-on refer to roles by key or id,
+    #: never by the display name, which an administrator may change. NULL
+    #: for roles an administrator created.
+    key = Column(String(32), unique=True, nullable=True, index=True)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -1739,6 +1744,12 @@ class InstalledApp(Base):
     # proxy, on top of what its catalog listing declared
     # (services/app_egress.py). A JSON list of host rules.
     egress_allow = Column(JSON, nullable=True)
+    # What this app was approved to do on the apps bus beyond the base set
+    # (services/nats_users.py): {"scopes": [...], "families": [...]}. Set at
+    # first registration from the manifest; a later manifest that asks for
+    # more waits for a superuser's approval. NULL = from before approvals
+    # (the manifest's own asks stand).
+    approved_scopes = Column(JSON, nullable=True)
     # Licensed apps (manifest ``entitlement: license_key``): the key the
     # administrator entered, Fernet-encrypted at rest and never returned;
     # and the app's own verdict on it (services/app_entitlements.py).

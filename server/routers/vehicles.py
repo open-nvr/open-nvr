@@ -11,7 +11,8 @@
   detection, within ``GEOTAG_TOLERANCE_S``. A detection with no pose that
   close says so (``where: null``) rather than borrowing a far one.
 
-Scoped to the caller's visible cameras, like every other read surface.
+Needs ``cameras.view``, and scoped to the caller's visible cameras, like
+every other read surface.
 """
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import TimelineEvent, User, VehiclePose
 from services.camera_scope import can_view_camera, scope_query, visible_camera_ids
 
@@ -37,6 +38,9 @@ router = APIRouter(tags=["vehicles"])
 GEOTAG_TOLERANCE_S = 3.0
 MAX_POSES = 20_000
 MAX_FINDINGS = 2_000
+
+
+_require_cameras_view = RequirePermission("cameras.view")
 
 
 def _aware(t: datetime) -> datetime:
@@ -118,7 +122,7 @@ def _poses(db: Session, camera_id: int, start: datetime, end: datetime,
 
 @router.get("/vehicles")
 async def list_vehicles(db: Session = Depends(get_db),
-                        user: User = Depends(get_current_active_user)):
+                        user: User = Depends(_require_cameras_view)):
     """Every camera that has reported a pose, with its last one."""
     latest = scope_query(
         db.query(VehiclePose.camera_id, func.max(VehiclePose.ts).label("ts")),
@@ -144,7 +148,7 @@ async def vehicle_track(camera_id: int, start: datetime | None = None,
                         end: datetime | None = None,
                         limit: int = Query(MAX_POSES, ge=1, le=MAX_POSES),
                         db: Session = Depends(get_db),
-                        user: User = Depends(get_current_active_user)):
+                        user: User = Depends(_require_cameras_view)):
     """The camera's poses over the window (default the last hour), oldest
     first, and what they add up to."""
     _camera(db, user, camera_id)
@@ -160,7 +164,7 @@ async def vehicle_track(camera_id: int, start: datetime | None = None,
 async def vehicle_findings(camera_id: int, start: datetime | None = None,
                            end: datetime | None = None, label: str | None = None,
                            db: Session = Depends(get_db),
-                           user: User = Depends(get_current_active_user)):
+                           user: User = Depends(_require_cameras_view)):
     """What the camera detected over the window, each with where it was
     seen (``where``), or ``null`` when no pose was within
     ``GEOTAG_TOLERANCE_S`` of it."""
@@ -279,7 +283,7 @@ async def vehicle_report(camera_id: int, start: datetime | None = None,
                          end: datetime | None = None,
                          format: str = Query("json", pattern="^(json|html)$"),
                          db: Session = Depends(get_db),
-                         user: User = Depends(get_current_active_user)):
+                         user: User = Depends(_require_cameras_view)):
     """A mission report: the vehicle's last flight (or the window given),
     with its numbers, its track and what its camera found where.
     ``format=html`` is one self-contained page: the drawing is inline SVG

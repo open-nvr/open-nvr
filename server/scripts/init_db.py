@@ -48,7 +48,8 @@ def create_initial_data():
             role = existing_roles.get(name)
             if role:
                 return role
-            role = Role(name=name, description=desc)
+            # The built-in roles' stable key (core.roles) is their first name.
+            role = Role(name=name, key=name, description=desc)
             db.add(role)
             db.commit()
             db.refresh(role)

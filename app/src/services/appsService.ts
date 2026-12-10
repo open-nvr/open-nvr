@@ -54,6 +54,8 @@ export const appsService = {
   setAppOverlay: (id: string, enabled: boolean) =>
     api.put(`/api/v1/apps/${id}/overlay`, { enabled }),
   disableApp: (id: string) => api.post(`/api/v1/apps/${id}/disable`),
+  // Approve what a newer manifest asks for on the apps bus (superuser).
+  approveAppScopes: (id: string) => api.post(`/api/v1/apps/${id}/scopes/approve`),
   updateAppConfig: (id: string, config: Record<string, any>) =>
     api.put(`/api/v1/apps/${id}/config`, config),
   // The camera picker: every camera the user can see, whether this app

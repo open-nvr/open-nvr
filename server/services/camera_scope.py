@@ -30,7 +30,7 @@ list of rows, or an app's ``/state`` dict with the same value.
 from __future__ import annotations
 
 import re
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 from sqlalchemy.orm import Session
 
@@ -128,6 +128,75 @@ def can_view_camera(db: Session, user, camera_id: int) -> bool:
 def can_manage_camera(db: Session, user, camera_id: int) -> bool:
     scope = manageable_camera_ids(db, user)
     return scope is None or int(camera_id) in scope
+
+
+#: The camera tiers a route may ask for. ``view``: see it, its live video
+#: and its history (with the matching permissions); ``manage``: configure
+#: and control it; ``hear``: its audio, on top of ``view``.
+TIERS = ("view", "manage", "hear")
+
+
+class CameraDecision(NamedTuple):
+    """Whether a user reaches a camera at a tier, and why: ``superuser``,
+    ``owner``, ``grant``, ``audio_off_for_user`` (a grant that sees but does
+    not hear), ``token_allow_list`` (an API token not listing the camera),
+    or ``none``."""
+
+    allowed: bool
+    source: str
+
+
+def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecision:
+    """The camera layer only: owner, grant or superuser, per tier. The
+    permission for the action (live.view, cameras.manage, ...) is the other
+    layer and is checked by the route."""
+    if tier not in TIERS:
+        raise ValueError(f"unknown camera tier {tier!r}")
+    from services.api_tokens import is_token_principal
+
+    if user is None:
+        return CameraDecision(False, "none")
+    if is_token_principal(user):
+        allow = user.camera_ids
+        if allow is not None and camera.id not in set(allow):
+            return CameraDecision(False, "token_allow_list")
+        return explain_camera(db, user.user, camera, tier)
+    if _is_superuser(user):
+        return CameraDecision(True, "superuser")
+    if camera.owner_id is not None and camera.owner_id == user.id:
+        return CameraDecision(True, "owner")
+    from models import CameraPermission
+
+    grant = (db.query(CameraPermission)
+             .filter(CameraPermission.user_id == user.id,
+                     CameraPermission.camera_id == camera.id).first())
+    if grant is None:
+        return CameraDecision(False, "none")
+    if tier == "manage":
+        return CameraDecision(bool(grant.can_manage), "grant" if grant.can_manage else "none")
+    if not grant.can_view:
+        return CameraDecision(False, "none")
+    if tier == "hear" and grant.can_hear is False:
+        return CameraDecision(False, "audio_off_for_user")
+    return CameraDecision(True, "grant")
+
+
+def require_camera(db: Session, user, camera_id: int, tier: str = "view", *,
+                   include_binned: bool = False):
+    """The camera, if ``user`` reaches it at ``tier``; 404 when there is no
+    such camera (or it is binned and the route does not deal with the bin),
+    403 when there is one the user may not reach at that tier."""
+    from fastapi import HTTPException, status
+
+    from models import Camera
+
+    camera = db.query(Camera).filter(Camera.id == int(camera_id)).first()
+    if camera is None or (camera.deleted_at is not None and not include_binned):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Camera not found")
+    if not explain_camera(db, user, camera, tier).allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Not enough permissions for this camera")
+    return camera
 
 
 def in_scope(scope: set[int] | None, camera: object) -> bool:
