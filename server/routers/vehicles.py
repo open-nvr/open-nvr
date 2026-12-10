@@ -282,7 +282,7 @@ async def vehicle_report(camera_id: int, start: datetime | None = None,
                          end: datetime | None = None,
                          format: str = Query("json", pattern="^(json|html)$"),
                          db: Session = Depends(get_db),
-                         user: User = Depends(get_current_active_user)):
+                         user: User = Depends(_VIEW)):
     """A mission report: the vehicle's last flight (or the window given),
     with its numbers, its track and what its camera found where.
     ``format=html`` is one self-contained page: the drawing is inline SVG
