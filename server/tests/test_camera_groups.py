@@ -51,7 +51,7 @@ def test_only_superusers_change_groups_and_readers_read(ctx):
     assert r.status_code == 201, r.text
     gid = r.json()["id"]
     body = ctx.client.get("/api/v1/camera-groups/", headers=_as(ctx, "rae")).json()
-    assert [g["name"] for g in body["groups"]] == ["Gate"]
+    assert [g["name"] for g in body["groups"]] == ["All cameras", "Gate"]  # the built-in group first
     assert "cameras" not in body                     # the editor's list is for superusers
     assert ctx.client.get("/api/v1/camera-groups/", headers=_as(ctx, "vera")).status_code == 403
     assert ctx.client.put(f"/api/v1/camera-groups/{gid}/roles/{ctx.ids['viewer_role']}",
