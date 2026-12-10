@@ -797,6 +797,9 @@ def get_cameras(
     # or no_location for cameras with none. Missing = every location.
     location: str | None = Query(None, max_length=100),
     no_location: bool = False,
+    # The Cameras page's group filter: the cameras of one camera group
+    # (All cameras: no narrowing). Missing = every group.
+    group_id: int | None = None,
     # The Cameras page's All / Active / Inactive switch. Given, it replaces
     # active_only (kept for every older caller).
     status: Literal["all", "active", "inactive"] | None = None,
@@ -841,6 +844,17 @@ def get_cameras(
     place = camera_location_filter(location, no_location)
     if place is not None:
         query = query.filter(place)
+    if group_id is not None:
+        from models import CameraGroup, CameraGroupMember
+        from services.camera_groups import ALL_KEY
+
+        group = db.get(CameraGroup, group_id)
+        if group is None:
+            query = query.filter(Camera.id.in_([-1]))
+        elif group.key != ALL_KEY:
+            members = db.query(CameraGroupMember.camera_id).filter(
+                CameraGroupMember.group_id == group_id)
+            query = query.filter(Camera.id.in_(members))
     # Counted before the status filter: the switch shows all three numbers.
     # NULL is_active reads as active, as everywhere else.
     by_state = dict(
@@ -2248,6 +2262,12 @@ async def hard_delete_camera(
     # before that cleanup existed.
     from services.skill_assignments import release_camera_claims
     release_camera_claims(db, camera_id)
+    # Its place in camera groups and on roles: explicit, as SQLite enforces
+    # ON DELETE CASCADE only when asked to.
+    from models import CameraGroupMember, RoleCameraAccess
+
+    db.query(CameraGroupMember).filter(CameraGroupMember.camera_id == camera_id).delete()
+    db.query(RoleCameraAccess).filter(RoleCameraAccess.camera_id == camera_id).delete()
     db.delete(camera)
     db.commit()
 

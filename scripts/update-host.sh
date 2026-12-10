@@ -20,6 +20,10 @@
 #   ./start.sh update --adopt         take over a site not on a known release
 #   ./start.sh update --accept-manual the release's manual steps are done
 #   ./start.sh update --restore DIR   put a backup back (the escape hatch)
+#   ./start.sh update --ref REF --unsigned
+#                                     a branch or commit, for test sites only:
+#                                     no signed manifest, see "a branch or
+#                                     commit" below (with --dry-run, --yes)
 #   ./start.sh update --from-queue    one tick of the runner (the timer runs it)
 #   ./start.sh update --list-images   this site's images (for make-offline-bundle.py)
 #   ./start.sh update --apps [--app ID [--yes]]   app releases from the registry
@@ -704,7 +708,15 @@ upd_restore_cmd() {
     cp "$dir/env" .env || exit 1
     ARGS=$(compose_args) || exit 1
     upd_restore "$dir" "ghcr.io/open-nvr/core:$(get_env_var CORE_TAG)" || exit 1
-    upd_say "Note: the OpenNVR folder is not moved back; check out the matching release yourself if needed."
+    if [ -f "$dir/ref-from.env" ]; then
+        # A backup taken by update --ref knows where the folder was.
+        upd_ref_checkout "$(upd_kv "$dir/ref-from.env" FROM_COMMIT)" "$(upd_kv "$dir/ref-from.env" FROM_BRANCH)" \
+            || upd_warn "Could not move the OpenNVR folder back; check out $(upd_kv "$dir/ref-from.env" FROM_COMMIT) yourself."
+        ARGS=$(compose_args) || exit 1
+        upd_ref_state STEP=restored
+    else
+        upd_say "Note: the OpenNVR folder is not moved back; check out the matching release yourself if needed."
+    fi
     upd_up || { upd_fail "compose up failed; see $UPD_DIR/up.log"; exit 1; }
     upd_ok "Restored from $dir."
 }
@@ -908,8 +920,257 @@ EOF
     esac
 }
 
+# ── a branch or commit, unsigned (test sites only) ───────────────────
+#
+#   ./start.sh update --ref SRB-my-branch --unsigned
+#   ./start.sh update --ref 6a003c75 --unsigned [--dry-run] [--yes]
+#
+# Only releases and main's edge builds have a signed manifest: the signing
+# key belongs to the `release` environment, which only main may deploy to,
+# so a branch can never sign one. This path puts a test site on any branch
+# or commit without one, and says so: it runs only with --unsigned, only
+# from a terminal (never the runner or the app), and trusts what CI built
+# instead of a signature: the images tagged sha-<7> for that commit, each
+# checked to carry that commit as its revision label before anything stops.
+#
+# The steps of a release update, without the manifest: fetch the commit and
+# its images, back up (database, volumes, .env, and where the folder was),
+# check the commit out, CORE_TAG=sha-<7>, up, then check that core reports
+# that commit and the database is at its migrations' head. On failure it
+# goes back to the backup by itself. It keeps its own record (ref.env,
+# ref-history.log), apart from the release state the app shows.
+#
+# Afterwards the release updater refuses this site (the folder is not at
+# the installed release's commit) until it goes back: ./start.sh update
+# --restore <the backup it printed>, then ./start.sh update as before.
+
+upd_ref_state() {
+    local kv
+    for kv in "$@"; do echo "$kv" >> "$UPD_DIR/ref.env"; done
+}
+
+# The full commit for a branch name or a commit hash (7-40 hex digits),
+# fetched from origin first, so a site's shallow or one-branch clone works.
+upd_ref_commit() {
+    local ref="$1" c
+    if [[ "$ref" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+        if [ "${#ref}" = 40 ]; then
+            git fetch -q origin "$ref" 2>/dev/null || true
+        else
+            git fetch -q origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null || true
+        fi
+        if c=$(git rev-parse -q --verify "$ref^{commit}" 2>/dev/null); then
+            echo "$c"; return 0
+        fi
+    fi
+    git check-ref-format --branch "$ref" >/dev/null 2>&1 || return 1
+    git fetch -q origin "refs/heads/$ref" 2>/dev/null || return 1
+    git rev-parse -q --verify "FETCH_HEAD^{commit}"
+}
+
+# Back to a commit, on the branch the folder was on (or detached).
+upd_ref_checkout() {
+    local commit="$1" branch="$2"
+    [ -n "$commit" ] || return 1
+    if [ -n "$branch" ]; then
+        git checkout -q -B "$branch" "$commit"
+    else
+        git checkout -q --detach "$commit"
+    fi
+}
+
+# The images CORE_TAG picks on this site (core, detect-pipeline, and the
+# accelerated or camera-agent variants an overlay adds), named under tag $1.
+upd_ref_images() {
+    local tag="$1" probe="opennvr-ref-probe" with without
+    # shellcheck disable=SC2086
+    with=$(CORE_TAG="$tag" docker compose $ARGS config --images 2>/dev/null | sort -u) || return 1
+    # shellcheck disable=SC2086
+    without=$(CORE_TAG="$probe" docker compose $ARGS config --images 2>/dev/null | sort -u) || return 1
+    comm -23 <(echo "$with") <(echo "$without")
+}
+
+# Core reports the commit, and the database is at the head of the
+# migrations that image carries. Run inside the running core container,
+# from a file (no quoting through `docker exec`); prints the reason it is
+# not there yet and exits non-zero. scripts/update-host.ps1 has a copy.
+upd_ref_check_py() {
+    cat <<'PY'
+import json, os, sys, urllib.request
+want = sys.argv[1]
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as r:
+        health = json.load(r)
+except Exception as exc:
+    sys.exit("core is not healthy yet (%s)" % exc)
+if health.get("commit") != want:
+    sys.exit("core reports commit %s, not %s" % (health.get("commit"), want))
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, text
+heads = sorted(ScriptDirectory("/app/server/migrations").get_heads())
+engine = create_engine(os.environ["DATABASE_URL"])
+with engine.connect() as conn:
+    at = sorted(row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version")))
+engine.dispose()
+if at != heads:
+    sys.exit("the database is at migration %s, not %s" % (", ".join(at) or "none", ", ".join(heads)))
+print("core runs %s, database at %s" % (want[:12], ", ".join(heads)))
+PY
+}
+
+upd_ref_verify() {
+    local commit="$1" cid out until
+    until=$(( $(date +%s) + ${OPENNVR_UPDATE_VERIFY_TIMEOUT:-300} ))
+    upd_ref_check_py > "$UPD_DIR/ref-check.py"
+    upd_say "Waiting for core to come up on ${commit:0:12} ..."
+    while :; do
+        cid=$(upd_cid opennvr-core)
+        if [ -n "$cid" ] && docker cp "$UPD_DIR/ref-check.py" "$cid:/tmp/opennvr-ref-check.py" >/dev/null 2>&1 \
+           && out=$(docker exec "$cid" python /tmp/opennvr-ref-check.py "$commit" 2>&1); then
+            echo "$out" > "$UPD_DIR/verify-ref.log"
+            upd_ok "$out"
+            return 0
+        fi
+        [ -n "$cid" ] || out="the core container is not running"
+        if [ "$(date +%s)" -ge "$until" ]; then
+            echo "$out" > "$UPD_DIR/verify-ref.log"
+            upd_fail "$(echo "$out" | tail -n 1)"
+            return 1
+        fi
+        sleep 5
+    done
+}
+
+# After a failed switch: the backup back, the folder back, the old stack up.
+upd_ref_back() {
+    local backup="$1" from_commit="$2" from_branch="$3"
+    upd_ref_state STEP=rolling_back
+    upd_warn "Going back to ${from_commit:0:12} with the backup in $backup ..."
+    upd_ref_checkout "$from_commit" "$from_branch" || { upd_fail "could not check out ${from_commit:0:12}"; return 1; }
+    cp "$backup/env" .env || return 1
+    ARGS=$(compose_args) || return 1
+    upd_restore "$backup" "ghcr.io/open-nvr/core:$(get_env_var CORE_TAG)" || return 1
+    upd_up || { upd_fail "The old version did not start either. See $UPD_DIR/up.log; backup: $backup"; return 1; }
+    upd_ok "Back on ${from_commit:0:12}, with the data from before."
+}
+
+upd_ref() {
+    local ref="$1" unsigned="$2" dry="$3" yes="$4"
+    if [ "$unsigned" != 1 ]; then
+        upd_fail "--ref installs a build that no release key has signed; add --unsigned to say that is meant."
+        upd_say "It is for test sites only. A real site takes releases: ./start.sh update"
+        exit 1
+    fi
+    upd_lock
+    PROJECT=$(upd_project)
+    ARGS=$(compose_args) || exit 1
+    local step
+    step=$(grep -E '^STEP=' "$UPD_DIR/ref.env" 2>/dev/null | tail -1 | cut -d= -f2)
+    case "$step" in
+        switching|verifying|rolling_back)
+            upd_fail "A switch to $(upd_kv "$UPD_DIR/ref.env" REF) was interrupted."
+            upd_say "Put the backup back first: ./start.sh update --restore $(upd_kv "$UPD_DIR/ref.env" BACKUP)"
+            exit 1 ;;
+    esac
+    local changed
+    changed=$(git status --porcelain --untracked-files=no)
+    if [ -n "$changed" ]; then
+        upd_fail "The OpenNVR folder has changes git would have to overwrite:"
+        printf '%s\n' "$changed" | sed 's/^/    /' >&2
+        upd_say "Save and undo them first (they are yours: nothing here touches them)."
+        exit 1
+    fi
+    [ -n "$(upd_cid db)" ] || { upd_fail "the database container is not running; start the stack first"; exit 1; }
+
+    upd_say "Finding $ref ..."
+    local commit
+    commit=$(upd_ref_commit "$ref") || { upd_fail "$ref is neither a branch on origin nor a commit git can find."; exit 1; }
+    local tag="sha-${commit:0:7}" from_commit from_branch
+    from_commit=$(git rev-parse HEAD)
+    from_branch=$(git symbolic-ref -q --short HEAD || true)
+    if [ "$from_commit" = "$commit" ] && [ "$(get_env_var CORE_TAG)" = "$tag" ]; then
+        upd_ok "This site already runs $ref (${commit:0:12})."
+        return 0
+    fi
+
+    # 1. Everything onto the host first: nothing has stopped yet.
+    local images img rev
+    images=$(upd_ref_images "$tag") || { upd_fail "compose config failed"; exit 1; }
+    [ -n "$images" ] || { upd_fail "No image on this site follows CORE_TAG; nothing to switch."; exit 1; }
+    while read -r img; do
+        [ -n "$img" ] || continue
+        upd_say "Pulling $img ..."
+        if ! docker pull -q "$img" >/dev/null; then
+            upd_fail "$img is not on the registry. Has CI finished for ${commit:0:12}?"
+            exit 1
+        fi
+        rev=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$img" 2>/dev/null)
+        if [ "$rev" != "$commit" ]; then
+            upd_fail "$img was built from ${rev:-an unknown commit}, not $commit; nothing changed."
+            exit 1
+        fi
+    done <<< "$images"
+    upd_ok "Images for ${commit:0:12} are here, and each was built from that commit."
+
+    echo ""
+    upd_warn "UNSIGNED: $ref (${commit:0:12}) has not been signed as a release. For test sites only."
+    upd_say "From ${from_branch:-a detached checkout} at ${from_commit:0:12}, CORE_TAG $(get_env_var CORE_TAG) -> $tag."
+    upd_say "Migrations run on start, so going back later means restoring the backup taken now."
+    [ "$dry" = 1 ] && { upd_say "Dry run: nothing changed."; return 0; }
+    if [ "$yes" != 1 ]; then
+        [ -t 0 ] || { upd_fail "No terminal to ask on; add --yes."; exit 1; }
+        read -rp "  Switch this site to $ref now? [y/N]: " answer
+        [[ "$answer" =~ ^[Yy]$ ]] || { upd_say "Nothing changed."; return 0; }
+    fi
+
+    # 2. Back up, then switch.
+    local backup
+    backup="$UPD_BACKUPS/$(date +%Y%m%d-%H%M%S)-before-$tag"
+    : > "$UPD_DIR/ref.env"
+    upd_ref_state "REF=$ref" "COMMIT=$commit" "FROM_COMMIT=$from_commit" "FROM_BRANCH=$from_branch" \
+        "BACKUP=$backup" "STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" STEP=backing_up
+    if ! upd_backup "$backup"; then
+        upd_ref_state STEP=failed
+        upd_fail "The backup failed; nothing changed."
+        exit 1
+    fi
+    printf 'FROM_COMMIT=%s\nFROM_BRANCH=%s\n' "$from_commit" "$from_branch" > "$backup/ref-from.env"
+    chmod 600 "$backup/ref-from.env" 2>/dev/null || true
+
+    upd_ref_state STEP=switching
+    local ok=1
+    git checkout -q -B opennvr-ref "$commit" || { upd_fail "could not check out ${commit:0:12}"; ok=0; }
+    if [ "$ok" = 1 ]; then
+        write_env_var CORE_TAG "$tag"
+        if ARGS=$(compose_args); then
+            upd_say "Starting $ref (log: $UPD_DIR/up.log) ..."
+            upd_up || { upd_fail "compose up failed"; ok=0; }
+        else
+            ok=0
+        fi
+    fi
+    if [ "$ok" = 1 ]; then
+        upd_ref_state STEP=verifying
+        upd_ref_verify "$commit" || ok=0
+    fi
+    local result
+    if [ "$ok" = 1 ]; then
+        result=succeeded
+        upd_ok "This site runs $ref (${commit:0:12}), unsigned."
+        upd_say "To go back: ./start.sh update --restore $backup"
+    elif upd_ref_back "$backup" "$from_commit" "$from_branch"; then
+        result=rolled_back
+    else
+        result=failed
+        upd_fail "Going back failed too. Backup: $backup (./start.sh update --restore $backup)"
+    fi
+    upd_ref_state "STEP=$result" "FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) ${from_commit:0:12} $ref ${commit:0:12} $result" >> "$UPD_DIR/ref-history.log"
+    [ "$result" = succeeded ]
+}
+
 run_update() {
-    local to="" bundle_file="" dry=0 yes=0 extra=() restore=""
+    local to="" bundle_file="" dry=0 yes=0 extra=() restore="" ref="" unsigned=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --to) to="$2"; shift 2 ;;
@@ -920,6 +1181,8 @@ run_update() {
             --accept-manual) extra+=(--accept-manual); shift ;;
             --channel) extra+=(--channel "$2"); shift 2 ;;
             --restore) restore="$2"; shift 2 ;;
+            --ref) ref="$2"; shift 2 ;;
+            --unsigned) unsigned=1; shift ;;
             --from-queue) upd_queue; return ;;
             --apps) shift; upd_apps "$@"; return ;;
             --list-images)
@@ -941,6 +1204,15 @@ run_update() {
         exit 1
     fi
     if [ -n "$restore" ]; then upd_restore_cmd "$restore"; return; fi
+    if [ -n "$ref" ]; then
+        if [ -n "$to" ] || [ -n "$bundle_file" ] || [ "${#extra[@]}" -gt 0 ]; then
+            upd_fail "--ref goes alone (with --unsigned, --dry-run, --yes): it takes no release options."
+            exit 1
+        fi
+        upd_ref "$ref" "$unsigned" "$dry" "$yes"
+        return
+    fi
+    [ "$unsigned" = 0 ] || { upd_fail "--unsigned is only for --ref: releases are always signed."; exit 1; }
 
     upd_lock
     PROJECT=$(upd_project)
@@ -962,6 +1234,15 @@ run_update() {
             upd_warn "A rollback was interrupted; finishing it."
             upd_rollback || exit 1
             return ;;
+    esac
+
+    # A switch to a branch (update --ref) that stopped half-way is put back
+    # by hand from its backup; a release update over it would build on it.
+    case "$(grep -E '^STEP=' "$UPD_DIR/ref.env" 2>/dev/null | tail -1 | cut -d= -f2)" in
+        switching|verifying|rolling_back)
+            upd_fail "A switch to $(upd_kv "$UPD_DIR/ref.env" REF) was interrupted."
+            upd_say "Put the backup back first: ./start.sh update --restore $(upd_kv "$UPD_DIR/ref.env" BACKUP)"
+            exit 1 ;;
     esac
 
     # The running release must carry the updater: one from before it has

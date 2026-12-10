@@ -9,6 +9,8 @@ import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { Switch } from '../../components/ui/Switch'
+import { useAuth } from '../../auth/AuthContext'
+import { UsersRound } from 'lucide-react'
 
 type Delegation = {
   enabled: boolean
@@ -22,16 +24,19 @@ type Delegation = {
  */
 export function DelegationSwitch() {
   const { t } = useTranslation()
+  const { user } = useAuth()
   const { refresh } = usePermissions()
   const [state, setState] = useState<Delegation | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const isSuper = !!user?.is_superuser
 
   useEffect(() => {
+    if (!isSuper) return
     apiService.getDelegation()
       .then(({ data }) => setState(data))
       .catch((e) => setError(extractApiError(e, t('delegation.failed'))))
-  }, [t])
+  }, [t, isSuper])
 
   const toggle = async (on: boolean) => {
     setBusy(true)
@@ -47,24 +52,27 @@ export function DelegationSwitch() {
     }
   }
 
+  // A site policy, set by superusers, next to the other sign-in policies.
+  if (!isSuper) return null
   if (!state) return error ? <div className="text-xs text-[var(--danger)]">{error}</div> : null
   const people = state.all_access_people
   return (
-    <div className="border border-[var(--border)] bg-[var(--panel-2)] p-3 space-y-2 text-sm" data-testid="delegation-switch">
-      <div className="flex items-center gap-3">
-        <span className="font-semibold">{t('delegation.title')}</span>
+    <section className="space-y-3" data-testid="delegation-switch">
+      <div className="flex items-center gap-2 text-base font-semibold"><UsersRound size={18} /> {t('delegation.title')}</div>
+      <p className="text-sm text-[var(--text-dim)]">{t('delegation.help')}</p>
+      <label className="inline-flex items-center gap-3 text-sm">
         <Switch checked={state.enabled} onChange={(on) => void toggle(on)} label={t('delegation.title')} disabled={busy} />
-      </div>
-      <p className="text-xs text-[var(--text-dim)]">{t('delegation.help')}</p>
+        <span>{state.enabled ? t('delegation.on') : t('delegation.off')}</span>
+      </label>
       {people.length > 0 ? (
-        <div className="text-xs">
+        <div className="text-sm">
           <span className="text-[var(--warn)]">{t('delegation.allAccess')}</span>{' '}
           {people.map((p) => `${p.username}${p.role ? ` (${p.role})` : ''}`).join(', ')}
         </div>
       ) : (
-        <div className="text-xs text-[var(--text-dim)]">{t('delegation.noAllAccess')}</div>
+        <div className="text-sm text-[var(--text-dim)]">{t('delegation.noAllAccess')}</div>
       )}
-      {error && <div className="text-xs text-[var(--danger)]">{error}</div>}
-    </div>
+      {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
+    </section>
   )
 }

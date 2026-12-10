@@ -1,0 +1,33 @@
+# The LAN door of an app with its own web page (docker-compose.apps.yml,
+# attendly-edge / stockwise-edge). Rendered by the nginx image's
+# entrypoint (NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx), so it replaces
+# nginx.conf whole: no http server, one TCP forward.
+#
+# Why it exists: the app lives on opennvr_apps, which has no route out,
+# and Docker cannot publish a port from such a network. This container
+# sits on that network and on opennvr_apps_edge (a normal bridge), takes
+# the published port and passes the bytes through. TLS ends in the app,
+# with OpenNVR's certificate; this hop never sees plaintext.
+#
+# The upstream is a variable so nginx resolves it per connection: it
+# starts before the app is up and follows the app's address when the app
+# container is recreated.
+
+worker_processes 1;
+error_log /dev/stderr warn;
+pid /tmp/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+stream {
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    server {
+        listen ${APP_EDGE_LISTEN};
+        set $app_upstream ${APP_EDGE_UPSTREAM};
+        proxy_pass $app_upstream;
+        proxy_connect_timeout 5s;
+    }
+}
