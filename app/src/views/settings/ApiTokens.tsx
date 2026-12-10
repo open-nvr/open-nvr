@@ -24,6 +24,7 @@ import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation, useDateFormat, type DateFormatters } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { useAuth } from '../../auth/AuthContext'
 
 type ApiToken = {
   id: number
@@ -38,6 +39,9 @@ type ApiToken = {
   last_used_at: string | null
   last_used_ip: string | null
   revoked_at: string | null
+  // An administrator reset the owner's password or two-factor sign-in.
+  suspended_at?: string | null
+  suspended_reason?: 'password_reset' | 'mfa_reset' | string | null
 }
 
 type Camera = { id: number; name: string }
@@ -57,13 +61,14 @@ const EXPIRY_OPTIONS = [0, 30, 90, 365]
 
 const inputCls = 'w-full bg-[var(--panel)] border border-[var(--border)] px-3 py-2  text-sm'
 
-function tokenStatus(tok: ApiToken): 'active' | 'revoked' | 'expired' {
+function tokenStatus(tok: ApiToken): 'active' | 'revoked' | 'expired' | 'suspended' {
   if (tok.revoked_at) return 'revoked'
+  if (tok.suspended_at) return 'suspended'
   if (tok.expires_at && new Date(tok.expires_at).getTime() <= Date.now()) return 'expired'
   return 'active'
 }
 
-const STATUS_BADGE = { active: 'success', revoked: 'neutral', expired: 'warning' } as const
+const STATUS_BADGE = { active: 'success', revoked: 'neutral', expired: 'warning', suspended: 'warning' } as const
 
 /**
  * Long-lived API tokens for Home Assistant and other clients.
@@ -79,6 +84,7 @@ export function ApiTokens() {
   const { showSuccess, showError } = useSnackbar()
   const { hasPermission, loading: permsLoading } = usePermissions()
   const canManage = hasPermission('api_tokens.manage')
+  const { user: me } = useAuth()
 
   const [tokens, setTokens] = useState<ApiToken[]>([])
   const [cameras, setCameras] = useState<Camera[]>([])
@@ -149,6 +155,19 @@ export function ApiTokens() {
       await load()
     } catch (e: any) {
       showError(extractApiError(e, t('apiTokens.failedCreate')))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const resume = async (tok: ApiToken) => {
+    setBusy(String(tok.id))
+    try {
+      await apiService.resumeApiToken(tok.id)
+      showSuccess(t('apiTokens.resumed', { name: tok.name }))
+      await load()
+    } catch (e: any) {
+      showError(extractApiError(e, t('apiTokens.failedResume')))
     } finally {
       setBusy('')
     }
@@ -384,8 +403,18 @@ export function ApiTokens() {
                   </td>
                   <td className="px-3 py-2">
                     <Badge variant={STATUS_BADGE[st]}>{t(`apiTokens.status.${st}`)}</Badge>
+                    {st === 'suspended' && (
+                      <div className="text-xs text-[var(--text-dim)] mt-1 max-w-[16rem]">
+                        {t(tok.suspended_reason === 'mfa_reset' ? 'apiTokens.suspendedMfa' : 'apiTokens.suspendedPassword')}
+                      </div>
+                    )}
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-2 text-right space-x-2">
+                    {st === 'suspended' && tok.owner_user_id === me?.id && (
+                      <Button disabled={busy === String(tok.id)} onClick={() => resume(tok)}>
+                        {t('apiTokens.resume')}
+                      </Button>
+                    )}
                     {st !== 'revoked' && (
                       <Button variant="danger" disabled={busy === String(tok.id)} onClick={() => revoke(tok)}>
                         {t('apiTokens.revoke')}

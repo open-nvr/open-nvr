@@ -53,16 +53,17 @@ async def run_command(db: Session, principal, key: str, value: Any = None,
 
 def _camera(db: Session, desc: ed.Descriptor, principal=None) -> Camera:
     """The descriptor's camera. With ``principal``, also the right to
-    CHANGE it: the same owner rule ``PUT /cameras/{id}`` applies
-    (get_camera_or_403), not just seeing it."""
+    CHANGE it: the camera at the manage tier, as ``PUT /cameras/{id}``
+    takes it (owner, a can_manage grant, superuser; a token within its
+    allow-list), not just seeing it."""
     cam = db.query(Camera).filter(Camera.id == desc.camera_id,
                                   Camera.deleted_at.is_(None)).first()
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
     if principal is not None:
-        from core.permissions import PermissionChecker
+        from services.camera_scope import require_camera
 
-        PermissionChecker(Camera).check(cam.id, principal, db)
+        require_camera(db, principal, cam.id, "manage")
     return cam
 
 

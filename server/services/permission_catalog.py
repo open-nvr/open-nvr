@@ -119,6 +119,14 @@ NEW_PERMISSIONS_SEARCH: tuple[NewPermission, ...] = (
                   backfill_from="cameras.view"),
 )
 
+#: RBAC P6-5: approving another person's footage export or deletion under
+#: the two-person policy. A new ability, and the policy is off by default,
+#: so nobody but admins gets it on upgrade.
+NEW_PERMISSIONS_FOOTAGE_APPROVAL: tuple[NewPermission, ...] = (
+    NewPermission("recordings.approve",
+                  "Approve another person's footage export or deletion"),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
@@ -129,6 +137,7 @@ UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *NEW_PERMISSIONS_ALARM_SOUND,
     *NEW_PERMISSIONS_APPS,
     *NEW_PERMISSIONS_SEARCH,
+    *NEW_PERMISSIONS_FOOTAGE_APPROVAL,
 )
 
 

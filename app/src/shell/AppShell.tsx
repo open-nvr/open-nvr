@@ -101,6 +101,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/audit-logs', label: 'Audit Logs', icon: <Bell size={16} />, perm: '/audit-logs' },
       { to: '/compliance', label: 'Compliance & Reports', icon: <FileCheck size={16} />, perm: '/compliance' },
+      { to: '/footage-approvals', label: 'Footage approvals', icon: <ShieldCheck size={16} />, perm: '/footage-approvals' },
       { to: '/alerts-incidents', label: 'Alerts & Incidents', icon: <AlertTriangle size={16} />, perm: '/alerts-incidents' },
       { to: '/rbac', label: 'Access Control (RBAC)', icon: <Shield size={16} />, perm: '/rbac' },
       { to: '/byok', label: 'Customer Keys (BYOK)', icon: <KeyRound size={16} />, perm: '/byok' },
@@ -127,7 +128,7 @@ const NAV_LABEL_KEYS: Record<string, string> = {
   'AI & Detections': 'nav.aiDetections', 'AI Models (BYOM)': 'nav.aiModels',
   'Detection Results': 'nav.detectionResults', 'AI Adapters': 'nav.aiAdapters', 'Security & Network': 'nav.securityNetwork',
   Network: 'nav.network', 'Logs & Forensics': 'nav.logsForensics', Governance: 'nav.governance', 'Audit Logs': 'nav.auditLogs',
-  'Compliance & Reports': 'nav.complianceReports', 'Alerts & Incidents': 'nav.alertsIncidents', 'Access Control (RBAC)': 'nav.accessControl',
+  'Compliance & Reports': 'nav.complianceReports', 'Alerts & Incidents': 'nav.alertsIncidents', 'Access Control (RBAC)': 'nav.accessControl', 'Footage approvals': 'nav.footageApprovals',
   'Customer Keys (BYOK)': 'nav.customerKeys', Administration: 'nav.administration', Configuration: 'nav.configuration',
   'Media Server Config': 'nav.mediaServerConfig', Integrations: 'nav.integrations', Sites: 'nav.sites', Cloud: 'nav.cloud', Firmware: 'nav.firmware',
   Support: 'nav.support', Applications: 'nav.applications', 'App Catalog': 'nav.appCatalog',

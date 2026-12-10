@@ -47,7 +47,24 @@ class UserContext:
     manage: frozenset[int] | None = None
     #: ``"ui"`` for a dashboard view, ``"action"`` for an invoked action.
     purpose: str = ""
+    #: The user-context contract version core sent (1 when it sent none).
+    version: int = 1
+    #: Every permission the user holds, by name (version 2 and later).
+    #: ``None`` from an older core, which sent no list.
+    permissions: frozenset[str] | None = None
     raw: dict = field(default_factory=dict, compare=False, repr=False)
+
+    def has_permission(self, name: str) -> bool:
+        """May this user do ``name`` (``"alerts.sound"``, ``"apps.install"``)?
+
+        A superuser may do everything. From an older core, which sends no
+        permission list, nobody else is known to hold anything: the answer
+        is the superuser flag, as apps decided before."""
+        if self.is_superuser:
+            return True
+        if self.permissions is None:
+            return False
+        return name in self.permissions or "full_access" in self.permissions
 
     def can_see(self, camera) -> bool:
         """``camera`` as an int id or a ``camN`` handle."""
@@ -171,5 +188,20 @@ def verify_user_context(token: str | None, secret: str | None, *,
         cameras=None if cams is None else frozenset(int(c) for c in cams),
         manage=None if manage is None else frozenset(int(c) for c in manage),
         purpose=str(claims.get("purpose") or ""),
+        version=_int(claims.get("v"), 1),
+        permissions=_names(claims.get("permissions")),
         raw=claims,
     )
+
+
+def _int(value, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _names(value) -> frozenset[str] | None:
+    if not isinstance(value, list):
+        return None
+    return frozenset(str(v) for v in value if isinstance(v, str))

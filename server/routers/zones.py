@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.permissions import RequirePermission, RequirePersonPermission, get_camera_or_403
+from core.permissions import RequireCamera, RequirePermission, RequirePersonPermission
 from models import Camera, CameraZone, User
 from services import zones as zone_service
 from services.audit_service import audit_request
@@ -90,7 +90,7 @@ async def create_zone(
     camera_id: int,
     payload: ZoneIn,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -120,7 +120,7 @@ async def update_zone(
     zone_id: int,
     payload: ZoneIn,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -144,7 +144,7 @@ async def delete_zone(
     camera_id: int,
     zone_id: int,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):

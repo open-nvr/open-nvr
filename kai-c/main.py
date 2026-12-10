@@ -42,6 +42,7 @@ import base64
 from urllib.parse import urlparse
 from fastapi import Header
 
+from kai_c.app_keys import AppKeyVerifier, looks_like_app_key
 from kai_c.audit import AuditEventType, AuditStore, new_correlation_id
 from kai_c.budgets import SkillBudgets
 from kai_c.connector import KaiConnector
@@ -1089,6 +1090,37 @@ def require_internal_api_key(x_internal_api_key: Optional[str] = Header(None)) -
         )
 
 
+_app_key_verifier: AppKeyVerifier | None = None
+
+
+def get_app_key_verifier() -> AppKeyVerifier:
+    global _app_key_verifier
+    if _app_key_verifier is None:
+        _app_key_verifier = AppKeyVerifier.from_env(INTERNAL_API_KEY)
+    return _app_key_verifier
+
+
+async def inference_caller_ok(supplied: Optional[str]) -> bool:
+    """The site key, or an app's own live key (checked with core). An app
+    key opens inference and the capabilities view, never adapter
+    management."""
+    if _internal_api_key_ok(supplied):
+        return True
+    if looks_like_app_key(supplied):
+        return await get_app_key_verifier().app_id_for(supplied) is not None
+    return False
+
+
+async def require_inference_caller(x_internal_api_key: Optional[str] = Header(None)) -> None:
+    """Auth dependency for the routes an app calls: inference and the
+    aggregated capabilities view."""
+    if not await inference_caller_ok(x_internal_api_key):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: missing or invalid X-Internal-Api-Key or app key",
+        )
+
+
 class RegisterAdapterRequest(BaseModel):
     """Payload for POST /api/v1/adapters/register.
 
@@ -1154,7 +1186,7 @@ async def v1_list_adapters():
     }
 
 
-@app.get("/api/v1/ai/capabilities", dependencies=[Depends(require_internal_api_key)])
+@app.get("/api/v1/ai/capabilities", dependencies=[Depends(require_inference_caller)])
 async def v1_aggregated_capabilities():
     """The §11 aggregated capabilities view — a single call so the UI
     doesn't fan out across N adapter URLs."""
@@ -1419,7 +1451,7 @@ async def v1_refresh_adapters(name: Optional[str] = None):
     return {"status": "ok", "refreshed": names}
 
 
-@app.post("/api/v1/infer/{adapter_name}", dependencies=[Depends(require_internal_api_key)])
+@app.post("/api/v1/infer/{adapter_name}", dependencies=[Depends(require_inference_caller)])
 async def v1_infer(
     adapter_name: str,
     payload: Dict[str, Any],
@@ -1600,7 +1632,7 @@ async def v1_infer_stream(websocket: WebSocket, adapter_name: str):
     # supplied header to non-empty-match. (Peer review H3 — guards
     # against a future code path that sets INTERNAL_API_KEY=None.)
     supplied = websocket.headers.get("x-internal-api-key")
-    if not _internal_api_key_ok(supplied):
+    if not await inference_caller_ok(supplied):
         await websocket.close(
             code=CLOSE_POLICY_REFUSED,
             reason="unauthorized",

@@ -9,6 +9,9 @@
 #
 #   .\start.ps1 update [--to 0.1.9] [--bundle F.tar] [--dry-run] [--yes]
 #                      [--adopt] [--accept-manual] [--channel edge] [--restore DIR]
+#   .\start.ps1 update --ref REF --unsigned [--dry-run] [--yes]
+#                      a branch or commit, for test sites only: no signed
+#                      manifest (see "a branch or commit" in update-host.sh)
 #   .\start.ps1 update --list-images   this site's images (for make-offline-bundle.py)
 #   .\start.ps1 update --apps [--app ID [--yes]]   app releases from the registry
 #
@@ -931,8 +934,239 @@ function Invoke-UpdApps([string[]]$AppsArgs) {
 
 # ── entry point ──────────────────────────────────────────────────────
 
+# ── a branch or commit, unsigned (test sites only) ───────────────────
+# update-host.sh, "a branch or commit", tells the whole story; the steps,
+# files and refusals here are the same.
+
+function Add-UpdRefState([string[]]$Pairs) {
+    [IO.File]::AppendAllText((Join-Path (Get-Location).Path "$UpdDir\ref.env"), (($Pairs -join "`n") + "`n"), $Utf8NoBom)
+}
+
+# The full commit for a branch name or a commit hash, fetched from origin.
+function Get-UpdRefCommit([string]$Ref) {
+    if ($Ref -match '^[0-9a-fA-F]{7,40}$') {
+        if ($Ref.Length -eq 40) { git fetch -q origin $Ref 2>$null | Out-Null }
+        else { git fetch -q origin '+refs/heads/*:refs/remotes/origin/*' 2>$null | Out-Null }
+        $c = git rev-parse -q --verify "$Ref^{commit}" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $c) { return "$c".Trim() }
+    }
+    git check-ref-format --branch $Ref 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    git fetch -q origin "refs/heads/$Ref" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $c = git rev-parse -q --verify "FETCH_HEAD^{commit}" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $c) { return $null }
+    return "$c".Trim()
+}
+
+function Set-UpdRefCheckout([string]$Commit, [string]$Branch) {
+    if (-not $Commit) { return $false }
+    if ($Branch) { git checkout -q -B $Branch $Commit | Out-Host }
+    else { git checkout -q --detach $Commit | Out-Host }
+    return ($LASTEXITCODE -eq 0)
+}
+
+# The images CORE_TAG picks on this site, named under $Tag.
+function Get-UpdRefImages([string]$Tag) {
+    $saved = $env:CORE_TAG
+    try {
+        $env:CORE_TAG = $Tag
+        $with = @(docker compose @script:UpdCa config --images 2>$null)
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $env:CORE_TAG = "opennvr-ref-probe"
+        $without = @(docker compose @script:UpdCa config --images 2>$null)
+        if ($LASTEXITCODE -ne 0) { return $null }
+    } finally { $env:CORE_TAG = $saved }
+    # The comma keeps an empty list a list: PowerShell unrolls @() to $null.
+    return ,@($with | Sort-Object -Unique | Where-Object { $without -notcontains $_ })
+}
+
+# A copy of upd_ref_check_py in update-host.sh: core reports the commit and
+# the database is at the head of the migrations that image carries.
+$UpdRefCheckPy = @'
+import json, os, sys, urllib.request
+want = sys.argv[1]
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as r:
+        health = json.load(r)
+except Exception as exc:
+    sys.exit("core is not healthy yet (%s)" % exc)
+if health.get("commit") != want:
+    sys.exit("core reports commit %s, not %s" % (health.get("commit"), want))
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, text
+heads = sorted(ScriptDirectory("/app/server/migrations").get_heads())
+engine = create_engine(os.environ["DATABASE_URL"])
+with engine.connect() as conn:
+    at = sorted(row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version")))
+engine.dispose()
+if at != heads:
+    sys.exit("the database is at migration %s, not %s" % (", ".join(at) or "none", ", ".join(heads)))
+print("core runs %s, database at %s" % (want[:12], ", ".join(heads)))
+'@
+
+function Test-UpdRefVerify([string]$Commit) {
+    $file = Join-Path (Get-Location).Path "$UpdDir\ref-check.py"
+    [IO.File]::WriteAllText($file, ($UpdRefCheckPy -replace "`r`n", "`n"), $Utf8NoBom)
+    $timeout = if ($env:OPENNVR_UPDATE_VERIFY_TIMEOUT) { [int]$env:OPENNVR_UPDATE_VERIFY_TIMEOUT } else { 300 }
+    $until = (Get-Date).AddSeconds($timeout)
+    $log = Join-Path (Get-Location).Path "$UpdDir\verify-ref.log"
+    Write-UpdSay "Waiting for core to come up on $($Commit.Substring(0, 12)) ..."
+    while ($true) {
+        $out = "the core container is not running"
+        $cid = Get-UpdCid "opennvr-core"
+        if ($cid) {
+            docker cp $file "${cid}:/tmp/opennvr-ref-check.py" 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                # Never 2>&1 on a native command in 5.1; the reason is the
+                # last line the check prints, on stdout or stderr.
+                $tmpErr = Join-Path (Get-Location).Path "$UpdDir\ref-check.err"
+                $p = Start-Process docker -ArgumentList @("exec", $cid, "python", "/tmp/opennvr-ref-check.py", $Commit) `
+                    -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError $tmpErr
+                $text = ((Get-Content $log -ErrorAction SilentlyContinue) + (Get-Content $tmpErr -ErrorAction SilentlyContinue)) |
+                    Where-Object { $_ } | Select-Object -Last 1
+                Remove-Item $tmpErr -ErrorAction SilentlyContinue
+                if ($text) { $out = "$text" }
+                if ($p.ExitCode -eq 0) { Write-UpdOk $out; return $true }
+            }
+        }
+        if ((Get-Date) -ge $until) {
+            [IO.File]::WriteAllText($log, "$out`n", $Utf8NoBom)
+            Write-UpdFail $out
+            return $false
+        }
+        Start-Sleep -Seconds 5
+    }
+}
+
+function Restore-UpdRef([string]$Backup, [string]$FromCommit, [string]$FromBranch) {
+    Add-UpdRefState @("STEP=rolling_back")
+    Write-UpdWarn "Going back to $($FromCommit.Substring(0, 12)) with the backup in $Backup ..."
+    if (-not (Set-UpdRefCheckout $FromCommit $FromBranch)) { Write-UpdFail "could not check out $FromCommit"; return $false }
+    Copy-Item (Join-Path $Backup "env") .env -Force
+    $script:UpdCa = Get-ComposeArgs
+    if (-not (Restore-UpdSite $Backup "ghcr.io/open-nvr/core:$(Get-EnvVar CORE_TAG)")) { return $false }
+    if (-not (Invoke-UpdUp)) { Write-UpdFail "The old version did not start either. See $UpdDir\up.log; backup: $Backup"; return $false }
+    Write-UpdOk "Back on $($FromCommit.Substring(0, 12)), with the data from before."
+    return $true
+}
+
+function Test-UpdRefInterrupted {
+    $step = Get-UpdKV "$UpdDir\ref.env" STEP -Last
+    if ($step -in "switching", "verifying", "rolling_back") {
+        Write-UpdFail "A switch to $(Get-UpdKV "$UpdDir\ref.env" REF) was interrupted."
+        Write-UpdSay "Put the backup back first: .\start.ps1 update --restore $(Get-UpdKV "$UpdDir\ref.env" BACKUP)"
+        return $true
+    }
+    return $false
+}
+
+function Invoke-UpdRef([string]$Ref, [bool]$Unsigned, [bool]$Dry, [bool]$Yes) {
+    if (-not $Unsigned) {
+        Write-UpdFail "--ref installs a build that no release key has signed; add --unsigned to say that is meant."
+        Write-UpdSay "It is for test sites only. A real site takes releases: .\start.ps1 update"
+        exit 1
+    }
+    if (Test-UpdRefInterrupted) { exit 1 }
+    $changed = @(git status --porcelain --untracked-files=no)
+    if ($changed.Count -gt 0) {
+        Write-UpdFail "The OpenNVR folder has changes git would have to overwrite:"
+        $changed | ForEach-Object { Write-Host "    $_" }
+        Write-UpdSay "Save and undo them first (they are yours: nothing here touches them)."
+        exit 1
+    }
+    if (-not (Get-UpdCid "db")) { Write-UpdFail "the database container is not running; start the stack first"; exit 1 }
+
+    Write-UpdSay "Finding $Ref ..."
+    $commit = Get-UpdRefCommit $Ref
+    if (-not $commit) { Write-UpdFail "$Ref is neither a branch on origin nor a commit git can find."; exit 1 }
+    $short = $commit.Substring(0, 12)
+    $tag = "sha-$($commit.Substring(0, 7))"
+    $fromCommit = "$(git rev-parse HEAD)".Trim()
+    $fromBranch = "$(git symbolic-ref -q --short HEAD 2>$null)".Trim()
+    if ($fromCommit -eq $commit -and (Get-EnvVar CORE_TAG) -eq $tag) {
+        Write-UpdOk "This site already runs $Ref ($short)."
+        return
+    }
+
+    # 1. Everything onto the host first: nothing has stopped yet.
+    $images = Get-UpdRefImages $tag
+    if ($null -eq $images) { Write-UpdFail "compose config failed"; exit 1 }
+    if ($images.Count -eq 0) { Write-UpdFail "No image on this site follows CORE_TAG; nothing to switch."; exit 1 }
+    foreach ($img in $images) {
+        Write-UpdSay "Pulling $img ..."
+        docker pull -q $img 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-UpdFail "$img is not on the registry. Has CI finished for ${short}?"; exit 1 }
+        # From the JSON: a --format template's double quotes do not survive
+        # 5.1's argument passing.
+        $json = (docker image inspect $img 2>$null) -join "`n"
+        $rev = ""
+        if ($LASTEXITCODE -eq 0 -and $json) {
+            $c = @(ConvertFrom-Json -InputObject $json)
+            if ($c.Count -gt 0 -and $c[0].Config.Labels) { $rev = $c[0].Config.Labels.'org.opencontainers.image.revision' }
+        }
+        if ($rev -ne $commit) {
+            $what = if ($rev) { $rev } else { "an unknown commit" }
+            Write-UpdFail "$img was built from $what, not $commit; nothing changed."
+            exit 1
+        }
+    }
+    Write-UpdOk "Images for $short are here, and each was built from that commit."
+
+    Write-Host ""
+    Write-UpdWarn "UNSIGNED: $Ref ($short) has not been signed as a release. For test sites only."
+    $fromName = if ($fromBranch) { $fromBranch } else { "a detached checkout" }
+    Write-UpdSay "From $fromName at $($fromCommit.Substring(0, 12)), CORE_TAG $(Get-EnvVar CORE_TAG) -> $tag."
+    Write-UpdSay "Migrations run on start, so going back later means restoring the backup taken now."
+    if ($Dry) { Write-UpdSay "Dry run: nothing changed."; return }
+    if (-not $Yes) {
+        $answer = Read-Host "  Switch this site to $Ref now? [y/N]"
+        if ($answer -notmatch '^[Yy]$') { Write-UpdSay "Nothing changed."; return }
+    }
+
+    # 2. Back up, then switch.
+    $backup = Join-Path $UpdBackups "$(Get-Date -Format 'yyyyMMdd-HHmmss')-before-$tag"
+    [IO.File]::WriteAllText((Join-Path (Get-Location).Path "$UpdDir\ref.env"), "", $Utf8NoBom)
+    Add-UpdRefState @("REF=$Ref", "COMMIT=$commit", "FROM_COMMIT=$fromCommit", "FROM_BRANCH=$fromBranch",
+                      "BACKUP=$backup", "STARTED=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))", "STEP=backing_up")
+    if (-not (Backup-UpdSite $backup)) {
+        Add-UpdRefState @("STEP=failed"); Write-UpdFail "The backup failed; nothing changed."; exit 1 }
+    [IO.File]::WriteAllText((Join-Path (Resolve-Path $backup).Path "ref-from.env"),
+        "FROM_COMMIT=$fromCommit`nFROM_BRANCH=$fromBranch`n", $Utf8NoBom)
+
+    Add-UpdRefState @("STEP=switching")
+    $ok = $true
+    git checkout -q -B opennvr-ref $commit | Out-Host
+    if ($LASTEXITCODE -ne 0) { Write-UpdFail "could not check out $short"; $ok = $false }
+    if ($ok) {
+        Set-DotEnvVar "CORE_TAG" $tag
+        $script:UpdCa = Get-ComposeArgs
+        Write-UpdSay "Starting $Ref (log: $UpdDir\up.log) ..."
+        if (-not (Invoke-UpdUp)) { Write-UpdFail "compose up failed"; $ok = $false }
+    }
+    if ($ok) {
+        Add-UpdRefState @("STEP=verifying")
+        $ok = Test-UpdRefVerify $commit
+    }
+    if ($ok) {
+        $result = "succeeded"
+        Write-UpdOk "This site runs $Ref ($short), unsigned."
+        Write-UpdSay "To go back: .\start.ps1 update --restore $backup"
+    } elseif (Restore-UpdRef $backup $fromCommit $fromBranch) {
+        $result = "rolled_back"
+    } else {
+        $result = "failed"
+        Write-UpdFail "Going back failed too. Backup: $backup (.\start.ps1 update --restore $backup)"
+    }
+    $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Add-UpdRefState @("STEP=$result", "FINISHED=$now")
+    [IO.File]::AppendAllText((Join-Path (Get-Location).Path "$UpdDir\ref-history.log"),
+        "$now $($fromCommit.Substring(0, 12)) $Ref $short $result`n", $Utf8NoBom)
+    if ($result -ne "succeeded") { exit 1 }
+}
+
 function Invoke-Update([string[]]$UpdateArgs) {
-    $to = ""; $bundleFile = ""; $dry = $false; $yes = $false; $restore = ""; $extra = @()
+    $to = ""; $bundleFile = ""; $dry = $false; $yes = $false; $restore = ""; $extra = @(); $ref = ""; $unsigned = $false
     for ($i = 0; $i -lt $UpdateArgs.Count; $i++) {
         switch ($UpdateArgs[$i]) {
             "--to"            { $to = $UpdateArgs[++$i] }
@@ -943,6 +1177,8 @@ function Invoke-Update([string[]]$UpdateArgs) {
             "--accept-manual" { $extra += "--accept-manual" }
             "--channel"       { $extra += @("--channel", $UpdateArgs[++$i]) }
             "--restore"       { $restore = $UpdateArgs[++$i] }
+            "--ref"           { $ref = $UpdateArgs[++$i] }
+            "--unsigned"      { $unsigned = $true }
             "--from-queue"    { Invoke-UpdateQueue; return }
             "--apps"          {
                 $rest = if ($i + 1 -lt $UpdateArgs.Count) { $UpdateArgs[($i + 1)..($UpdateArgs.Count - 1)] } else { @() }
@@ -985,11 +1221,32 @@ function Invoke-Update([string[]]$UpdateArgs) {
             Copy-Item (Join-Path $restore "env") .env -Force
             $script:UpdCa = Get-ComposeArgs
             if (-not (Restore-UpdSite $restore "ghcr.io/open-nvr/core:$(Get-EnvVar CORE_TAG)")) { exit 1 }
-            Write-UpdSay "Note: the OpenNVR folder is not moved back; check out the matching release yourself if needed."
+            $refFrom = Join-Path $restore "ref-from.env"
+            if (Test-Path $refFrom) {
+                # A backup taken by update --ref knows where the folder was.
+                $fc = Get-UpdKV $refFrom FROM_COMMIT
+                if (-not (Set-UpdRefCheckout $fc (Get-UpdKV $refFrom FROM_BRANCH))) {
+                    Write-UpdWarn "Could not move the OpenNVR folder back; check out $fc yourself." }
+                $script:UpdCa = Get-ComposeArgs
+                Add-UpdRefState @("STEP=restored")
+            } else {
+                Write-UpdSay "Note: the OpenNVR folder is not moved back; check out the matching release yourself if needed."
+            }
             if (-not (Invoke-UpdUp)) { Write-UpdFail "compose up failed; see $UpdDir\up.log"; exit 1 }
             Write-UpdOk "Restored from $restore."
             return
         }
+
+        if ($ref) {
+            if ($to -or $bundleFile -or $extra.Count -gt 0) {
+                Write-UpdFail "--ref goes alone (with --unsigned, --dry-run, --yes): it takes no release options."; exit 1 }
+            Invoke-UpdRef $ref $unsigned $dry $yes
+            return
+        }
+        if ($unsigned) { Write-UpdFail "--unsigned is only for --ref: releases are always signed."; exit 1 }
+        # A switch to a branch (--ref) that stopped half-way is put back by
+        # hand from its backup; a release update over it would build on it.
+        if (Test-UpdRefInterrupted) { exit 1 }
 
         # An update that was interrupted after the switch is finished first.
         $step = Get-UpdKV "$UpdDir\state.env" STEP -Last

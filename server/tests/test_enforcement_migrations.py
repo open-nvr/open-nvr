@@ -163,6 +163,15 @@ def test_it_runs_once(env):
     assert not _role_has(env, "Guards", "search.view")
 
 
+def test_listing_explains_runs_recorded_before_what_was_stored(env):
+    shipped = em.MIGRATIONS[0]
+    em._save(env.db, {shipped.id: {"permission": shipped.permission, "ran_at": "2026-12-01T00:00:00Z",
+                                   "changes": []}})
+    env.db.commit()
+    [entry] = em.listing(env.db)
+    assert entry["what"] == shipped.what
+
+
 def test_a_migration_waits_for_its_permission(env):
     later = EnforcementMigration(id="test-missing", permission="not.yet", what="x")
     after = EnforcementMigration(id="test-after", permission="search.view", what="x",
@@ -189,6 +198,8 @@ def test_strip_keeps_the_admin_role_only(env):
     assert not _role_has(env, "Clerks", "users.manage")
     [entry] = em.listing(env.db)
     assert [c["kind"] for c in entry["changes"]] == [em.ROLE_STRIP]
+    # The screen says what the permission now guards.
+    assert entry["what"] == "manage users"
     # Undo puts it back.
     em.revert(env.db, "test-strip")
     assert _role_has(env, "Clerks", "users.manage")
