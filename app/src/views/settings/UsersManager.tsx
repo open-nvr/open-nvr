@@ -298,7 +298,8 @@ export function UsersManager() {
   const hasNext = page < totalPages
 
   return (
-    <div className="space-y-3">
+    // Fills the panel; only the table scrolls, under a sticky header row.
+    <div className="flex h-full min-h-0 flex-col gap-3">
       {isSuper && <DelegationSwitch />}
       <div className="flex items-center gap-2">
         <h2 className="text-base font-semibold">{t('admin.users')}</h2>
@@ -558,9 +559,9 @@ export function UsersManager() {
         />
       )}
 
-      <div className="overflow-auto border border-[var(--border)]">
+      <div className="flex-1 min-h-[240px] overflow-auto thin-scroll border border-[var(--border)]">
         <table className="w-full text-sm">
-          <thead className="bg-[var(--panel-2)] text-left">
+          <thead className="sticky top-0 z-10 bg-[var(--panel-2)] text-left shadow-[0_1px_0_var(--border)]">
             <tr>
               <th className="p-2">{t('admin.username')}</th>
               <th className="p-2">{t('admin.email')}</th>
@@ -678,7 +679,7 @@ export function UsersManager() {
         </table>
       </div>
 
-      <div className="flex items-center gap-2 text-sm">
+      <div className="flex shrink-0 items-center gap-2 text-sm">
         <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t('admin.previous')}</button>
         <span>{t('admin.page')} {page} / {totalPages}</span>
         <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" disabled={!hasNext} onClick={() => setPage((p) => p + 1)}>{t('admin.next')}</button>
