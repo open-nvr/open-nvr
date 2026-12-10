@@ -8,8 +8,10 @@ may also hold extra roles (``user_extra_roles``); they hold the permissions
 of all their roles added together (core.permission_rule), and per-user
 overrides apply on top.
 
-Only a superuser changes a user's extra roles; each change is audited and
-reaches the user's API tokens at once.
+A superuser changes a user's extra roles, or a delegated administrator
+(services.delegation) on a user below them, adding only roles whose
+permissions they hold; each change is audited and reaches the user's API
+tokens at once.
 """
 from __future__ import annotations
 
@@ -31,8 +33,15 @@ def set_extra_roles(db: Session, actor: User, user: User, role_ids: list[int], *
     """Make ``role_ids`` the user's extra roles, exactly. The primary role in
     the list is ignored (it is held already). Returns the extra role names
     now in force. Raises ``RolesRefusedError``."""
-    if not getattr(actor, "is_superuser", False):
-        raise RolesRefusedError("Only an administrator can change a user's roles.", 403)
+    from services import delegation
+
+    delegated = not getattr(actor, "is_superuser", False)
+    if delegated:
+        try:
+            delegation.require(db, actor, "users.manage")
+            delegation.check_target(db, actor, user)
+        except delegation.DelegationRefusedError as e:
+            raise RolesRefusedError(e.detail, 403) from e
     wanted = {int(r) for r in role_ids} - {user.role_id}
     found = {r.id: r for r in db.query(Role).filter(Role.id.in_(wanted or {-1})).all()}
     missing = sorted(wanted - set(found))
@@ -41,6 +50,12 @@ def set_extra_roles(db: Session, actor: User, user: User, role_ids: list[int], *
 
     rows = db.query(UserExtraRole).filter(UserExtraRole.user_id == user.id).all()
     have = {row.role_id for row in rows}
+    if delegated:
+        try:
+            for rid in sorted(wanted - have):
+                delegation.check_role_assignable(db, actor, found[rid])
+        except delegation.DelegationRefusedError as e:
+            raise RolesRefusedError(e.detail, 403) from e
     before = sorted(r.name for r in user.extra_roles or [])
     if have == wanted:
         return before

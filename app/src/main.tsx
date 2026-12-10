@@ -16,7 +16,7 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import React, { Suspense, lazy } from 'react'
+import React, { Suspense, lazy, type ReactElement } from 'react'
 import ReactDOM from 'react-dom/client'
 import './index.css'
 import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom'
@@ -24,7 +24,8 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from './lib/queries'
 import { AppShell } from './shell/AppShell'
 import { AuthProvider, useAuth } from './auth/AuthContext'
-import { PermissionsProvider } from './hooks/usePermissions'
+import { NAV_PERMISSIONS, PermissionsProvider } from './hooks/usePermissions'
+import { RouteGate } from './components/RouteGate'
 import { CameraStatusProvider } from './hooks/useCameraStatus'
 import { SnackbarProvider } from './components/Snackbar'
 import { ConfirmProvider } from './components/ui/ConfirmDialog'
@@ -160,6 +161,12 @@ function ProtectedShell({ children }: { children?: React.ReactNode }) {
   return children ?? <AppShell />
 }
 
+/** A page behind the same permission as its menu item (NAV_PERMISSIONS). */
+function gated(path: keyof typeof NAV_PERMISSIONS, element: ReactElement) {
+  const permission = NAV_PERMISSIONS[path]
+  return permission ? <RouteGate permission={permission}>{element}</RouteGate> : element
+}
+
 function SuspenseOutlet() {
   return (
     <Suspense fallback={<RouteFallback />}>
@@ -177,54 +184,54 @@ const router = createBrowserRouter([
         element: <SuspenseOutlet />,
         children: [
           { index: true, element: <Dashboard /> },
-          { path: 'live', element: <LiveView /> },
+          { path: 'live', element: gated('/live', <LiveView />) },
           { path: 'live/tour/:tourId', element: <TourView /> },
           { path: 'tours/new', element: <TourEditor /> },
           { path: 'tours/:tourId/edit', element: <TourEditor /> },
           // The old per-camera list; recordings live on the multi-camera page.
           { path: 'playback', element: <Navigate to="/playback/sync" replace /> },
-          { path: 'playback/sync', element: <SyncPlayback /> },
-          { path: 'search', element: <Search /> },
-          { path: 'cameras', element: <Cameras /> },
+          { path: 'playback/sync', element: gated('/playback/sync', <SyncPlayback />) },
+          { path: 'search', element: gated('/search', <Search />) },
+          { path: 'cameras', element: gated('/cameras', <Cameras />) },
           { path: 'cameras/:cameraId/publish', element: <WebcamPublisher /> },
-          { path: 'vehicles', element: <Vehicles /> },
-          { path: 'occupancy', element: <Occupancy /> },
-          { path: 'people', element: <People /> },
-          { path: 'tripwires', element: <Tripwires /> },
-          { path: 'loitering', element: <Loitering /> },
-          { path: 'perimeter', element: <Perimeter /> },
-          { path: 'left-items', element: <LeftItems /> },
-          { path: 'deliveries', element: <Deliveries /> },
-          { path: 'gates', element: <Gates /> },
-          { path: 'notifications', element: <Notifications /> },
-          { path: 'guard-compliance', element: <GuardCompliance /> },
+          { path: 'vehicles', element: gated('/vehicles', <Vehicles />) },
+          { path: 'occupancy', element: gated('/occupancy', <Occupancy />) },
+          { path: 'people', element: gated('/people', <People />) },
+          { path: 'tripwires', element: gated('/tripwires', <Tripwires />) },
+          { path: 'loitering', element: gated('/loitering', <Loitering />) },
+          { path: 'perimeter', element: gated('/perimeter', <Perimeter />) },
+          { path: 'left-items', element: gated('/left-items', <LeftItems />) },
+          { path: 'deliveries', element: gated('/deliveries', <Deliveries />) },
+          { path: 'gates', element: gated('/gates', <Gates />) },
+          { path: 'notifications', element: gated('/notifications', <Notifications />) },
+          { path: 'guard-compliance', element: gated('/guard-compliance', <GuardCompliance />) },
           { path: 'rbac/*', element: <AccessControl /> },
-          { path: 'byok', element: <BYOK /> },
-          { path: 'network/*', element: <NetworkView /> },
-          { path: 'firmware', element: <FirmwareView /> },
-          { path: 'updates', element: <Updates /> },
-          { path: 'logs', element: <Logs /> },
+          { path: 'byok', element: gated('/byok', <BYOK />) },
+          { path: 'network/*', element: gated('/network', <NetworkView />) },
+          { path: 'firmware', element: gated('/firmware', <FirmwareView />) },
+          { path: 'updates', element: gated('/updates', <Updates />) },
+          { path: 'logs', element: gated('/logs', <Logs />) },
           { path: 'ai-engine', element: <Navigate to="/ai-adapters" replace /> },
-          { path: 'byom', element: <AIModelsBYOM /> },
+          { path: 'byom', element: gated('/byom', <AIModelsBYOM />) },
           { path: 'ai-detection-results', element: <AIDetectionResults /> },
           { path: 'ai-adapters', element: <AIAdapters /> },
-          { path: 'app-catalog', element: <AppCatalog /> },
+          { path: 'app-catalog', element: gated('/app-catalog', <AppCatalog />) },
           { path: 'app-catalog/:appId', element: <AppView /> },
           // The same page under Applications: an app with no first-class
           // vertical (Footage Search, the Agent) is still an application, not
           // a catalog entry, and is configured here like every other one.
           { path: 'apps/:appId', element: <AppView /> },
-          { path: 'compliance', element: <Compliance /> },
-          { path: 'alerts-incidents', element: <AlertsIncidents /> },
+          { path: 'compliance', element: gated('/compliance', <Compliance />) },
+          { path: 'alerts-incidents', element: gated('/alerts-incidents', <AlertsIncidents />) },
           // One alarms page: Alerts & Incidents opens on its Alarms tab, which
           // renders this same view. /alarms stays valid for old links.
           { path: 'alarms', element: <Navigate to="/alerts-incidents" replace /> },
-          { path: 'integrations', element: <Integrations /> },
-          { path: 'sites', element: <Sites /> },
-          { path: 'cloud', element: <Cloud /> },
+          { path: 'integrations', element: gated('/integrations', <Integrations />) },
+          { path: 'sites', element: gated('/sites', <Sites />) },
+          { path: 'cloud', element: gated('/cloud', <Cloud />) },
           { path: 'support', element: <Support /> },
           { path: 'settings/*', element: <Settings /> },
-          { path: 'audit-logs', element: <Events /> },
+          { path: 'audit-logs', element: gated('/audit-logs', <Events />) },
           { path: 'events', element: <Navigate to="/audit-logs" replace /> },
         ],
       },

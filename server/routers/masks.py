@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user
 from core.database import get_db
-from core.permissions import RequirePermission, get_camera_or_403
+from core.permissions import RequireCamera, RequirePermission
 from models import Camera, CameraMask, User
 from services import masks as mask_service
 from services import zones as zone_service
@@ -97,7 +97,7 @@ async def create_mask(
     camera_id: int,
     payload: MaskIn,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -126,7 +126,7 @@ async def update_mask(
     mask_id: int,
     payload: MaskIn,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -150,7 +150,7 @@ async def delete_mask(
     camera_id: int,
     mask_id: int,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):

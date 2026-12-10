@@ -231,7 +231,7 @@ def test_the_provision_route_keeps_a_webcams_sub(monkeypatch):
         sent.update(kwargs)
         return {"status": "ok"}
 
-    monkeypatch.setattr(r.CameraService, "get_camera_by_id", staticmethod(lambda **_: cam))
+    monkeypatch.setattr(r, "_camera_at", lambda *a, **k: cam)
     monkeypatch.setattr(m.MediaMtxAdminService, "push_publisher_path", staticmethod(_push))
     monkeypatch.setattr(r, "_log_provision_start", lambda *a, **k: None)
     monkeypatch.setattr(r, "_log_provision_result", lambda *a, **k: None)

@@ -260,6 +260,15 @@ async function request(method: string, url: string, data?: any, options: Request
     }
   }
 
+  // Any other 403: the account's rights may have changed under the
+  // dashboard. The permissions provider re-reads them (throttled), so menus
+  // and screens catch up without a reload (RBAC plan P4a).
+  if (resp.status === 403 && typeof window !== 'undefined'
+      && (payload as any)?.code !== 'device_not_approved'
+      && (payload as any)?.detail?.error !== 'mfa_enrollment_required') {
+    window.dispatchEvent(new CustomEvent('permissions-stale'))
+  }
+
   if (!resp.ok) {
     const err: any = new Error(extractErrorMessage(payload, resp.status))
     err.status = resp.status

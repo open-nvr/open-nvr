@@ -45,13 +45,31 @@ superusers by that path.
 
 | | Route | Who |
 |---|---|---|
-| Create | `POST /users/` | superuser (`users.manage`) |
-| List / read | `GET /users/`, `GET /users/{id}` | `users.view` |
-| Update | `PUT /users/{id}` | superuser; `PUT /users/me` for yourself |
-| Deactivate / reactivate | `DELETE /users/{id}`, `POST /users/{id}/activate` | superuser |
-| Permissions, with why | `GET /users/{id}/permissions` — each permission's `effective`, `source` (`superuser`, `override:allow`, `override:deny`, `role:<name>`, `none`) and `override`; `roles` lists every role held | superuser |
-| Per-user permissions | `PUT /users/{id}/permission-overrides` — `{"<permission>": "allow" \| "deny" \| "inherit"}`; all entries are checked before any is applied | superuser |
-| Extra roles | `PUT /users/{id}/roles` — `{"extra_role_ids": [...]}`, set exactly | superuser |
+| Create | `POST /users/` | `users.manage`* |
+| List / read | `GET /users/`, `GET /users/{id}` | `users.view`* |
+| Update | `PUT /users/{id}` | `users.manage`*; `PUT /users/me` for yourself |
+| Deactivate / reactivate | `DELETE /users/{id}`, `POST /users/{id}/activate` | `users.manage`* |
+| Delete permanently | `DELETE /users/{id}/permanent` | superuser |
+| Two-factor reset, authenticators | `POST /users/{id}/mfa/reset`, `GET`/`PATCH`/`DELETE /users/{id}/mfa/factors…` | `users.manage`* (`GET`: `users.view`*) |
+| Permissions, with why | `GET /users/{id}/permissions` — each permission's `effective`, `source` (`superuser`, `override:allow`, `override:deny`, `role:<name>`, `none`) and `override`; `roles` lists every role held | `users.view`* |
+| Per-user permissions | `PUT /users/{id}/permission-overrides` — `{"<permission>": "allow" \| "deny" \| "inherit"}`; all entries are checked before any is applied | `users.manage`* |
+| Extra roles | `PUT /users/{id}/roles` — `{"extra_role_ids": [...]}`, set exactly | `users.manage`* |
+| Delegation switch | `GET`/`PUT /admin/delegation` — `{"enabled": bool}`; `GET` lists `all_access_people` | superuser |
+
+\* A superuser always; anyone else holding the permission only once a
+superuser has switched **delegated administration** on
+(`PUT /admin/delegation`), which every site starts with off. Before
+turning it on, check `all_access_people`: everyone holding a role with
+`full_access` becomes a real administrator. A delegated administrator
+acts only on people strictly below them — not a superuser, not someone
+whose role has `full_access`, not themselves, and not anyone holding a
+permission or camera they lack or holding exactly what they hold — and
+gives only what they hold: a role whose permissions are all theirs (never
+one with `full_access`), an allow override on a permission they hold.
+Superuser status and renaming stay with superusers, API tokens cannot
+administer users, and every delegated deactivation, reactivation,
+password or e-mail change and two-factor action is recorded as a
+`delegated_admin_action` system event as well as audited.
 
 A user has one primary role (`role_id`) and may hold extra roles
 (`extra_role_ids` / `extra_role_names` on the user). They hold the
@@ -78,6 +96,17 @@ Roles are named bundles of permissions; `init_db` seeds `admin`,
 `operator` and `viewer`. `GET /permissions/` lists the catalogue,
 `PUT /permissions/roles/{role_id}` sets a role's bundle, `POST /roles/`
 creates a new role.
+
+Reading roles and the catalogue needs `roles.view` (or `roles.manage`,
+`permissions.manage`, `users.manage`); creating, renaming and deleting a
+role needs `roles.manage`; setting a role's bundle needs
+`permissions.manage`. A superuser always; anyone else only under delegated
+administration (above). A role is shared, so a delegated administrator
+changes one only when they do not hold it, everyone holding it (as a
+primary or extra role) is strictly below them, and its permissions before
+and after are all theirs — never `full_access`. A role single sign-on
+gives (default role or role map) is renamed or deleted only by a
+superuser. Deleting a custom permission row stays superuser-only.
 
 The catalogue is `resource.action` strings. The ones that gate what a
 developer or integrator usually needs:
@@ -107,9 +136,19 @@ A superuser implicitly holds every permission.
 |---|---|---|
 | Create | `POST /cameras/` | `cameras.manage`; the creator becomes the camera's **owner** |
 | List / read | `GET /cameras/`, `GET /cameras/{id}` | scoped — see below |
-| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | owner, `can_manage` grantee, or superuser |
-| Discover | `GET /cameras/by-ip/{ip}`, `POST /cameras/{id}/test-connection`, `POST /cameras/{id}/probe-transport` | |
-| Streams | `GET /cameras/{id}/stream/urls`, `GET /cameras/{id}/snapshot`, PTZ routes | |
+| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | `cameras.manage` + the camera at the manage tier |
+| Discover | `GET /cameras/by-ip/{ip}` | signed in |
+| Connection and transport | `POST /cameras/{id}/test-connection`, `POST /cameras/{id}/probe-transport`, `PUT /cameras/{id}/transport-security`, `POST /cameras/{id}/provision-mediamtx` | `cameras.manage` + manage tier |
+| Media server status | `GET /cameras/{id}/mediamtx-status` | `cameras.view` + view tier |
+| Streams | `GET /cameras/{id}/stream/urls`, `GET /cameras/{id}/snapshot` | `live.view` + view tier |
+| PTZ | `/cameras/{id}/ptz/*` | `ptz.control` + manage tier |
+
+Each per-camera route checks two layers: the permission for the action,
+and the camera at a **tier**. *View*: the owner, a `can_view` grant or a
+superuser. *Manage*: the owner, a `can_manage` grant or a superuser. An
+API token reaches only the cameras in its allow-list, within its
+owner's. `GET /cameras/{id}/permissions/check?require_manage=` answers
+the same question.
 | Skills | `GET /cameras/assignable-skills`; `assignments` on create/update | `cameras.manage` |
 
 ### Assignments — what a camera *does*
