@@ -176,6 +176,47 @@ async def set_role_permissions(
     return None
 
 
+@router.get("/enforcement-migrations")
+async def list_enforcement_migrations(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_superuser),
+):
+    """What each enforcement migration gave or took on this site
+    (services.enforcement_migrations), newest first."""
+    from services.enforcement_migrations import listing
+
+    return {"migrations": listing(db)}
+
+
+@router.post("/enforcement-migrations/{migration_id}/revert")
+async def revert_enforcement_migration(
+    migration_id: str,
+    request: Request,
+    change: int | None = None,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_superuser),
+):
+    """Undo one change of an enforcement migration (``?change=<n>``), or all
+    of its changes not yet undone. Only what the migration did is undone,
+    and only while it is still as the migration left it."""
+    from services.enforcement_migrations import NotFound, revert
+
+    try:
+        undone = revert(db, migration_id, change, actor_id=current_user.id)
+    except NotFound:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail="No such migration or change") from None
+    if undone:
+        audit_request(db, request, action="permission.migration_reverted",
+                      user_id=current_user.id, entity_type="enforcement_migration",
+                      entity_id=migration_id,
+                      details={"changes": [{k: c.get(k) for k in
+                                            ("n", "kind", "role", "user", "permission",
+                                             "revert_skipped") if c.get(k) is not None}
+                                           for c in undone]})
+    return {"undone": undone}
+
+
 def _rbac_changed() -> None:
     """What any RBAC write must do: API tokens act with their owner's rights,
     so their cached view of those rights goes."""
