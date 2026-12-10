@@ -20,7 +20,11 @@ Permissions router: the permission catalogue and what each role holds.
 Permissions are defined in code (core.permission_catalogue); the API no
 longer creates or renames them. A row that an administrator created through
 the old API, and that OpenNVR does not use, is listed as ``custom`` and can
-only be deleted. Superuser-only.
+only be deleted. Reading the catalogue and a role's permissions needs
+``roles.view`` (or ``roles.manage``, ``permissions.manage``, ``users.manage``);
+setting a role's permissions needs ``permissions.manage``; both are open to
+a non-superuser only under delegated administration (services/delegation).
+Deleting a custom row stays superuser-only.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -37,7 +41,9 @@ from schemas import (
     PermissionUpdate,
     RolePermissionsSet,
 )
+from services import delegation
 from services.audit_service import audit_request
+from services.delegation import RequireDelegated
 
 router = APIRouter(prefix="/permissions", tags=["permissions"])
 
@@ -53,7 +59,8 @@ async def list_permissions(
     skip: int = 0,
     limit: int = 200,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequireDelegated("roles.view", "roles.manage", "permissions.manage",
+                                          "users.manage")),
 ):
     perms: list[Permission] = (db.query(Permission).order_by(Permission.name)
                                .offset(skip).limit(limit).all())
@@ -111,7 +118,8 @@ async def delete_permission(
 async def list_role_permissions(
     role_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequireDelegated("roles.view", "roles.manage", "permissions.manage",
+                                          "users.manage")),
 ):
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
@@ -129,7 +137,7 @@ async def set_role_permissions(
     payload: RolePermissionsSet,
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequireDelegated("permissions.manage")),
 ):
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
@@ -148,6 +156,7 @@ async def set_role_permissions(
               db.query(RolePermission).filter(RolePermission.role_id == role_id).all()
               if rp.permission is not None}
     after = set(found.values())
+    delegation.check_role_permissions(db, current_user, role, after)
     if role.name == ADMIN_ROLE and WILDCARD in before and WILDCARD not in after:
         # Without it no one but a superuser administers anything, and the
         # admin role's holders lose every ability at once.
