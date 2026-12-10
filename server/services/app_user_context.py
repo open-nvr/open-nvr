@@ -20,6 +20,14 @@ nothing new to provision. No key issued → no context is forwarded
 
 The SDK verifies it in ``opennvr_app_sdk.usercontext`` and exposes
 ``current_user()`` inside ``ui_html()`` / ``on_action()``.
+
+The contract is versioned (claim ``v``). Version 2 adds ``permissions``:
+every permission the caller holds by core's one rule
+(``core.permission_rule``: role, then the user's own allow/deny), so an
+app or plugin can ask "may this user do X" instead of "is this a
+superuser". Additions only: a reader of version 1 ignores the new claims,
+and a reader of version 2 handed a version-1 token (an older core) gets
+no permission list and falls back to the superuser flag.
 """
 
 from __future__ import annotations
@@ -33,6 +41,8 @@ from sqlalchemy.orm import Session
 USER_CONTEXT_HEADER = "X-OpenNVR-User"
 USER_CONTEXT_TTL_SECONDS = 60
 ISSUER = "opennvr"
+#: The user-context contract version (claim ``v``); see the module doc.
+USER_CONTEXT_VERSION = 2
 
 
 def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
@@ -41,13 +51,17 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
     secret = getattr(row, "api_key_hash", None)
     if not secret:
         return None
+    from core.permission_rule import effective_permissions
     from core.permissions import user_has_permission
+    from models import Permission
     from services.camera_scope import manageable_camera_ids, visible_camera_ids
 
     view = visible_camera_ids(db, user)
     manage = manageable_camera_ids(db, user)
     now = datetime.now(UTC)
+    catalogue = [name for (name,) in db.query(Permission.name).order_by(Permission.name)]
     claims = {
+        "v": USER_CONTEXT_VERSION,
         "iss": ISSUER,
         "aud": row.id,
         "sub": str(user.id),
@@ -59,6 +73,8 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
         # administrator): an app with its own alarm should stay silent (and
         # keep its visuals).
         "alarm_sound": user_has_permission(user, "alerts.sound"),
+        # Version 2: what the user may do, by name. A superuser holds all.
+        "permissions": effective_permissions(user, catalogue),
         "purpose": purpose,
         "iat": now,
         "exp": now + timedelta(seconds=USER_CONTEXT_TTL_SECONDS),

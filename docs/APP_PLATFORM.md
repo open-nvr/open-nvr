@@ -53,6 +53,7 @@ caps   = nvr.ai.capabilities()                    # adapters, tasks, health
 |---|---|---|
 | `cameras()`, `camera(x)` | `GET /internal/camera-agent/cameras` | the app's roster |
 | `snapshot(cam)` | `GET /internal/app/cameras/{id}/snapshot` | roster |
+| `track_frame(cam, track=)` | `GET /internal/app/cameras/{id}/track-frame?track=` — the detector's picture of one track, else the newest decoded frame (≤10 s); 404 when neither | roster |
 | `description(cam, max_age_s=, prefer_store=)` | `GET /internal/app/cameras/{id}/description` | roster |
 | `camera.stream(cam)`, `stream_grant(cam)` | `GET /internal/app/cameras/{id}/stream` | roster |
 | (no SDK helper yet) | `PUT /internal/app/cameras/{id}/stay-active` `{"until": iso\|null}` — keep the detector at full decode until then (a class running); a lease of at most 12 h that lapses on its own, held on the app's own claim on the camera (409 without one) | roster |

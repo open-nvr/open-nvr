@@ -109,24 +109,36 @@ and after are all theirs — never `full_access`. A role single sign-on
 gives (default role or role map) is renamed or deleted only by a
 superuser. Deleting a custom permission row stays superuser-only.
 
-A role may also hold **every camera**, including ones added later, per
-tier: `PUT /roles/{role_id}/cameras` with `{"view", "manage", "hear"}`
-(superuser only; audited as `role.cameras`). Each works like a grant on
-every camera; what the role may do there still comes from its
-permissions. The flags (`all_cameras_view`, `all_cameras_manage`,
-`all_cameras_hear`) come back on every role, and count for extra roles
-too. All are off after upgrade.
+**Camera groups** (`/camera-groups`) are named sets of cameras. The
+built-in group **All cameras** (`key: "all"`, `builtin: true`) holds every
+camera, including ones added later, and cannot be edited or deleted (400);
+it replaced the role "every camera" flags (`PUT /roles/{id}/cameras` and
+`all_cameras_*` are gone: the upgrade gave each role the same tiers on All
+cameras). `POST /camera-groups/`, `PUT /camera-groups/{id}` (`name`,
+`description`, `camera_ids`), `POST /camera-groups/{id}/cameras`
+(`camera_ids`, added to what is there) and `DELETE /camera-groups/{id}`.
+`GET /camera-groups/names` (`cameras.view`) lists the groups holding any of
+the caller's cameras with how many, for the Cameras page filter;
+`GET /cameras/?group_id=` lists one group's cameras.
 
-**Camera groups** (`/camera-groups`) are named sets of cameras. A role
-(`PUT /camera-groups/{id}/roles/{role_id}`) or a person
-(`PUT /camera-groups/{id}/users/{user_id}`) is given a group with
-`{"view", "manage", "hear"}` (hear needs view; all false takes it away)
-and reaches every camera in it, including cameras added later, like a
-grant on each. `POST /camera-groups/`, `PUT /camera-groups/{id}`
-(`name`, `description`, `camera_ids`) and `DELETE /camera-groups/{id}`.
+What a role or person is given, each per tier `{"view", "manage", "hear"}`
+(hear needs view; all false takes it away), works like a grant on every
+camera it covers; what they may do there still comes from permissions:
+
+* `GET|PUT /camera-groups/access/roles/{role_id}`: the role's `groups`
+  (`group_id` + tiers) and single `cameras` (`camera_id` + tiers). PUT
+  replaces both (audited `role.camera_access`).
+* `GET|PUT /camera-groups/access/users/{user_id}`: the person's own
+  `groups`; GET adds `from_roles` (what each of their roles gives). PUT
+  replaces their groups, keeping the end date of a group that stays
+  (audited `user.camera_groups`). A person's single cameras stay
+  CameraPermission grants (`/cameras/{id}/permissions`).
+* `PUT /camera-groups/{id}/roles/{role_id}` and `/users/{user_id}` set one
+  holder on one group.
+
 Writes are superuser only and audited (`camera_group.*`); reading needs
 `roles.view`, `users.view` or `cameras.assign`. The access report names
-the group that gave a camera.
+the group or role that gave a camera.
 
 **Time-limited access.** `GET /users/{id}/access-expiry` (`users.view`)
 lists what one person was given that can end: `kind` `override` (key: the
