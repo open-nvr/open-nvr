@@ -18,7 +18,7 @@
 
 import { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
-import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 
@@ -29,8 +29,11 @@ type AutoUpdateSettings = { enabled?: boolean; schedule?: string; reboot_if_requ
 export function FirmwareView() {
   const { t } = useTranslation()
   const confirm = useConfirm()
-  const { user } = useAuth()
-  const canAdmin = !!user?.is_superuser
+  // Checking needs firmware.view (the page's own right); applying updates
+  // and the auto-update policy need firmware.manage (RBAC P3).
+  const { hasPermission } = usePermissions()
+  const canAdmin = hasPermission('firmware.manage')
+  const canCheck = hasPermission('firmware.view')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -90,6 +93,7 @@ export function FirmwareView() {
               type="checkbox" 
               className="accent-[var(--accent)]" 
               checked={autoUpdate.enabled || false} 
+              disabled={!canAdmin}
               onChange={async (e) => {
                 const newSettings = { ...autoUpdate, enabled: e.target.checked }
                 setAutoUpdate(newSettings)
@@ -107,7 +111,7 @@ export function FirmwareView() {
           <div className="flex gap-2">
             <button 
               className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)] disabled:opacity-50" 
-              disabled={!canAdmin || loading}
+              disabled={!canCheck || loading}
               onClick={async () => {
                 try {
                   setLoading(true)

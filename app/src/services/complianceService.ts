@@ -25,6 +25,13 @@ export const complianceService = {
     api.get('/api/v1/compliance/recording-coverage', { params }),
   getAccessAudit: (params?: any) =>
     api.get('/api/v1/compliance/access-audit', { params }),
+  // Who can do what, and why (RBAC P6-2); audit.view.
+  getAccessReportSubjects: () => api.get('/api/v1/access-report/subjects'),
+  getCameraAccessReport: (cameraId: number, includeNone = false) =>
+    api.get(`/api/v1/access-report/cameras/${cameraId}`, { params: { include_none: includeNone } }),
+  getUserAccessReport: (userId: number) => api.get(`/api/v1/access-report/users/${userId}`),
+  exportAccessReport: (kind: 'cameras' | 'users', id: number) =>
+    api.get(`/api/v1/access-report/${kind}/${id}`, { params: { format: 'csv' }, responseType: 'blob' }),
   exportComplianceReport: (days: number) =>
     api.get('/api/v1/compliance/export', {
       params: { days },

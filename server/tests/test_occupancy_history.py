@@ -87,6 +87,10 @@ def db(monkeypatch):
         c = models.Camera(name=name, ip_address="10.0.0.9",
                           owner_id=users[owner].id)
         s.add(c); s.commit()
+        # Adding a camera grants its creator view+manage, as in production.
+        s.add(models.CameraPermission(user_id=users[owner].id, camera_id=c.id,
+                                      can_view=True, can_manage=True))
+        s.commit()
         cams[name] = c
     yield s, users, cams
     s.close()

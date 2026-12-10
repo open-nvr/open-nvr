@@ -37,6 +37,7 @@ from schemas import (
 from services.audit_service import write_audit_log
 from services.camera_config_service import CameraConfigService
 from core.logging_config import main_logger
+from core.permissions import RequirePersonPermission
 
 router = APIRouter(prefix="/camera-config", tags=["camera-config"])
 
@@ -115,7 +116,7 @@ async def update_config(
 async def get_config(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     # View permission on the camera, like every other camera surface: the
     # config carries the camera's source URL, credentials included.
@@ -200,6 +201,6 @@ async def unprovision(
 async def path_status(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     return await CameraConfigService.status(db, camera_id, current_user)
