@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser, verify_token
+from core.auth import get_current_active_user, get_current_superuser, session_user, verify_token
 from core.database import get_db
 from core.permissions import RequirePermission
 from models import AppInstallIntent, InstalledApp, User
@@ -661,15 +661,9 @@ def _service_or_user_principal(
             # An API token (HA-101): same route table, permission and
             # camera checks as core.auth. Raises 401/403 itself.
             return api_tokens.authorize_request(request, db, credentials.credentials)
-        token_data = verify_token(credentials.credentials)
-        if token_data is not None:
-            user = (
-                db.query(User)
-                .filter(User.username == token_data.username)
-                .first()
-            )
-            if user is not None and user.is_active:
-                return user
+        user = session_user(db, verify_token(credentials.credentials))
+        if user is not None:
+            return user
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
@@ -911,7 +905,7 @@ async def list_apps(
 
 @router.get("/bus")
 async def get_apps_bus(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
 ):
     """The apps bus and its leaf link to the platform bus, as core last
     saw it (``services/apps_bus_watch.py``). ``linked: false`` for more
@@ -931,7 +925,7 @@ async def get_apps_bus(
 
 @router.get("/index")
 async def get_apps_index(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1339,7 +1333,7 @@ class OverlayToggle(BaseModel):
 async def set_app_overlay(
     app_id: str,
     payload: OverlayToggle,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Allow (or stop allowing) this app's ``overlay.boxes.v1`` events to
@@ -1358,7 +1352,7 @@ async def set_app_overlay(
 @router.post("/{app_id}/enable")
 async def enable_app(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1428,7 +1422,7 @@ async def approve_app_scopes(
 @router.post("/{app_id}/disable")
 async def disable_app(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1559,7 +1553,7 @@ async def get_app_config(
 @router.get("/{app_id}/cameras")
 async def get_app_cameras(
     app_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """The camera picker for one app: every camera the caller can see,
@@ -1657,7 +1651,7 @@ async def update_app_config(
     overwritten), so ``config_json`` is the effective config and the
     registry stays the single source of truth (spec §05).
 
-    Authorization: a superuser may change anything. Any other user may
+    Authorization: a holder of ``apps.manage`` may change anything. Any other user may
     change ONLY the ``per_camera`` entries (zones, tripwires, per-camera
     limits) of cameras they can manage; a site-wide key or another
     camera's entry arriving CHANGED is a 403, and entries for cameras
@@ -1667,7 +1661,11 @@ async def update_app_config(
     """
     row = _get_app_or_404(db, app_id)
     manifest = row.manifest_json or {}
-    if not current_user.is_superuser:
+    from core.permissions import user_has_permission
+
+    # Site-wide settings need apps.manage (RBAC P3); per-camera entries need
+    # only the right to manage that camera.
+    if not user_has_permission(current_user, "apps.manage"):
         from services.camera_scope import manageable_camera_ids
 
         config, denied = _merge_scoped_config(
@@ -1676,7 +1674,7 @@ async def update_app_config(
         if denied:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=("Only a superuser can change "
+                detail=("Changing these needs the apps.manage permission: "
                         + ", ".join(denied)),
             )
     errors = validate_app_config(manifest, config)
@@ -1724,7 +1722,7 @@ async def invoke_app_action(
     app_id: str,
     action_name: str,
     params: dict[str, Any] = Body(default_factory=dict),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.actions")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1888,7 +1886,7 @@ class LicenseIn(BaseModel):
 async def put_app_license(
     app_id: str,
     payload: LicenseIn,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Store a licence key (encrypted, never returned) and ask the app
@@ -1912,7 +1910,7 @@ async def put_app_license(
 @router.post("/{app_id}/license/verify")
 async def verify_app_license(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Re-ask the app about the stored key (after a renewal, or when the
@@ -1926,7 +1924,7 @@ async def verify_app_license(
 @router.delete("/{app_id}/license")
 async def delete_app_license(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Forget the key. A licensed app that is enabled stays enabled
@@ -2349,7 +2347,7 @@ async def uninstall_app(
 @router.get("/index/{app_id}/install-status")
 async def get_install_status(
     app_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """
@@ -2434,7 +2432,7 @@ async def get_app_egress(
 async def put_app_egress(
     app_id: str,
     payload: EgressAllowIn,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Replace the operator's allow list for this install (superuser).
@@ -2461,7 +2459,7 @@ async def put_app_egress(
 @router.get("/{app_id}/ui")
 async def get_app_ui(
     app_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """Proxy the app's ``GET /ui`` dashboard (RFC-0002 Phase 4).

@@ -90,6 +90,8 @@ export type CameraListParams = {
   /** One location (any case), or no_location for cameras without one. */
   location?: string
   no_location?: boolean
+  /** The cameras of one camera group. */
+  group_id?: number
 }
 
 /**

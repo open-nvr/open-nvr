@@ -51,6 +51,7 @@ from core.database import Base, get_db  # noqa: E402
 from models import (  # noqa: E402
     AppAlert,
     Camera,
+    CameraPermission,
     InstalledApp,
     User,
     Workflow,
@@ -126,6 +127,9 @@ def env(monkeypatch):
                 role_id=1))
     db.add(Camera(id=3, name="Yard", ip_address="10.0.0.3", owner_id=1))
     db.add(Camera(id=4, name="Gate", ip_address="10.0.0.4", owner_id=1))
+    # Adding a camera grants its creator view+manage, as in production.
+    for cid in (3, 4):
+        db.add(CameraPermission(user_id=1, camera_id=cid, can_view=True, can_manage=True))
     db.add(InstalledApp(id="intrusion-detection", name="i", version="1", url="http://i",
                         manifest_json={"actions": []}, config_json={}))
     wf = Workflow(name="Yard check", state="off", current_version=1)

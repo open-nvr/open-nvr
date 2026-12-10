@@ -67,6 +67,8 @@ def db():
     s.add(Camera(id=10, name="gate", ip_address="10.0.0.10", owner_id=OWNER))
     s.add(Camera(id=20, name="vault", ip_address="10.0.0.20", owner_id=ADMIN))
     s.commit()
+    # OWNER added camera 10: adding a camera grants its creator view+manage.
+    s.add(CameraPermission(user_id=OWNER, camera_id=10, can_view=True, can_manage=True))
     s.add(CameraPermission(user_id=VIEWER, camera_id=10, can_view=True, can_manage=False))
     s.add(CameraPermission(user_id=MANAGER, camera_id=10, can_view=True, can_manage=True))
     s.add(AIModel(id=1, name="det", model_name="yolov8", task="person_detection", source_type="live"))
@@ -366,8 +368,10 @@ def test_recording_coverage_for_an_invisible_camera_is_404(db):
     assert e.value.status_code == 404
 
 
-def test_access_audit_requires_a_superuser():
+def test_access_audit_requires_audit_view():
+    # A slice of the audit log, so it needs what the audit log needs (RBAC P3).
     import inspect
     dep = inspect.signature(comp.get_access_audit).parameters["current_user"].default
-    from core.auth import get_current_superuser
-    assert dep.dependency is get_current_superuser
+    from core.permissions import RequirePermission
+    assert isinstance(dep.dependency, RequirePermission)
+    assert dep.dependency.permission_name == "audit.view"

@@ -24,6 +24,7 @@ import { UsageBar } from '../../components/ui/stats'
 import { RecordingPauseSetting } from './RecordingPauseSetting'
 import { useDateFormat, type DateFormatters } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { usePermissions } from '../../hooks/usePermissions'
 
 interface OrphanIdentity {
     camera_uuid?: string | null
@@ -87,6 +88,10 @@ function formatDay(iso: string | null | undefined, fmt: DateFormatters): string 
 
 export function RecordingSettings() {
     const confirm = useConfirm()
+    // Schedule, storage, retention and orphaned footage need recordings.manage;
+    // purging orphaned footage stays superuser-only (RBAC P3, D10).
+    const { hasPermission, isSuperuser } = usePermissions()
+    const canManage = hasPermission('recordings.manage')
     const fmt = useDateFormat()
     const { showError, showSuccess, showWarning } = useSnackbar()
     const [loading, setLoading] = useState(false)
@@ -120,9 +125,11 @@ export function RecordingSettings() {
     const [orphanBusy, setOrphanBusy] = useState<string | null>(null)
 
     useEffect(() => {
+        if (!canManage) return
         loadSettings()
         loadOrphans()
-    }, [])
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [canManage])
 
     const loadSettings = async () => {
         try {
@@ -307,6 +314,20 @@ export function RecordingSettings() {
         } finally {
             setLoading(false)
         }
+    }
+
+    if (!canManage) {
+        return (
+            <div className="p-6 max-w-4xl">
+                <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
+                    <FolderOpen className="text-[var(--accent)]" />
+                    Recording Settings
+                </h2>
+                <p className="text-sm text-[var(--text-dim)]">
+                    Recording schedule, storage and retention need the <em>Recording schedule, storage and retention</em> permission.
+                </p>
+            </div>
+        )
     }
 
     return (
@@ -668,6 +689,7 @@ export function RecordingSettings() {
                                                     <Link2 size={14} />
                                                     {orphanBusy === o.id ? 'Working…' : 'Attach'}
                                                 </button>
+                                                {isSuperuser && (
                                                 <button
                                                     onClick={() => handleDeleteOrphan(o)}
                                                     disabled={orphanBusy !== null}
@@ -676,6 +698,7 @@ export function RecordingSettings() {
                                                     <Trash2 size={14} />
                                                     Delete
                                                 </button>
+                                                )}
                                             </div>
                                         </td>
                                     </tr>

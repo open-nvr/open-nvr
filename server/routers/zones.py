@@ -18,9 +18,8 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user
 from core.database import get_db
-from core.permissions import RequirePermission, get_camera_or_403
+from core.permissions import RequireCamera, RequirePermission, RequirePersonPermission
 from models import Camera, CameraZone, User
 from services import zones as zone_service
 from services.audit_service import audit_request
@@ -76,7 +75,7 @@ def _zone_or_404(db: Session, camera_id: int, zone_id: int) -> CameraZone:
 async def list_zones(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     cam = db.query(Camera).filter(Camera.id == camera_id, Camera.deleted_at.is_(None)).first()
     if cam is None or not can_view_camera(db, current_user, camera_id):
@@ -91,7 +90,7 @@ async def create_zone(
     camera_id: int,
     payload: ZoneIn,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -121,7 +120,7 @@ async def update_zone(
     zone_id: int,
     payload: ZoneIn,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
@@ -145,7 +144,7 @@ async def delete_zone(
     camera_id: int,
     zone_id: int,
     request: Request,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):

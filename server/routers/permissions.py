@@ -20,7 +20,11 @@ Permissions router: the permission catalogue and what each role holds.
 Permissions are defined in code (core.permission_catalogue); the API no
 longer creates or renames them. A row that an administrator created through
 the old API, and that OpenNVR does not use, is listed as ``custom`` and can
-only be deleted. Superuser-only.
+only be deleted. Reading the catalogue and a role's permissions needs
+``roles.view`` (or ``roles.manage``, ``permissions.manage``, ``users.manage``);
+setting a role's permissions needs ``permissions.manage``; both are open to
+a non-superuser only under delegated administration (services/delegation).
+Deleting a custom row stays superuser-only.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -37,7 +41,9 @@ from schemas import (
     PermissionUpdate,
     RolePermissionsSet,
 )
+from services import delegation
 from services.audit_service import audit_request
+from services.delegation import RequireDelegated
 
 router = APIRouter(prefix="/permissions", tags=["permissions"])
 
@@ -53,7 +59,8 @@ async def list_permissions(
     skip: int = 0,
     limit: int = 200,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequireDelegated("roles.view", "roles.manage", "permissions.manage",
+                                          "users.manage")),
 ):
     perms: list[Permission] = (db.query(Permission).order_by(Permission.name)
                                .offset(skip).limit(limit).all())
@@ -111,7 +118,8 @@ async def delete_permission(
 async def list_role_permissions(
     role_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequireDelegated("roles.view", "roles.manage", "permissions.manage",
+                                          "users.manage")),
 ):
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
@@ -129,7 +137,7 @@ async def set_role_permissions(
     payload: RolePermissionsSet,
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequireDelegated("permissions.manage")),
 ):
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
@@ -148,6 +156,7 @@ async def set_role_permissions(
               db.query(RolePermission).filter(RolePermission.role_id == role_id).all()
               if rp.permission is not None}
     after = set(found.values())
+    delegation.check_role_permissions(db, current_user, role, after)
     if role.name == ADMIN_ROLE and WILDCARD in before and WILDCARD not in after:
         # Without it no one but a superuser administers anything, and the
         # admin role's holders lose every ability at once.
@@ -165,6 +174,47 @@ async def set_role_permissions(
                                "added": sorted(after - before),
                                "removed": sorted(before - after)})
     return None
+
+
+@router.get("/enforcement-migrations")
+async def list_enforcement_migrations(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_superuser),
+):
+    """What each enforcement migration gave or took on this site
+    (services.enforcement_migrations), newest first."""
+    from services.enforcement_migrations import listing
+
+    return {"migrations": listing(db)}
+
+
+@router.post("/enforcement-migrations/{migration_id}/revert")
+async def revert_enforcement_migration(
+    migration_id: str,
+    request: Request,
+    change: int | None = None,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_superuser),
+):
+    """Undo one change of an enforcement migration (``?change=<n>``), or all
+    of its changes not yet undone. Only what the migration did is undone,
+    and only while it is still as the migration left it."""
+    from services.enforcement_migrations import NotFound, revert
+
+    try:
+        undone = revert(db, migration_id, change, actor_id=current_user.id)
+    except NotFound:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail="No such migration or change") from None
+    if undone:
+        audit_request(db, request, action="permission.migration_reverted",
+                      user_id=current_user.id, entity_type="enforcement_migration",
+                      entity_id=migration_id,
+                      details={"changes": [{k: c.get(k) for k in
+                                            ("n", "kind", "role", "user", "permission",
+                                             "revert_skipped") if c.get(k) is not None}
+                                           for c in undone]})
+    return {"undone": undone}
 
 
 def _rbac_changed() -> None:

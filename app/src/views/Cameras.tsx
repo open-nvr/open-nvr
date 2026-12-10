@@ -38,6 +38,7 @@ import { AddCameraDialog } from '../components/AddCameraDialog'
 import { CameraExportDialog, CameraImportDialog } from '../components/cameras/CameraImportExport'
 import { RecordingPauseDialog } from '../components/cameras/RecordingPauseDialog'
 import { CameraBulkMenu, type BulkAction } from '../components/cameras/CameraBulkMenu'
+import { AddToGroupDialog } from '../components/cameras/AddToGroupDialog'
 import { CameraThumb } from '../components/live/CameraThumb'
 import { LivePeek } from '../components/live/LivePeek'
 import { QrScanner } from '../components/QrScanner'
@@ -249,6 +250,9 @@ export function Cameras() {
   const [debouncedQuery, setDebouncedQuery] = useState('')
   // '' every location; NO_LOCATION the cameras without one; else one location.
   const [location, setLocation] = useState('')
+  // '' every camera; else the id of one camera group.
+  const [group, setGroup] = useState('')
+  const [showAddToGroup, setShowAddToGroup] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   // Every camera matching the filters, fetched when "Select all N" is taken,
   // so bulk actions know the state of cameras on other pages too.
@@ -270,7 +274,16 @@ export function Cameras() {
     status,
     q: debouncedQuery || undefined,
     ...(location === NO_LOCATION ? { no_location: true } : location ? { location } : {}),
+    ...(group ? { group_id: Number(group) } : {}),
   })
+  // Camera groups for the filter: those holding any of the caller's
+  // cameras, with how many ("All cameras" first).
+  const groupsQuery = useQuery({
+    queryKey: ['camera-group-names'],
+    queryFn: async () => (await apiService.getCameraGroupNames()).data.groups as Array<{ id: number; name: string; key?: string | null; count: number }>,
+    staleTime: 60_000,
+  })
+  const groupChoices = (groupsQuery.data ?? []).filter((g) => g.key !== 'all')
   const locationsQuery = useQuery({
     queryKey: ['camera-locations', activeOnly],
     queryFn: async () => (await apiService.getCameraLocations({ active_only: activeOnly })).data as CameraLocations,
@@ -319,7 +332,7 @@ export function Cameras() {
   useEffect(() => {
     setSelected(new Set())
     setAllPages(null)
-  }, [limit, status, debouncedQuery, location])
+  }, [limit, status, debouncedQuery, location, group])
   // Paging keeps a selection made with "Select all N" (it spans the pages by
   // design) and drops a page-only one, as before.
   const spansPagesRef = useRef(false)
@@ -682,6 +695,7 @@ export function Cameras() {
           <CameraBulkMenu
             canManage={canManageCameras}
             canAudio={canSwitchAudio}
+            canGroup={isSuperuser}
             canPause={showPause}
             canResume={canResume}
             disabled={mutating}
@@ -1021,6 +1035,9 @@ export function Cameras() {
   const onBulkAction = async (action: BulkAction) => {
     const count = selected.size
     switch (action) {
+      case 'group':
+        setShowAddToGroup(true)
+        return
       case 'assign':
         setShowBulkLocation(false)
         setShowBulkAssign(true)
@@ -1245,6 +1262,22 @@ export function Cameras() {
               {locations!.none > 0 && <option value={NO_LOCATION}>{t('camera.noLocation')} ({locations!.none})</option>}
             </select>
           )}
+          {/* Camera groups: only once there is one besides All cameras. */}
+          {groupChoices.length > 0 && (
+            <select
+              value={group}
+              onChange={(e) => { setPage(1); setGroup(e.target.value) }}
+              aria-label={t('cameraGroups.filter')}
+              title={t('cameraGroups.filter')}
+              className="h-9 w-52 max-w-full border border-[var(--border)] bg-[var(--bg-2)] pl-3 text-[13px] outline-none transition-colors focus:border-[var(--accent)] truncate"
+              data-testid="camera-group-filter"
+            >
+              <option value="">{t('cameraGroups.allGroups')}</option>
+              {groupChoices.map((g) => (
+                <option key={g.id} value={String(g.id)}>{g.name} ({g.count})</option>
+              ))}
+            </select>
+          )}
           {/* All / Active / Inactive, each with its count under the current
               search and location. */}
           <div role="radiogroup" aria-label={t('cameraBulk.status')} className="inline-flex h-9 border border-[var(--border)] bg-[var(--bg-2)]">
@@ -1319,6 +1352,17 @@ export function Cameras() {
 
       <div className="flex min-h-0 flex-col">
         {!camsQuery.isPending && cameras.length > 0 && renderSelectionBar()}
+        {showAddToGroup && selected.size > 0 && (
+          <AddToGroupDialog
+            cameraIds={Array.from(selected)}
+            onClose={() => setShowAddToGroup(false)}
+            onDone={(msg) => {
+              setShowAddToGroup(false)
+              showSuccess(msg)
+              void queryClient.invalidateQueries({ queryKey: ['camera-group-names'] })
+            }}
+          />
+        )}
         {/* Bulk location and assign: popups, so the list never moves. */}
         {canManageCameras && showBulkLocation && selected.size > 0 && (
           <Modal

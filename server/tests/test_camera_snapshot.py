@@ -87,7 +87,6 @@ def _user():
 def _call(monkeypatch, *, camera=_camera(), jpeg=JPEG, get_by_id_raises=None):
     """Invoke the endpoint coroutine with mocked collaborators. Returns
     the Response, or raises whatever HTTPException the handler raises."""
-    from services.camera_service import CameraService
 
     calls: list = []
 
@@ -99,7 +98,7 @@ def _call(monkeypatch, *, camera=_camera(), jpeg=JPEG, get_by_id_raises=None):
 
     db = _Session()
 
-    def _get_by_id(db, camera_id, user_id):
+    def _get_by_id(db, user, camera_id, tier):
         if get_by_id_raises is not None:
             raise get_by_id_raises
         return camera
@@ -112,7 +111,9 @@ def _call(monkeypatch, *, camera=_camera(), jpeg=JPEG, get_by_id_raises=None):
             calls.append((rtsp_url, camera_id))
             return jpeg
 
-    monkeypatch.setattr(CameraService, "get_camera_by_id", staticmethod(_get_by_id))
+    import routers.cameras as cameras_router
+
+    monkeypatch.setattr(cameras_router, "_camera_at", _get_by_id)
     # The handler resolves get_kai_c_service via a late import from
     # services.kai_c_service — patch it there.
     import services.kai_c_service as kmod

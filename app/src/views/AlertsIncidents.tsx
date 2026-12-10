@@ -26,6 +26,7 @@ import { Alarms } from './Alarms'
 import { PageHeader } from '../components/ui'
 import { Tabs } from '../components/ui/Tabs'
 import { extractApiError } from '../lib/apiError'
+import { usePermissions } from '../hooks/usePermissions'
 
 type EveAlert = any
 
@@ -38,6 +39,9 @@ export function AlertsIncidents() {
   const query = useQuery()
   const navigate = useNavigate()
   const { t } = useTranslation()
+  // The intrusion-detection tab needs network.view (RBAC P3).
+  const { hasPermission } = usePermissions()
+  const canSeeNetwork = hasPermission('network.view')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [items, setItems] = useState<EveAlert[]>([])
@@ -49,7 +53,7 @@ export function AlertsIncidents() {
   // operators mean by "alerts"; the IDS and system streams keep their
   // tabs.
   const source: 'alarms' | 'network' | 'system' =
-    raw === 'system' ? 'system' : raw === 'network' ? 'network' : 'alarms'
+    raw === 'system' ? 'system' : raw === 'network' && canSeeNetwork ? 'network' : 'alarms'
   const onlyAlerts = query.get('only_alerts') === '1' || query.get('only_alerts') === 'true'
   const severity = query.get('severity') // Suricata: 1=high, 2=med, 3=low
   const category = query.get('category')
@@ -138,7 +142,7 @@ export function AlertsIncidents() {
           <Tabs
             tabs={[
               { key: 'alarms', label: t('alerts.alarms') },
-              { key: 'network', label: t('alerts.network') },
+              ...(canSeeNetwork ? [{ key: 'network', label: t('alerts.network') }] : []),
               { key: 'system', label: t('alerts.system') },
             ]}
             active={source}

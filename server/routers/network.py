@@ -33,9 +33,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.database import get_db
 from core.net_hints import read_host_ips
+from core.permissions import RequirePermission
 from models import Camera, CameraConfig, FirewallRule, SecuritySetting
 from schemas import NetworkConfig
 from services.audit_service import write_audit_log
@@ -239,7 +239,7 @@ def _default_uplink() -> dict[str, Any]:
 
 @router.get("/camera-lan")
 async def get_camera_lan(
-    db: Session = Depends(get_db), current_user=Depends(get_current_superuser)
+    db: Session = Depends(get_db), current_user=Depends(RequirePermission("network.view"))
 ):
     row = _get_or_init(db, "network_camera_lan", _default_camera_lan())
     val = {**_default_camera_lan(), **_load_json(row)}
@@ -260,7 +260,7 @@ async def get_camera_lan(
 async def update_camera_lan(
     payload: NetworkConfig,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("network.manage")),
     request: Request = None,
 ):
     row = _get_or_init(db, "network_camera_lan", _default_camera_lan())
@@ -297,7 +297,7 @@ async def update_camera_lan(
 @router.post("/camera-lan/isolate")
 async def isolate_camera_lan(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("network.manage")),
     request: Request = None,
 ):
     """Create a high-priority firewall rule that denies outbound traffic from the camera LAN subnet.
@@ -345,7 +345,7 @@ async def isolate_camera_lan(
 
 @router.get("/uplink")
 async def get_uplink(
-    db: Session = Depends(get_db), current_user=Depends(get_current_superuser)
+    db: Session = Depends(get_db), current_user=Depends(RequirePermission("settings.view"))
 ):
     row = _get_or_init(db, "network_uplink", _default_uplink())
     val = {**_default_uplink(), **_load_json(row)}
@@ -356,7 +356,7 @@ async def get_uplink(
 async def update_uplink(
     payload: NetworkConfig,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("settings.manage")),
     request: Request = None,
 ):
     row = _get_or_init(db, "network_uplink", _default_uplink())

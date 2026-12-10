@@ -56,5 +56,5 @@ def test_expected_answers(ctx):
     assert perms("wilma") == everything            # full_access is a wildcard
     assert perms("plain") == {"cameras.view"}
     assert perms("nobody") == set()
-    assert perms("vera") == {"cameras.view", "live.view", "recordings.view",
+    assert perms("vera") == {"cameras.view", "live.view", "recordings.view", "search.view",
                              "settings.view", "api_tokens.manage"}

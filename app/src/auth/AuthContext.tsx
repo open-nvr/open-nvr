@@ -53,7 +53,9 @@ type AuthContextType = AuthState & {
   login: (username: string, password: string, code?: string) => Promise<void>
   // A session issued elsewhere (single sign-on): store the pair and load the user.
   loginWithTokens: (data: { access_token: string; refresh_token: string; device_token?: string | null }) => Promise<void>
-  logout: () => void
+  // Ends this sign-in on the server too (its tokens stop working), or with
+  // everywhere every sign-in of the account; then clears this browser.
+  logout: (opts?: { everywhere?: boolean }) => Promise<void>
   register: (username: string, email: string, password: string) => Promise<void>
   refreshUser: () => Promise<void>
   checkSetupStatus: () => Promise<boolean>
@@ -182,6 +184,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw mfaErr
       }
 
+      // Single sign-in ("ask"): the page offers to sign the other session out.
+      if (e?.status === 409 && payload?.error === 'session_conflict') {
+        setState((s) => ({ ...s, loading: false, error: null }))
+        throw e
+      }
+
       const message = buildErrorMessage(payload, detail || e?.message || 'Login failed')
       setState((s) => ({ ...s, loading: false, error: message }))
       throw e
@@ -200,7 +208,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [login])
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async (opts?: { everywhere?: boolean }) => {
+    // Tell the server first, while this browser still holds the tokens, so
+    // the sign-in ends there and not just here. Never wait long: signing out
+    // must work with the server unreachable.
+    if (localStorage.getItem(TOKEN_KEY)) {
+      const told = apiService.logout(opts?.everywhere ? { everywhere: true } : undefined).catch(() => undefined)
+      await Promise.race([told, new Promise((resolve) => setTimeout(resolve, 2000))])
+    }
     // A webcam this tab is publishing stops with the session that started it.
     stopAllSessions()
     clearFrames()

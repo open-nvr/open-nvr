@@ -16,8 +16,8 @@ change):
     unless it says ``can_hear = false``; NULL means yes (grants from before
     the column).
 
-A user hears a camera only when both say yes. A camera's owner and
-``full_access`` roles pass the second layer on every camera they can see;
+A user hears a camera only when both say yes. ``full_access`` roles pass
+the second layer on every camera they can see;
 superusers and ``full_access`` roles hold ``live.audio`` implicitly.
 
 The dashboard mutes its players and hides their sound controls for a camera
@@ -54,16 +54,20 @@ def camera_audio_on(camera) -> bool:
 def _hearable_ids(db: Session, user) -> set[int] | None:
     """Cameras a signed-in user may hear before the camera's own switch:
     ``None`` for administrators (every camera they can see), otherwise the
-    cameras they own plus grants that allow viewing and hearing."""
-    if user_has_permission(user, "full_access"):
+    grants that allow viewing and hearing, and cameras or groups given to
+    them or a role with hearing. The All cameras group given with hearing
+    hears every camera they can see, like an administrator."""
+    from services.camera_groups import group_camera_ids, role_camera_ids, wide_tiers
+
+    if user_has_permission(user, "full_access") or "hear" in wide_tiers(db, user):
         return None
-    owned = db.query(Camera.id).filter(Camera.owner_id == user.id)
     granted = db.query(CameraPermission.camera_id).filter(
         CameraPermission.user_id == user.id,
         CameraPermission.can_view == True,  # noqa: E712
         CameraPermission.can_hear.isnot(False),
     )
-    return {cid for (cid,) in owned.all()} | {cid for (cid,) in granted.all()}
+    return ({cid for (cid,) in granted.all()} | role_camera_ids(db, user, "hear")
+            | group_camera_ids(db, user, "hear"))
 
 
 def may_hear_camera(db: Session, user, camera) -> bool:
@@ -78,7 +82,7 @@ def may_hear_camera(db: Session, user, camera) -> bool:
     hearable = _hearable_ids(db, user)
     if hearable is not None and camera.id not in hearable:
         return False
-    return camera.owner_id == user.id or can_view_camera(db, user, camera.id)
+    return can_view_camera(db, user, camera.id)
 
 
 def audible_camera_ids(db: Session, user) -> list[int]:
