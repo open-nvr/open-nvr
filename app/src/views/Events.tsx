@@ -18,6 +18,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { FileSearch } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { apiService } from '../lib/apiService'
 import { Modal } from '../components/Modal'
 import { Button, EmptyState, PageHeader, Table, THead, TBody, TR, TH, TD, Skeleton } from '../components/ui'
@@ -110,7 +111,8 @@ export function Events() {
 
   return (
     <section className="space-y-4">
-      <PageHeader title={t('admin.auditLogs')} description={t('admin.auditDescription')} />
+      <PageHeader title={t('admin.auditLogs')} description={t('admin.auditDescription')}
+        actions={<Link to="/rbac/access-report" className="text-sm underline">{t('accessReport.tab')}</Link>} />
 
       {/* Filters */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-sm">

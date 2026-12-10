@@ -629,9 +629,13 @@ def test_integration_api_validates_and_tests_mqtt(env, monkeypatch):  # noqa: F8
     from core.database import get_db
 
     app.dependency_overrides[get_db] = lambda: (yield env.Session())
-    from core.auth import get_current_superuser
+    from types import SimpleNamespace
 
-    app.dependency_overrides[get_current_superuser] = lambda: None
+    from core.auth import get_current_active_user
+
+    # integrations.manage (RBAC P3): a superuser holds it.
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(
+        id=1, is_superuser=True)
     client = TestClient(app)
     bad = client.post("/api/v1/integrations", json={
         "name": "m", "type": "mqtt", "enabled": True,

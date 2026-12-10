@@ -38,7 +38,7 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from core.database import Base  # noqa: E402
-from models import Camera, Role, User  # noqa: E402
+from models import Camera, CameraPermission, Role, User  # noqa: E402
 from services import evidence_store  # noqa: E402
 from services.timeline_service import (  # noqa: E402
     count_events, query_events, record_track_visit,
@@ -77,6 +77,9 @@ def db():
     cam = Camera(name="gate", ip_address="10.0.0.9", port=80, owner_id=owner.id)
     s.add(cam)
     s.commit()
+    # Adding a camera grants its creator view+manage, as in production.
+    s.add(CameraPermission(user_id=owner.id, camera_id=cam.id, can_view=True, can_manage=True))
+    s.commit()
     s.refresh(cam)
     s.cam_id = cam.id
     try:
@@ -90,6 +93,8 @@ def _camera(db, name):
     cam = Camera(name=name, ip_address="10.0.0.10", port=80,
                  owner_id=db.query(User).first().id)
     db.add(cam)
+    db.commit()
+    db.add(CameraPermission(user_id=cam.owner_id, camera_id=cam.id, can_view=True, can_manage=True))
     db.commit()
     db.refresh(cam)
     return cam.id
@@ -222,7 +227,7 @@ def test_query_scoped_to_owners_cameras(db):
     assert query_events(db, scope=set()) == []    # granted nothing → nothing
 
 
-def test_can_access_event_mirrors_ownership(db):
+def test_can_access_event_follows_the_creators_grant(db):
     from types import SimpleNamespace
 
     from services.timeline_service import can_access_event
@@ -478,6 +483,9 @@ def api():
     cam = Camera(name="gate", ip_address="10.0.0.9", port=80,
                  owner_id=owner.id)
     s.add(cam)
+    s.commit()
+    # Adding a camera grants its creator view+manage, as in production.
+    s.add(CameraPermission(user_id=owner.id, camera_id=cam.id, can_view=True, can_manage=True))
     s.commit()
     s.refresh(cam)
     s.cam_id = cam.id

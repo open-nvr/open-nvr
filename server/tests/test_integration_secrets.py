@@ -95,14 +95,15 @@ def client(db):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from core.auth import get_current_superuser
+    from core.auth import get_current_active_user
     from core.database import get_db
     from routers import integrations as router_mod
 
     app = FastAPI()
     app.include_router(router_mod.router, prefix="/api/v1")
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_current_superuser] = lambda: db.get(User, 1)
+    # integrations.view / .manage (RBAC P3): user 1 is the superuser.
+    app.dependency_overrides[get_current_active_user] = lambda: db.get(User, 1)
     with TestClient(app) as c:
         yield c
 

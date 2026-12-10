@@ -124,6 +124,27 @@ def create_refresh_token(data: dict) -> str:
     return jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
 
 
+def session_user(db, token_data: TokenData | None):
+    """The active user a verified access token still stands for, or None:
+    the account exists and is active, the token is from its current password
+    generation (``token_version``) and its sign-in was not ended by a logout
+    (services.sessions). For the routes that read a bearer token themselves
+    rather than through get_current_user."""
+    from services import sessions
+
+    if token_data is None or not token_data.username:
+        return None
+    user = db.query(User).filter(User.username == token_data.username).first()
+    if user is None or not user.is_active:
+        return None
+    if int(token_data.ver or 0) != int(user.token_version or 0):
+        return None
+    if sessions.is_revoked(db, token_data.sid):
+        return None
+    user.auth_session_id = token_data.sid
+    return user
+
+
 def verify_token(token: str) -> TokenData | None:
     """Verify and decode JWT token."""
     try:
@@ -153,7 +174,8 @@ def verify_token(token: str) -> TokenData | None:
             )
             return None
 
-        token_data = TokenData(username=username, ver=payload.get("ver"))
+        token_data = TokenData(username=username, ver=payload.get("ver"),
+                               sid=payload.get("sid"))
         auth_logger.log_action(
             "auth.token_verify_success",
             message=f"Token verified successfully for user: {username}",
@@ -273,6 +295,29 @@ def get_current_user(
             extra_data={"username": user.username, "reason": "token_version"},
         )
         raise credentials_exception
+    from services import sessions
+
+    ended = sessions.revoked_reason(db, token_data.sid)
+    if ended:
+        # Signed out: this sign-in's tokens end with it.
+        auth_logger.log_action(
+            "auth.user_auth_failed",
+            user_id=user.id,
+            message=f"User authentication failed: session ended - {user.username}",
+            extra_data={"username": user.username, "reason": "session_revoked", "why": ended},
+        )
+        if ended == sessions.REPLACED:
+            # Single sign-in: say why, so the login page can.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Signed out: this account signed in somewhere else.",
+                headers={"WWW-Authenticate": "Bearer", "X-Session-Ended": "replaced"},
+            )
+        raise credentials_exception
+    # The session this request signed in with: logout ends it, and the
+    # event sockets remember it (not a column).
+    user.auth_session_id = token_data.sid
+    sessions.touch(db, token_data.sid, user)
     if not user.is_active:
         auth_logger.log_action(
             "auth.user_auth_failed",
