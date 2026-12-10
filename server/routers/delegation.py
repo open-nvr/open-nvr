@@ -30,6 +30,11 @@ def _view(db: Session) -> dict:
         "all_access_people": [{"id": u.id, "username": u.username,
                                "role": u.role_name, "single_sign_on": bool(u.oidc_subject)}
                               for u in delegation.all_access_people(db)],
+        # Hold users.*, roles.* or permissions.manage without full access:
+        # those names start acting when this is on.
+        "administering_people": [{"id": u.id, "username": u.username, "role": u.role_name,
+                                  "permissions": names}
+                                 for u, names in delegation.administering_people(db)],
     }
 
 
@@ -48,5 +53,7 @@ def put_delegation(body: DelegationSwitch, request: Request, db: Session = Depen
                       entity_type="setting", entity_id=delegation.SETTING_KEY,
                       details={"enabled": body.enabled,
                                "all_access_people": [u.username for u in
-                                                     delegation.all_access_people(db)]})
+                                                     delegation.all_access_people(db)],
+                               "administering_people": [u.username for u, _ in
+                                                        delegation.administering_people(db)]})
     return _view(db)
