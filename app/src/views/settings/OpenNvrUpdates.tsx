@@ -336,6 +336,7 @@ export function OpenNvrUpdates() {
                 <li key={a.id} className="py-2 space-y-1" data-testid={`upd-app-${a.id}`}>
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="font-semibold">{a.id}</span>
+                    {a.plugin && <Badge variant="neutral" data-testid={`upd-app-plugin-${a.id}`}>{t('upd.apps.plugin')}</Badge>}
                     {a.installed_version && <span className="font-mono text-xs">{a.installed_version}</span>}
                     {offer ? (
                       <>
