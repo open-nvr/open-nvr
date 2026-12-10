@@ -1263,10 +1263,21 @@ class AppKeyIntrospect(BaseModel):
     key: str = Field(..., max_length=256)
 
 
-@router.post("/keys/introspect")
+def _require_site_key(
+    x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
+) -> None:
+    """The site key (``INTERNAL_API_KEY``) and nothing else: no app key,
+    no user. 401 otherwise."""
+    expected = _internal_api_key()
+    if not (expected and x_internal_api_key
+            and secrets.compare_digest(x_internal_api_key.encode("utf-8"), expected.encode("utf-8"))):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Only the site key may introspect app keys")
+
+
+@router.post("/keys/introspect", dependencies=[Depends(_require_site_key)])
 async def introspect_app_key(
     body: AppKeyIntrospect,
-    x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
     db: Session = Depends(get_db),
 ):
     """Whose app key is this? For KAI-C, which accepts an app's own key on
@@ -1276,11 +1287,6 @@ async def introspect_app_key(
     real. Answers ``{"active": false}`` for anything that is not a live
     app key, so KAI-C caches a refusal the same way as an acceptance.
     """
-    expected = _internal_api_key()
-    if not (expected and x_internal_api_key
-            and secrets.compare_digest(x_internal_api_key.encode("utf-8"), expected.encode("utf-8"))):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail="Only the site key may introspect app keys")
     if not looks_like_app_key(body.key):
         return {"active": False, "app_id": None}
     row = resolve_app_key(db, body.key)
