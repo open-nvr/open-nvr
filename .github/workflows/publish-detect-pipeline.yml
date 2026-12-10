@@ -10,7 +10,19 @@
 #   - PR touching detect-pipeline/** → run tests + build only, no push,
 #     plus a container smoke that proves the import graph + ffmpeg resolve
 #     inside the real /app layout (the "green tests, crashes on deploy" class).
-#   - Push to any branch → build + push :<branch> and :sha-<short>.
+#     Only for a PR from a fork: a same-repo PR's branch push run already
+#     covers the same commit.
+#   - Push to a feature branch:
+#       * detect-pipeline/ (or this file) changed since the branch left main
+#         → tests, then build linux/amd64 only (the QEMU arm64 leg was most
+#         of the wall time), push :<branch> and :sha-<short>, pull it back
+#         and smoke-test it. "Run workflow" on the branch builds both
+#         architectures when an arm64 branch image is needed.
+#       * nothing changed → no build at all: main's image (the one built at
+#         the branch's merge-base, else :main) is re-tagged :<branch> and
+#         :sha-<short> in seconds, flavours included. CORE_TAG selects the
+#         detect-pipeline tag too, so a branch deploy still finds one.
+#   - Push to main → build + push :main and :sha-<short>, both architectures.
 #   - Tag v* → also :latest + semver tags. Only a release moves :latest
 #     (compose defaults to it when CORE_TAG is unset); main is :main.
 #   - OpenNVR Accelerate flavours: the same Dockerfile built with ACCEL=intel
@@ -33,15 +45,105 @@ on:
 
 concurrency:
   group: publish-detect-pipeline-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer push to the same feature branch cancels the older run; main and
+  # tag runs always finish.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # A push to anything but main or a release tag.
+  BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+  # Both architectures for main, release tags and a manual run; amd64 only
+  # for a PR (``load: true`` cannot hold a multi-platform image) and for a
+  # feature-branch push (see the header).
+  PLATFORMS: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/'))) && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Decides whether this run builds anything (see the header).
+  changes:
+    name: what to build
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      retag: ${{ steps.decide.outputs.retag }}
+      base: ${{ steps.decide.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          set -euo pipefail
+          decide() {
+            echo "build=$1" >> "$GITHUB_OUTPUT"
+            echo "retag=$2" >> "$GITHUB_OUTPUT"
+            echo "$3" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          if [ "$SAME_REPO_PR" = true ]; then
+            decide false false "Same-repo PR: the branch push run tests, builds and publishes this commit."
+          elif [ "$BRANCH_PUSH" != true ]; then
+            decide true false "Full build (${GITHUB_EVENT_NAME} ${GITHUB_REF})."
+          else
+            base=$(git merge-base origin/main HEAD)
+            if git diff --quiet "$base" HEAD -- detect-pipeline/ .github/workflows/publish-detect-pipeline.yml; then
+              echo "base=${base::7}" >> "$GITHUB_OUTPUT"
+              decide false true "No detect-pipeline change since main (${base::7}): re-tagging main's image for this branch."
+            else
+              decide true false "detect-pipeline changed on this branch since main (${base::7}): building it."
+            fi
+          fi
+
+  # Nothing to build on this branch: give it main's images under its own tags.
+  retag:
+    name: detect-pipeline image (re-tag main)
+    needs: changes
+    if: needs.changes.outputs.retag == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # ``imagetools create`` copies the manifest list as is, so the digest
+      # (and main's Sigstore signature on it) carries over unchanged.
+      - name: Tag main's images for this branch
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          set -euo pipefail
+          img=ghcr.io/open-nvr/detect-pipeline
+          # Same sanitising docker/metadata-action applies to a branch tag.
+          branch=$(printf '%s' "$GITHUB_REF_NAME" | sed 's/[^A-Za-z0-9._-]/-/g')
+          short=${GITHUB_SHA::7}
+          for suffix in "" -intel -qualcomm; do
+            src="$img:sha-${BASE}${suffix}"
+            if ! docker buildx imagetools inspect "$src" >/dev/null 2>&1; then
+              src="$img:main${suffix}"
+            fi
+            if ! docker buildx imagetools inspect "$src" >/dev/null 2>&1; then
+              echo "::warning::no $img:sha-${BASE}${suffix} or :main${suffix} to re-tag; skipped"
+              continue
+            fi
+            docker buildx imagetools create -t "$img:${branch}${suffix}" -t "$img:sha-${short}${suffix}" "$src"
+            echo "$img:${branch}${suffix} = $src" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
   # Never publish from untested code — run the unit + real-ffmpeg suite first.
   test:
     name: pytest
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +160,8 @@ jobs:
 
   build-and-push:
     name: detect-pipeline image
-    needs: test
+    needs: [changes, test]
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -71,6 +174,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up QEMU (cross-arch emulation for the arm64 build)
+        if: contains(env.PLATFORMS, 'arm64')
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
@@ -116,13 +220,13 @@ jobs:
         with:
           context: ./detect-pipeline
           file: detect-pipeline/Dockerfile
-          # Multi-arch on push, single-arch on pull_request. ``load: true``
-          # imports the result into the local docker daemon, which cannot
-          # hold a multi-platform image — so the PR smoke test builds
-          # linux/amd64 only. Release/main builds publish a manifest list
-          # covering both, which is what Apple Silicon and Raspberry Pi
-          # hosts resolve against at pull time.
-          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
+          # See PLATFORMS at the top. ``load: true`` imports the result into
+          # the local docker daemon, which cannot hold a multi-platform
+          # image — so the PR smoke test builds linux/amd64 only.
+          # Release/main builds publish a manifest list covering both,
+          # which is what Apple Silicon and Raspberry Pi hosts resolve
+          # against at pull time.
+          platforms: ${{ env.PLATFORMS }}
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
           tags: |
@@ -146,11 +250,23 @@ jobs:
           cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
           echo "signed ghcr.io/open-nvr/detect-pipeline@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
 
+      # A branch push built with ``push: true`` and no ``load``: fetch the
+      # image it just pushed (by digest) for the smoke test below.
+      - name: Pull the pushed image for the smoke test (branch push)
+        if: env.BRANCH_PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST"
+          docker pull "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
+          docker tag "ghcr.io/open-nvr/detect-pipeline@${DIGEST}" ghcr.io/open-nvr/detect-pipeline:local-smoke
+
       # Prove the container's import graph + entrypoint + ffmpeg resolve inside
       # the real /app layout (catches a module missing from COPY, or ffmpeg not
       # installed — neither of which unit tests would catch).
-      - name: Smoke-test the built image (PR only)
-        if: github.event_name == 'pull_request'
+      - name: Smoke-test the built image (PR + branch push)
+        if: github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true'
         env:
           IMAGE: ghcr.io/open-nvr/detect-pipeline:local-smoke
         run: |
@@ -174,7 +290,8 @@ jobs:
   # A separate job rather than a matrix so the required check keeps its name.
   build-and-push-intel:
     name: detect-pipeline image (intel)
-    needs: test
+    needs: [changes, test]
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -244,12 +361,23 @@ jobs:
           test -n "$DIGEST"
           cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
           echo "signed ghcr.io/open-nvr/detect-pipeline@${DIGEST} (intel)" >> "$GITHUB_STEP_SUMMARY"
+      # A branch push built with ``push: true`` and no ``load``: fetch the
+      # image it just pushed (by digest) for the smoke test below.
+      - name: Pull the pushed image for the smoke test (branch push)
+        if: env.BRANCH_PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST"
+          docker pull "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
+          docker tag "ghcr.io/open-nvr/detect-pipeline@${DIGEST}" ghcr.io/open-nvr/detect-pipeline:local-smoke-intel
       # The runner has no Intel GPU, so this proves the flavour is *wired*:
       # the OpenVINO provider is present, the Intel VA/OpenCL/NPU user-space
       # is installed, and the service still boots. Device inference is the
       # benchmark harness's job on real hardware (docs/HARDWARE.md).
-      - name: Smoke-test the built image (PR only)
-        if: github.event_name == 'pull_request'
+      - name: Smoke-test the built image (PR + branch push)
+        if: github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true'
         env:
           IMAGE: ghcr.io/open-nvr/detect-pipeline:local-smoke-intel
         run: |
@@ -286,7 +414,8 @@ jobs:
   # arm64 only — the Hexagon NPU lives in Dragonwing / Snapdragon SoCs.
   build-and-push-qualcomm:
     name: detect-pipeline image (qualcomm)
-    needs: test
+    needs: [changes, test]
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -361,11 +490,22 @@ jobs:
       # plugin wheel imports, the service registers it, and the device
       # shorthand resolves. Inference on the NPU is the benchmark harness's
       # job on real hardware (docs/HARDWARE.md).
+      # A branch push built with ``push: true`` and no ``load``: fetch the
+      # image it just pushed (by digest) for the smoke test below.
+      - name: Pull the pushed image for the smoke test (branch push)
+        if: env.BRANCH_PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST"
+          docker pull --platform linux/arm64 "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
+          docker tag "ghcr.io/open-nvr/detect-pipeline@${DIGEST}" ghcr.io/open-nvr/detect-pipeline:local-smoke-qualcomm
       - name: Set up QEMU (arm64 smoke)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true'
         uses: docker/setup-qemu-action@v3
-      - name: Smoke-test the built image (PR only)
-        if: github.event_name == 'pull_request'
+      - name: Smoke-test the built image (PR + branch push)
+        if: github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true'
         env:
           IMAGE: ghcr.io/open-nvr/detect-pipeline:local-smoke-qualcomm
         run: |

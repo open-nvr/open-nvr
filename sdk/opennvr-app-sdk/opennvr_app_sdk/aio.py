@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import httpx
 
@@ -42,7 +42,7 @@ from .client import (
     _camera_id, _iso, parse_cameras, parse_recordings, parse_state_items,
     query_string,
 )
-from .credentials import AppCredentials
+from .credentials import AppCredentials, kaic_key
 from .frame_app import KaiCError, build_infer_request
 
 logger = logging.getLogger("opennvr.app.client.aio")
@@ -337,15 +337,21 @@ class AsyncStateAPI:
 class AsyncAIAPI:
     """KAI-C: adapters that exist, and running one on a frame."""
 
-    def __init__(self, kaic_url: str | None, api_key: str | None,
+    def __init__(self, kaic_url: str | None, api_key: str | Callable[[], str | None] | None,
                  timeout: float, client: httpx.AsyncClient | None = None,
                  client_id: str = "opennvr-app") -> None:
         self._base = (kaic_url or "").rstrip("/")
-        self._key = api_key
+        # A string, or a function asked on every call (see AIAPI).
+        self._key_source = api_key
         self._timeout = timeout
         self._client_id = client_id
         self._owns = client is None
         self._client = client or httpx.AsyncClient(timeout=timeout, trust_env=False)
+
+    @property
+    def _key(self) -> str | None:
+        src = self._key_source
+        return src() if callable(src) else src
 
     async def capabilities(self) -> dict | None:
         if not self._base:
@@ -415,8 +421,9 @@ class AsyncOpenNVR:
         self.credentials = AppCredentials(token)
         self._http = _AsyncHttp(base, self.credentials, timeout, http_client)
         kaic = kaic_url or os.environ.get("KAIC_URL") or os.environ.get("OPENNVR_KAIC_URL")
-        self.ai = AsyncAIAPI(kaic, kaic_api_key or os.environ.get("KAIC_API_KEY")
-                             or os.environ.get("OPENNVR_INTERNAL_API_KEY"),
+        explicit_kaic = kaic_api_key or os.environ.get("KAIC_API_KEY")
+        creds = self.credentials
+        self.ai = AsyncAIAPI(kaic, lambda: kaic_key(creds, explicit_kaic),
                              timeout, http_client, client_id)
         self.timeline = AsyncTimelineAPI(self._http)
         self.alerts = AsyncAlertsAPI(self._http)
@@ -444,6 +451,15 @@ class AsyncOpenNVR:
     async def snapshot(self, camera) -> bytes | None:
         return await self._http.get_bytes(
             f"/api/v1/internal/app/cameras/{_camera_id(camera)}/snapshot")
+
+    async def track_frame(self, camera, track=None) -> bytes | None:
+        """The detector's picture of one tracked object on the camera
+        (``track``, as the Tier-0 tracks name it), else the camera's newest
+        decoded frame, as JPEG; ``None`` when there is neither. The picture
+        to keep as evidence of what the detector saw."""
+        params = {} if track is None else {"track": str(track)}
+        return await self._http.get_bytes(
+            f"/api/v1/internal/app/cameras/{_camera_id(camera)}/track-frame", **params)
 
     async def description(self, camera, *, max_age_s: float = 30.0,
                           prefer_store: bool = False) -> dict | None:
