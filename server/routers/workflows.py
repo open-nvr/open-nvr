@@ -147,6 +147,69 @@ def _ai_steps(doc: Any) -> list[Any]:
     return found
 
 
+#: Steps that act on one named camera, and the camera tier their editor
+#: must hold on it: a clip is kept from footage (view), a preset moves the
+#: camera (manage, with ptz.control as on /cameras/{id}/ptz).
+_CAMERA_STEPS = {"save_clip": "view", "ptz_preset": "manage"}
+
+
+def _camera_steps(doc: Any) -> list[tuple[str, str]]:
+    """``(kind, camera role)`` for every step that names a camera."""
+    found: list[tuple[str, str]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for kind in _CAMERA_STEPS:
+                spec = node.get(kind)
+                if isinstance(spec, dict) and spec.get("camera") is not None:
+                    found.append((kind, str(spec["camera"])))
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(doc)
+    return found
+
+
+def _check_cameras(db: Session, user: User, doc: Any) -> None:
+    """A workflow acts on its cameras with its editor's rights: whoever saves
+    a step on a camera must reach that camera at the step's tier (D18)."""
+    from models import Camera
+    from services.camera_scope import explain_camera
+    from workflows.engine import camera_role
+
+    steps = _camera_steps(doc)
+    if not steps:
+        return
+    by_role = {camera_role(c.name): c for c in db.query(Camera)
+               .filter(Camera.deleted_at.is_(None)).all()}
+    for kind, role in steps:
+        tier = _CAMERA_STEPS[kind]
+        if kind == "ptz_preset" and not user_has_permission(user, "ptz.control"):
+            raise HTTPException(status_code=403, detail=(
+                f"{kind} needs the ptz.control permission"))
+        # "{camera}" is whichever camera the run starts from: any of them.
+        targets = list(by_role.values()) if "{" in role else [by_role.get(role)]
+        for cam in targets:
+            if cam is None:
+                continue  # the validator reports an unknown camera
+            if not explain_camera(db, user, cam, tier).allowed:
+                raise HTTPException(status_code=403, detail=(
+                    f"You cannot use {kind} on {cam.name}: it needs the camera at the "
+                    f"{tier} tier" + (" (the step names the run's camera, which can be "
+                                      "any camera)" if "{" in role else "")))
+
+
+def _run_visible(db: Session, user: User, run: WorkflowRun) -> bool:
+    """A run started by one camera's alert is shown to those who see that
+    camera; a run with no camera to whoever sees workflows."""
+    from services.camera_scope import in_scope, visible_camera_ids
+
+    handle = (run.trigger or {}).get("camera_id")
+    return handle is None or in_scope(visible_camera_ids(db, user), handle)
+
+
 def _is_admin(user: User) -> bool:
     """Who turns On a workflow that moves things: an administrator who also
     holds workflows.approve, so a per-user deny on it bites (#1154) while no
@@ -181,7 +244,7 @@ async def get_try(try_id: str, _user: User = Depends(_view)):
 @router.get("/runs/{run_id}")
 async def get_run(run_id: int, db: Session = Depends(get_db), _user: User = Depends(_view)):
     run = db.get(WorkflowRun, run_id)
-    if run is None:
+    if run is None or not _run_visible(db, _user, run):
         raise HTTPException(status_code=404, detail="Run not found")
     return run_detail(run)
 
@@ -192,6 +255,7 @@ async def create_workflow(body: WorkflowIn, request: Request, db: Session = Depe
     report = catalog.check(body.yaml, db)
     if not report.ok:
         return _refused(report)
+    _check_cameras(db, user, report.doc)
     wf = Workflow(name=str(report.doc["name"]).strip()[:200], state="test", current_version=1,
                   moves_things=report.moves_things, created_by=user.id)
     wf.versions.append(WorkflowVersion(version=1, yaml=body.yaml, created_by=user.id,
@@ -211,6 +275,7 @@ async def update_workflow(workflow_id: int, body: WorkflowIn, request: Request,
     report = catalog.check(body.yaml, db)
     if not report.ok:
         return _refused(report)
+    _check_cameras(db, user, report.doc)
     old = next((v for v in wf.versions if v.version == wf.current_version), None)
     ai_changed = old is None or _ai_steps(yaml.safe_load(old.yaml)) != _ai_steps(report.doc)
     version = wf.current_version + 1
@@ -295,8 +360,15 @@ async def try_workflow(workflow_id: int, body: TryIn, request: Request,
     if not isinstance((doc.get("when") or {}).get("alert"), dict):
         raise HTTPException(status_code=422, detail=(
             "Trying on recent events works for workflows started by an app's alert"))
-    envelopes = matching_alerts(db, doc, days=body.days, limit=min(body.limit, MAX_EVENTS),
-                                now=_now())
+    from services.camera_scope import in_scope, visible_camera_ids
+
+    _check_cameras(db, user, doc)
+    scope = visible_camera_ids(db, user)
+    # A trial runs AI on the alerts' pictures and shows the results: only
+    # alerts from cameras the caller sees (or with no camera).
+    envelopes = [e for e in matching_alerts(db, doc, days=body.days,
+                                            limit=min(body.limit, MAX_EVENTS), now=_now())
+                 if e.get("camera_id") is None or in_scope(scope, e.get("camera_id"))]
     trial = trials().start(wf.id, version, doc, envelopes)
     audit_request(db, request, action="workflow.try", user_id=user.id,
                   entity_type="workflow", entity_id=wf.id,
@@ -312,4 +384,7 @@ async def list_runs(workflow_id: int, limit: int = Query(50, ge=1, le=200),
     q = db.query(WorkflowRun).filter(WorkflowRun.workflow_id == workflow_id)
     if before is not None:
         q = q.filter(WorkflowRun.id < before)
-    return [run_summary(r) for r in q.order_by(WorkflowRun.id.desc()).limit(limit).all()]
+    # Only runs whose camera the caller sees. Filtered after the query, so
+    # a page can come back short; "before" pages on from the last id shown.
+    rows = q.order_by(WorkflowRun.id.desc()).limit(limit).all()
+    return [run_summary(r) for r in rows if _run_visible(db, _user, r)]
