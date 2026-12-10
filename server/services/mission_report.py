@@ -43,6 +43,15 @@ def _metres(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return [((lon - lon0) * 111_320 * k, (lat - lat0) * 110_574) for lat, lon in points]
 
 
+def nice_length(target: float) -> float:
+    """The largest 1, 2 or 5 x 10^n metres not above ``target``: a scale
+    bar of a quarter of the drawing reads at a glance."""
+    if target <= 1:
+        return 1.0
+    p = 10 ** math.floor(math.log10(target))
+    return max(m * p for m in (1, 2, 5) if m * p <= target)
+
+
 def label_colour(label: str | None) -> str:
     return _COLOURS[sum(map(ord, label or "")) % len(_COLOURS)]
 
@@ -74,13 +83,13 @@ def track_svg(track: list[dict], findings: list[dict]) -> str:
         colour = label_colour(f.get("label"))
         marks.append(f'<circle cx="{px}" cy="{py}" r="9" fill="{colour}"/>'
                      f'<text x="{px}" y="{py + 4}" class="n">{n}</text>')
-    bar = 10 ** math.floor(math.log10(span / 3)) if span > 3 else 1
+    bar = nice_length(span / 4)
     bar_px = bar * scale
     return f"""<svg viewBox="0 0 {W} {H}" role="img" aria-label="Track and findings">
 <rect width="{W}" height="{H}" class="bg"/>
 <polyline points="{path}" class="track"/>
-<circle cx="{sx}" cy="{sy}" r="6" class="start"/><circle cx="{ex}" cy="{ey}" r="6" class="end"/>
 {''.join(marks)}
+<circle cx="{sx}" cy="{sy}" r="11" class="start"/><circle cx="{ex}" cy="{ey}" r="6" class="end"/>
 <text x="{W - 24}" y="26" class="north">N ↑</text>
 <line x1="{PAD}" y1="{H - 18}" x2="{PAD + bar_px:.1f}" y2="{H - 18}" class="bar"/>
 <text x="{PAD}" y="{H - 24}" class="lbl">{bar:g} m</text>
@@ -145,7 +154,7 @@ dl{{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8
 dt{{color:#666;font-size:12px;text-transform:uppercase}} dd{{margin:0;font-weight:600}}
 svg{{width:100%;height:auto;border:1px solid #ddd;border-radius:6px}}
 .bg{{fill:#f6f7f9}} .track{{fill:none;stroke:#343a40;stroke-width:2}}
-.start{{fill:#2f9e44}} .end{{fill:#c92a2a}} .bar{{stroke:#343a40;stroke-width:3}}
+.start{{fill:none;stroke:#2f9e44;stroke-width:4}} .end{{fill:#c92a2a;stroke:#fff;stroke-width:2}} .bar{{stroke:#343a40;stroke-width:3}}
 .n{{fill:#fff;font:bold 11px system-ui;text-anchor:middle}} .lbl,.north{{font:12px system-ui;fill:#343a40}}
 table{{border-collapse:collapse;width:100%;margin-top:16px}} td,th{{border-bottom:1px solid #eee;padding:6px;text-align:left;vertical-align:top}}
 img{{max-width:140px;max-height:100px;border-radius:4px}}
@@ -156,7 +165,7 @@ img{{max-width:140px;max-height:100px;border-radius:4px}}
 <p class="muted">{_e(report.get('kind') or 'vehicle')} · camera {_e(report['camera_id'])} · OpenNVR mission report</p>
 <dl>{''.join(f'<div><dt>{_e(k)}</dt><dd>{_e(v)}</dd></div>' for k, v in stats)}</dl>
 {drawing}
-<p class="muted">Green: start. Red: end. Numbers: findings, where they were seen (the nearest
+<p class="muted">Green ring: start. Red dot: end. Numbers: findings, where they were seen (the nearest
 position within a few seconds). Found: {labels}.</p>
 <table><thead><tr><th>#</th><th></th><th>What</th><th>Seen</th><th>Where</th><th>Height</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="6" class="muted">Nothing detected.</td></tr>'}</tbody></table>
