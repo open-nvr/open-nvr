@@ -301,6 +301,34 @@ def test_absent_calls_compose_down_and_applies():
     assert runner.envs[0] is None  # teardown passes no image override
 
 
+def test_an_app_with_a_page_brings_its_forwarder_and_takes_it_away():
+    """``edge: true``: the page's host port belongs to ``<id>-edge``
+    (the app's own network cannot publish one), so install starts it
+    and uninstall removes it, forwarder first."""
+    index = {**TEST_INDEX, "attendly": CuratedApp(
+        id="attendly", image="ghcr.io/open-nvr/attendly:1.5.0",
+        image_digest="sha256:" + "c" * 64, edge=True,
+    )}
+    intent = _intent(id="attendly", image="ghcr.io/open-nvr/attendly:1.5.0",
+                     image_digest="sha256:" + "c" * 64)
+    runner = FakeRunner(RunResult(returncode=0, stdout="Started"))
+    assert _reconcile(intent, runner, index=index)[0] == "applied"
+    assert runner.calls[0][-3:] == ["egress-proxy", "attendly", "attendly-edge"]
+    # Applying the app's own configuration leaves the forwarder alone.
+    assert runner.calls[1][-1] == "attendly"
+
+    runner = FakeRunner(RunResult(returncode=0, stdout="Removed"))
+    assert _reconcile(_intent(id="attendly", desired="absent"), runner, index=index)[0] == "applied"
+    assert runner.calls[0][-5:] == ["rm", "-s", "-f", "attendly-edge", "attendly"]
+
+
+def test_the_shipped_index_marks_the_apps_with_a_page():
+    repo_root = Path(__file__).resolve().parents[3]
+    index = load_curated_index(repo_root / "server" / "config" / "apps_index.yml")
+    assert index["attendly"].edge and index["stockwise"].edge
+    assert not index["loitering-detection"].edge
+
+
 # ── unpinned index entry → loud warning ───────────────────────────────
 
 

@@ -13,6 +13,7 @@ the deployment's site key answers unscoped (and may name an app with
 Routes (prefix ``/api/v1/internal/app``):
 
 * ``GET  /cameras/{id}/snapshot``             — current JPEG
+* ``GET  /cameras/{id}/track-frame``          — the detector's picture of a track (evidence)
 * ``GET  /cameras/{id}/description``          — what is on it now, in words (the shared look)
 * ``GET  /cameras/{id}/stream``               — scoped RTSP URL for frames
 * ``PUT  /cameras/{id}/stay-active``          — keep the detector at full decode until a time
@@ -208,6 +209,46 @@ async def app_camera_snapshot(
                             detail="Could not capture a frame (camera offline?)")
     return Response(content=jpeg, media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
+
+
+@router.get("/cameras/{camera_id}/track-frame")
+async def app_camera_track_frame(
+    camera_id: int,
+    track: str | None = Query(default=None, max_length=64),
+    principal=Depends(_require_internal_key),
+    db: Session = Depends(get_db),
+):
+    """The detector's best picture of one tracked object on a camera in
+    the caller's roster, else the camera's newest decoded frame (at most
+    10 s old), as JPEG. 404 when there is neither.
+
+    The picture an app keeps as evidence of what the detector saw (a gate
+    decision taken on a face track). Apps used to fetch it from the
+    detect-pipeline directly, which takes no credential and serves every
+    camera; it is not on the apps network, so this route reads it for
+    them, for their own cameras only."""
+    cam = _camera_in_roster(db, principal, camera_id)
+    cam_key = f"cam{int(cam.id)}"
+    release(db)
+    base = (getattr(settings, "detect_pipeline_metrics_url", "") or "").rstrip("/")
+    if not base:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No detector frames here")
+    import httpx
+
+    asks = []
+    if track:
+        asks.append(("best_frame", {"camera": cam_key, "track": track}))
+    asks.append(("latest_frame", {"camera": cam_key, "max_age": 10}))
+    async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+        for path, params in asks:
+            try:
+                r = await client.get(f"{base}/{path}", params=params)
+            except httpx.HTTPError:
+                continue
+            if r.status_code == 200 and r.content[:2] == b"\xff\xd8":
+                return Response(content=r.content, media_type="image/jpeg",
+                                headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No frame for this camera")
 
 
 #: How long a stream grant lasts. Long enough that an app is not
