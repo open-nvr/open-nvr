@@ -8,6 +8,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Put a test site on any branch or commit.** `./start.sh update --ref
+  <branch|commit> --unsigned` (`.\start.ps1` on Windows) switches a site
+  to a build that has no signed release manifest, with the updater's
+  backup and automatic go-back. It pulls CI's `sha-<7>` images for that
+  commit and refuses unless each one's revision label is that commit. It
+  then checks that core reports the commit and that the database is at
+  that build's migration head. It runs only with `--unsigned`, only by
+  hand (never from the app or the update runner), and takes no release
+  options. `--dry-run` stops after the images are checked. `update
+  --restore <backup>` now also moves the folder back for a backup that
+  `--ref` took. Release updates refuse such a site until it is restored.
+
 - **Mission reports for drones and ROVs.** `GET /api/v1/vehicles/{camera_id}/report`
   is the vehicle's last flight (or dive), found from arm to disarm within
   the last 24 hours, or any window given: its numbers (time, distance,
