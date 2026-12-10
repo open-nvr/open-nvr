@@ -24,7 +24,7 @@ IF NOT EXISTS: the model declares the same index, so create_all has
 already made it on a database it bootstrapped.
 
 Revision ID: 07492bcfa890
-Revises: d1e3f5a7b9c2
+Revises: c4e8a2f6d0b3
 Create Date: 2026-12-10
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "07492bcfa890"
-down_revision: str | None = "d1e3f5a7b9c2"
+down_revision: str | None = "c4e8a2f6d0b3"
 branch_labels = None
 depends_on = None
 
