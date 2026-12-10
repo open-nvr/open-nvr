@@ -55,6 +55,11 @@ class Role(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(50), unique=True, nullable=False, index=True)
+    #: The built-in roles' stable key (``admin``, ``operator``, ``viewer``;
+    #: core.roles). Code and single sign-on refer to roles by key or id,
+    #: never by the display name, which an administrator may change. NULL
+    #: for roles an administrator created.
+    key = Column(String(32), unique=True, nullable=True, index=True)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -1809,6 +1814,36 @@ class AppInstallIntent(Base):
     requested_by = Column(String(100), nullable=True)
     requested_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class VehiclePose(Base):
+    """Where a vehicle carrying a camera was: one ``vehicle.pose.v1`` from
+    the bus (a drone or ROV over MAVLink, a robot over ROS 2). Written by
+    ``services/vehicle_pose_consumer.py``; read as the camera's track, and
+    to say where each of its detections was seen. Retention: the consumer
+    prunes rows older than 30 days."""
+
+    __tablename__ = "vehicle_poses"
+    __table_args__ = (Index("ix_vehicle_poses_cam_ts", "camera_id", "ts"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    # The vehicle's camera, parsed from the handle ("cam7" -> 7): a track
+    # is scoped like everything else the camera recorded.
+    camera_id = Column(Integer, nullable=False)
+    vehicle = Column(String(64), nullable=False)
+    kind = Column(String(16), nullable=False)
+    ts = Column(DateTime(timezone=True), nullable=False)
+    lat = Column(Float, nullable=True)
+    lon = Column(Float, nullable=True)
+    alt_m = Column(Float, nullable=True)
+    rel_alt_m = Column(Float, nullable=True)
+    depth_m = Column(Float, nullable=True)
+    heading_deg = Column(Float, nullable=True)
+    ground_speed_mps = Column(Float, nullable=True)
+    fix = Column(String(8), nullable=False, default="none")
+    armed = Column(Boolean, nullable=False, default=False)
+    mode = Column(String(32), nullable=True)
+    battery_pct = Column(Integer, nullable=True)
 
 
 class OccupancySample(Base):

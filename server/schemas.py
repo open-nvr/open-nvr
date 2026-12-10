@@ -806,6 +806,9 @@ class MfaAdminFactorPatch(BaseModel):
 # Response schemas
 class RoleResponse(RoleBase):
     id: int
+    #: Set for the built-in roles (admin, operator, viewer): stable across
+    #: renames, and such a role cannot be deleted.
+    key: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
 
@@ -817,9 +820,24 @@ class PermissionResponse(PermissionBase):
     id: int
     created_at: datetime
     updated_at: datetime | None = None
+    # From core.permission_catalogue: where the dashboard lists it, what it
+    # is called, view/admin/wildcard (or "custom" for a row OpenNVR does
+    # not use), and whether OpenNVR defines it.
+    group: str = ""
+    label: str = ""
+    kind: str = ""
+    builtin: bool = False
 
     class Config:
         from_attributes = True
+
+    @model_validator(mode="after")
+    def _from_catalogue(self):
+        from core.permission_catalogue import describe
+
+        for key, value in describe(self.name).items():
+            setattr(self, key, value)
+        return self
 
 
 # Password policy schemas
