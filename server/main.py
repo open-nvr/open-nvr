@@ -91,6 +91,7 @@ from routers import (
     network as network_router,
     guardscan as guardscan_router,
     occupancy as occupancy_router,
+    vehicles as vehicles_router,
     onvif as onvif_router,
     orphaned_recordings,
     password_policy,
@@ -735,6 +736,18 @@ async def lifespan(app: FastAPI):
     spawn_background(background_occupancy_event_consumer(),
                      name="occupancy-event-consumer")
 
+    # Vehicle tracks: consume vehicle.pose.v1 (drones, ROVs, robots) into
+    # the vehicle cameras' tracks (EVENT_CONTRACTS.md). Same posture.
+    async def background_vehicle_pose_consumer():
+        async def _loop():
+            from services.vehicle_pose_consumer import run_consumer_loop
+
+            await run_consumer_loop()
+
+        await run_consumer_forever("Vehicle pose consumer", _loop)
+
+    spawn_background(background_vehicle_pose_consumer(), name="vehicle-pose-consumer")
+
     # Agentic Workflows (RFC #620): app alerts start the workflows they
     # trigger. Same best-effort posture as the consumers above.
     async def background_workflow_engine():
@@ -1251,6 +1264,7 @@ app.include_router(
 app.include_router(system, prefix=settings.api_prefix)
 app.include_router(events_router, prefix=settings.api_prefix)
 app.include_router(occupancy_router.router, prefix=settings.api_prefix)
+app.include_router(vehicles_router.router, prefix=settings.api_prefix)
 app.include_router(guardscan_router.router, prefix=settings.api_prefix)
 app.include_router(workflows_router.router, prefix=settings.api_prefix)
 app.include_router(approvals_router.router, prefix=settings.api_prefix)

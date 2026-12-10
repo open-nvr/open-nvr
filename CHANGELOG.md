@@ -8,6 +8,26 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Mission reports for drones and ROVs.** `GET /api/v1/vehicles/{camera_id}/report`
+  is the vehicle's last flight (or dive), found from arm to disarm within
+  the last 24 hours, or any window given: its numbers (time, distance,
+  highest, deepest), its track, and what its camera found where.
+  `?format=html` is one self-contained page: the track drawn as inline SVG
+  with each finding numbered where it was seen (depth over time for an ROV
+  with no position fix), and the findings' pictures embedded for users who
+  may see recordings. No map tiles and no scripts, so it opens offline and
+  can be saved or mailed.
+
+- **Vehicle tracks and geotagged detections.** Core consumes
+  `vehicle.pose.v1` into a vehicle camera's track (`vehicle_poses`,
+  30-day retention). `GET /api/v1/vehicles` lists the vehicle cameras with
+  their last pose; `/vehicles/{camera_id}/track` returns the poses over a
+  window and what they add up to (distance, time, highest, deepest);
+  `/vehicles/{camera_id}/findings` returns that camera's detections, each
+  placed by the nearest pose within 3 s (`where: null` when none is that
+  close). Tested end to end on ArduPilot SITL: a flight of about 100 m at
+  20 m read back as 101.5 m, highest 20 m.
+
 - **Drone and ROV positions over MAVLink** (`examples/mavlink-bridge/`)
   and the **`vehicle.pose.v1`** contract. The bridge listens to PX4,
   ArduPilot and ArduSub vehicles (UDP, TCP or a telemetry radio) and
