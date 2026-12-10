@@ -17,12 +17,11 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { KeyRound, Trash2, UserCheck, UserPlus, UserCog } from 'lucide-react'
+import { CalendarClock, Camera, KeyRound, Pencil, ShieldCheck, Trash2, UserCheck, UserPlus, UserCog } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
-import { DelegationSwitch } from './DelegationSwitch'
 import { useTranslation } from '../../i18n'
 import { Modal } from '../../components/Modal'
 import { Switch } from '../../components/ui/Switch'
@@ -297,6 +296,28 @@ export function UsersManager() {
   const totalPages = Math.max(1, Math.ceil(total / limit))
   const hasNext = page < totalPages
 
+  // One action in the users table: an icon button with its name as tooltip
+  // and accessible name, or an empty slot of the same size when it does not apply.
+  const act = (
+    show: boolean, icon: React.ReactNode, label: string, onClick: () => void,
+    o: { testId?: string; title?: string; tone?: 'danger' | 'ok' } = {},
+  ) => show ? (
+    <button
+      type="button"
+      className={`grid h-8 w-8 place-items-center rounded transition-colors ${o.tone === 'danger'
+        ? 'text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_12%,transparent)]'
+        : o.tone === 'ok'
+          ? 'text-[var(--ok)] hover:bg-[color-mix(in_oklab,var(--ok)_12%,transparent)]'
+          : 'text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--panel-2)]'}`}
+      title={o.title ? `${label}: ${o.title}` : label}
+      aria-label={label}
+      onClick={onClick}
+      data-testid={o.testId}
+    >
+      {icon}
+    </button>
+  ) : <span className="h-8 w-8" aria-hidden />
+
   return (
     // Fills the panel; only the table scrolls, under a sticky header row.
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -316,7 +337,6 @@ export function UsersManager() {
             </button>
           ))}
         </div>
-        {isSuper && <DelegationSwitch compact />}
         <div className="ml-auto flex items-center gap-2 pb-1 text-sm">
           <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t('admin.previous')}</button>
           <span className="whitespace-nowrap">{t('admin.page')} {page} / {totalPages}</span>
@@ -643,31 +663,18 @@ export function UsersManager() {
                   )}
                 </td>
                 <td className="p-2">
-                  {/* One line of actions: the table scrolls sideways instead of wrapping Delete under. */}
-                  <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
-                  {canTouch(u) && <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>}
-                  {!u.is_superuser && (
-                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userPerms.openHelp')} onClick={() => { setPermsOwnOnly(false); setPermsUser(u); setError(null) }} data-testid={`user-perms-${u.id}`}>{t('userPerms.open')}</button>
-                  )}
-                  {!u.is_superuser && (
-                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userCams.openHelp')} onClick={() => { setCamsUser(u); setError(null) }} data-testid={`user-cams-${u.id}`}>{t('userCams.open')}</button>
-                  )}
-                  {!u.is_superuser && (
-                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('accessExpiry.openHelp')} onClick={() => { setExpiryUser(u); setError(null) }} data-testid={`user-expiry-${u.id}`}>{t('accessExpiry.open')}</button>
-                  )}
-                  {!canTouch(u) ? null : isActiveView ? (
-                    me?.id !== u.id && (
-                      <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)]" onClick={() => { setConfirmAction({ kind: 'delete', user: u }); setMfaCode(''); setError(null) }}>Delete</button>
-                    )
-                  ) : (
-                    <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--ok)_45%,var(--border))] bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)]" onClick={() => { setConfirmAction({ kind: 'activate', user: u }); setMfaCode(''); setError(null) }}>{t('admin.activateUser')}</button>
-                  )}
-                  {canTouch(u) && me?.id !== u.id && u.mfa_enabled && !isSsoOnly(u) && (
-                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title="Their authenticator apps: turn one off, remove it, or reset all" onClick={() => { setMfaUser(u); setError(null) }}>2FA…</button>
-                  )}
-                  {isSuper && !isActiveView && me?.id !== u.id && (
-                    <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)]" onClick={() => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }}>Delete permanently</button>
-                  )}
+                  {/* Icon actions in fixed slots, so they line up from row to row; the name is in the tooltip. */}
+                  <div className="flex flex-nowrap items-center gap-0.5">
+                    {act(canTouch(u), <Pencil size={16} />, t('admin.edit'), () => startEdit(u))}
+                    {act(!u.is_superuser, <ShieldCheck size={16} />, t('userPerms.open').replace('…', ''), () => { setPermsOwnOnly(false); setPermsUser(u); setError(null) }, { testId: `user-perms-${u.id}`, title: t('userPerms.openHelp') })}
+                    {act(!u.is_superuser, <Camera size={16} />, t('userCams.open').replace('…', ''), () => { setCamsUser(u); setError(null) }, { testId: `user-cams-${u.id}`, title: t('userCams.openHelp') })}
+                    {act(!u.is_superuser, <CalendarClock size={16} />, t('accessExpiry.open'), () => { setExpiryUser(u); setError(null) }, { testId: `user-expiry-${u.id}`, title: t('accessExpiry.openHelp') })}
+                    {act(canTouch(u) && me?.id !== u.id && !!u.mfa_enabled && !isSsoOnly(u), <KeyRound size={16} />, t('admin.twoFactor'), () => { setMfaUser(u); setError(null) }, { title: t('admin.twoFactorHelp') })}
+                    <span className="mx-1 h-5 w-px bg-[var(--border)]" aria-hidden />
+                    {isActiveView
+                      ? act(canTouch(u) && me?.id !== u.id, <Trash2 size={16} />, t('admin.delete'), () => { setConfirmAction({ kind: 'delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })
+                      : act(canTouch(u), <UserCheck size={16} />, t('admin.activateUser'), () => { setConfirmAction({ kind: 'activate', user: u }); setMfaCode(''); setError(null) }, { tone: 'ok' })}
+                    {!isActiveView && act(isSuper && me?.id !== u.id, <Trash2 size={16} />, t('admin.deletePermanently'), () => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })}
                   </div>
                 </td>
               </tr>
