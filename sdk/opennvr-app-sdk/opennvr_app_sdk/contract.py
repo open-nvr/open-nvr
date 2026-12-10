@@ -80,7 +80,9 @@ from typing import Any, Callable
 import httpx
 
 from ._version import __version__ as _sdk_version
-from .credentials import AppCredentials
+from .credentials import (
+    BOOTSTRAP_TOKEN_HEADER, AppCredentials, bootstrap_token, store_kaic_takes_app_key,
+)
 from .usercontext import (
     CALL_TOKEN_HEADER, USER_CONTEXT_HEADER, bind_user, signing_secret, unbind_user,
     verify_call_token, verify_user_context,
@@ -769,14 +771,33 @@ class ContractMixin:
         # INTERNAL_API_KEY, or a user JWT — see credentials.py.
         headers: dict[str, str] = creds.headers()
         endpoint = f"{str(opennvr_url).rstrip('/')}/api/v1/apps/register"
+        # No key of our own: register with this app's bootstrap token when
+        # the container mounts one, so the site key is not needed. A core
+        # that does not know the token yet refuses it; then the site key.
+        token = bootstrap_token() if not creds.has_app_key else None
         try:
-            response = httpx.post(
-                endpoint,
-                json=payload,
-                headers=headers,
-                timeout=REGISTER_TIMEOUT_SECONDS,
-                trust_env=False,
-            )
+            response = None
+            if token:
+                response = httpx.post(
+                    endpoint,
+                    json=payload,
+                    headers={BOOTSTRAP_TOKEN_HEADER: token},
+                    timeout=REGISTER_TIMEOUT_SECONDS,
+                    trust_env=False,
+                )
+                if response.status_code in (401, 403, 409) and headers:
+                    logger.info(
+                        "registry refused the bootstrap token (HTTP %d) — "
+                        "registering with the site key", response.status_code)
+                    response = None
+            if response is None:
+                response = httpx.post(
+                    endpoint,
+                    json=payload,
+                    headers=headers,
+                    timeout=REGISTER_TIMEOUT_SECONDS,
+                    trust_env=False,
+                )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "app self-registration failed (%s): %s — continuing "
@@ -832,6 +853,9 @@ class ContractMixin:
         if isinstance(bus, dict) and bus.get("auth") == "app_key" and bus.get("url") \
                 and self.credentials.has_app_key:
             self.credentials.adopt_bus(str(bus["url"]))
+        if isinstance(registry, dict) and registry:
+            kaic = registry.get("kaic")
+            store_kaic_takes_app_key(isinstance(kaic, dict) and kaic.get("auth") == "app_key")
         min_sdk = registry.get("min_sdk_version") if isinstance(registry, dict) else None
         if min_sdk and _version_tuple(_sdk_version) < _version_tuple(str(min_sdk)):
             logger.warning(

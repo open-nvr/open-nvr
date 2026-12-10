@@ -1733,6 +1733,12 @@ class InstalledApp(Base):
     # proxy, on top of what its catalog listing declared
     # (services/app_egress.py). A JSON list of host rules.
     egress_allow = Column(JSON, nullable=True)
+    # What this app was approved to do on the apps bus beyond the base set
+    # (services/nats_users.py): {"scopes": [...], "families": [...]}. Set at
+    # first registration from the manifest; a later manifest that asks for
+    # more waits for a superuser's approval. NULL = from before approvals
+    # (the manifest's own asks stand).
+    approved_scopes = Column(JSON, nullable=True)
     # Licensed apps (manifest ``entitlement: license_key``): the key the
     # administrator entered, Fernet-encrypted at rest and never returned;
     # and the app's own verdict on it (services/app_entitlements.py).
