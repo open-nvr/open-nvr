@@ -169,6 +169,14 @@ async def vehicle_findings(camera_id: int, start: datetime | None = None,
     ``GEOTAG_TOLERANCE_S`` of it."""
     _camera(db, user, camera_id)
     start, end = _window(start, end)
+    return {"camera_id": camera_id, "start": start.isoformat(), "end": end.isoformat(),
+            **find(db, camera_id, start, end, label)}
+
+
+def find(db: Session, camera_id: int, start: datetime, end: datetime,
+         label: str | None = None) -> dict:
+    """The camera's detections over the window, each placed by the nearest
+    pose (``where``), and the counts: shared by findings and the report."""
     seen_at = func.coalesce(TimelineEvent.observed_at, TimelineEvent.started_at)
     q = (db.query(TimelineEvent)
          .filter(TimelineEvent.camera_id == camera_id, seen_at >= start, seen_at <= end))
@@ -195,6 +203,99 @@ async def vehicle_findings(camera_id: int, start: datetime | None = None,
     labels: dict[str, int] = {}
     for f in findings:
         labels[f["label"] or "unknown"] = labels.get(f["label"] or "unknown", 0) + 1
-    return {"camera_id": camera_id, "start": start.isoformat(), "end": end.isoformat(),
-            "count": len(findings), "geotagged": placed, "labels": labels,
+    return {"count": len(findings), "geotagged": placed, "labels": labels,
             "findings": findings}
+
+
+#: A report with no window is the vehicle's last flight within this.
+FLIGHT_LOOKBACK = timedelta(hours=24)
+#: Poses in the report's drawing; a long flight is thinned evenly.
+REPORT_TRACK_POINTS = 1000
+#: Pictures embedded in an HTML report (and the most bytes each).
+REPORT_IMAGES, REPORT_IMAGE_BYTES = 60, 400_000
+
+
+def last_flight(db: Session, camera_id: int, now: datetime) -> tuple[datetime, datetime] | None:
+    """The vehicle's last armed run (a flight, or a dive) within
+    ``FLIGHT_LOOKBACK``: from the first armed pose to the first pose after
+    it disarmed, or to the latest pose while it is still flying."""
+    poses = (db.query(VehiclePose.ts, VehiclePose.armed)
+             .filter(VehiclePose.camera_id == camera_id,
+                     VehiclePose.ts >= now - FLIGHT_LOOKBACK)
+             .order_by(VehiclePose.ts.desc()).limit(MAX_POSES).all())
+    i = next((k for k, p in enumerate(poses) if p.armed), None)
+    if i is None:
+        return None
+    end = _aware(poses[i - 1].ts) if i > 0 else _aware(poses[i].ts)
+    j = i
+    while j + 1 < len(poses) and poses[j + 1].armed:
+        j += 1
+    return _aware(poses[j].ts), end
+
+
+def _thin(poses: list[VehiclePose], n: int) -> list[VehiclePose]:
+    if len(poses) <= n:
+        return poses
+    step = (len(poses) - 1) / (n - 1)
+    return [poses[round(k * step)] for k in range(n)]
+
+
+def mission_report(db: Session, user: User, camera_id: int, start: datetime | None,
+                   end: datetime | None, now: datetime | None = None) -> dict:
+    """The report's data: the window (the last flight when none is given),
+    the track's summary, a thinned track, and the geotagged findings."""
+    flight = None
+    if start is None and end is None:
+        flight = last_flight(db, camera_id, now or datetime.now(UTC))
+    start, end = flight or _window(start, end)
+    poses = _poses(db, camera_id, start, end)
+    return {"camera_id": camera_id, "flight": flight is not None,
+            "vehicle": poses[-1].vehicle if poses else None,
+            "kind": poses[-1].kind if poses else None,
+            "start": start.isoformat(), "end": end.isoformat(),
+            "summary": summarise(poses),
+            "track": [pose_out(p) for p in _thin(poses, REPORT_TRACK_POINTS)],
+            "findings": find(db, camera_id, start, end)}
+
+
+def _evidence_images(db: Session, user: User, report: dict) -> dict[int, bytes]:
+    """The findings' pictures, for a caller who may see recordings."""
+    from core.permissions import user_has_permission
+    from services.evidence_store import resolve_evidence
+
+    if not user_has_permission(user, "recordings.view"):
+        return {}
+    ids = [f["event_id"] for f in report["findings"]["findings"] if f["evidence"]]
+    out: dict[int, bytes] = {}
+    for e in db.query(TimelineEvent).filter(TimelineEvent.id.in_(ids[:REPORT_IMAGES])).all():
+        path = resolve_evidence(e.evidence_path) if e.evidence_path else None
+        try:
+            if path is not None and path.stat().st_size <= REPORT_IMAGE_BYTES:
+                out[e.id] = path.read_bytes()
+        except OSError:
+            continue
+    return out
+
+
+@router.get("/vehicles/{camera_id}/report")
+async def vehicle_report(camera_id: int, start: datetime | None = None,
+                         end: datetime | None = None,
+                         format: str = Query("json", pattern="^(json|html)$"),
+                         db: Session = Depends(get_db),
+                         user: User = Depends(get_current_active_user)):
+    """A mission report: the vehicle's last flight (or the window given),
+    with its numbers, its track and what its camera found where.
+    ``format=html`` is one self-contained page: the drawing is inline SVG
+    with no map tiles, and pictures are embedded for a caller who may see
+    recordings, so it opens offline and can be saved or mailed."""
+    from fastapi.responses import HTMLResponse
+
+    from services.mission_report import render_html
+
+    _camera(db, user, camera_id)
+    report = mission_report(db, user, camera_id, start, end)
+    if format == "html":
+        return HTMLResponse(render_html(report, _evidence_images(db, user, report)),
+                            headers={"Content-Security-Policy":
+                                     "default-src 'none'; img-src data:; style-src 'unsafe-inline'"})
+    return report

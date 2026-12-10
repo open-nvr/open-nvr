@@ -72,6 +72,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   *Everything*. The users list marks a role that single sign-on can replace
   at each sign-in; `GET /users` answers carry `sso_linked` per user and
   `sso_role_map` for the site.
+- **Mission reports for drones and ROVs.** `GET /api/v1/vehicles/{camera_id}/report`
+  is the vehicle's last flight (or dive), found from arm to disarm within
+  the last 24 hours, or any window given: its numbers (time, distance,
+  highest, deepest), its track, and what its camera found where.
+  `?format=html` is one self-contained page: the track drawn as inline SVG
+  with each finding numbered where it was seen (depth over time for an ROV
+  with no position fix), and the findings' pictures embedded for users who
+  may see recordings. No map tiles and no scripts, so it opens offline and
+  can be saved or mailed.
+
 - **Vehicle tracks and geotagged detections.** Core consumes
   `vehicle.pose.v1` into a vehicle camera's track (`vehicle_poses`,
   30-day retention). `GET /api/v1/vehicles` lists the vehicle cameras with

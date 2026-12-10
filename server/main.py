@@ -559,6 +559,31 @@ async def lifespan(app: FastAPI):
     spawn_background(background_retention_cleanup(),
                      name="retention-cleanup")
 
+    # Postgres upkeep (#1218): an unclean shutdown resets the statistics
+    # autovacuum runs from, and a big table can then go weeks unvacuumed —
+    # every search count reads the heap and the first search after idle
+    # took 18 s on a live site. At startup: autovacuum tuning on the
+    # append-heavy tables, then a vacuum of any big table whose stats look
+    # reset. Then once a day: vacuum the big tables anyway. All in a worker
+    # thread; a no-op off Postgres.
+    async def background_db_maintenance():
+        try:
+            from core.database import engine as _engine
+            from services import db_maintenance_service as dbm
+
+            await asyncio.sleep(30)  # let startup's own DB work finish first
+            await asyncio.to_thread(dbm.run_startup, _engine)
+            while True:
+                await asyncio.sleep(24 * 60 * 60)
+                try:
+                    await asyncio.to_thread(dbm.nightly_maintenance, _engine)
+                except Exception as e:
+                    main_logger.error(f"Nightly DB maintenance failed: {e}", exc_info=True)
+        except Exception as e:
+            main_logger.error(f"DB maintenance scheduler failed: {e}", exc_info=True)
+
+    spawn_background(background_db_maintenance(), name="db-maintenance")
+
     # Disk-pressure loop: a near-full disk cannot wait for the daily sweep —
     # MediaMTX simply fails to write once space runs out. Every 5 minutes:
     # one cheap disk_usage check, and only when below min_free_space_gb an
