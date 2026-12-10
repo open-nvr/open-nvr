@@ -366,3 +366,17 @@ def test_someone_elses_report_is_not_found(db):
         run(rv.vehicle_report(cams["lot"].id, start=None, end=None, format="json", db=s,
                               user=users["alice"]))
     assert e.value.status_code == 404
+
+
+def test_the_scale_bar_is_a_round_quarter_of_the_drawing():
+    from services.mission_report import nice_length
+    assert [nice_length(x) for x in (0.4, 3, 7, 33, 130 / 4, 260, 999)] == [
+        1.0, 2, 5, 20, 20, 200, 500]
+
+
+def test_start_and_end_are_drawn_over_the_findings():
+    from services.mission_report import track_svg
+    track = [{"lat": 17.6, "lon": 78.12}, {"lat": 17.601, "lon": 78.12}]
+    f = [{"label": "car", "where": {"lat": 17.6, "lon": 78.12}}]
+    svg = track_svg(track, f)
+    assert svg.index('class="n"') < svg.index('class="start"') < svg.index('class="end"')
