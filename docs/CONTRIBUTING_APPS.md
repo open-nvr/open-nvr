@@ -87,8 +87,9 @@ The rule that makes the catalog worth trusting:
 Your app is a container that speaks the OpenNVR App SDK contract. It
 subscribes to the stack's NATS inference stream (or drives KAI-C directly),
 serves the SDK's HTTP endpoints (`/health` `/manifest` `/state`), and
-**self-registers with the app registry on boot** using the deployment's
-`INTERNAL_API_KEY`. Once registered it shows up in the App Catalog with a
+**self-registers with the app registry on boot** using its own one-time
+bootstrap token (or, without one, the deployment's `INTERNAL_API_KEY`).
+Once registered it shows up in the App Catalog with a
 live status dot and an auto-generated config form.
 
 > **New to the SDK? Start with the on-ramp.**
@@ -315,9 +316,14 @@ one topic per PR. Sign the [CLA](CLA.md) when the bot asks.
 - **No secrets.** The compose block uses `${VAR}` placeholders only; no
   literal key ever lands in the file.
 - **The app self-registers.** On boot your app calls `POST /apps/register`
-  with the deployment's `INTERNAL_API_KEY`, is issued its own key, and
-  appears in the catalog — so "installed" actually means "running and
-  registered".
+  with its bootstrap token, is issued its own key, and appears in the
+  catalog — so "installed" actually means "running and registered".
+  Core writes one token per catalog app under `./data/plugin-keys/<id>`;
+  your service block in `docker-compose.apps.yml` mounts that folder, and
+  only that one: `- ./data/plugin-keys/<id>:/run/opennvr-plugin:ro`. The
+  SDK reads it from there and falls back to `INTERNAL_API_KEY` on a core
+  that does not know the token. A test checks every catalog app has the
+  mount.
 - **Pricing is honest.** `pricing` is one of `free` / `paid` /
   `subscription` / `contact`; `price_note` is short and factual ("$49
   one-time", "per camera, monthly") and names no third party. A `paid` or

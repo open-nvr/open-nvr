@@ -35,12 +35,12 @@ import logging
 import os
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 from urllib.parse import urlencode
 
 import httpx
 
-from .credentials import AppCredentials
+from .credentials import AppCredentials, kaic_key
 
 logger = logging.getLogger("opennvr.app.client")
 
@@ -465,25 +465,34 @@ class StateAPI:
 class AIAPI:
     """KAI-C: what adapters exist and running one on a frame."""
 
-    def __init__(self, kaic_url: str | None, api_key: str | None,
+    def __init__(self, kaic_url: str | None, api_key: str | Callable[[], str | None] | None,
                  timeout: float, client_id: str) -> None:
         self._base = (kaic_url or "").rstrip("/")
-        self._key = api_key
+        # A string, or a function asked on every call: the app's own key
+        # replaces the site key once registration says KAI-C takes it.
+        self._key_source = api_key
         self._timeout = timeout
         self._client_id = client_id
-        self._kaic: dict[str, Any] = {}
+        self._kaic: dict[str, tuple[str | None, Any]] = {}
+
+    @property
+    def _key(self) -> str | None:
+        src = self._key_source
+        return src() if callable(src) else src
 
     def _client_for(self, adapter: str):
         if not self._base:
             raise PlatformError("KAI-C is not configured (KAIC_URL)")
-        client = self._kaic.get(adapter)
-        if client is None:
+        key = self._key
+        cached = self._kaic.get(adapter)
+        if cached is None or cached[0] != key:
             from .frame_app import KaiCClient
 
-            client = KaiCClient(self._base, adapter, api_key=self._key,
+            client = KaiCClient(self._base, adapter, api_key=key,
                                 timeout_seconds=self._timeout)
-            self._kaic[adapter] = client
-        return client
+            self._kaic[adapter] = (key, client)
+            return client
+        return cached[1]
 
     def capabilities(self) -> dict | None:
         """KAI-C's ``/api/v1/ai/capabilities``: adapters, their tasks and
@@ -544,8 +553,9 @@ class OpenNVR:
         self.credentials = AppCredentials(token)
         self._http = _Http(base, self.credentials, timeout)
         kaic = kaic_url or os.environ.get("KAIC_URL") or os.environ.get("OPENNVR_KAIC_URL")
-        self.ai = AIAPI(kaic, kaic_api_key or os.environ.get("KAIC_API_KEY")
-                        or os.environ.get("OPENNVR_INTERNAL_API_KEY"), timeout, client_id)
+        explicit_kaic = kaic_api_key or os.environ.get("KAIC_API_KEY")
+        creds = self.credentials
+        self.ai = AIAPI(kaic, lambda: kaic_key(creds, explicit_kaic), timeout, client_id)
         self.timeline = TimelineAPI(self._http)
         self.alerts = AlertsAPI(self._http)
         self.state = StateAPI(self._http)

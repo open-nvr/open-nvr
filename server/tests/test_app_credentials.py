@@ -1128,11 +1128,11 @@ def test_bus_users_file_renders_every_keyed_app_with_scoped_permissions(env, mon
     s.close()
 
 
-def test_a_manifest_that_gains_a_scope_reaches_the_bus_without_a_new_key(env, monkeypatch, tmp_path):
+def test_a_manifest_that_gains_a_scope_reaches_the_bus_once_approved(env, monkeypatch, tmp_path):
     """An app upgrade that asks for another event family registers with
-    the key it already holds, so no key is issued. The users file must
-    still be rewritten: the bus enforces what is in it, and an app that
-    was granted the scope here was refused there until core restarted."""
+    the key it already holds, so no key is issued. The wider ask waits
+    for a superuser's approval; once approved, the users file is rewritten
+    at once (the bus enforces what is in it) with no core restart."""
     from services import nats_users
 
     tc, _, _ = env
@@ -1153,12 +1153,82 @@ def test_a_manifest_that_gains_a_scope_reaches_the_bus_without_a_new_key(env, mo
     wider = {**_manifest(), "requires_scopes": ["events:access.decided"]}
     r = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": wider}, headers=_app(key))
     assert r.status_code == 200 and "api_key" not in r.json()
+    assert r.json()["scopes"]["pending"]["scopes"] == ["events:access.decided"]
+    assert "opennvr.events.access.decided.>" not in target.read_text()
+
+    # A superuser approves it: on the bus at once.
+    a = tc.post("/apps/loitering-detection/scopes/approve")
+    assert a.status_code == 200, a.text
+    assert a.json()["scopes"]["pending"] == {"scopes": [], "families": []}
     assert written == [1]
     assert "opennvr.events.access.decided.>" in target.read_text()
 
     # Dropping the scope takes it off the bus again.
     assert _register(tc, _app(key), sdk_version="0.7.0").status_code == 200
     assert "opennvr.events.access.decided.>" not in target.read_text()
+
+
+def test_a_manifest_that_starts_publishing_a_family_waits_for_approval(env, monkeypatch, tmp_path):
+    """Publishing is the sharper edge: a gate relay acts on access.decided.
+    An app whose upgrade starts to provide ``vehicles`` publishes nothing
+    new until a superuser approves; the pending ask is audited once."""
+    from models import AuditLog
+
+    tc, _, SessionLocal = env
+    target = tmp_path / "nats" / "users.conf"
+    monkeypatch.setattr(settings, "nats_users_conf", str(target), raising=False)
+    key = _register(tc, _site()).json()["api_key"]
+    wider = {**_manifest(), "provides": ["vehicles"]}
+    for _ in range(2):
+        r = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": wider}, headers=_app(key))
+        assert r.status_code == 200
+    assert r.json()["scopes"]["pending"]["families"] == ["access.decided"]
+    assert "opennvr.events.access.decided.>" not in target.read_text()
+    with SessionLocal() as s:
+        pending = s.query(AuditLog).filter(AuditLog.action == "app.scope_pending").all()
+        assert len(pending) == 1
+    assert tc.post("/apps/loitering-detection/scopes/approve").status_code == 200
+    assert "opennvr.events.access.decided.>" in target.read_text()
+    with SessionLocal() as s:
+        assert s.query(AuditLog).filter(AuditLog.action == "app.scope_approved").count() == 1
+
+
+def test_an_app_from_before_approvals_keeps_what_it_had(env, monkeypatch, tmp_path):
+    """Rows from before the column are NULL: their manifest's asks stand,
+    the next registration records them as approved, and only what that
+    registration adds is held back."""
+    tc, _, SessionLocal = env
+    target = tmp_path / "nats" / "users.conf"
+    monkeypatch.setattr(settings, "nats_users_conf", str(target), raising=False)
+    old = {**_manifest(), "requires_scopes": ["events:plate.recognized"]}
+    key = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": old},
+                  headers=_site()).json()["api_key"]
+    with SessionLocal() as s:
+        s.get(InstalledApp, "loitering-detection").approved_scopes = None
+        s.commit()
+    wider = {**old, "requires_scopes": ["events:plate.recognized", "events:access.decided"]}
+    r = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": wider}, headers=_app(key))
+    assert r.json()["scopes"]["approved"]["scopes"] == ["events:plate.recognized"]
+    assert r.json()["scopes"]["pending"]["scopes"] == ["events:access.decided"]
+    text = target.read_text()
+    assert "opennvr.events.plate.recognized.>" in text
+    assert "opennvr.events.access.decided.>" not in text
+
+
+def test_narrowing_needs_no_approval_and_approving_needs_a_superuser(env, monkeypatch):
+    from fastapi import HTTPException
+
+    tc, _, _ = env
+    key = _register(tc, _site()).json()["api_key"]
+    r = tc.post("/apps/register", json={"url": "http://loitering:9200",
+                                        "manifest": {**_manifest(), "requires_scopes": []}}, headers=_app(key))
+    assert r.json()["scopes"]["pending"] == {"scopes": [], "families": []}
+
+    def _no():
+        raise HTTPException(status_code=403, detail="Not enough permissions")
+
+    tc.app.dependency_overrides[auth_mod.get_current_superuser] = _no
+    assert tc.post("/apps/loitering-detection/scopes/approve").status_code == 403
 
 
 def test_bus_users_file_is_valid_with_no_apps_and_off_when_unset(monkeypatch, tmp_path):
