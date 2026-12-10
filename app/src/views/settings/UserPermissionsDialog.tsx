@@ -74,6 +74,8 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
       take(data)
       setEdits({})
       onChanged()
+      // Saved: done here, like the other user dialogs.
+      onClose()
     } catch (e) {
       setError(extractApiError(e, t('userPerms.saveFailed')))
     } finally {
@@ -97,6 +99,21 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
       widthClassName="w-[calc(100vw-2rem)] max-w-3xl"
       closeOnBackdrop={false}
       data-testid="user-permissions-dialog"
+      // Pinned below the scrolling list, so the buttons are always in view.
+      footer={(
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="text-xs text-[var(--text-dim)]">{changed ? t('userPerms.pending', { count: changed }) : ''}</span>
+          <div className="flex gap-2">
+            {changed > 0 && <Button variant="outline" onClick={() => setEdits({})} disabled={busy}>{t('userPerms.discard')}</Button>}
+            <Button variant="outline" onClick={onClose}>{t('userPerms.close')}</Button>
+            {!superuser && (
+              <Button variant="primary" onClick={save} disabled={busy || changed === 0} data-testid="user-permissions-save">
+                {busy ? t('userPerms.saving') : t('userPerms.save')}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     >
       <div className="space-y-3 p-1">
         {error && (
@@ -121,7 +138,7 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
         {rows === null ? (
           <div className="text-sm text-[var(--text-dim)]">{t('userPerms.loading')}</div>
         ) : (
-          <div className="max-h-[55vh] overflow-y-auto border border-[var(--border)]">
+          <div className="border border-[var(--border)]">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-[var(--panel-2)] text-left">
                 <tr>
@@ -170,18 +187,6 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
             </table>
           </div>
         )}
-        <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
-          <span className="text-xs text-[var(--text-dim)]">{changed ? t('userPerms.pending', { count: changed }) : ''}</span>
-          <div className="flex gap-2">
-            {changed > 0 && <Button variant="outline" onClick={() => setEdits({})} disabled={busy}>{t('userPerms.discard')}</Button>}
-            <Button variant="outline" onClick={onClose}>{t('userPerms.close')}</Button>
-            {!superuser && (
-              <Button variant="primary" onClick={save} disabled={busy || changed === 0} data-testid="user-permissions-save">
-                {busy ? t('userPerms.saving') : t('userPerms.save')}
-              </Button>
-            )}
-          </div>
-        </div>
       </div>
     </Modal>
   )

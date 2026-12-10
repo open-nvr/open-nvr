@@ -190,7 +190,9 @@ export function UsersManager() {
       setError(null)
       const payload: any = {
         username: form.username,
-        email: form.email,
+        // Only when changed: an old address the checks now refuse (for
+        // example a reserved test domain) must not block a role change.
+        email: form.email !== editing.email ? form.email : undefined,
         first_name: form.first_name || null,
         last_name: form.last_name || null,
         role_id: Number(form.role_id),
@@ -637,7 +639,9 @@ export function UsersManager() {
                     />
                   )}
                 </td>
-                <td className="p-2 space-x-2">
+                <td className="p-2">
+                  {/* One line of actions: the table scrolls sideways instead of wrapping Delete under. */}
+                  <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
                   {canTouch(u) && <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>}
                   {!u.is_superuser && (
                     <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userPerms.openHelp')} onClick={() => { setPermsOwnOnly(false); setPermsUser(u); setError(null) }} data-testid={`user-perms-${u.id}`}>{t('userPerms.open')}</button>
@@ -661,6 +665,7 @@ export function UsersManager() {
                   {isSuper && !isActiveView && me?.id !== u.id && (
                     <button className="px-2 py-1 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)]" onClick={() => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }}>Delete permanently</button>
                   )}
+                  </div>
                 </td>
               </tr>
             ))}
