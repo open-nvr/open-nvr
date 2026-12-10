@@ -12,10 +12,16 @@ An app has, in order of preference:
    (``OPENNVR_APP_KEY_FILE``, default ``.opennvr/app.key`` under the
    working directory — mount a volume there to survive restarts) or
    supplied outright by the operator in ``OPENNVR_APP_KEY``;
-2. the deployment's **site key** (``OPENNVR_INTERNAL_API_KEY`` or the
-   config's ``opennvr_token``) — the bootstrap credential: an app that
-   holds no key of its own registers with it and asks core for one
-   (``wants_key``), after which every call switches to the app key.
+2. its **bootstrap token**, a file core writes for each catalog app and
+   its compose service mounts read-only
+   (``OPENNVR_APP_BOOTSTRAP_TOKEN_FILE``, default
+   ``/run/opennvr-plugin/token``): an app that holds no key of its own
+   registers with it and asks core for one (``wants_key``). It is good
+   for that one app's registration and nothing else;
+3. the deployment's **site key** (``OPENNVR_INTERNAL_API_KEY`` or the
+   config's ``opennvr_token``) — the older bootstrap credential, used
+   when there is no token file or core does not know the token yet.
+   After registration every call switches to the app key.
 
 Every SDK client that talks to core (registration, the config poll,
 camera discovery, the events store) takes its headers from
@@ -32,10 +38,23 @@ logger = logging.getLogger("opennvr.app.credentials")
 
 APP_KEY_PREFIX = "oak_"
 DEFAULT_KEY_FILE = ".opennvr/app.key"
+DEFAULT_BOOTSTRAP_TOKEN_FILE = "/run/opennvr-plugin/token"
+#: The header core reads a bootstrap token from (routers/apps.py).
+BOOTSTRAP_TOKEN_HEADER = "X-OpenNVR-Plugin-Token"
 
 
 def key_file() -> Path:
     return Path(os.environ.get("OPENNVR_APP_KEY_FILE") or DEFAULT_KEY_FILE)
+
+
+def bootstrap_token() -> str | None:
+    """This app's one-time registration token, if its container mounts one."""
+    path = Path(os.environ.get("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE") or DEFAULT_BOOTSTRAP_TOKEN_FILE)
+    try:
+        value = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return value or None
 
 
 #: Keys core issued during THIS run, by the file they belong to, so
@@ -125,6 +144,55 @@ def forget_bus_url() -> None:
         bus_file().unlink()
     except OSError:
         pass
+
+
+# ── KAI-C ──────────────────────────────────────────────────────────────
+#
+# A core whose KAI-C checks app keys says so at registration
+# (``registry.kaic = {auth: "app_key"}``); from then on the app runs
+# inference with its own key rather than the site key. Remembered next to
+# the key (and in memory, should the file not be writable) so a restart
+# keeps using it. An older core says nothing and the site key is sent.
+
+_KAIC_TAKES_APP_KEY: dict[str, bool] = {}
+
+
+def kaic_file() -> Path:
+    return key_file().with_name(key_file().name + ".kaic")
+
+
+def kaic_takes_app_key() -> bool:
+    if _KAIC_TAKES_APP_KEY.get(str(key_file())):
+        return True
+    return kaic_file().exists()
+
+
+def store_kaic_takes_app_key(yes: bool) -> None:
+    path = kaic_file()
+    if yes:
+        _KAIC_TAKES_APP_KEY[str(key_file())] = True
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("app_key\n", encoding="utf-8")
+        except OSError:
+            pass
+        return
+    _KAIC_TAKES_APP_KEY.pop(str(key_file()), None)
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def kaic_key(creds: "AppCredentials", explicit: str | None = None) -> str | None:
+    """What to send KAI-C: an explicit KAI-C key when configured, else the
+    app's own key when core's KAI-C takes it, else the site key."""
+    if explicit:
+        return explicit
+    own = creds.app_key
+    if own and kaic_takes_app_key():
+        return own
+    return (os.environ.get("OPENNVR_INTERNAL_API_KEY") or "").strip() or None
 
 
 def app_id_from_key(key: str | None) -> str | None:

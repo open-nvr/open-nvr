@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A role may reach every camera, per tier (P1-3, D13).
 
-``roles.all_cameras_view`` / ``_manage`` / ``_hear`` cover every camera,
-including ones added later, like a grant on each. The permission for the
-action is still the route's to check. Only a superuser sets them.
+The built-in camera group "All cameras", given to a role, covers every
+camera, including ones added later, like a grant on each (it replaced the
+``roles.all_cameras_*`` ticks, migration a7c9e1b3d5f8). A role may also be
+given single cameras. The permission for the action is still the route's
+to check. Only a superuser gives them.
 
 Run with:
     cd server && pytest tests/test_role_all_cameras.py -v
@@ -25,14 +27,24 @@ MIGRATION = (Path(__file__).resolve().parents[1] / "migrations" / "versions"
              / "e4f6a8b0c2d3_role_all_cameras.py")
 
 
+def _give_all(s, m, role_id, **flags):
+    from services.camera_groups import ensure_all_group
+
+    group = ensure_all_group(s)
+    row = s.query(m.CameraGroupAccess).filter_by(group_id=group.id, role_id=role_id).first()
+    if row is None:
+        row = m.CameraGroupAccess(group_id=group.id, role_id=role_id)
+        s.add(row)
+    for tier, on in flags.items():
+        setattr(row, f"can_{tier}", on)
+    s.commit()
+
+
 def _set_role(ctx, username, **flags):
     m = ctx.models
     s = ctx.Session()
     try:
-        role = s.query(m.User).filter_by(username=username).one().role
-        for tier, on in flags.items():
-            setattr(role, f"all_cameras_{tier}", on)
-        s.commit()
+        _give_all(s, m, s.query(m.User).filter_by(username=username).one().role_id, **flags)
     finally:
         s.close()
 
@@ -67,6 +79,7 @@ def _scope(ctx, username):
 def ctx(env):  # noqa: F811 - the shared fixture
     _mount(env, "routers.cameras")
     _mount(env, "routers.roles")
+    _mount(env, "routers.camera_groups")
     # rhea: an operator-like role, granted camera 3 to view only.
     _add_user(env, "rhea", ["cameras.view", "cameras.manage", "live.view", "live.audio"],
               cameras=(3,))
@@ -123,18 +136,19 @@ def test_an_extra_role_counts(ctx):
     m = ctx.models
     s = ctx.Session()
     try:
-        wide = m.Role(name="every-camera", all_cameras_view=True)
+        wide = m.Role(name="every-camera")
         s.add(wide)
         s.flush()
         uid = s.query(m.User).filter_by(username="rhea").one().id
         s.add(m.UserExtraRole(user_id=uid, role_id=wide.id))
         s.commit()
+        _give_all(s, m, wide.id, view=True)
     finally:
         s.close()
     assert _scope(ctx, "rhea")[0] == {1, 2, 3}
 
 
-def test_explain_names_the_role(ctx):
+def test_explain_names_the_group(ctx):
     from services import camera_scope
 
     _set_role(ctx, "rhea", manage=True)
@@ -142,7 +156,8 @@ def test_explain_names_the_role(ctx):
     try:
         u = s.query(ctx.models.User).filter_by(username="rhea").one()
         cam = s.get(ctx.models.Camera, 1)
-        assert camera_scope.explain_camera(s, u, cam, "manage")[:2] == (True, "role")
+        assert tuple(camera_scope.explain_camera(s, u, cam, "manage")) == (
+            True, "group", "All cameras")
         assert camera_scope.explain_camera(s, u, cam, "view")[:2] == (False, "none")
     finally:
         s.close()
@@ -181,25 +196,151 @@ def _role_id(ctx, username):
 
 def test_only_a_superuser_sets_it_and_it_is_audited(ctx):
     rid = _role_id(ctx, "rhea")
-    body = {"view": True, "manage": False, "hear": True}
-    assert ctx.client.put(f"/api/v1/roles/{rid}/cameras", json=body,
-                          headers=ctx.jwt("rhea")).status_code == 403
-    r = ctx.client.put(f"/api/v1/roles/{rid}/cameras", json=body, headers=ctx.jwt("admin"))
+    got = ctx.client.get(f"/api/v1/camera-groups/access/roles/{rid}",
+                         headers=ctx.jwt("admin")).json()
+    assert got["groups"] == [] and got["cameras"] == []
+    groups = ctx.client.get("/api/v1/camera-groups/", headers=ctx.jwt("admin")).json()["groups"]
+    everything = groups[0]
+    assert everything["key"] == "all" and everything["builtin"] is True
+    body = {"groups": [{"group_id": everything["id"], "view": True, "hear": True}],
+            "cameras": [{"camera_id": 1, "manage": True}]}
+    url = f"/api/v1/camera-groups/access/roles/{rid}"
+    assert ctx.client.put(url, json=body, headers=ctx.jwt("rhea")).status_code == 403
+    r = ctx.client.put(url, json=body, headers=ctx.jwt("admin"))
     assert r.status_code == 200, r.text
     got = r.json()
-    assert (got["all_cameras_view"], got["all_cameras_manage"], got["all_cameras_hear"]) == (
-        True, False, True)
-    listed = {x["id"]: x for x in ctx.client.get(
-        "/api/v1/roles/", headers=ctx.jwt("admin")).json()["roles"]}
-    assert listed[rid]["all_cameras_view"] is True
+    assert [(g["name"], g["view"], g["manage"], g["hear"]) for g in got["groups"]] == [
+        ("All cameras", True, False, True)]
+    assert [(c["camera_id"], c["manage"]) for c in got["cameras"]] == [(1, True)]
+    _add_camera(ctx, 7)
+    view, manage, _ = _scope(ctx, "rhea")
+    assert view == {1, 2, 3, 7} and manage == {1}
     s = ctx.Session()
     try:
-        row = s.query(ctx.models.AuditLog).filter_by(action="role.cameras").one()
-        assert row.entity_id == str(rid) or row.entity_id == rid
+        row = s.query(ctx.models.AuditLog).filter_by(action="role.camera_access").one()
+        assert str(row.entity_id) == str(rid)
     finally:
         s.close()
-    assert ctx.client.put("/api/v1/roles/99999/cameras", json=body,
+    # Leaving everything out takes it all back.
+    r = ctx.client.put(url, json={}, headers=ctx.jwt("admin"))
+    assert r.json()["groups"] == [] and r.json()["cameras"] == []
+    assert _scope(ctx, "rhea")[:2] == ({3}, set())
+    assert ctx.client.put("/api/v1/camera-groups/access/roles/99999", json=body,
                           headers=ctx.jwt("admin")).status_code == 404
+
+
+def test_hearing_needs_seeing_when_given(ctx):
+    rid = _role_id(ctx, "rhea")
+    r = ctx.client.put(f"/api/v1/camera-groups/access/roles/{rid}",
+                       json={"cameras": [{"camera_id": 1, "hear": True}]},
+                       headers=ctx.jwt("admin"))
+    assert r.status_code == 400
+
+
+def test_a_role_given_one_camera(ctx):
+    from services import camera_scope
+
+    m = ctx.models
+    s = ctx.Session()
+    try:
+        rid = s.query(m.User).filter_by(username="rhea").one().role_id
+        s.add(m.RoleCameraAccess(role_id=rid, camera_id=2, can_view=True, can_hear=True))
+        s.commit()
+    finally:
+        s.close()
+    view, manage, hear = _scope(ctx, "rhea")
+    assert view == {2, 3} and manage == set() and hear == {2, 3}
+    s = ctx.Session()
+    try:
+        u = s.query(m.User).filter_by(username="rhea").one()
+        d = camera_scope.explain_camera(s, u, s.get(m.Camera, 2), "view")
+        assert (d.allowed, d.source, d.via) == (True, "role", u.role.name)
+    finally:
+        s.close()
+
+
+def test_the_all_cameras_group_cannot_be_changed(ctx):
+    groups = ctx.client.get("/api/v1/camera-groups/", headers=ctx.jwt("admin")).json()["groups"]
+    gid = groups[0]["id"]
+    h = ctx.jwt("admin")
+    assert ctx.client.put(f"/api/v1/camera-groups/{gid}", json={"name": "x"},
+                          headers=h).status_code == 400
+    assert ctx.client.delete(f"/api/v1/camera-groups/{gid}", headers=h).status_code == 400
+    assert ctx.client.post(f"/api/v1/camera-groups/{gid}/cameras", json={"camera_ids": [1]},
+                           headers=h).status_code == 400
+    # Its name is taken.
+    assert ctx.client.post("/api/v1/camera-groups/", json={"name": "All cameras"},
+                           headers=h).status_code == 409
+
+
+def test_add_cameras_and_filter_the_camera_list(ctx):
+    h = ctx.jwt("admin")
+    g = ctx.client.post("/api/v1/camera-groups/", json={"name": "Gate", "camera_ids": [1]},
+                        headers=h).json()
+    r = ctx.client.post(f"/api/v1/camera-groups/{g['id']}/cameras",
+                        json={"camera_ids": [1, 2]}, headers=h)
+    assert r.status_code == 200, r.text
+    assert sorted(c["id"] for c in r.json()["cameras"]) == [1, 2]
+    listed = ctx.client.get(f"/api/v1/cameras/?group_id={g['id']}&status=all", headers=h).json()
+    assert sorted(c["id"] for c in listed["cameras"]) == [1, 2]
+    # rhea sees camera 3 only: Gate holds none of hers, so she is not shown it.
+    names = ctx.client.get("/api/v1/camera-groups/names", headers=ctx.jwt("rhea")).json()
+    assert [(x["name"], x["count"]) for x in names["groups"]] == [("All cameras", 1)]
+    names = ctx.client.get("/api/v1/camera-groups/names", headers=h).json()
+    assert [(x["name"], x["count"]) for x in names["groups"]] == [("All cameras", 3), ("Gate", 2)]
+
+
+def test_a_person_given_groups_keeps_expiry_on_save(ctx):
+    from datetime import UTC, datetime, timedelta
+
+    m = ctx.models
+    h = ctx.jwt("admin")
+    g = ctx.client.post("/api/v1/camera-groups/", json={"name": "Gate", "camera_ids": [1]},
+                        headers=h).json()
+    s = ctx.Session()
+    try:
+        uid = s.query(m.User).filter_by(username="rhea").one().id
+    finally:
+        s.close()
+    url = f"/api/v1/camera-groups/access/users/{uid}"
+    r = ctx.client.put(url, json={"groups": [{"group_id": g["id"], "view": True}]}, headers=h)
+    assert r.status_code == 200, r.text
+    ends = datetime.now(UTC) + timedelta(days=3)
+    s = ctx.Session()
+    try:
+        s.query(m.CameraGroupAccess).filter_by(user_id=uid).one().expires_at = ends
+        s.commit()
+    finally:
+        s.close()
+    r = ctx.client.put(url, json={"groups": [{"group_id": g["id"], "view": True,
+                                              "manage": True}]}, headers=h)
+    got = r.json()["groups"][0]
+    assert got["manage"] is True and got["expires_at"] is not None
+    assert _scope(ctx, "rhea")[1] == {1}
+    assert "from_roles" in r.json()
+
+
+def test_deleting_a_role_clears_its_cameras(ctx):
+    m = ctx.models
+    s = ctx.Session()
+    try:
+        role = m.Role(name="temp")
+        s.add(role)
+        s.flush()
+        s.add(m.RoleCameraAccess(role_id=role.id, camera_id=1, can_view=True))
+        s.commit()
+        _give_all(s, m, role.id, view=True)
+        rid = role.id
+    finally:
+        s.close()
+    r = ctx.client.delete(f"/api/v1/roles/{rid}", headers=ctx.jwt("admin"))
+    assert r.status_code == 204, r.text
+    s = ctx.Session()
+    try:
+        assert s.query(m.RoleCameraAccess).filter_by(role_id=rid).count() == 0
+        assert s.query(m.CameraGroupAccess).filter_by(role_id=rid).count() == 0
+    finally:
+        s.close()
 
 
 # ── the migration ──────────────────────────────────────────────────────
@@ -233,3 +374,71 @@ def test_migration_adds_the_columns_off(mig):
 
 def test_migration_is_on_the_graph(mig):
     assert mig.down_revision == "d3e5f7a9b1c2"
+
+
+# ── the All cameras migration ──────────────────────────────────────────
+
+GROUP_MIGRATION = MIGRATION.parent / "a7c9e1b3d5f8_all_cameras_group.py"
+
+
+@pytest.fixture(scope="module")
+def gmig():
+    spec = importlib.util.spec_from_file_location("_all_cameras_group_mig", GROUP_MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _old_schema(conn):
+    for ddl in (
+        "CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, all_cameras_view BOOLEAN "
+        "NOT NULL DEFAULT 0, all_cameras_manage BOOLEAN NOT NULL DEFAULT 0, "
+        "all_cameras_hear BOOLEAN NOT NULL DEFAULT 0)",
+        "CREATE TABLE users (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE cameras (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE camera_groups (id INTEGER PRIMARY KEY, name VARCHAR(100) NOT NULL "
+        "UNIQUE, description VARCHAR(255), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE camera_group_access (id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, "
+        "role_id INTEGER, user_id INTEGER, can_view BOOLEAN NOT NULL DEFAULT 0, "
+        "can_manage BOOLEAN NOT NULL DEFAULT 0, can_hear BOOLEAN NOT NULL DEFAULT 0, "
+        "expires_at DATETIME)",
+    ):
+        conn.execute(sa.text(ddl))
+    conn.execute(sa.text("INSERT INTO roles VALUES (1, 'operator', 1, 0, 1), "
+                         "(2, 'viewer', 0, 0, 0), (3, 'site', 0, 1, 0)"))
+    conn.execute(sa.text("INSERT INTO camera_groups (id, name) VALUES (5, 'All cameras')"))
+
+
+def test_group_migration_moves_role_ticks_into_the_group(gmig):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    eng = sa.create_engine("sqlite://")
+    with eng.begin() as conn:
+        _old_schema(conn)
+        ops = Operations(MigrationContext.configure(conn))
+        with mock.patch.object(gmig, "op", ops):
+            gmig.upgrade()
+            gmig.upgrade()          # safe to run twice
+        groups = dict(conn.execute(sa.text("SELECT name, key FROM camera_groups")).all())
+        assert groups == {"All cameras (custom)": None, "All cameras": "all"}
+        gid = conn.execute(sa.text("SELECT id FROM camera_groups WHERE key = 'all'")).scalar()
+        rows = conn.execute(sa.text(
+            "SELECT role_id, can_view, can_manage, can_hear FROM camera_group_access "
+            "WHERE group_id = :g ORDER BY role_id"), {"g": gid}).all()
+        assert [tuple(int(v) for v in r) for r in rows] == [(1, 1, 0, 1), (3, 0, 1, 0)]
+        assert sa.inspect(conn).has_table("role_camera_access")
+
+        conn.execute(sa.text("UPDATE camera_group_access SET can_manage = 1 WHERE role_id = 1"))
+        with mock.patch.object(gmig, "op", ops):
+            gmig.downgrade()
+        assert conn.execute(sa.text(
+            "SELECT all_cameras_view, all_cameras_manage, all_cameras_hear FROM roles "
+            "WHERE id = 1")).one() == (1, 1, 1)
+        assert conn.execute(sa.text("SELECT count(*) FROM camera_group_access")).scalar() == 0
+        assert not sa.inspect(conn).has_table("role_camera_access")
+        assert "key" not in {c["name"] for c in sa.inspect(conn).get_columns("camera_groups")}
+
+
+def test_group_migration_is_on_the_graph(gmig):
+    assert gmig.down_revision == "f3c5e7a9b1d2"
