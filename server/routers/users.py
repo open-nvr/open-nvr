@@ -317,6 +317,8 @@ def update_user(
         except OverrideRefusedError as e:
             raise HTTPException(status_code=e.status_code, detail=str(e)) from e
         db.refresh(user)
+    if user_update.password and user.id != current_user.id:
+        _suspend_tokens(db, request, current_user, user.id, "password_reset")
     try:
         write_audit_log(
             db,
@@ -336,6 +338,26 @@ def update_user(
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (user.update): {e}")
     return user
+
+
+def _suspend_tokens(db: Session, request: Request | None, actor: User, target_id: int,
+                    reason: str) -> None:
+    """An administrator reset someone's password or two-factor sign-in:
+    suspend that user's API tokens until they resume them (D17)."""
+    from services.api_tokens import suspend_user_tokens
+
+    ids = suspend_user_tokens(db, target_id, reason)
+    if ids:
+        try:
+            write_audit_log(
+                db, action="api_token.suspend", user_id=actor.id,
+                entity_type="user", entity_id=target_id,
+                details={"reason": reason, "token_ids": ids},
+                ip=request.client.host if request and request.client else None,
+                user_agent=request.headers.get("user-agent") if request else None,
+            )
+        except Exception as e:
+            main_logger.warning(f"Failed to write audit log (api_token.suspend): {e}")
 
 
 def _require_mfa_code(current_user: User, mfa_code: str | None) -> None:
@@ -531,6 +553,7 @@ async def reset_user_mfa(
         )
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (mfa.admin_reset): {e}")
+    _suspend_tokens(db, request, current_user, target.id, "mfa_reset")
 
     notified = False
     if target.email:
