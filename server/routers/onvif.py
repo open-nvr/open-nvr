@@ -111,7 +111,7 @@ def _assert_ip_in_camera_lan(ip: str, db: Session) -> None:
 #
 # Reported (CWE-862 / CWE-639): every /camera/{ip}/... route and /connect
 # checked only that the IP was inside the camera LAN. The sibling routes
-# in routers/cameras.py (/cameras/{id}/ptz/...) require ownership; these
+# in routers/cameras.py (/cameras/{id}/ptz/...) require a camera grant; these
 # IP-keyed twins let ANY authenticated user PTZ, read the stream URI of,
 # or relay credentials at any camera on the LAN. The ceiling (internal
 # address only) is a network-safety rule; this is the missing
@@ -122,9 +122,9 @@ def _assert_ip_in_camera_lan(ip: str, db: Session) -> None:
 # * "view"  — connect / profiles / stream-uri / time. Used by the Add
 #   Camera wizard on devices that are NOT registered yet, so an
 #   unregistered IP is allowed (any active user may create cameras);
-#   a registered IP requires ownership, a can_view grant, or superuser.
+#   a registered IP requires a can_view grant, or superuser.
 # * "manage" — PTZ move / stop / presets. Never part of onboarding: a
-#   registered IP requires ownership, a can_manage grant, or superuser;
+#   registered IP requires a can_manage grant, or superuser;
 #   an unregistered IP is refused outright.
 #
 # On top of the "manage" tier, the three PTZ routes also require the
@@ -141,7 +141,7 @@ def _authorize_camera_ip(db: Session, user, ip: str, *, action: str) -> None:
     pass; deleted cameras do not count as registered."""
     if getattr(user, "is_superuser", False):
         return
-    from models import Camera, CameraPermission
+    from models import Camera
 
     registered = (
         db.query(Camera)
@@ -155,20 +155,10 @@ def _authorize_camera_ip(db: Session, user, ip: str, *, action: str) -> None:
             status_code=403,
             detail=f"No registered camera at {ip}; add it first to control it.",
         )
-    if any(c.owner_id == user.id for c in registered):
-        return
-    flag = CameraPermission.can_manage if action == "manage" \
-        else CameraPermission.can_view
-    granted = (
-        db.query(CameraPermission.id)
-        .filter(
-            CameraPermission.user_id == user.id,
-            CameraPermission.camera_id.in_([c.id for c in registered]),
-            flag == True,  # noqa: E712 — SQLAlchemy column comparison
-        )
-        .first()
-    )
-    if granted is None:
+    from services.camera_scope import manageable_camera_ids, visible_camera_ids
+
+    scope = (manageable_camera_ids if action == "manage" else visible_camera_ids)(db, user)
+    if scope is not None and not any(c.id in scope for c in registered):
         raise HTTPException(
             status_code=403,
             detail="Not enough permissions to access this camera",

@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser, get_current_user, verify_token
+from core.auth import get_current_superuser, get_current_user, session_user, verify_token
 from core.config import settings
 from core.database import get_db
 from core.logging_config import recording_logger
@@ -135,7 +135,7 @@ async def queue_cloud_upload_for_day(
     camera_id: int = Query(..., description="Camera ID"),
     date: str = Query(..., description="Date in YYYY-MM-DD format"),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.manage")),
 ):
     """Queue cloud upload for all DB recordings of a camera for a selected day."""
     from models import Recording
@@ -294,7 +294,7 @@ async def queue_cloud_upload_for_day(
 @router.get("/cloud-upload/status")
 async def get_cloud_upload_status(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.view")),
 ):
     """Get current cloud upload worker and queue status."""
     service = CloudRecordingService.get_instance()
@@ -419,9 +419,7 @@ async def _authenticate_request(request: Request, db: Session) -> User | None:
                 # Same route table, permission and camera checks as
                 # core.auth; raises 401/403 itself.
                 return api_tokens.authorize_request(request, db, tok)
-            td = verify_token(tok)
-            if td:
-                user_obj = db.query(User).filter(User.username == td.username).first()
+            user_obj = session_user(db, verify_token(tok))
 
     if user_obj and user_obj.is_active:
         return user_obj
@@ -436,7 +434,7 @@ async def _authenticate_request(request: Request, db: Session) -> User | None:
 @router.get("/schedule")
 async def get_schedule(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Get recording schedule settings."""
     row = _get_or_init(db, "recordings_schedule", RecordingScheduleSettings())
@@ -454,7 +452,7 @@ async def get_schedule(
 async def update_schedule(
     payload: RecordingScheduleSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Update recording schedule settings."""
     row = _get_or_init(db, "recordings_schedule", RecordingScheduleSettings())
@@ -467,7 +465,7 @@ async def update_schedule(
 @router.get("/storage")
 async def get_storage(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Get recording storage settings."""
     row = _get_or_init(db, "recordings_storage", RecordingStorageSettings())
@@ -541,7 +539,7 @@ async def _sync_storage_to_mediamtx(db: Session, effective_path: str) -> dict:
 async def update_storage(
     payload: RecordingStorageSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Update recording storage settings and sync to MediaMTX.
 
@@ -600,7 +598,7 @@ async def update_storage(
 @router.get("/retention")
 async def get_retention(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Get recording retention settings."""
     row = _get_or_init(db, "recordings_retention", RecordingRetentionSettings())
@@ -633,7 +631,7 @@ async def get_retention(
 async def update_retention(
     payload: RecordingRetentionSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Update recording retention settings."""
     row = _get_or_init(db, "recordings_retention", RecordingRetentionSettings())
@@ -987,6 +985,15 @@ async def create_export_ticket(
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
     _require_camera_view(user_obj, camera, db)
+
+    # Two-person approval (RBAC P6-5), when the site turned it on.
+    from routers.footage_requests import raise_for
+    from services import footage_approval
+
+    try:
+        footage_approval.gate(db, user_obj, "export", camera.id, {"start": start, "duration": duration}, request=request)
+    except (footage_approval.ApprovalNeededError, footage_approval.ApprovalRefusedError) as e:
+        raise_for(e)
 
     # Sanitize the download filename (header-injection / path chars).
     safe_name = "clip.mp4"

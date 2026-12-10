@@ -9,6 +9,7 @@ import { useTranslation } from '../../i18n'
 
 export type BulkAction =
   | 'location'
+  | 'group'
   | 'detection-on' | 'detection-off'
   | 'audio-on' | 'audio-off'
   | 'activate' | 'deactivate'
@@ -22,10 +23,12 @@ export type BulkAction =
  * Turning camera audio on or off is for administrators only.
  */
 export function CameraBulkMenu({
-  canManage, canAudio = false, canPause, canResume, disabled, onPick,
+  canManage, canAudio = false, canGroup = false, canPause, canResume, disabled, onPick,
 }: {
   canManage: boolean
   canAudio?: boolean
+  /** Add the cameras to a camera group (superusers). */
+  canGroup?: boolean
   canPause: boolean
   canResume: boolean
   disabled?: boolean
@@ -50,6 +53,7 @@ export function CameraBulkMenu({
     ? [['audio-on', t('cameraBulk.audioOn')], ['audio-off', t('cameraBulk.audioOff')]]
     : []
   const groups = [
+    ...(canGroup ? [[['group', t('cameraGroups.addToGroupAction')]] as Item[]] : []),
     ...manage,
     ...(audio.length ? [audio] : []),
     ...(recording.length ? [recording] : []),

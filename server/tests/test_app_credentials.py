@@ -90,6 +90,14 @@ def env(monkeypatch):
     role = Role(name="admin")
     s.add(role)
     s.flush()
+    # App pages and actions need apps.view / apps.actions (RBAC P3); the
+    # guard below shares this role.
+    from models import Permission, RolePermission
+    for name in ("apps.view", "apps.actions"):
+        perm = Permission(name=name, description=name)
+        s.add(perm)
+        s.flush()
+        s.add(RolePermission(role_id=role.id, permission_id=perm.id))
     admin = User(username="admin", email="a@x", hashed_password="x",
                  role_id=role.id, is_superuser=True, is_active=True)
     s.add(admin)
@@ -132,6 +140,8 @@ def env(monkeypatch):
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[auth_mod.get_current_superuser] = lambda: admin
+    # Permission-gated routes (RBAC P3) read the active user.
+    app.dependency_overrides[auth_mod.get_current_active_user] = lambda: admin
     with TestClient(app) as tc:
         yield tc, ids, SessionLocal
 

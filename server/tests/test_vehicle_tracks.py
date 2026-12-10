@@ -90,6 +90,11 @@ def db(monkeypatch):
                           owner_id=users[owner].id)
         s.add(c)
         s.commit()
+        # Owning a camera grants nothing since RBAC P1-3a: each owner is
+        # given their own camera, as the upgrade does for existing owners.
+        s.add(models.CameraPermission(user_id=users[owner].id, camera_id=c.id,
+                                      can_view=True, can_manage=True))
+        s.commit()
         cams[name] = c
     yield s, users, cams
     s.close()

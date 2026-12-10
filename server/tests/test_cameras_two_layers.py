@@ -3,8 +3,8 @@
 """The cameras router decides camera rights one way (P1-2).
 
 Every per-camera route takes the permission for the action AND the camera
-at a tier (services.camera_scope.require_camera): ``view`` (owner, can_view
-grant) for reading, ``manage`` (owner, can_manage grant) for configuring
+at a tier (services.camera_scope.require_camera): ``view`` (a can_view
+grant) for reading, ``manage`` (a can_manage grant) for configuring
 and PTZ. Before, edit, delete, PTZ, the stream URLs, the snapshot and the
 transport settings accepted the owner only, ignoring grants, and the
 camera's details ignored an API token's camera allow-list.

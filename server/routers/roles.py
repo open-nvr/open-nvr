@@ -158,6 +158,12 @@ async def delete_role(
             detail="Cannot delete role assigned to users",
         )
     name = role.name
+    # Its camera groups and cameras: explicit, as SQLite enforces ON
+    # DELETE CASCADE only when asked to.
+    from models import CameraGroupAccess, RoleCameraAccess
+
+    db.query(CameraGroupAccess).filter(CameraGroupAccess.role_id == role_id).delete()
+    db.query(RoleCameraAccess).filter(RoleCameraAccess.role_id == role_id).delete()
     db.delete(role)
     db.commit()
     audit_request(db, request, action="role.delete", user_id=current_user.id,

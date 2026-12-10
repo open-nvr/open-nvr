@@ -9,6 +9,7 @@ import secrets
 import sys
 import types as _types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
@@ -76,7 +77,8 @@ def audit_client():
             s.close()
 
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[auth_mod.get_current_superuser] = lambda: object()
+    # audit.view gates the log (RBAC P3): a superuser holds it.
+    app.dependency_overrides[auth_mod.get_current_active_user] = lambda: SimpleNamespace(is_superuser=True)
     return TestClient(app)
 
 

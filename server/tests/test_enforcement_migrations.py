@@ -163,6 +163,15 @@ def test_it_runs_once(env):
     assert not _role_has(env, "Guards", "search.view")
 
 
+def test_listing_explains_runs_recorded_before_what_was_stored(env):
+    shipped = em.MIGRATIONS[0]
+    em._save(env.db, {shipped.id: {"permission": shipped.permission, "ran_at": "2026-12-01T00:00:00Z",
+                                   "changes": []}})
+    env.db.commit()
+    [entry] = em.listing(env.db)
+    assert entry["what"] == shipped.what
+
+
 def test_a_migration_waits_for_its_permission(env):
     later = EnforcementMigration(id="test-missing", permission="not.yet", what="x")
     after = EnforcementMigration(id="test-after", permission="search.view", what="x",
@@ -189,6 +198,8 @@ def test_strip_keeps_the_admin_role_only(env):
     assert not _role_has(env, "Clerks", "users.manage")
     [entry] = em.listing(env.db)
     assert [c["kind"] for c in entry["changes"]] == [em.ROLE_STRIP]
+    # The screen says what the permission now guards.
+    assert entry["what"] == "manage users"
     # Undo puts it back.
     em.revert(env.db, "test-strip")
     assert _role_has(env, "Clerks", "users.manage")
@@ -239,6 +250,31 @@ def test_routes_list_and_revert_for_a_superuser(env, monkeypatch):
                            headers=_auth()).status_code == 404
 
 
-def test_nothing_is_shipped_yet_and_ids_are_unique():
+def test_announce_records_who_now_reaches_more_and_undo_takes_it_away(env):
+    """A name that already meant something and now gates more: nothing is
+    changed, every holder but admin is recorded, and undoing one record
+    takes the permission from that role or user."""
+    env.db.add(UserPermissionOverride(user_id=env.users["listed"].id,
+                                      permission_id=env.perms["users.manage"].id, allow=True))
+    env.db.commit()
+    m = EnforcementMigration(id="test-announce", permission="users.manage",
+                             what="manage users", announce=True)
+    em.run_pending(env.db, [m])
+    assert _role_has(env, "Clerks", "users.manage") and _role_has(env, "admin", "users.manage")
+    [entry] = em.listing(env.db)
+    kinds = {(c["kind"], c.get("role") or c.get("user")) for c in entry["changes"]}
+    assert kinds == {(em.ROLE_HOLDS, "Clerks"), (em.USER_HOLDS, "listed")}
+    event = env.db.query(SystemEvent).filter(SystemEvent.event_type == em.EVENT_TYPE).one()
+    assert "Clerks" in event.description and "1 user(s) allowed it directly" in event.description
+    em.revert(env.db, "test-announce")
+    assert not _role_has(env, "Clerks", "users.manage")
+    assert _override(env, "listed", "users.manage") is None
+    assert _role_has(env, "admin", "users.manage")
+
+
+def test_shipped_migrations_have_unique_ids_and_known_permissions():
+    from core.permission_catalogue import NAMES
+
     ids = [m.id for m in em.MIGRATIONS]
     assert len(ids) == len(set(ids))
+    assert all(m.permission in NAMES for m in em.MIGRATIONS)

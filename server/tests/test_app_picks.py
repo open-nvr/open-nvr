@@ -88,6 +88,12 @@ def world(monkeypatch):
     role = Role(name="r")
     s.add(role)
     s.flush()
+    # The camera picker needs apps.view (RBAC P3).
+    from models import Permission, RolePermission
+    perm = Permission(name="apps.view", description="apps.view")
+    s.add(perm)
+    s.flush()
+    s.add(RolePermission(role_id=role.id, permission_id=perm.id))
     admin = User(username="admin", email="a@x", hashed_password="x",
                  role_id=role.id, is_superuser=True, is_active=True)
     viewer = User(username="viewer", email="v@x", hashed_password="x",
@@ -115,6 +121,9 @@ def world(monkeypatch):
                            manifest_json=_manifest(app_id, provides), config_json={}))
     s.commit()
     ids = {"gate": gate.id, "yard": yard.id, "lobby": lobby.id}
+    # Permission checks read these after the session closes.
+    for u in (admin, viewer):
+        _ = u.role.permissions, u.permission_overrides, u.extra_roles
     s.close()
 
     app = FastAPI()

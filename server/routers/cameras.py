@@ -50,7 +50,7 @@ from core.camera_source import SOURCE_PUBLISHER, is_publisher
 from core.config import _host_is_internal, settings
 from core.database import get_db, release
 from core.logging_config import camera_logger
-from core.permissions import RequireCamera, RequirePermission
+from core.permissions import RequireCamera, RequirePermission, RequirePersonPermission
 from models import (
     Camera,
     CameraConfig,
@@ -797,11 +797,14 @@ def get_cameras(
     # or no_location for cameras with none. Missing = every location.
     location: str | None = Query(None, max_length=100),
     no_location: bool = False,
+    # The Cameras page's group filter: the cameras of one camera group
+    # (All cameras: no narrowing). Missing = every group.
+    group_id: int | None = None,
     # The Cameras page's All / Active / Inactive switch. Given, it replaces
     # active_only (kept for every older caller).
     status: Literal["all", "active", "inactive"] | None = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
     request: Request = None,
 ):
     """Get list of cameras (user's own cameras + permitted cameras; superusers see all).
@@ -841,6 +844,17 @@ def get_cameras(
     place = camera_location_filter(location, no_location)
     if place is not None:
         query = query.filter(place)
+    if group_id is not None:
+        from models import CameraGroup, CameraGroupMember
+        from services.camera_groups import ALL_KEY
+
+        group = db.get(CameraGroup, group_id)
+        if group is None:
+            query = query.filter(Camera.id.in_([-1]))
+        elif group.key != ALL_KEY:
+            members = db.query(CameraGroupMember.camera_id).filter(
+                CameraGroupMember.group_id == group_id)
+            query = query.filter(Camera.id.in_(members))
     # Counted before the status filter: the switch shows all three numbers.
     # NULL is_active reads as active, as everywhere else.
     by_state = dict(
@@ -988,7 +1002,7 @@ def get_cameras_by_ip(
     ip_address: str,
     active_only: bool = True,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
     request: Request = None,
 ):
     """Get all cameras for a specific IP address (user's own cameras + permitted cameras; superusers see all)."""
@@ -1020,49 +1034,27 @@ def get_cameras_by_ip(
             ip_address=request.client.host if request and request.client else None,
         )
     else:
-        # Get own cameras
-        own_query = db.query(Camera).filter(
-            and_(Camera.ip_address == ip_address, Camera.owner_id == current_user.id),
-            Camera.deleted_at.is_(None),
-        )
-        if active_only:
-            own_query = own_query.filter(Camera.is_active == True)
-        own_cameras = own_query.all()
+        # The cameras they may see (a grant or a role's every-camera tier).
+        from services.camera_scope import visible_camera_ids
 
-        # Get permitted cameras
-        permitted_subq = (
-            db.query(CameraPermission.camera_id)
-            .filter(
-                and_(
-                    CameraPermission.user_id == current_user.id,
-                    CameraPermission.can_view == True,
-                )
-            )
-            .subquery()
-        )
+        scope = visible_camera_ids(db, current_user)
         permitted_query = db.query(Camera).filter(
-            and_(Camera.ip_address == ip_address, Camera.id.in_(permitted_subq)),
-            Camera.deleted_at.is_(None),
+            Camera.ip_address == ip_address, Camera.deleted_at.is_(None),
         )
+        if scope is not None:
+            permitted_query = permitted_query.filter(Camera.id.in_(scope or {-1}))
         if active_only:
             permitted_query = permitted_query.filter(Camera.is_active == True)
         permitted_cameras = permitted_query.all()
 
-        # Merge unique cameras by id
-        seen = set()
-        cameras = []
-        for c in own_cameras + permitted_cameras:
-            if c.id not in seen:
-                seen.add(c.id)
-                cameras.append(c)
+        cameras = permitted_cameras
 
         camera_logger.log_action(
             "camera.list_by_ip_success_user",
             user_id=current_user.id,
-            message=f"User retrieved {len(cameras)} cameras for IP {ip_address} ({len(own_cameras)} owned, {len(permitted_cameras)} permitted)",
+            message=f"User retrieved {len(cameras)} cameras for IP {ip_address} ({len(permitted_cameras)} granted)",
             extra_data={
                 "camera_count": len(cameras),
-                "own_count": len(own_cameras),
                 "permitted_count": len(permitted_cameras),
                 "ip_address": ip_address,
             },
@@ -1298,7 +1290,7 @@ def camera_import_job(job_id: str, current_user: User = Depends(require_cameras_
 def get_camera_locations(
     active_only: bool = True,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Every Location among the cameras the caller can see, with how many
     cameras each has, for the Cameras page's Location filter. Spellings that
@@ -1340,14 +1332,19 @@ def get_deleted_cameras(
 ):
     """List binned (soft-deleted) cameras — the Deleted Cameras page.
 
-    Superusers see every binned camera, other users only their own. These
+    Superusers see every binned camera, other users those they may see
+    (their history outlives the camera). These
     cameras can never be edited or reactivated; their recordings remain
     playable (via the returned ``path``) until retention removes them, and a
     superuser can purge them permanently via the hard-delete endpoint.
     """
     query = db.query(Camera).filter(Camera.deleted_at.isnot(None))
     if not current_user.is_superuser:
-        query = query.filter(Camera.owner_id == current_user.id)
+        from services.camera_scope import visible_camera_ids
+
+        scope = visible_camera_ids(db, current_user)
+        if scope is not None:
+            query = query.filter(Camera.id.in_(scope or {-1}))
     cameras = query.order_by(Camera.deleted_at.desc()).all()
 
     items = [
@@ -1369,7 +1366,7 @@ def get_deleted_cameras(
 def camera_used_by(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """The apps that picked this camera — read-only, for the camera page.
 
@@ -1393,7 +1390,7 @@ def camera_used_by(
 def get_camera(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
     request: Request = None,
 ):
     """Get camera by ID (owner, superuser, or permitted users)."""
@@ -2265,6 +2262,12 @@ async def hard_delete_camera(
     # before that cleanup existed.
     from services.skill_assignments import release_camera_claims
     release_camera_claims(db, camera_id)
+    # Its place in camera groups and on roles: explicit, as SQLite enforces
+    # ON DELETE CASCADE only when asked to.
+    from models import CameraGroupMember, RoleCameraAccess
+
+    db.query(CameraGroupMember).filter(CameraGroupMember.camera_id == camera_id).delete()
+    db.query(RoleCameraAccess).filter(RoleCameraAccess.camera_id == camera_id).delete()
     db.delete(camera)
     db.commit()
 
@@ -2309,7 +2312,8 @@ def _assignable_camera(
     db: Session = Depends(get_db),
 ) -> Camera:
     """The camera, when the requester may give access to it: a superuser,
-    its owner, or a holder of cameras.assign who manages it (#1154)."""
+    the person who added it while they manage it, or a holder of
+    cameras.assign who manages it (#1154)."""
     from services.camera_grants import may_assign
 
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -2366,8 +2370,8 @@ def list_camera_permissions(
     camera: Camera = Depends(_assignable_camera),
     db: Session = Depends(get_db),
 ):
-    """Every grant on a camera — who may view it, who may manage it —
-    with the owner listed first. The same gate as assigning; the
+    """Every grant on a camera — who may view it, who may manage it; the
+    person who added it is flagged ``is_owner``. The same gate as assigning; the
     assignment API was write-only before this, so an
     admin could grant but never audit."""
     rows = (
@@ -2377,19 +2381,15 @@ def list_camera_permissions(
         .order_by(User.username.asc())
         .all()
     )
+    # owner_id only records who added the camera; their access is the
+    # grant row like anyone else's, flagged so the dialog can say so.
     out: list[CameraPermissionEntry] = []
-    if camera.owner_id is not None:
-        owner = db.query(User).filter(User.id == camera.owner_id).first()
-        out.append(CameraPermissionEntry(
-            user_id=camera.owner_id, username=owner.username if owner else None,
-            can_view=True, can_manage=True, can_hear=True, is_owner=True))
     for perm, username in rows:
-        if perm.user_id == camera.owner_id:
-            continue
         out.append(CameraPermissionEntry(
             user_id=perm.user_id, username=username,
             can_view=bool(perm.can_view), can_manage=bool(perm.can_manage),
-            can_hear=perm.can_hear is not False, is_owner=False))
+            can_hear=perm.can_hear is not False,
+            is_owner=perm.user_id == camera.owner_id))
     return out
 
 
@@ -2432,7 +2432,7 @@ def check_camera_permission(
     camera_id: int,
     require_manage: bool = False,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Check if current user has permission to view/manage a camera."""
     from models import Camera as _Cam
@@ -2452,7 +2452,7 @@ def check_camera_permission(
 async def get_camera_mediamtx_status(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(RequirePermission("cameras.view")),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Get MediaMTX status for a camera including recording configuration."""
     from services.mediamtx_admin_service import MediaMtxAdminService
@@ -2883,7 +2883,7 @@ def stream_urls(
 async def get_camera_stats(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     """Health numbers for one camera: stream up, bitrate, detection fps,
     inference time, skipped frames, recording state, days of footage kept.

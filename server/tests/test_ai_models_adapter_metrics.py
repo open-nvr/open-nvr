@@ -109,6 +109,8 @@ ROLLUP = {
 class _StubUser:
     id = 1
     username = "tester"
+    # The route needs ai.view (RBAC P3); a superuser holds it.
+    is_superuser = True
 
 
 class _StubKaiCService:

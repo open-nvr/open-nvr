@@ -22,7 +22,7 @@ Handles camera creation, updates, and management.
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from core.camera_source import SOURCE_PUBLISHER, is_publisher
@@ -128,6 +128,15 @@ class CameraService:
 
                 db.add(db_camera)
                 db.flush()  # Flush to get ID, commit handled by begin_nested exit
+
+                # Adding a camera gives its creator an ordinary view+manage
+                # grant (owner_id only records who added it). An
+                # administrator can take it away like any other grant.
+                db.add(CameraPermission(
+                    user_id=owner_id, camera_id=db_camera.id,
+                    can_view=True, can_manage=True,
+                ))
+                db.flush()
 
                 camera_logger.log_action(
                     "camera.service_create_success",
@@ -436,7 +445,7 @@ class CameraService:
 
     @staticmethod
     def get_camera_by_id(db: Session, camera_id: int, user_id: int) -> Camera | None:
-        """Get camera by ID (only if user owns it or is superuser)."""
+        """Get camera by ID (only if the user may view it: a grant or superuser)."""
         camera = (
             db.query(Camera)
             .filter(Camera.id == camera_id, Camera.deleted_at.is_(None))
@@ -445,9 +454,7 @@ class CameraService:
         if not camera:
             return None
 
-        # Check ownership (superusers can access all cameras)
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user.is_superuser and camera.owner_id != user_id:
+        if not CameraService.user_has_permission(db, camera_id, user_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not enough permissions to access this camera",
@@ -464,9 +471,7 @@ class CameraService:
         if not db_camera:
             return None
 
-        # Check ownership
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user.is_superuser and db_camera.owner_id != user_id:
+        if not CameraService.user_has_permission(db, camera_id, user_id, require_manage=True):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not enough permissions to update this camera",
@@ -495,9 +500,7 @@ class CameraService:
         if not db_camera:
             return False
 
-        # Check ownership
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user.is_superuser and db_camera.owner_id != user_id:
+        if not CameraService.user_has_permission(db, camera_id, user_id, require_manage=True):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not enough permissions to delete this camera",
@@ -517,7 +520,7 @@ class CameraService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Camera not found"
             )
 
-        # Owner, a can_manage grant, or superuser (the route checks first).
+        # A can_manage grant or superuser (the route checks first).
         if not CameraService.user_has_permission(db, camera_id, user_id, require_manage=True):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -534,7 +537,12 @@ class CameraService:
     def user_has_permission(
         db: Session, camera_id: int, user_id: int, require_manage: bool = False
     ) -> bool:
-        """Check if user has permission to view or manage a camera."""
+        """Check if user has permission to view or manage a camera: the
+        camera layer of services.camera_scope (a grant, a role's
+        every-camera tier, or superuser). Owning a camera gives nothing by
+        itself; its creator holds an ordinary view+manage grant."""
+        from services.camera_scope import can_manage_camera, can_view_camera
+
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             return False
@@ -543,18 +551,5 @@ class CameraService:
         camera = db.query(Camera).filter(Camera.id == camera_id).first()
         if not camera:
             return False
-        if camera.owner_id == user_id:
-            return True
-        perm = (
-            db.query(CameraPermission)
-            .filter(
-                and_(
-                    CameraPermission.camera_id == camera_id,
-                    CameraPermission.user_id == user_id,
-                )
-            )
-            .first()
-        )
-        if not perm:
-            return False
-        return perm.can_manage if require_manage else perm.can_view
+        check = can_manage_camera if require_manage else can_view_camera
+        return check(db, user, camera_id)

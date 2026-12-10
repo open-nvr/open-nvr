@@ -32,7 +32,7 @@ import { appsService } from '../services/appsService'
 import { trialRequestHref } from '../lib/featureLinks'
 import { INSTALL_RETRY_NOTE, RETRY_WATCH_ENDED_NOTE, lastAttemptText, nextInstallPoll } from '../lib/installRetry'
 import { ExtendedTrialLink, StartTrialButton, TrialDaysLeft } from '../components/TrialControls'
-import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { copyText } from '../lib/copyText'
 import { ServerIdLine } from '../components/ServerIdLine'
 import { extractApiError } from '../lib/apiError'
@@ -827,11 +827,10 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
   const queryClient = useQueryClient()
   const { showSuccess } = useSnackbar()
   const params = app.manifest?.params ?? []
-  // Site-wide params are superuser-only on the server; anyone else may
+  // Site-wide params need apps.manage on the server; anyone else may
   // draw/edit only the per-camera entries of cameras they manage (the
   // server merges those into the stored config and refuses the rest).
-  const { user: me } = useAuth()
-  const isAdmin = !!me?.is_superuser
+  const isAdmin = usePermissions().hasPermission('apps.manage')
   const canEditParam = (p: ManifestParam) => isAdmin || p.per_camera === true
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(params.map((p) => [p.name, initialFormValue(p, app.config)]))
@@ -2141,11 +2140,13 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
   const confirm = useConfirm()
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
-  // Enable/disable is a site decision (superuser-only on the server;
-  // uninstall keeps its own apps.install permission); everyone can open
-  // Configure for their cameras' zones.
-  const { user: me } = useAuth()
-  const isAdmin = !!me?.is_superuser
+  // Enable/disable, licence, network and overlay are site decisions
+  // (apps.manage on the server; uninstall keeps its own apps.install);
+  // everyone can open Configure for their cameras' zones. Actions need
+  // apps.actions.
+  const { hasPermission } = usePermissions()
+  const isAdmin = hasPermission('apps.manage')
+  const canAct = hasPermission('apps.actions')
   const [uninstallPollActive, setUninstallPollActive] = useState(false)
   const [uninstallNote, setUninstallNote] = useState<string | null>(null)
   // One-click removal was refused (off, not permitted, or not a catalog
@@ -2384,7 +2385,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
           <Link to={verticalFor(app.manifest)?.to ?? `/app-catalog/${app.id}`}>
             <Button variant="outline"><Settings2 size={14} /> Open &amp; configure</Button>
           </Link>
-          {manifestActions.map((a) => (
+          {canAct && manifestActions.map((a) => (
             <Button
               key={a.name}
               variant="outline"

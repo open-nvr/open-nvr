@@ -60,7 +60,9 @@ CATALOGUE: tuple[CataloguePermission, ...] = (
     _p("recordings.view", "Recordings", "Play back and export recordings", "view"),
     _p("recordings.manage", "Recordings", "Recording schedule, storage and retention", "admin"),
     _p("recordings.pause", "Recordings", "Pause recording", "admin"),
+    _p("recordings.approve", "Recordings", "Approve footage exports and deletions", "admin"),
     _p("events.create", "Recordings", "Create and end manual events", "admin"),
+    _p("search.view", "Recordings", "Search visits, people and journeys", "view"),
     # Alerts
     _p("alerts.view", "Alerts", "See alarms", "view"),
     _p("alerts.sound", "Alerts", "Hear alarm sounds", "view"),
@@ -77,6 +79,7 @@ CATALOGUE: tuple[CataloguePermission, ...] = (
     _p("apps.view", "Apps", "Browse the App Catalog and installed apps", "view"),
     _p("apps.actions", "Apps", "Trigger app actions", "admin"),
     _p("apps.install", "Apps", "Install and uninstall apps", "admin"),
+    _p("apps.manage", "Apps", "Enable, disable and configure apps", "admin"),
     _p("workflows.view", "Workflows", "See workflows and their runs", "view"),
     _p("workflows.manage", "Workflows", "Create, edit and switch workflows", "admin"),
     _p("workflows.approve", "Workflows", "Answer workflow approvals", "admin"),
