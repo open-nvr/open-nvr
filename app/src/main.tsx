@@ -153,8 +153,10 @@ function lazyRoute(element: React.ReactNode) {
 // The same sign-in and MFA gate for every protected page; `children` stand in
 // for the app shell (the bare display route below).
 function ProtectedShell({ children }: { children?: React.ReactNode }) {
-  const { user, loading } = useAuth()
-  if (loading) return <div className="p-4 text-sm">Loading…</div>
+  const { user, checking } = useAuth()
+  // Only the start-up check: a sign-in also sets loading, and unmounting the
+  // form below would lose what it shows next (a session conflict, a lockout).
+  if (checking) return <div className="p-4 text-sm">Loading…</div>
   if (!user) return <Login />
   // The enrolment screen, for an account the site requires MFA of (an older
   // server sends no mfa_required: required). The provider owns MFA for SSO.
