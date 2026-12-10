@@ -63,9 +63,7 @@
   "recordings.manage",
   "recordings.pause",
   "roles.manage",
-  "roles.view",
-  "users.manage",
-  "users.view"
+  "roles.view"
  ],
  "public": [
   "GET /.well-known/jwks.json",

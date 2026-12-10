@@ -108,6 +108,7 @@ from routers import (
     system_update,
     tours,
     users,
+    delegation as delegation_router,
     webrtc,
     window_settings,
     device_firewall,
@@ -1170,6 +1171,7 @@ app.include_router(mfa_router.router, prefix=settings.api_prefix)
 app.include_router(sso.router, prefix=settings.api_prefix)
 app.include_router(auth_settings.router, prefix=settings.api_prefix)
 app.include_router(users.router, prefix=settings.api_prefix)
+app.include_router(delegation_router.router, prefix=settings.api_prefix)
 app.include_router(cameras.router, prefix=settings.api_prefix)
 app.include_router(camera_settings.router, prefix=settings.api_prefix)
 app.include_router(internal_camera_agent.router, prefix=settings.api_prefix)
