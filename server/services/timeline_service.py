@@ -201,6 +201,13 @@ def zone_filter(zone_id: int):
                text.like(f"%, {z}]"), text.like(f"%, {z},%"))
 
 
+#: When a visit stopped overlapping time: its end, or its start when it has
+#: no end (instantaneous, or still open). ``started_at`` is NOT NULL, so
+#: this is never NULL. Indexed by ix_events_end: the expression must stay
+#: identical to that index's or the planner cannot use it.
+ENDS_AT = _func.coalesce(TimelineEvent.ended_at, TimelineEvent.started_at)
+
+
 def _events_query(
     db: Session,
     *,
@@ -311,11 +318,14 @@ def _events_query(
         q = q.filter(TimelineEvent.started_at < to)
     if from_ is not None:
         # Overlap: an event with an end must end at/after `from`; an
-        # instantaneous event (no end) must start at/after `from`.
-        q = q.filter(
-            ((TimelineEvent.ended_at.isnot(None)) & (TimelineEvent.ended_at >= from_))
-            | ((TimelineEvent.ended_at.is_(None)) & (TimelineEvent.started_at >= from_))
-        )
+        # instantaneous event (no end) must start at/after `from`. That is
+        # exactly ENDS_AT >= from, written as ONE expression so it can use
+        # ix_events_end.
+        # The two-armed OR it replaces matched the same rows and no index
+        # could serve it, so every window query scanned the whole table:
+        # "person in the last 10 minutes" read all 758k visits on a live
+        # site to return none (#1223).
+        q = q.filter(ENDS_AT >= from_)
     return q
 
 
