@@ -21,6 +21,7 @@ import { Shield, ShieldPlus } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { Modal } from '../../components/Modal'
@@ -57,7 +58,12 @@ export function RolesManager() {
   const [editing, setEditing] = useState<Role | null>(null)
   const [form, setForm] = useState<RoleForm>({ name: '', description: '' })
 
-  const canAdmin = !!me?.is_superuser
+  const { hasPermission, hasAnyPermission } = usePermissions()
+  // Reading roles: roles.view (or the rights that give people roles);
+  // creating, renaming, deleting: roles.manage. The server refuses a role a
+  // delegated administrator holds or that someone above them holds.
+  const canAdmin = hasAnyPermission('roles.view', 'roles.manage', 'permissions.manage', 'users.manage')
+  const canManage = hasPermission('roles.manage')
 
   useEffect(() => {
     if (!canAdmin) return
@@ -153,7 +159,7 @@ export function RolesManager() {
   }
 
   if (!canAdmin) {
-    return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
+    return <div className="text-sm text-[var(--warn)]">{me?.is_superuser ? t('admin.only') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
   }
 
   return (
@@ -164,7 +170,7 @@ export function RolesManager() {
           <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }}>
             {[10, 20, 50].map(n => <option key={n} value={n}>{n}/page</option>)}
           </select>
-          <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={startCreate}>{t('admin.addRole')}</button>
+          {canManage && <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={startCreate}>{t('admin.addRole')}</button>}
         </div>
       </div>
 
@@ -249,10 +255,10 @@ export function RolesManager() {
                 <td className="p-2">{r.name}</td>
                 <td className="p-2">{r.description || ''}</td>
                 <td className="p-2 space-x-2">
-                  <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(r)}>{t('admin.edit')}</button>
+                  {canManage && <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(r)}>{t('admin.edit')}</button>}
                   {r.key
                     ? <span className="text-xs text-[var(--text-dim)]" title={t('admin.builtinRoleHint')}>{t('admin.builtinRole')}</span>
-                    : <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => onDelete(r)}>{t('admin.delete')}</button>}
+                    : canManage && <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => onDelete(r)}>{t('admin.delete')}</button>}
                 </td>
               </tr>
             ))}

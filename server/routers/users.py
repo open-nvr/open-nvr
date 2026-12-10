@@ -154,6 +154,9 @@ def get_current_user_permissions(
     return {
         "permissions": effective_permissions(current_user, catalogue),
         "is_superuser": bool(current_user.is_superuser),
+        # users.*, roles.* and permissions.manage only act for a
+        # non-superuser while delegated administration is on.
+        "delegated_admin": delegation.enabled(db),
     }
 
 

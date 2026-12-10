@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
 
@@ -37,7 +38,11 @@ export function PermissionsManager() {
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null)
   const [assignedIds, setAssignedIds] = useState<number[]>([])
 
-  const canAdmin = !!me?.is_superuser
+  const { hasPermission, hasAnyPermission } = usePermissions()
+  // Reading a role's permissions: roles.view (or neighbours); changing
+  // them: permissions.manage. The server refuses giving what you lack.
+  const canAdmin = hasAnyPermission('roles.view', 'roles.manage', 'permissions.manage', 'users.manage')
+  const canEdit = hasPermission('permissions.manage')
 
   const selectedRole = useMemo(() => roles.find(r => r.id === selectedRoleId) || null, [roles, selectedRoleId])
 
@@ -103,7 +108,7 @@ export function PermissionsManager() {
   }
 
   if (!canAdmin) {
-    return <div className="text-sm text-[var(--warn)]">{t('admin.onlyPermissions')}</div>
+    return <div className="text-sm text-[var(--warn)]">{me?.is_superuser ? t('admin.onlyPermissions') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
   }
 
   return (
@@ -115,7 +120,7 @@ export function PermissionsManager() {
           <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={selectedRoleId ?? ''} onChange={(e) => setSelectedRoleId(Number(e.target.value))}>
             {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
-          <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>
+          {canEdit && <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
         </div>
       </div>
 
@@ -124,7 +129,7 @@ export function PermissionsManager() {
       <div className="grid grid-cols-2 gap-3 text-sm">
         {permissions.map(p => (
           <label key={p.id} className="flex items-center gap-2 border border-[var(--border)] bg-[var(--panel-2)] p-2">
-            <input type="checkbox" className="accent-[var(--accent)]" checked={assignedIds.includes(p.id)} onChange={() => toggle(p.id)} />
+            <input type="checkbox" className="accent-[var(--accent)]" checked={assignedIds.includes(p.id)} onChange={() => toggle(p.id)} disabled={!canEdit} />
             <div>
               <div className="font-medium">{p.name}</div>
               <div className="text-[var(--text-dim)]">{p.description || ''}</div>
