@@ -264,3 +264,100 @@ def test_nearest_pose_respects_the_tolerance():
     assert rv.nearest_pose(p, times, T0 + timedelta(seconds=9)) is p[1]
     assert rv.nearest_pose(p, times, T0 + timedelta(seconds=5)) is None
     assert rv.nearest_pose([], [], T0) is None
+
+
+# ── the mission report ────────────────────────────────────────────────
+
+
+def mission(cam, *, before=3, flying=11, after=3, start=T0):
+    """Parked, then armed and flying north, then disarmed: one pose a second."""
+    t = start
+    for i in range(before + flying + after):
+        armed = before <= i < before + flying
+        k = min(max(i - before, 0), flying - 1)
+        vpc.apply_pose_event(pose(f"cam{cam}", t, lat=17.6 + k * 0.0001, rel=20.0 + k,
+                                  armed=armed, mode="AUTO" if armed else "LOITER"))
+        t += timedelta(seconds=1)
+
+
+def test_the_last_flight_is_found_from_arm_to_disarm(db):
+    s, _u, cams = db
+    cam = cams["hall"].id
+    mission(cam)                                                        # an earlier flight
+    mission(cam, start=T0 + timedelta(minutes=10), flying=6)            # the last one
+    start, end = rv.last_flight(s, cam, T0 + timedelta(minutes=20))
+    assert start == T0 + timedelta(minutes=10, seconds=3)
+    assert end == T0 + timedelta(minutes=10, seconds=9)                 # first pose after disarm
+    assert rv.last_flight(s, cam, T0 + timedelta(days=2)) is None       # nothing in 24 h
+
+
+def test_a_vehicle_still_flying_reports_up_to_now(db):
+    s, _u, cams = db
+    cam = cams["hall"].id
+    mission(cam, after=0)
+    start, end = rv.last_flight(s, cam, T0 + timedelta(minutes=1))
+    assert (start, end) == (T0 + timedelta(seconds=3), T0 + timedelta(seconds=13))
+
+
+def test_the_report_is_the_last_flight_with_its_findings(db):
+    s, users, cams = db
+    cam = cams["hall"].id
+    mission(cam)
+    detection(s, cam, T0 + timedelta(seconds=8))                        # during the flight
+    detection(s, cam, T0 + timedelta(seconds=1), label="car")           # before take-off
+    got = rv.mission_report(s, users["alice"], cam, None, None,
+                            now=T0 + timedelta(minutes=5))
+    assert got["flight"] is True and got["vehicle"] == "survey-drone"
+    assert got["summary"]["poses"] == 12 and 105 < got["summary"]["distance_m"] < 115
+    assert got["findings"]["labels"] == {"person": 1}
+    assert got["findings"]["findings"][0]["where"]["rel_alt_m"] == 25.0
+
+
+def test_the_html_report_is_self_contained_and_escaped(db, tmp_path, monkeypatch):
+    import services.evidence_store as es
+    s, users, cams = db
+    cam = cams["hall"].id
+    mission(cam)
+    jpg = tmp_path / "e.jpg"
+    jpg.write_bytes(b"\\xff\\xd8fakejpeg")
+    monkeypatch.setattr(es, "resolve_evidence", lambda rel: jpg)
+    detection(s, cam, T0 + timedelta(seconds=8), label="<script>x</script>",
+              evidence_path="ab/e.jpg")
+    admin = models.User(username="root", email="r@x", hashed_password="x",
+                        role_id=users["alice"].role_id, is_superuser=True)
+    s.add(admin)
+    s.commit()
+    resp = run(rv.vehicle_report(cam, start=T0, end=T0 + timedelta(seconds=20), format="html",
+                                 db=s, user=admin))
+    page = resp.body.decode()
+    assert resp.headers["content-security-policy"].startswith("default-src 'none'")
+    assert "<svg" in page and "<polyline" in page and "&lt;script&gt;" in page
+    assert "<script>" not in page and "http" not in page.split("<body>")[1]
+    assert "data:image/jpeg;base64," in page
+    # Without recordings.view, no pictures.
+    plain = run(rv.vehicle_report(cam, start=T0, end=T0 + timedelta(seconds=20),
+                                  format="html", db=s, user=users["alice"])).body.decode()
+    assert "data:image/jpeg" not in plain and "&lt;script&gt;" in plain
+
+
+def test_an_rov_report_draws_depth_when_there_is_no_position(db):
+    from services.mission_report import render_html
+    s, users, cams = db
+    cam = cams["hall"].id
+    for i in range(10):
+        vpc.apply_pose_event(pose(f"cam{cam}", T0 + timedelta(seconds=i), lat=None, lon=None,
+                                  kind="underwater", depth_m=float(i), rel=-float(i)))
+    report = rv.mission_report(s, users["alice"], cam, T0, T0 + timedelta(seconds=20))
+    assert report["summary"]["max_depth_m"] == 9.0 and report["summary"]["distance_m"] == 0
+    page = render_html(report)
+    assert 'aria-label="Depth over time"' in page and "9.0 m deep" in page
+
+
+def test_someone_elses_report_is_not_found(db):
+    from fastapi import HTTPException
+    s, users, cams = db
+    mission(cams["lot"].id)
+    with pytest.raises(HTTPException) as e:
+        run(rv.vehicle_report(cams["lot"].id, start=None, end=None, format="json", db=s,
+                              user=users["alice"]))
+    assert e.value.status_code == 404
