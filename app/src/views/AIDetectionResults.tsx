@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation, useDateFormat } from '../i18n'
 import { extractApiError } from '../lib/apiError'
 import { useConfirm } from '../components/ui/ConfirmDialog'
@@ -100,7 +101,10 @@ export function AIDetectionResults() {
   const { t } = useTranslation()
   const confirm = useConfirm()
   const fmt = useDateFormat()
-  const { user, token } = useAuth()
+  const { token } = useAuth()
+  // Deleting follows the server's rule: results of cameras the account
+  // manages (the bulk delete is scoped to those cameras server-side).
+  const { canManageCamera, managesAnyCamera } = usePermissions()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -456,7 +460,7 @@ export function AIDetectionResults() {
           >
             {t('detection.refresh')}
           </button>
-          {user?.is_superuser && (
+          {managesAnyCamera && (
             <button
               onClick={() => handleDeleteOld(7)}
               className="px-3 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-sm"
@@ -627,7 +631,7 @@ export function AIDetectionResults() {
                       {fmt.dateTime(result.created_at)}
                     </td>
                     <td className="p-3 text-center">
-                      {user?.is_superuser && (
+                      {canManageCamera(result.camera_id) && (
                         <button
                           onClick={() => handleDelete(result.id)}
                           className="px-2 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-xs"

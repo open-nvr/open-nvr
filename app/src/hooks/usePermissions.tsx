@@ -35,6 +35,8 @@ type PermissionsState = {
   permissions: string[]
   isSuperuser: boolean
   delegatedAdmin: boolean
+  /** Cameras the account may configure; null = every camera. */
+  manageableCameraIds: number[] | null
   loading: boolean
   error: string | null
 }
@@ -43,6 +45,11 @@ type PermissionsContextType = PermissionsState & {
   hasPermission: (permission: string) => boolean
   hasAnyPermission: (...permissions: string[]) => boolean
   hasAllPermissions: (...permissions: string[]) => boolean
+  /** Whether the account may configure this camera (the server's per-camera
+   *  manage rule, services/camera_scope). */
+  canManageCamera: (cameraId: number | null | undefined) => boolean
+  /** Whether the account may configure at least one camera. */
+  managesAnyCamera: boolean
   refresh: () => Promise<void>
 }
 
@@ -64,6 +71,7 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
     permissions: [],
     isSuperuser: false,
     delegatedAdmin: false,
+    manageableCameraIds: [],
     loading: true,
     error: null,
   })
@@ -76,7 +84,7 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   const fetchPermissions = useCallback(async () => {
     if (!token) {
       loadedFor.current = null
-      setState({ permissions: [], isSuperuser: false, delegatedAdmin: false, loading: false, error: null })
+      setState({ permissions: [], isSuperuser: false, delegatedAdmin: false, manageableCameraIds: [], loading: false, error: null })
       return
     }
     lastFetch.current = Date.now()
@@ -90,6 +98,10 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
         permissions: data.permissions || [],
         isSuperuser: data.is_superuser || false,
         delegatedAdmin: data.delegated_admin || false,
+        // Absent (an older server): only a superuser counts as managing all.
+        manageableCameraIds: data.manageable_camera_ids === undefined
+          ? (data.is_superuser ? null : [])
+          : data.manageable_camera_ids,
         loading: false,
         error: null,
       })
@@ -151,6 +163,16 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
     [hasPermission]
   )
 
+  const canManageCamera = useCallback(
+    (cameraId: number | null | undefined) => {
+      if (state.isSuperuser || state.manageableCameraIds === null) return true
+      return cameraId != null && state.manageableCameraIds.includes(Number(cameraId))
+    },
+    [state.isSuperuser, state.manageableCameraIds]
+  )
+  const managesAnyCamera = state.isSuperuser || state.manageableCameraIds === null
+    || state.manageableCameraIds.length > 0
+
   // Every alarm sound on every page checks this (lib/alarmSound). Only a
   // known answer changes it: while loading the last one stands.
   useEffect(() => {
@@ -164,9 +186,11 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
       hasPermission,
       hasAnyPermission,
       hasAllPermissions,
+      canManageCamera,
+      managesAnyCamera,
       refresh: fetchPermissions,
     }),
-    [state, hasPermission, hasAnyPermission, hasAllPermissions, fetchPermissions]
+    [state, hasPermission, hasAnyPermission, hasAllPermissions, canManageCamera, managesAnyCamera, fetchPermissions]
   )
 
   return <PermissionsContext.Provider value={value}>{children}</PermissionsContext.Provider>

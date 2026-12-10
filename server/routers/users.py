@@ -149,14 +149,20 @@ def get_current_user_permissions(
     catalogue the user holds by the one rule (core.permission_rule), so the
     dashboard never has to interpret a wildcard itself."""
     from core.permission_rule import effective_permissions
+    from services.camera_scope import manageable_camera_ids
 
     catalogue = [p.name for p in db.query(Permission).all()]
+    managed = manageable_camera_ids(db, current_user)
     return {
         "permissions": effective_permissions(current_user, catalogue),
         "is_superuser": bool(current_user.is_superuser),
         # users.*, roles.* and permissions.manage only act for a
         # non-superuser while delegated administration is on.
         "delegated_admin": delegation.enabled(db),
+        # The cameras the user may configure (camera_scope, the rule the
+        # per-camera routes apply); null = every camera. The dashboard
+        # shows per-camera actions by it rather than by superuser.
+        "manageable_camera_ids": None if managed is None else sorted(managed),
     }
 
 
