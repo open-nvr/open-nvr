@@ -462,7 +462,7 @@ async def _authenticate_request(request: Request, db: Session) -> User | None:
 @router.get("/schedule")
 async def get_schedule(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Get recording schedule settings."""
     row = _get_or_init(db, "recordings_schedule", RecordingScheduleSettings())
@@ -480,7 +480,7 @@ async def get_schedule(
 async def update_schedule(
     payload: RecordingScheduleSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Update recording schedule settings."""
     row = _get_or_init(db, "recordings_schedule", RecordingScheduleSettings())
@@ -493,7 +493,7 @@ async def update_schedule(
 @router.get("/storage")
 async def get_storage(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Get recording storage settings."""
     row = _get_or_init(db, "recordings_storage", RecordingStorageSettings())
@@ -567,7 +567,7 @@ async def _sync_storage_to_mediamtx(db: Session, effective_path: str) -> dict:
 async def update_storage(
     payload: RecordingStorageSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Update recording storage settings and sync to MediaMTX.
 
@@ -626,7 +626,7 @@ async def update_storage(
 @router.get("/retention")
 async def get_retention(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Get recording retention settings."""
     row = _get_or_init(db, "recordings_retention", RecordingRetentionSettings())
@@ -659,7 +659,7 @@ async def get_retention(
 async def update_retention(
     payload: RecordingRetentionSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Update recording retention settings."""
     row = _get_or_init(db, "recordings_retention", RecordingRetentionSettings())
