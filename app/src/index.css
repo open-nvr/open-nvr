@@ -376,3 +376,53 @@ select:not([multiple], [size]) {
 @media (prefers-reduced-motion: reduce) {
   .tour-fade-out { animation-duration: 1ms; }
 }
+
+/* Video volume slider (VideoControls): a thick track filled to --vol and a
+   round handle that stays visible next to the pointer. */
+.vc-volume {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 1.25rem;
+  background: transparent;
+  cursor: default;
+}
+.vc-volume::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, #fff 0 var(--vol, 0%), rgb(255 255 255 / 0.28) var(--vol, 0%) 100%);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
+}
+.vc-volume::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.28);
+}
+.vc-volume::-moz-range-progress {
+  height: 6px;
+  border-radius: 9999px;
+  background: #fff;
+}
+.vc-volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.7);
+}
+.vc-volume::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.7);
+}
+.vc-volume:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.8);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
