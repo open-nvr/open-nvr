@@ -15,6 +15,7 @@ import os
 import secrets
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from cryptography.fernet import Fernet
 
@@ -112,7 +113,8 @@ def test_non_owner_without_grant_denied():
 
 
 def test_non_owner_with_grant_allowed():
-    db = FakeSession(cameras=[], grant_result=object())  # a CameraPermission row
+    grant = SimpleNamespace(can_view=True, can_manage=False, can_hear=None)  # a CameraPermission row
+    db = FakeSession(cameras=[], grant_result=grant)
     assert _can_view_camera(FakeUser(5), FakeCamera(9, owner_id=2), db)
 
 
