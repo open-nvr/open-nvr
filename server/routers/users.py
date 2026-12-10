@@ -648,43 +648,29 @@ def _permissions_view(db: Session, target: User) -> dict:
     """Every catalogue permission for ``target``: whether they hold it and
     why (``superuser``, ``override:allow``, ``override:deny``, ``role:<name>``
     or ``none``), with the override in force, if any."""
-    from core.permission_rule import (
-        WILDCARD,
-        holds,
-        overrides,
-        role_permission_names,
-        roles_of,
-    )
-
-    def _giving_role(name: str) -> str:
-        """The first role (primary first) that gives ``name``."""
-        for r in roles:
-            names = {p.name for p in r.permissions or []}
-            if name in names:
-                return r.name
-        for r in roles:
-            if WILDCARD in {p.name for p in r.permissions or []}:
-                return r.name
-        return target.role_name or ""
+    from core.permission_rule import explain, overrides, roles_of
 
     own = overrides(target)
     roles = roles_of(target)
-    from_role = role_permission_names(target)
     out = []
     for perm in db.query(Permission).order_by(Permission.name).all():
         name = perm.name
-        if target.is_superuser:
+        # One rule (core.permission_rule.explain), in the words the dashboard
+        # reads. A full_access deny cancelling a role's wildcard reads as
+        # "none": no role or override gives the permission itself.
+        decision = explain(target, name)
+        if decision.source == "superuser":
             source = "superuser"
-        elif name in own and not (name == WILDCARD and own[name]):
-            source = "override:allow" if own[name] else "override:deny"
-        elif name in from_role or (WILDCARD in from_role and own.get(WILDCARD) is not False):
-            source = f"role:{_giving_role(name)}"
+        elif decision.source == "override":
+            source = "override:allow" if decision.allowed else "override:deny"
+        elif decision.source in ("role", "wildcard"):
+            source = f"role:{decision.roles[0]}"
         else:
             source = "none"
         out.append({
             "name": name,
             "description": perm.description,
-            "effective": holds(target, name),
+            "effective": decision.allowed,
             "source": source,
             "override": ({True: "allow", False: "deny"}[own[name]] if name in own else "inherit"),
         })

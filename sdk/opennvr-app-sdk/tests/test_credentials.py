@@ -22,6 +22,7 @@ def _isolated_key_file(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENNVR_APP_KEY_FILE", str(tmp_path / "app.key"))
     monkeypatch.delenv("OPENNVR_APP_KEY", raising=False)
     monkeypatch.delenv("OPENNVR_INTERNAL_API_KEY", raising=False)
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(tmp_path / "no-token"))
     yield
 
 
@@ -112,6 +113,46 @@ def test_registration_adopts_the_issued_key_then_uses_it(monkeypatch):
     url, headers = app._config_poll_target()
     assert url.endswith("/api/v1/apps/my-app/config")
     assert headers["X-Internal-Api-Key"] == "oak_my-app_" + "e" * 32
+
+
+def test_a_mounted_bootstrap_token_registers_instead_of_the_site_key(monkeypatch, tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("boot-token\n", encoding="ascii")
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(token_file))
+    fake = _FakePost([
+        (200, {"id": "my-app", "api_key": "oak_my-app_" + "f" * 32}),
+        (200, {"id": "my-app"}),
+    ])
+    monkeypatch.setattr(contract_mod.httpx, "post", fake)
+    app = _app()
+    assert app.register_with_opennvr() is True
+    first = fake.calls[0]
+    assert first["headers"] == {"X-OpenNVR-Plugin-Token": "boot-token"}
+    assert first["json"]["wants_key"] is True
+    # With its own key the token is not sent again.
+    assert app.register_with_opennvr() is True
+    assert fake.calls[1]["headers"]["X-Internal-Api-Key"] == "oak_my-app_" + "f" * 32
+
+
+def test_a_core_that_refuses_the_token_gets_the_site_key(monkeypatch, tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("boot-token", encoding="ascii")
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(token_file))
+    fake = _FakePost([(401, {}), (200, {"id": "my-app", "api_key": "oak_my-app_" + "g" * 32})])
+    monkeypatch.setattr(contract_mod.httpx, "post", fake)
+    app = _app()
+    assert app.register_with_opennvr() is True
+    assert [c["headers"].get("X-OpenNVR-Plugin-Token") for c in fake.calls] == ["boot-token", None]
+    assert fake.calls[1]["headers"]["X-Internal-Api-Key"] == "site-secret"
+    assert app.credentials.has_app_key
+
+
+def test_an_empty_or_missing_token_file_is_no_token(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(tmp_path / "missing"))
+    assert creds_mod.bootstrap_token() is None
+    (tmp_path / "empty").write_text("  ", encoding="ascii")
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(tmp_path / "empty"))
+    assert creds_mod.bootstrap_token() is None
 
 
 def test_a_credential_built_before_registration_still_sends_the_app_key(monkeypatch):

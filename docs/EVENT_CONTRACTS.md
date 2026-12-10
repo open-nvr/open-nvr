@@ -461,7 +461,8 @@ moves: one contract for robots, drones and ROVs.
 Core persists the poses as the vehicle camera's track (30-day
 retention) and places that camera's detections by the nearest pose:
 `GET /api/v1/vehicles`, `/vehicles/{camera_id}/track` and
-`/vehicles/{camera_id}/findings` (`server/routers/vehicles.py`).
+`/vehicles/{camera_id}/findings`, and a mission report of the last
+flight, `/vehicles/{camera_id}/report` (`server/routers/vehicles.py`).
 
 `payload`:
 

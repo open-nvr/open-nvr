@@ -96,6 +96,35 @@ def get_camera_or_403(
     return camera
 
 
+class RequireCamera:
+    """Dependency: the ``camera_id`` path parameter's camera, if the caller
+    reaches it at ``tier`` (services.camera_scope.require_camera). Pair it
+    with ``RequirePermission`` for the action: both layers apply.
+
+        camera: Camera = Depends(RequireCamera("manage"))
+    """
+
+    def __init__(self, tier: str = "view", *, include_binned: bool = False):
+        from services.camera_scope import TIERS
+
+        if tier not in TIERS:
+            raise ValueError(f"unknown camera tier {tier!r}")
+        self.tier = tier
+        self.include_binned = include_binned
+        self.__name__ = f"require_camera[{tier}]"
+
+    def __call__(
+        self,
+        camera_id: int,
+        current_user: User = Depends(get_current_active_user),
+        db: Session = Depends(get_db),
+    ) -> Camera:
+        from services.camera_scope import require_camera
+
+        return require_camera(db, current_user, camera_id, self.tier,
+                              include_binned=self.include_binned)
+
+
 def user_has_permission(user: User, permission_name: str) -> bool:
     """True if ``user`` holds ``permission_name``. Superusers and roles with the
     ``full_access`` wildcard hold every permission; otherwise the named

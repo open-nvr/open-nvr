@@ -41,7 +41,7 @@ from core.auth import (
 from core.config import settings
 from core.database import get_db
 from core.logging_config import auth_logger
-from models import PasswordPolicy, Role, User
+from models import PasswordPolicy, User
 from schemas import (
     FirstTimeSetupCheckResponse,
     FirstTimeSetupRequest,
@@ -301,7 +301,9 @@ async def register_user(
             status_code=403,
             detail="Self-service registration is disabled on this server; "
                    "ask an administrator for an account")
-    viewer = db.query(Role).filter(Role.name == "viewer").first()
+    from core.roles import VIEWER, by_key
+
+    viewer = by_key(db, VIEWER)
     if not viewer:
         raise HTTPException(status_code=400, detail="Viewer role is not set up")
     user_create = UserCreate(

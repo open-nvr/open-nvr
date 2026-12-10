@@ -583,9 +583,9 @@ def _internal_api_key() -> str:
 
 
 class PluginBootstrap:
-    """A plugin's first registration with its bootstrap token
-    (services/pro_features.py): it may register the one app id core's
-    feature table names for it, and is given its own key. Nothing else."""
+    """A registration with an app's bootstrap token
+    (services/pro_features.py): it may register the one app id the token
+    was written for, and is given that app's key. Nothing else."""
 
     def __init__(self, token: str) -> None:
         self.token = token
@@ -1053,13 +1053,18 @@ async def register_app(
 
     feature_app = any(f.app_id == str(manifest["id"]) for f in FEATURES.values())
     existing = db.query(InstalledApp).filter(InstalledApp.id == str(manifest["id"])).first()
-    # A plugin's bootstrap token registers only the app id core's feature
-    # table names for it, only while that app holds no key (its first start,
-    # or after an administrator revoked its key), and is no identity after.
-    if isinstance(principal, PluginBootstrap):
+    # A bootstrap token registers only the app id it was written for.
+    # A feature plugin's does so only while that app holds no key (its
+    # first start, or after an administrator revoked its key), and is no
+    # identity after. A catalog app's may also ask for a fresh key: most
+    # app containers keep no key across a recreate, and before the token
+    # they asked for one with the site key, which any app could present
+    # for any other.
+    via_bootstrap = isinstance(principal, PluginBootstrap)
+    if via_bootstrap:
         if not bootstrap_token_ok(str(manifest["id"]), principal.token):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid plugin token")
-        if existing is not None and existing.api_key_hash:
+        if feature_app and existing is not None and existing.api_key_hash:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                 detail="This plugin already has its key; an administrator can revoke it")
         principal = None
@@ -1159,6 +1164,7 @@ async def register_app(
     registered_by = (
         f"user:{principal.username}" if isinstance(principal, User)
         else f"app:{principal.app_id}" if isinstance(principal, AppPrincipal)
+        else f"bootstrap:{app_id}" if via_bootstrap
         else "service:internal-api-key"
     )
     write_audit_log(

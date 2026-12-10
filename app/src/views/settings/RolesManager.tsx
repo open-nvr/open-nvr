@@ -28,6 +28,8 @@ import { Modal } from '../../components/Modal'
 type Role = {
   id: number
   name: string
+  // Set on the built-in roles (admin, operator, viewer): they cannot be deleted.
+  key?: string | null
   description?: string
   created_at?: string
   updated_at?: string | null
@@ -248,7 +250,9 @@ export function RolesManager() {
                 <td className="p-2">{r.description || ''}</td>
                 <td className="p-2 space-x-2">
                   <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(r)}>{t('admin.edit')}</button>
-                  <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => onDelete(r)}>{t('admin.delete')}</button>
+                  {r.key
+                    ? <span className="text-xs text-[var(--text-dim)]" title={t('admin.builtinRoleHint')}>{t('admin.builtinRole')}</span>
+                    : <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => onDelete(r)}>{t('admin.delete')}</button>}
                 </td>
               </tr>
             ))}
