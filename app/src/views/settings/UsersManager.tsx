@@ -109,6 +109,7 @@ export function UsersManager() {
   // Another user's authenticator apps (admin view).
   const [mfaUser, setMfaUser] = useState<User | null>(null)
   const [permsUser, setPermsUser] = useState<User | null>(null)
+  const [permsOwnOnly, setPermsOwnOnly] = useState(false)
   const [camsUser, setCamsUser] = useState<User | null>(null)
   const [expiryUser, setExpiryUser] = useState<User | null>(null)
 
@@ -533,6 +534,7 @@ export function UsersManager() {
       {permsUser && (
         <UserPermissionsDialog
           user={permsUser}
+          ownOnly={permsOwnOnly}
           onClose={() => setPermsUser(null)}
           onChanged={async () => {
             const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
@@ -609,7 +611,7 @@ export function UsersManager() {
                       type="button"
                       className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--accent)]/15 text-[var(--text)] border border-transparent hover:border-[var(--accent)] cursor-pointer underline decoration-dotted underline-offset-2"
                       title={t('userPerms.badgeHelp')}
-                      onClick={() => { setPermsUser(u); setError(null) }}
+                      onClick={() => { setPermsOwnOnly(true); setPermsUser(u); setError(null) }}
                       data-testid={`user-overrides-${u.id}`}
                     >
                       {t('userPerms.badge', { count: u.permission_override_count ?? 0 })}
@@ -638,7 +640,7 @@ export function UsersManager() {
                 <td className="p-2 space-x-2">
                   {canTouch(u) && <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(u)}>{t('admin.edit')}</button>}
                   {!u.is_superuser && (
-                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userPerms.openHelp')} onClick={() => { setPermsUser(u); setError(null) }} data-testid={`user-perms-${u.id}`}>{t('userPerms.open')}</button>
+                    <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userPerms.openHelp')} onClick={() => { setPermsOwnOnly(false); setPermsUser(u); setError(null) }} data-testid={`user-perms-${u.id}`}>{t('userPerms.open')}</button>
                   )}
                   {!u.is_superuser && (
                     <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" title={t('userCams.openHelp')} onClick={() => { setCamsUser(u); setError(null) }} data-testid={`user-cams-${u.id}`}>{t('userCams.open')}</button>

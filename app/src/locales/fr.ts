@@ -1679,6 +1679,7 @@ export const translations: TranslationCatalog = {
   'userPerms.save': 'Enregistrer',
   'userPerms.saving': 'Enregistrement…',
   'userPerms.badge': '+{{count}} permissions propres',
+  'userPerms.ownOnly': 'Seulement les permissions réglées pour cet utilisateur ({{count}})',
   'userPerms.badgeHelp': 'Permissions réglées pour cet utilisateur seul, au-delà de son rôle. Cliquez pour les voir ou les modifier.',
   'userRoles.extra': 'Rôles supplémentaires',
   'userRoles.extraHelp': 'L’utilisateur a aussi toutes les permissions de ces rôles. Les permissions réglées pour lui seul l’emportent toujours.',

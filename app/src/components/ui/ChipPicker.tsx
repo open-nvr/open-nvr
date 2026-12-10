@@ -51,7 +51,11 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
     setQuery('')
     inputRef.current?.focus()
   }
-  const remove = (id: number) => onChange(value.filter((v) => v !== id))
+  const remove = (id: number) => {
+    onChange(value.filter((v) => v !== id))
+    // Keep focus in the box, so Escape and typing still go to the picker.
+    inputRef.current?.focus()
+  }
 
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, Math.max(matches.length - 1, 0))) }
