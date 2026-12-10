@@ -769,6 +769,17 @@ class TimelineEvent(Base):
         # filtered against every row the class ever produced, which for
         # "person" is most of the table (migration c1d2e3f4a5b6).
         Index("ix_events_label_start", "label", "started_at"),
+        # The other end of a time window. A visit overlaps [from, to) when it
+        # starts before `to` and ENDS at/after `from`, its end being
+        # coalesce(ended_at, started_at) (timeline_service.ENDS_AT). Nothing
+        # indexed that, and started_at has no lower bound in an overlap
+        # query, so every window query scanned the table (#1223). One plain
+        # btree serves class, camera and fleet-wide windows alike: the
+        # recent end of the range is where the operator asks, and a rare
+        # class is already served by ix_events_label. Declared here, not
+        # only in the migration, so a fresh install (create_all, then
+        # stamp head) gets it too.
+        Index("ix_events_end", text("coalesce(ended_at, started_at)")),
         # One visit = one (camera, track, start): ingest retries are
         # idempotent. NULLs (alarm/alert rows) never collide by SQL semantics.
         Index("uq_events_visit", "camera_id", "track_id", "started_at",
@@ -1890,6 +1901,12 @@ class InstalledApp(Base):
     # proxy, on top of what its catalog listing declared
     # (services/app_egress.py). A JSON list of host rules.
     egress_allow = Column(JSON, nullable=True)
+    # What this app was approved to do on the apps bus beyond the base set
+    # (services/nats_users.py): {"scopes": [...], "families": [...]}. Set at
+    # first registration from the manifest; a later manifest that asks for
+    # more waits for a superuser's approval. NULL = from before approvals
+    # (the manifest's own asks stand).
+    approved_scopes = Column(JSON, nullable=True)
     # Licensed apps (manifest ``entitlement: license_key``): the key the
     # administrator entered, Fernet-encrypted at rest and never returned;
     # and the app's own verdict on it (services/app_entitlements.py).
@@ -1971,6 +1988,36 @@ class AppInstallIntent(Base):
     requested_by = Column(String(100), nullable=True)
     requested_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class VehiclePose(Base):
+    """Where a vehicle carrying a camera was: one ``vehicle.pose.v1`` from
+    the bus (a drone or ROV over MAVLink, a robot over ROS 2). Written by
+    ``services/vehicle_pose_consumer.py``; read as the camera's track, and
+    to say where each of its detections was seen. Retention: the consumer
+    prunes rows older than 30 days."""
+
+    __tablename__ = "vehicle_poses"
+    __table_args__ = (Index("ix_vehicle_poses_cam_ts", "camera_id", "ts"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    # The vehicle's camera, parsed from the handle ("cam7" -> 7): a track
+    # is scoped like everything else the camera recorded.
+    camera_id = Column(Integer, nullable=False)
+    vehicle = Column(String(64), nullable=False)
+    kind = Column(String(16), nullable=False)
+    ts = Column(DateTime(timezone=True), nullable=False)
+    lat = Column(Float, nullable=True)
+    lon = Column(Float, nullable=True)
+    alt_m = Column(Float, nullable=True)
+    rel_alt_m = Column(Float, nullable=True)
+    depth_m = Column(Float, nullable=True)
+    heading_deg = Column(Float, nullable=True)
+    ground_speed_mps = Column(Float, nullable=True)
+    fix = Column(String(8), nullable=False, default="none")
+    armed = Column(Boolean, nullable=False, default=False)
+    mode = Column(String(32), nullable=True)
+    battery_pct = Column(Integer, nullable=True)
 
 
 class OccupancySample(Base):

@@ -177,6 +177,15 @@ class CuratedApp:
     # the org's CI for ghcr.io/open-nvr images, no known signer otherwise
     # (see signing.expected_signer).
     signer: Signer | None = None
+    # ``edge: true``: the app has a page on a host port, published by its
+    # ``<id>-edge`` forwarder (the app's own network cannot publish one).
+    # Started with the app and removed with it.
+    edge: bool = False
+
+
+def edge_service_name(app_id: str) -> str:
+    """App id -> its LAN forwarder's compose service (``attendly-edge``)."""
+    return f"{app_id}-edge"
 
 
 def load_curated_index(path: str | Path) -> dict[str, CuratedApp]:
@@ -220,6 +229,7 @@ def load_curated_index(path: str | Path) -> dict[str, CuratedApp]:
             image_digest=digest if isinstance(digest, str) else None,
             requires_adapters=adapters,
             signer=parse_signer(entry.get("signing")),
+            edge=entry.get("edge") is True,
         )
     return index
 
@@ -379,6 +389,7 @@ def build_up_argv(
     intent: Intent,
     *,
     adapters: tuple[str, ...] = (),
+    edge: bool = False,
     compose_files: tuple[str, ...] = DEFAULT_COMPOSE_FILES,
     profile: str = DEFAULT_PROFILE,
 ) -> list[str]:
@@ -413,7 +424,7 @@ def build_up_argv(
     """
     services = [EGRESS_PROXY_SERVICE] + [
         adapter_service_name(a) for a in (adapters or ())
-    ] + [intent.id]
+    ] + [intent.id] + ([edge_service_name(intent.id)] if edge else [])
     return _compose_base(compose_files, profile) + [
         "up", "-d", "--no-recreate", *services,
     ]
@@ -439,6 +450,7 @@ def build_down_argv(
     intent: Intent,
     *,
     release_adapters: tuple[str, ...] = (),
+    edge: bool = False,
     compose_files: tuple[str, ...] = DEFAULT_COMPOSE_FILES,
     profile: str = DEFAULT_PROFILE,
 ) -> list[str]:
@@ -446,7 +458,8 @@ def build_down_argv(
     the app service plus any of its adapters whose refcount dropped to
     zero (decision 7: uninstall RELEASES, and the last release removes;
     an adapter another installed app still requires is never listed)."""
-    services = [intent.id] + [
+    # The forwarder first: it holds the app's host port.
+    services = ([edge_service_name(intent.id)] if edge else []) + [intent.id] + [
         adapter_service_name(a) for a in (release_adapters or ())
     ]
     return _compose_base(compose_files, profile) + ["rm", "-s", "-f", *services]
@@ -584,7 +597,7 @@ def reconcile_intent(
                     logger.error("app %r: %s", intent.id, why)
                     return "failed", why
         argv = build_up_argv(
-            intent, adapters=curated.requires_adapters,
+            intent, adapters=curated.requires_adapters, edge=curated.edge,
             compose_files=compose_files, profile=profile,
         )
         result = runner(argv, override or None)
@@ -622,6 +635,7 @@ def reconcile_intent(
         )
         argv = build_down_argv(
             intent, release_adapters=release,
+            edge=bool(curated and curated.edge),
             compose_files=compose_files, profile=profile,
         )
         # No image override on teardown — ``rm`` doesn't resolve the image.

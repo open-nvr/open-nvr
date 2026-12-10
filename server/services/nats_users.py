@@ -103,9 +103,44 @@ def _alert_token(value: str) -> str:
     return cleaned or "unknown"
 
 
-def app_permissions(app_id: str, manifest: dict[str, Any] | None) -> dict[str, list[str]]:
-    """``{"publish": [...], "subscribe": [...]}`` for one app."""
+def requested_scopes(manifest: dict[str, Any] | None) -> list[str]:
+    """The well-formed ``requires_scopes`` of a manifest, in order."""
     manifest = manifest if isinstance(manifest, dict) else {}
+    out: list[str] = []
+    for scope in manifest.get("requires_scopes") or []:
+        text = str(scope).strip()
+        if _SCOPE_RE.match(text) and text not in out:
+            out.append(text)
+    return out
+
+
+def wanted_grants(manifest: dict[str, Any] | None) -> dict[str, list[str]]:
+    """What a manifest asks for on the bus beyond the base set: event
+    scopes to read and event families to publish."""
+    return {"scopes": requested_scopes(manifest), "families": event_families(manifest)}
+
+
+def pending_grants(manifest: dict[str, Any] | None,
+                   approved: dict[str, Any] | None) -> dict[str, list[str]]:
+    """What the manifest asks for that has not been approved. ``approved``
+    None (a row from before approvals) means nothing is pending."""
+    wanted = wanted_grants(manifest)
+    if approved is None:
+        return {"scopes": [], "families": []}
+    return {k: [v for v in wanted[k] if v not in set(approved.get(k) or [])] for k in wanted}
+
+
+def app_permissions(app_id: str, manifest: dict[str, Any] | None,
+                    approved: dict[str, Any] | None = None) -> dict[str, list[str]]:
+    """``{"publish": [...], "subscribe": [...]}`` for one app.
+
+    ``approved`` (``{"scopes": [...], "families": [...]}``) limits the
+    event scopes and published families to what was approved; a widened
+    manifest gets nothing more until someone approves it. None keeps the
+    manifest's own asks (a row from before approvals existed)."""
+    manifest = manifest if isinstance(manifest, dict) else {}
+    ok_scopes = None if approved is None else set(approved.get("scopes") or [])
+    ok_families = None if approved is None else set(approved.get("families") or [])
     subscribe: list[str] = list(BASE_SUBSCRIBE)
     publish: list[str] = list(BASE_PUBLISH)
 
@@ -120,8 +155,10 @@ def app_permissions(app_id: str, manifest: dict[str, Any] | None) -> dict[str, l
             if pattern not in subscribe:
                 subscribe.append(pattern)
 
-    for scope in manifest.get("requires_scopes") or []:
-        m = _SCOPE_RE.match(str(scope).strip())
+    for scope in requested_scopes(manifest):
+        if ok_scopes is not None and scope not in ok_scopes:
+            continue
+        m = _SCOPE_RE.match(scope)
         if m:
             subject = f"opennvr.events.{m.group(1)}.>"
             if subject not in subscribe:
@@ -129,6 +166,8 @@ def app_permissions(app_id: str, manifest: dict[str, Any] | None) -> dict[str, l
 
     publish.append(f"opennvr.alerts.app.{_alert_token(app_id)}.>")
     for family in event_families(manifest):
+        if ok_families is not None and family not in ok_families:
+            continue
         publish.append(f"opennvr.events.{family}.>")
     return {"publish": publish, "subscribe": subscribe}
 
@@ -146,7 +185,8 @@ def render_users_conf(apps: Iterable[Any]) -> str:
         pw = getattr(row, "nats_password_bcrypt", None)
         if not pw or not re.match(r"^[A-Za-z0-9._-]{1,100}$", str(row.id)):
             continue
-        perms = app_permissions(str(row.id), getattr(row, "manifest_json", None))
+        perms = app_permissions(str(row.id), getattr(row, "manifest_json", None),
+                                getattr(row, "approved_scopes", None))
         entries.append(
             "    {\n"
             f"      user: {_q(str(row.id))}\n"

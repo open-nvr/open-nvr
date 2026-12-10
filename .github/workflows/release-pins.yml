@@ -36,6 +36,10 @@ on:
   workflow_run:
     workflows: [publish-images, publish-detect-pipeline]
     types: [completed]
+    # Only publishes that can move a pinned tag: main and release tags (a
+    # tag push's head_branch is the tag name). Feature-branch publishes
+    # used to fire this too, dozens of times a day, for nothing.
+    branches: [main, "v*"]
   workflow_dispatch:
 
 permissions:
