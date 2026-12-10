@@ -21,9 +21,20 @@ import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
 import { setAccountAlarmSound } from '../lib/alarmSound'
 
+/**
+ * Administration permissions act for a non-superuser only while a superuser
+ * has switched delegated administration on (server/services/delegation.py).
+ * With it off the server refuses them, so the dashboard treats them as not
+ * held.
+ */
+export const DELEGATED_PERMISSIONS: ReadonlySet<string> = new Set([
+  'users.view', 'users.manage', 'roles.view', 'roles.manage', 'permissions.manage',
+])
+
 type PermissionsState = {
   permissions: string[]
   isSuperuser: boolean
+  delegatedAdmin: boolean
   loading: boolean
   error: string | null
 }
@@ -42,13 +53,14 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   const [state, setState] = useState<PermissionsState>({
     permissions: [],
     isSuperuser: false,
+    delegatedAdmin: false,
     loading: true,
     error: null,
   })
 
   const fetchPermissions = useCallback(async () => {
     if (!token) {
-      setState({ permissions: [], isSuperuser: false, loading: false, error: null })
+      setState({ permissions: [], isSuperuser: false, delegatedAdmin: false, loading: false, error: null })
       return
     }
     try {
@@ -57,6 +69,7 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
       setState({
         permissions: data.permissions || [],
         isSuperuser: data.is_superuser || false,
+        delegatedAdmin: data.delegated_admin || false,
         loading: false,
         error: null,
       })
@@ -76,28 +89,21 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   const hasPermission = useCallback(
     (permission: string) => {
       if (state.isSuperuser) return true
+      if (DELEGATED_PERMISSIONS.has(permission) && !state.delegatedAdmin) return false
       if (state.permissions.includes('full_access')) return true
       return state.permissions.includes(permission)
     },
-    [state.permissions, state.isSuperuser]
+    [state.permissions, state.isSuperuser, state.delegatedAdmin]
   )
 
   const hasAnyPermission = useCallback(
-    (...permissions: string[]) => {
-      if (state.isSuperuser) return true
-      if (state.permissions.includes('full_access')) return true
-      return permissions.some((p) => state.permissions.includes(p))
-    },
-    [state.permissions, state.isSuperuser]
+    (...permissions: string[]) => permissions.some((p) => hasPermission(p)),
+    [hasPermission]
   )
 
   const hasAllPermissions = useCallback(
-    (...permissions: string[]) => {
-      if (state.isSuperuser) return true
-      if (state.permissions.includes('full_access')) return true
-      return permissions.every((p) => state.permissions.includes(p))
-    },
-    [state.permissions, state.isSuperuser]
+    (...permissions: string[]) => permissions.every((p) => hasPermission(p)),
+    [hasPermission]
   )
 
   // Every alarm sound on every page checks this (lib/alarmSound). Only a
