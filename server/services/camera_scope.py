@@ -60,30 +60,21 @@ def _is_superuser(user) -> bool:
     return bool(getattr(user, "is_superuser", False))
 
 
-def role_wide_tiers(user) -> frozenset[str]:
-    """The tiers ``user``'s roles hold on EVERY camera, including ones added
-    later (``roles.all_cameras_*``, D13): the primary role and any extra
-    roles, combined. A person only, not an API token."""
-    from sqlalchemy.orm.exc import DetachedInstanceError
+def _granted(db: Session, user, tier: str) -> set[int]:
+    """Cameras ``user`` reaches at ``tier`` (view or manage): their own
+    grants, cameras given to one of their roles, and camera groups given to
+    them or a role (the All cameras group: every camera)."""
+    from models import Camera, CameraPermission
+    from services.camera_groups import group_camera_ids, role_camera_ids
 
-    tiers: set[str] = set()
-    try:
-        roles = [getattr(user, "role", None), *(getattr(user, "extra_roles", None) or [])]
-    except DetachedInstanceError:
-        return frozenset()       # roles not loaded: grants only (fails closed)
-    for role in roles:
-        if role is None:
-            continue
-        for tier in ("view", "manage", "hear"):
-            if getattr(role, f"all_cameras_{tier}", False):
-                tiers.add(tier)
-    return frozenset(tiers)
-
-
-def _all_camera_ids(db: Session) -> set[int]:
-    from models import Camera
-
-    return {row[0] for row in db.query(Camera.id).all()}
+    column = CameraPermission.can_view if tier == "view" else CameraPermission.can_manage
+    granted = (
+        db.query(Camera.id)
+        .join(CameraPermission, CameraPermission.camera_id == Camera.id)
+        .filter(CameraPermission.user_id == user.id, column == True)  # noqa: E712
+    )
+    return ({row[0] for row in granted.all()} | role_camera_ids(db, user, tier)
+            | group_camera_ids(db, user, tier))
 
 
 def _token_scoped(owner_scope: set[int] | None, principal) -> set[int] | None:
@@ -97,8 +88,9 @@ def _token_scoped(owner_scope: set[int] | None, principal) -> set[int] | None:
 
 
 def visible_camera_ids(db: Session, user) -> set[int] | None:
-    """Ids of every camera ``user`` may SEE — can_view grants, or every
-    camera for a role with ``all_cameras_view`` — binned cameras included (their history outlives them) — or ``None``
+    """Ids of every camera ``user`` may SEE — can_view grants, cameras and
+    camera groups given to them or their roles (All cameras: every one) —
+    binned cameras included (their history outlives them) — or ``None``
     for a superuser (no restriction).
 
     For an API token: the owner's visible cameras (so an admin-owned token
@@ -112,24 +104,12 @@ def visible_camera_ids(db: Session, user) -> set[int] | None:
         return _token_scoped(visible_camera_ids(db, user.user), user)
     if _is_superuser(user):
         return None
-    if "view" in role_wide_tiers(user):
-        return _all_camera_ids(db)
-    from models import Camera, CameraPermission
-    from services.camera_groups import group_camera_ids
-
-    granted = (
-        db.query(Camera.id)
-        .join(CameraPermission, CameraPermission.camera_id == Camera.id)
-        .filter(CameraPermission.user_id == user.id,
-                CameraPermission.can_view == True)  # noqa: E712
-    )
-    # Camera groups (RBAC P6-1) given to the person or one of their roles.
-    return {row[0] for row in granted.all()} | group_camera_ids(db, user, "view")
+    return _granted(db, user, "view")
 
 
 def manageable_camera_ids(db: Session, user) -> set[int] | None:
     """Ids of every camera ``user`` may CONTROL / configure — can_manage
-    grants, or every camera for a role with ``all_cameras_manage`` — or
+    grants, cameras and camera groups given to them or their roles — or
     ``None`` for a superuser. For an API token: the
     owner's manageable cameras intersected with the token's allow-list."""
     if user is None:
@@ -140,18 +120,7 @@ def manageable_camera_ids(db: Session, user) -> set[int] | None:
         return _token_scoped(manageable_camera_ids(db, user.user), user)
     if _is_superuser(user):
         return None
-    if "manage" in role_wide_tiers(user):
-        return _all_camera_ids(db)
-    from models import Camera, CameraPermission
-    from services.camera_groups import group_camera_ids
-
-    granted = (
-        db.query(Camera.id)
-        .join(CameraPermission, CameraPermission.camera_id == Camera.id)
-        .filter(CameraPermission.user_id == user.id,
-                CameraPermission.can_manage == True)  # noqa: E712
-    )
-    return {row[0] for row in granted.all()} | group_camera_ids(db, user, "manage")
+    return _granted(db, user, "manage")
 
 
 def can_view_camera(db: Session, user, camera_id: int) -> bool:
@@ -172,20 +141,21 @@ TIERS = ("view", "manage", "hear")
 
 class CameraDecision(NamedTuple):
     """Whether a user reaches a camera at a tier, and why: ``superuser``,
-    ``role`` (a role's every-camera tier), ``group`` (a camera group
-    given to the person or a role; ``via`` names it), ``grant``, ``audio_off_for_user`` (a grant that sees but does
-    not hear), ``token_allow_list`` (an API token not listing the camera),
-    or ``none``."""
+    ``role`` (the camera given to one of their roles; ``via`` names it),
+    ``group`` (a camera group given to the person or a role, All cameras
+    included; ``via`` names it), ``grant``, ``audio_off_for_user`` (a grant
+    that sees but does not hear), ``token_allow_list`` (an API token not
+    listing the camera), or ``none``."""
 
     allowed: bool
     source: str
-    #: For ``group``: the camera group's name.
+    #: For ``group`` the camera group's name, for ``role`` the role's.
     via: str = ""
 
 
 def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecision:
-    """The camera layer only: a grant, a role's every-camera tier or
-    superuser, per tier. The
+    """The camera layer only: a grant, a camera or group given to the person
+    or a role, or superuser, per tier. The
     permission for the action (live.view, cameras.manage, ...) is the other
     layer and is checked by the route."""
     if tier not in TIERS:
@@ -202,35 +172,35 @@ def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecis
     if _is_superuser(user):
         return CameraDecision(True, "superuser")
     from models import CameraPermission
-    from services.camera_groups import group_giving
+    from services.camera_groups import group_giving, role_giving
 
-    wide = role_wide_tiers(user)
-    if tier in ("view", "manage") and tier in wide:
-        return CameraDecision(True, "role")
+    def given(t: str) -> CameraDecision | None:
+        """A role or group giving ``t``: the role first, it is narrower."""
+        role = role_giving(db, user, camera.id, t)
+        if role:
+            return CameraDecision(True, "role", role)
+        group = group_giving(db, user, camera.id, t)
+        return CameraDecision(True, "group", group) if group else None
+
     grant = (db.query(CameraPermission)
              .filter(CameraPermission.user_id == user.id,
                      CameraPermission.camera_id == camera.id).first())
     if tier == "manage":
         if grant is not None and bool(grant.can_manage):
             return CameraDecision(True, "grant")
-        group = group_giving(db, user, camera.id, "manage")
-        return CameraDecision(True, "group", group) if group else CameraDecision(False, "none")
+        return given("manage") or CameraDecision(False, "none")
     granted_view = grant is not None and bool(grant.can_view)
     if tier == "view":
         if granted_view:
             return CameraDecision(True, "grant")
-        group = group_giving(db, user, camera.id, "view")
-        return CameraDecision(True, "group", group) if group else CameraDecision(False, "none")
-    # hear: sight first (role, grant or group), then sound (role, group or
+        return given("view") or CameraDecision(False, "none")
+    # hear: sight first (grant, role or group), then sound (role, group or
     # the grant).
-    group_view = group_giving(db, user, camera.id, "view")
-    if not (granted_view or "view" in wide or group_view):
+    if not (granted_view or given("view")):
         return CameraDecision(False, "none")
-    if "hear" in wide:
-        return CameraDecision(True, "role")
-    group_hear = group_giving(db, user, camera.id, "hear")
-    if group_hear:
-        return CameraDecision(True, "group", group_hear)
+    hear = given("hear")
+    if hear:
+        return hear
     if not granted_view:
         return CameraDecision(False, "none")
     if grant.can_hear is False:

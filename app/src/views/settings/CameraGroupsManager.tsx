@@ -16,32 +16,41 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// Camera groups (RBAC P6-1): named sets of cameras ("Floor 2", "Entrances")
-// that roles and people reach per tier, like a grant on every camera in the
-// group, including cameras added to it later. Superusers change them;
-// people who administer access can read them.
+// Camera groups: named sets of cameras ("Floor 2", "Entrances"). This page
+// only makes and edits them; roles and people are given groups on the Roles
+// and Users pages. "All cameras" is built in: it holds every camera,
+// including ones added later, and cannot be changed. Superusers edit;
+// people who administer access can look.
 
 import { useEffect, useMemo, useState } from 'react'
+import { FolderOpen, Lock, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useSnackbar } from '../../components/Snackbar'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { Modal } from '../../components/Modal'
+import { Button } from '../../components/ui'
+import { CameraThumb } from '../../components/live/CameraThumb'
 import { useTranslation } from '../../i18n'
 
-type Tiers = { view: boolean; manage: boolean; hear: boolean }
 type Group = {
   id: number
   name: string
   description?: string | null
+  key?: string | null
+  builtin?: boolean
+  camera_count: number
   cameras: { id: number; name: string }[]
-  roles: ({ role_id: number; role_name: string } & Tiers)[]
-  users: ({ user_id: number; username: string } & Tiers)[]
+  roles: { role_id: number; role_name: string }[]
+  users: { user_id: number; username: string }[]
 }
-const NO_TIERS: Tiers = { view: false, manage: false, hear: false }
-const TIER_KEYS: (keyof Tiers)[] = ['view', 'manage', 'hear']
-const input = 'bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1 text-sm'
+type Cam = { id: number; name: string; location?: string | null }
+type Draft = { id?: number; name: string; description: string; cameraIds: Set<number> }
+
+const iconBtn = 'grid h-8 w-8 place-items-center rounded text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--panel-2)] transition-colors'
+const input = 'w-full bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm'
 
 export function CameraGroupsManager() {
   const { t } = useTranslation()
@@ -51,49 +60,159 @@ export function CameraGroupsManager() {
   const { hasAnyPermission } = usePermissions()
   const canRead = hasAnyPermission('roles.view', 'users.view', 'cameras.assign')
   const canEdit = !!me?.is_superuser
-  const [groups, setGroups] = useState<Group[]>([])
-  const [allCameras, setAllCameras] = useState<{ id: number; name: string }[]>([])
-  const [roles, setRoles] = useState<{ id: number; name: string }[]>([])
-  const [users, setUsers] = useState<{ id: number; username: string }[]>([])
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [groups, setGroups] = useState<Group[] | null>(null)
+  const [cams, setCams] = useState<Cam[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  // The group being edited (name, description, cameras), or a new one.
-  const [draft, setDraft] = useState<{ id: number | null; name: string; description: string; camera_ids: number[] } | null>(null)
-  const [addUserId, setAddUserId] = useState<number | ''>('')
-
-  const tierLabel: Record<keyof Tiers, string> = {
-    view: t('cameraGroups.tier.view'), manage: t('cameraGroups.tier.manage'), hear: t('cameraGroups.tier.hear'),
-  }
+  const [draft, setDraft] = useState<Draft | null>(null)
 
   const load = async () => {
     try {
       const { data } = await apiService.getCameraGroups()
-      setGroups(data.groups || [])
-      if (data.cameras) setAllCameras(data.cameras)
+      setGroups(data.groups ?? [])
+      setCams(data.cameras ?? [])
+      setError(null)
     } catch (e) {
       setError(extractApiError(e, t('cameraGroups.failedLoad')))
     }
   }
+  useEffect(() => { if (canRead) void load() }, [canRead]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!canRead) return
-    void load()
-    if (canEdit) {
-      apiService.getRoles().then(({ data }) => setRoles((data as any).roles ?? data ?? [])).catch(() => undefined)
-      apiService.getUsers({ limit: 500, active_only: true }).then(({ data }) => setUsers(data.users ?? [])).catch(() => undefined)
+  const onDelete = async (g: Group) => {
+    if (!(await confirm({ title: t('cameraGroups.confirmDelete', { name: g.name }), confirmLabel: t('cameraGroups.delete'), danger: true }))) return
+    try {
+      await apiService.deleteCameraGroup(g.id)
+      showSuccess(t('cameraGroups.deleted'))
+      await load()
+    } catch (e) {
+      setError(extractApiError(e, t('cameraGroups.failedSave')))
     }
-  }, [canRead, canEdit])
+  }
 
-  const selected = useMemo(() => groups.find((g) => g.id === selectedId) ?? null, [groups, selectedId])
+  if (!canRead) return <div className="text-sm text-[var(--warn)]">{t('admin.needsPermission', { perm: 'roles.view' })}</div>
 
-  const run = async (fn: () => Promise<unknown>, done: string) => {
+  const givenTo = (g: Group) => {
+    const parts = [
+      g.roles.length ? t('cameraGroups.givenRoles', { count: g.roles.length }) : null,
+      g.users.length ? t('cameraGroups.givenPeople', { count: g.users.length }) : null,
+    ].filter(Boolean)
+    return parts.length ? parts.join(' · ') : '—'
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2 text-sm" data-testid="camera-groups">
+      <div className="flex shrink-0 items-center gap-2">
+        <p className="text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</p>
+        {canEdit && (
+          <Button variant="primary" className="ml-auto shrink-0" onClick={() => setDraft({ name: '', description: '', cameraIds: new Set() })} data-testid="camera-group-add">
+            <Plus size={16} /> {t('cameraGroups.add')}
+          </Button>
+        )}
+      </div>
+      {error && <div className="shrink-0 p-2 border border-[var(--danger)] text-[var(--danger)]">{error}</div>}
+      <div className="min-h-[200px] flex-1 overflow-auto border border-[var(--border)]">
+        <table className="w-full">
+          <thead className="sticky top-0 z-10 bg-[var(--panel-2)] text-left">
+            <tr>
+              <th className="p-2">{t('cameraGroups.name')}</th>
+              <th className="p-2">{t('cameraGroups.description')}</th>
+              <th className="p-2 whitespace-nowrap">{t('cameraGroups.camerasColumn')}</th>
+              <th className="p-2 whitespace-nowrap">{t('cameraGroups.givenTo')}</th>
+              <th className="p-2">{t('admin.actions')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups === null ? (
+              <tr><td colSpan={5} className="p-3 text-[var(--text-dim)]">{t('userPerms.loading')}</td></tr>
+            ) : groups.map((g) => (
+              <tr key={g.id} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]" data-testid={`camera-group-${g.id}`}>
+                <td className="p-2">
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <FolderOpen size={16} className="text-[var(--text-dim)]" /> {g.name}
+                  </span>
+                </td>
+                <td className="p-2 text-[var(--text-dim)]">{g.description || ''}</td>
+                <td className="p-2 whitespace-nowrap">
+                  {g.builtin ? t('access.everyCamera') : t('cameraGroups.cameraCount', { count: g.camera_count })}
+                </td>
+                <td className="p-2 whitespace-nowrap text-[var(--text-dim)]" title={[...g.roles.map((r) => r.role_name), ...g.users.map((u) => u.username)].join(', ')}>{givenTo(g)}</td>
+                <td className="p-2">
+                  {g.builtin ? (
+                    <span className="inline-flex items-center gap-1 px-1 text-xs text-[var(--text-dim)]" title={t('cameraGroups.builtinHint')}>
+                      <Lock size={13} /> {t('admin.builtinRole')}
+                    </span>
+                  ) : canEdit ? (
+                    <div className="flex items-center gap-0.5">
+                      <button type="button" className={iconBtn} title={t('cameraGroups.edit')} aria-label={t('cameraGroups.edit')} data-testid={`camera-group-edit-${g.id}`}
+                        onClick={() => setDraft({ id: g.id, name: g.name, description: g.description ?? '', cameraIds: new Set(g.cameras.map((c) => c.id)) })}>
+                        <Pencil size={16} />
+                      </button>
+                      <button type="button" className={`${iconBtn} !text-[var(--danger)]`} title={t('cameraGroups.delete')} aria-label={t('cameraGroups.delete')} onClick={() => onDelete(g)}>
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {draft && (
+        <GroupEditor
+          draft={draft}
+          cameras={cams}
+          onClose={() => setDraft(null)}
+          onSaved={async (msg) => { setDraft(null); showSuccess(msg); await load() }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Make or edit a group: its name, and its cameras picked from stills. */
+function GroupEditor({ draft, cameras, onClose, onSaved }: {
+  draft: Draft
+  cameras: Cam[]
+  onClose: () => void
+  onSaved: (message: string) => void
+}) {
+  const { t } = useTranslation()
+  const [name, setName] = useState(draft.name)
+  const [description, setDescription] = useState(draft.description)
+  const [picked, setPicked] = useState<Set<number>>(new Set(draft.cameraIds))
+  const [q, setQ] = useState('')
+  const [onlyPicked, setOnlyPicked] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase()
+    return cameras.filter((c) => (!onlyPicked || picked.has(c.id))
+      && (!s || c.name.toLowerCase().includes(s) || (c.location ?? '').toLowerCase().includes(s)))
+  }, [cameras, q, onlyPicked, picked])
+
+  const toggle = (id: number) => setPicked((cur) => {
+    const next = new Set(cur)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+  const allShownPicked = shown.length > 0 && shown.every((c) => picked.has(c.id))
+  const toggleShown = () => setPicked((cur) => {
+    const next = new Set(cur)
+    shown.forEach((c) => { if (allShownPicked) next.delete(c.id); else next.add(c.id) })
+    return next
+  })
+
+  const save = async () => {
+    if (!name.trim()) return
     setBusy(true)
     setError(null)
+    const body = { name: name.trim(), description: description.trim(), camera_ids: Array.from(picked) }
     try {
-      await fn()
-      showSuccess(done)
-      await load()
+      if (draft.id) await apiService.updateCameraGroup(draft.id, body)
+      else await apiService.createCameraGroup(body)
+      onSaved(t('cameraGroups.saved'))
     } catch (e) {
       setError(extractApiError(e, t('cameraGroups.failedSave')))
     } finally {
@@ -101,163 +220,80 @@ export function CameraGroupsManager() {
     }
   }
 
-  const saveDraft = () => {
-    if (!draft || !draft.name.trim()) return
-    const body = { name: draft.name.trim(), description: draft.description.trim(), camera_ids: draft.camera_ids }
-    void run(async () => {
-      if (draft.id == null) {
-        const { data } = await apiService.createCameraGroup(body)
-        setSelectedId(data.id)
-      } else {
-        await apiService.updateCameraGroup(draft.id, body)
-      }
-      setDraft(null)
-    }, t('cameraGroups.saved'))
-  }
-
-  const remove = async (g: Group) => {
-    if (!(await confirm({ title: t('cameraGroups.confirmDelete', { name: g.name }), confirmLabel: t('cameraGroups.delete'), danger: true }))) return
-    void run(async () => { await apiService.deleteCameraGroup(g.id); setSelectedId(null) }, t('cameraGroups.deleted'))
-  }
-
-  const setRoleTier = (g: Group, roleId: number, tiers: Tiers) =>
-    void run(() => apiService.setCameraGroupRole(g.id, roleId, tiers), t('cameraGroups.saved'))
-  const setUserTier = (g: Group, userId: number, tiers: Tiers) =>
-    void run(() => apiService.setCameraGroupUser(g.id, userId, tiers), t('cameraGroups.saved'))
-
-  if (!canRead) return <div className="text-sm text-[var(--warn)]">{t('admin.needsPermission', { perm: 'roles.view' })}</div>
-
-  const tierBoxes = (current: Tiers, onChange: (next: Tiers) => void, testid: string) => (
-    <div className="flex gap-3" data-testid={testid}>
-      {TIER_KEYS.map((k) => (
-        <label key={k} className="flex items-center gap-1">
-          <input type="checkbox" className="accent-[var(--accent)]" checked={current[k]} disabled={!canEdit || busy}
-            onChange={(e) => {
-              const next = { ...current, [k]: e.target.checked }
-              // Hearing needs sight; managing a camera you cannot see is not offered either.
-              if (k === 'view' && !e.target.checked) { next.hear = false; next.manage = false }
-              if ((k === 'hear' || k === 'manage') && e.target.checked) next.view = true
-              onChange(next)
-            }} />
-          {tierLabel[k]}
-        </label>
-      ))}
-    </div>
-  )
-
   return (
-    <div className="space-y-3 text-sm" data-testid="camera-groups">
-      <div className="flex items-center gap-2">
-        <h2 className="text-base font-semibold">{t('cameraGroups.title')}</h2>
-        {canEdit && (
-          <button type="button" className="ml-auto px-2 py-1 bg-[var(--accent)] text-white" disabled={busy}
-            onClick={() => setDraft({ id: null, name: '', description: '', camera_ids: [] })}>
-            {t('cameraGroups.add')}
+    <Modal
+      open
+      title={<span className="font-semibold flex items-center gap-2"><FolderOpen size={18} /> {draft.id ? t('cameraGroups.edit') : t('cameraGroups.add')}</span>}
+      onClose={onClose}
+      widthClassName="w-[calc(100vw-2rem)] max-w-4xl"
+      closeOnBackdrop={false}
+      data-testid="camera-group-editor"
+      footer={
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-[var(--text-dim)]" data-testid="camera-group-picked">{t('cameraGroups.picked', { count: picked.size })}</span>
+          <Button variant="outline" className="ml-auto" onClick={onClose}>{t('admin.cancel')}</Button>
+          <Button variant="primary" onClick={save} disabled={busy || !name.trim()} data-testid="camera-group-save">
+            {busy ? t('userPerms.saving') : t('userPerms.save')}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3 p-1">
+        {error && <div className="p-2 border border-[var(--danger)] text-[var(--danger)] text-sm">{error}</div>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--text-dim)]">{t('cameraGroups.name')} *</span>
+            <input className={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus data-testid="camera-group-name" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--text-dim)]">{t('cameraGroups.description')}</span>
+            <input className={input} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={255} />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[220px] flex-1">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-dim)]" />
+            <input className={`${input} pl-8`} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('cameraGroups.searchCameras')} aria-label={t('cameraGroups.searchCameras')} data-testid="camera-group-search" />
+          </div>
+          <label className="inline-flex items-center gap-1.5 text-[13px]">
+            <input type="checkbox" checked={onlyPicked} onChange={(e) => setOnlyPicked(e.target.checked)} />
+            {t('cameraGroups.onlyPicked')}
+          </label>
+          <button type="button" className="text-[13px] text-[var(--accent)] hover:underline disabled:opacity-50" onClick={toggleShown} disabled={shown.length === 0}>
+            {allShownPicked ? t('cameraGroups.clearShown') : t('cameraGroups.pickShown', { count: shown.length })}
           </button>
-        )}
-      </div>
-      <div className="text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</div>
-      {error && <div className="text-[var(--danger)]">{error}</div>}
-
-      {draft && (
-        <fieldset className="border border-[var(--border)] p-3 space-y-2">
-          <legend className="px-1 font-semibold">{draft.id == null ? t('cameraGroups.add') : t('cameraGroups.edit')}</legend>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-[var(--text-dim)]">{t('cameraGroups.name')}</span>
-              <input className={input} value={draft.name} maxLength={100} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-[var(--text-dim)]">{t('cameraGroups.description')}</span>
-              <input className={input} value={draft.description} maxLength={255} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-            </label>
-          </div>
-          <div className="text-xs text-[var(--text-dim)]">{t('cameraGroups.cameras')}</div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-1 max-h-60 overflow-y-auto">
-            {allCameras.map((c) => (
-              <label key={c.id} className="flex items-center gap-1">
-                <input type="checkbox" className="accent-[var(--accent)]" checked={draft.camera_ids.includes(c.id)}
-                  onChange={(e) => setDraft({ ...draft, camera_ids: e.target.checked ? [...draft.camera_ids, c.id] : draft.camera_ids.filter((id) => id !== c.id) })} />
-                {c.name}
-              </label>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <button type="button" className="px-2 py-1 bg-[var(--accent)] text-white disabled:opacity-50" disabled={busy || !draft.name.trim()} onClick={saveDraft}>{t('admin.save')}</button>
-            <button type="button" className="px-2 py-1 border border-[var(--border)]" onClick={() => setDraft(null)}>{t('common.cancel')}</button>
-          </div>
-        </fieldset>
-      )}
-
-      <div className="flex flex-col md:flex-row gap-3">
-        <ul className="md:w-64 shrink-0 border border-[var(--border)]">
-          {groups.map((g) => (
-            <li key={g.id}>
-              <button type="button" onClick={() => setSelectedId(g.id)}
-                className={`w-full text-left px-2 py-2 ${g.id === selectedId ? 'bg-[var(--panel-2)]' : 'hover:bg-[var(--panel-2)]'}`}>
-                <div className="font-medium">{g.name}</div>
-                <div className="text-xs text-[var(--text-dim)]">{t('cameraGroups.cameraCount', { count: g.cameras.length })}</div>
-              </button>
-            </li>
-          ))}
-          {groups.length === 0 && <li className="p-2 text-[var(--text-dim)]">{t('cameraGroups.none')}</li>}
-        </ul>
-
-        {selected && (
-          <div className="flex-1 min-w-0 space-y-3">
-            <div className="flex items-center gap-2">
-              <h3 className="font-semibold">{selected.name}</h3>
-              {canEdit && (
-                <>
-                  <button type="button" className="ml-auto px-2 py-1 border border-[var(--border)]"
-                    onClick={() => setDraft({ id: selected.id, name: selected.name, description: selected.description ?? '', camera_ids: selected.cameras.map((c) => c.id) })}>
-                    {t('cameraGroups.edit')}
-                  </button>
-                  <button type="button" className="px-2 py-1 border border-[var(--danger)] text-[var(--danger)]" onClick={() => void remove(selected)}>{t('cameraGroups.delete')}</button>
-                </>
-              )}
-            </div>
-            {selected.description && <div className="text-[var(--text-dim)]">{selected.description}</div>}
-            <div>{selected.cameras.map((c) => c.name).join(', ') || <span className="text-[var(--text-dim)]">{t('cameraGroups.noCameras')}</span>}</div>
-
-            <fieldset className="border border-[var(--border)] p-2 space-y-2">
-              <legend className="px-1 font-semibold">{t('cameraGroups.roles')}</legend>
-              {(canEdit ? roles.map((r) => ({ id: r.id, name: r.name })) : selected.roles.map((r) => ({ id: r.role_id, name: r.role_name }))).map((r) => {
-                const cur = selected.roles.find((x) => x.role_id === r.id) ?? NO_TIERS
-                return (
-                  <div key={r.id} className="flex flex-wrap items-center gap-3">
-                    <span className="w-40 truncate">{r.name}</span>
-                    {tierBoxes({ view: cur.view, manage: cur.manage, hear: cur.hear }, (next) => setRoleTier(selected, r.id, next), `group-role-${r.id}`)}
-                  </div>
-                )
-              })}
-            </fieldset>
-
-            <fieldset className="border border-[var(--border)] p-2 space-y-2">
-              <legend className="px-1 font-semibold">{t('cameraGroups.people')}</legend>
-              {selected.users.map((u) => (
-                <div key={u.user_id} className="flex flex-wrap items-center gap-3">
-                  <span className="w-40 truncate">{u.username}</span>
-                  {tierBoxes({ view: u.view, manage: u.manage, hear: u.hear }, (next) => setUserTier(selected, u.user_id, next), `group-user-${u.user_id}`)}
-                </div>
-              ))}
-              {selected.users.length === 0 && <div className="text-[var(--text-dim)]">{t('cameraGroups.noPeople')}</div>}
-              {canEdit && (
-                <div className="flex items-center gap-2">
-                  <select className={input} value={addUserId} onChange={(e) => setAddUserId(e.target.value ? Number(e.target.value) : '')}>
-                    <option value="">{t('cameraGroups.pickPerson')}</option>
-                    {users.filter((u) => !selected.users.some((x) => x.user_id === u.id)).map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
-                  </select>
-                  <button type="button" className="px-2 py-1 border border-[var(--border)] disabled:opacity-50" disabled={addUserId === '' || busy}
-                    onClick={() => { if (addUserId !== '') { setUserTier(selected, addUserId, { view: true, manage: false, hear: false }); setAddUserId('') } }}>
-                    {t('cameraGroups.addPerson')}
-                  </button>
-                </div>
-              )}
-            </fieldset>
+        </div>
+        {cameras.length === 0 ? (
+          <div className="text-sm text-[var(--text-dim)]">{t('cameraGroups.noCamerasAtAll')}</div>
+        ) : shown.length === 0 ? (
+          <div className="text-sm text-[var(--text-dim)]">{t('access.noMatch')}</div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+            {shown.map((c) => {
+              const on = picked.has(c.id)
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => toggle(c.id)}
+                  aria-pressed={on}
+                  className={`group relative overflow-hidden border text-left transition-colors ${on ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]' : 'border-[var(--border)] hover:border-[var(--text-dim)]'}`}
+                  data-testid={`camera-group-cam-${c.id}`}
+                >
+                  <span className="relative block aspect-video bg-[var(--bg-2)]">
+                    <CameraThumb cameraId={c.id} alt={c.name} className="pointer-events-none absolute inset-0" />
+                    <span className={`absolute left-1.5 top-1.5 grid h-5 w-5 place-items-center border text-[12px] font-bold ${on ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-white/80 bg-black/30 text-transparent'}`}>✓</span>
+                  </span>
+                  <span className="block px-2 py-1">
+                    <span className="block truncate text-[13px] font-medium">{c.name}</span>
+                    <span className="block truncate text-xs text-[var(--text-dim)]">{c.location?.trim() || '—'}</span>
+                  </span>
+                </button>
+              )
+            })}
           </div>
         )}
       </div>
-    </div>
+    </Modal>
   )
 }

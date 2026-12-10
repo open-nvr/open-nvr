@@ -22,6 +22,7 @@ def _isolated_key_file(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENNVR_APP_KEY_FILE", str(tmp_path / "app.key"))
     monkeypatch.delenv("OPENNVR_APP_KEY", raising=False)
     monkeypatch.delenv("OPENNVR_INTERNAL_API_KEY", raising=False)
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(tmp_path / "no-token"))
     yield
 
 
@@ -112,6 +113,46 @@ def test_registration_adopts_the_issued_key_then_uses_it(monkeypatch):
     url, headers = app._config_poll_target()
     assert url.endswith("/api/v1/apps/my-app/config")
     assert headers["X-Internal-Api-Key"] == "oak_my-app_" + "e" * 32
+
+
+def test_a_mounted_bootstrap_token_registers_instead_of_the_site_key(monkeypatch, tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("boot-token\n", encoding="ascii")
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(token_file))
+    fake = _FakePost([
+        (200, {"id": "my-app", "api_key": "oak_my-app_" + "f" * 32}),
+        (200, {"id": "my-app"}),
+    ])
+    monkeypatch.setattr(contract_mod.httpx, "post", fake)
+    app = _app()
+    assert app.register_with_opennvr() is True
+    first = fake.calls[0]
+    assert first["headers"] == {"X-OpenNVR-Plugin-Token": "boot-token"}
+    assert first["json"]["wants_key"] is True
+    # With its own key the token is not sent again.
+    assert app.register_with_opennvr() is True
+    assert fake.calls[1]["headers"]["X-Internal-Api-Key"] == "oak_my-app_" + "f" * 32
+
+
+def test_a_core_that_refuses_the_token_gets_the_site_key(monkeypatch, tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("boot-token", encoding="ascii")
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(token_file))
+    fake = _FakePost([(401, {}), (200, {"id": "my-app", "api_key": "oak_my-app_" + "g" * 32})])
+    monkeypatch.setattr(contract_mod.httpx, "post", fake)
+    app = _app()
+    assert app.register_with_opennvr() is True
+    assert [c["headers"].get("X-OpenNVR-Plugin-Token") for c in fake.calls] == ["boot-token", None]
+    assert fake.calls[1]["headers"]["X-Internal-Api-Key"] == "site-secret"
+    assert app.credentials.has_app_key
+
+
+def test_an_empty_or_missing_token_file_is_no_token(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(tmp_path / "missing"))
+    assert creds_mod.bootstrap_token() is None
+    (tmp_path / "empty").write_text("  ", encoding="ascii")
+    monkeypatch.setenv("OPENNVR_APP_BOOTSTRAP_TOKEN_FILE", str(tmp_path / "empty"))
+    assert creds_mod.bootstrap_token() is None
 
 
 def test_a_credential_built_before_registration_still_sends_the_app_key(monkeypatch):
@@ -222,3 +263,42 @@ def test_app_id_from_key():
     assert creds_mod.app_id_from_key("oak_a.b_c_" + "0" * 32) == "a.b_c"     # ids may contain _
     assert creds_mod.app_id_from_key("not-a-key") is None
     assert creds_mod.app_id_from_key(None) is None
+
+
+# ── KAI-C: the app's own key once core says KAI-C takes it ────────────
+
+
+def test_kaic_gets_the_app_key_only_after_core_says_it_takes_it(monkeypatch):
+    from opennvr_app_sdk.client import OpenNVR
+
+    monkeypatch.setenv("OPENNVR_INTERNAL_API_KEY", "site-secret")
+    monkeypatch.delenv("KAIC_API_KEY", raising=False)
+    own = "oak_my-app_" + "k" * 32
+    old_core = _FakePost([(200, {"id": "my-app", "api_key": own,
+                                 "registry": {"server_version": "0.1.4"}})])
+    monkeypatch.setattr(contract_mod.httpx, "post", old_core)
+    app = _app()
+    assert app.register_with_opennvr() is True
+    nvr = OpenNVR("http://core:8000", kaic_url="http://kaic:8100")
+    assert nvr.ai._key == "site-secret"      # an older core: KAI-C knows only the site key
+    new_core = _FakePost([(200, {"id": "my-app", "registry": {"kaic": {"auth": "app_key"}}})])
+    monkeypatch.setattr(contract_mod.httpx, "post", new_core)
+    assert app.register_with_opennvr() is True
+    assert creds_mod.kaic_file().exists()
+    assert nvr.ai._key == own                # asked per call: no new client needed
+    client = nvr.ai._client_for("yolo")
+    assert nvr.ai._client_for("yolo") is client
+    # A core that stops saying so (downgrade) brings the site key back.
+    monkeypatch.setattr(contract_mod.httpx, "post", _FakePost([(200, {"id": "my-app", "registry": {"server_version": "x"}})]))
+    assert app.register_with_opennvr() is True
+    assert nvr.ai._key == "site-secret"
+    assert nvr.ai._client_for("yolo") is not client
+
+
+def test_an_explicit_kaic_key_always_wins(monkeypatch):
+    from opennvr_app_sdk.client import OpenNVR
+
+    monkeypatch.setenv("OPENNVR_APP_KEY", "oak_my-app_" + "m" * 32)
+    creds_mod.store_kaic_takes_app_key(True)
+    assert OpenNVR("http://core:8000", kaic_url="http://k", kaic_api_key="kaic-only").ai._key == "kaic-only"
+    assert OpenNVR("http://core:8000", kaic_url="http://k").ai._key == "oak_my-app_" + "m" * 32
