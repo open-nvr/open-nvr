@@ -60,7 +60,7 @@ import core.auth as core_auth  # noqa: E402
 import services.camera_identity as camera_identity  # noqa: E402
 from core.auth import create_access_token, get_password_hash  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Camera, Permission, Role, RolePermission, User  # noqa: E402
+from models import Camera, CameraPermission, Permission, Role, RolePermission, User  # noqa: E402
 from routers import cameras as cameras_router  # noqa: E402
 from services.mediamtx_admin_service import MediaMtxAdminService  # noqa: E402
 from services.mediamtx_startup_service import MediaMtxStartupService  # noqa: E402
@@ -139,6 +139,11 @@ def env(monkeypatch):
     db.add(manage)
     db.flush()
     db.add(RolePermission(role_id=role.id, permission_id=manage.id))
+    # Reading cameras is gated on cameras.view (RBAC P3).
+    view = Permission(name="cameras.view", description="")
+    db.add(view)
+    db.flush()
+    db.add(RolePermission(role_id=role.id, permission_id=view.id))
     owner = User(mfa_enabled=True, 
         username="owner",
         email="owner@example.com",
@@ -165,6 +170,10 @@ def env(monkeypatch):
         db.add(cam)
         db.commit()
         db.refresh(cam)
+        # Adding a camera grants its creator view+manage, as in production.
+        db.add(CameraPermission(user_id=cam.owner_id, camera_id=cam.id,
+                                can_view=True, can_manage=True))
+        db.commit()
         return cam
 
     client = TestClient(app)

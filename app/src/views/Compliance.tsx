@@ -25,6 +25,7 @@ const ASSESSMENT_URL = 'https://opennvr.org/contact?ref=nvr-889'
 import { apiService } from '../lib/apiService'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { extractApiError } from '../lib/apiError'
+import { usePermissions } from '../hooks/usePermissions'
 import { Card, CardHeader, CardTitle, CardContent, Skeleton } from '../components/ui'
 
 interface ComplianceSummary {
@@ -300,6 +301,10 @@ function SecuritySection({ data }: { data: SecurityCheck | null }) {
 export function Compliance() {
   const fmt = useDateFormat()
   const { t } = useTranslation()
+  // The page needs compliance.view; the access log is a slice of the audit
+  // log, so it shows only with audit.view (RBAC P3).
+  const { hasPermission } = usePermissions()
+  const canSeeAudit = hasPermission('audit.view')
   const [summary, setSummary] = useState<ComplianceSummary | null>(null)
   const [coverage, setCoverage] = useState<RecordingCoverage | null>(null)
   const [accessAudit, setAccessAudit] = useState<AccessAudit | null>(null)
@@ -318,7 +323,9 @@ export function Compliance() {
       const [summaryRes, coverageRes, auditRes] = await Promise.all([
         apiService.getComplianceSummary(),
         apiService.getRecordingCoverage({ days: coverageDays }),
-        apiService.getAccessAudit({ limit: 100, days: auditDays }),
+        canSeeAudit
+          ? apiService.getAccessAudit({ limit: 100, days: auditDays })
+          : Promise.resolve({ data: null }),
       ])
       setSummary(summaryRes.data)
       setCoverage(coverageRes.data)
@@ -338,7 +345,7 @@ export function Compliance() {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [coverageDays, auditDays])
+  }, [coverageDays, auditDays, canSeeAudit])
 
   useEffect(() => {
     fetchData()
@@ -532,6 +539,7 @@ export function Compliance() {
       </Card>
 
       {/* Access Audit Log */}
+      {canSeeAudit && (
       <Card>
         <CardHeader>
           <Activity size={18} />
@@ -607,6 +615,7 @@ export function Compliance() {
           )}
         </CardContent>
       </Card>
+      )}
     </div>
   )
 }

@@ -137,6 +137,9 @@ def env(monkeypatch):
         db.add(c)
         db.flush()
         cams[name] = c.id
+        # Adding a camera grants its creator view+manage, as in production.
+        db.add(CameraPermission(camera_id=c.id, user_id=users[owner].id,
+                                can_view=True, can_manage=True))
     # The guard is granted the gate and nothing else.
     db.add(CameraPermission(camera_id=cams["gate"], user_id=users["guard"].id, can_view=True))
     for cam, kind in ((cams["gate"], "recording_stalled"), (cams["vault"], "recording_degraded")):

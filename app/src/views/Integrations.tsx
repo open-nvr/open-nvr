@@ -18,7 +18,7 @@
 
 import React, { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
-import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useSnackbar } from '../components/Snackbar'
 import { Modal } from '../components/Modal'
 import { Plus, Trash, Settings, Activity, CheckCircle, AlertCircle, Play, Plug } from 'lucide-react'
@@ -43,8 +43,9 @@ const INTEGRATION_TYPES: { value: IntegrationType; label: string }[] = [
 export function Integrations() {
   const { t } = useTranslation()
   const confirm = useConfirm()
-  const { user } = useAuth()
-  const canAdmin = !!user?.is_superuser
+  // Changing integrations needs integrations.manage (RBAC P3); an MQTT one
+  // acting as another user's API token stays theirs or a superuser's.
+  const canAdmin = usePermissions().hasPermission('integrations.manage')
   const { showSuccess, showError } = useSnackbar()
   const [integrations, setIntegrations] = useState<any[]>([])
   const [loading, setLoading] = useState(false)

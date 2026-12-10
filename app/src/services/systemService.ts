@@ -136,4 +136,6 @@ export const systemService = {
     expires_in_days: number | null
   }) => api.post('/api/v1/api-tokens', payload),
   revokeApiToken: (id: number) => api.delete(`/api/v1/api-tokens/${id}`),
+  // After an administrator's reset suspended it (owner only).
+  resumeApiToken: (id: number) => api.post(`/api/v1/api-tokens/${id}/resume`),
 }

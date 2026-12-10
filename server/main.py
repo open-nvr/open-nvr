@@ -33,6 +33,9 @@ from core.config import settings
 # (ONVIF camera control and Suricata intrusion logs/stream were previously open).
 from dependencies import get_current_active_user
 
+# Intrusion-detection logs need network.view (RBAC P3).
+from core.permissions import RequirePermission
+
 # Auto-provision imports
 from core.database import SessionLocal, init_db, mark_schema_ready, schema_ready, wait_for_database
 
@@ -82,6 +85,9 @@ from routers import (
     cloud_providers,
     cloud_streaming,
     compliance,
+    access_report,
+    camera_groups,
+    footage_requests,
     events as events_router,
     firmware as firmware_router,
     integrations,
@@ -91,6 +97,7 @@ from routers import (
     network as network_router,
     guardscan as guardscan_router,
     occupancy as occupancy_router,
+    vehicles as vehicles_router,
     onvif as onvif_router,
     orphaned_recordings,
     password_policy,
@@ -198,6 +205,19 @@ async def lifespan(app: FastAPI):
             db.close()
     except Exception as e:
         main_logger.error(f"Camera uuid backfill failed: {e}", exc_info=True)
+
+    # The built-in All cameras group: a create_all-bootstrapped database
+    # skips the migration that makes it.
+    try:
+        db = SessionLocal()
+        try:
+            from services.camera_groups import ensure_all_group
+
+            ensure_all_group(db)
+        finally:
+            db.close()
+    except Exception as e:
+        main_logger.error(f"All cameras group check failed: {e}", exc_info=True)
 
     # Integration secrets written before they were encrypted at rest are
     # sealed on the next write; do that write now, once, so no plain
@@ -736,6 +756,18 @@ async def lifespan(app: FastAPI):
     spawn_background(background_occupancy_event_consumer(),
                      name="occupancy-event-consumer")
 
+    # Vehicle tracks: consume vehicle.pose.v1 (drones, ROVs, robots) into
+    # the vehicle cameras' tracks (EVENT_CONTRACTS.md). Same posture.
+    async def background_vehicle_pose_consumer():
+        async def _loop():
+            from services.vehicle_pose_consumer import run_consumer_loop
+
+            await run_consumer_loop()
+
+        await run_consumer_forever("Vehicle pose consumer", _loop)
+
+    spawn_background(background_vehicle_pose_consumer(), name="vehicle-pose-consumer")
+
     # Agentic Workflows (RFC #620): app alerts start the workflows they
     # trigger. Same best-effort posture as the consumers above.
     async def background_workflow_engine():
@@ -820,6 +852,18 @@ async def lifespan(app: FastAPI):
         await run_consumer_forever("entity-state publisher", _loop)
 
     spawn_background(background_entity_states(), name="entity-state-publisher")
+
+    # Time-limited access (RBAC P6-4): expired grants, extra roles and
+    # overrides are removed, and audited, within half a minute.
+    async def background_access_expiry():
+        async def _loop():
+            from services.access_expiry import run_forever
+
+            await run_forever()
+
+        await run_consumer_forever("access-expiry sweeper", _loop)
+
+    spawn_background(background_access_expiry(), name="access-expiry-sweeper")
 
     # The camera graph (journey_transition_learning, on by default).
     # learn_transitions had no caller outside its tests, so
@@ -1239,20 +1283,28 @@ app.include_router(skills_router.router, prefix=settings.api_prefix)
 app.include_router(cloud_providers.router, prefix=settings.api_prefix)
 app.include_router(cloud_inference.router, prefix=settings.api_prefix)
 app.include_router(compliance.router, prefix=settings.api_prefix)
+# Who can do what, and why (RBAC P6-2), under audit.view.
+app.include_router(access_report.router, prefix=settings.api_prefix)
+# Named sets of cameras that roles and people reach per tier (RBAC P6-1).
+app.include_router(camera_groups.router, prefix=settings.api_prefix)
+app.include_router(footage_requests.router, prefix=settings.api_prefix)
 
 app.include_router(
     suricata_logs,
     prefix=settings.api_prefix,
-    dependencies=[Depends(get_current_active_user)],
+    # Intrusion-detection logs are network security data (RBAC P3).
+    dependencies=[Depends(RequirePermission("network.view"))],
 )
 app.include_router(
     suricata_stream,
     prefix=settings.api_prefix,
-    dependencies=[Depends(get_current_active_user)],
+    # Intrusion-detection logs are network security data (RBAC P3).
+    dependencies=[Depends(RequirePermission("network.view"))],
 )
 app.include_router(system, prefix=settings.api_prefix)
 app.include_router(events_router, prefix=settings.api_prefix)
 app.include_router(occupancy_router.router, prefix=settings.api_prefix)
+app.include_router(vehicles_router.router, prefix=settings.api_prefix)
 app.include_router(guardscan_router.router, prefix=settings.api_prefix)
 app.include_router(workflows_router.router, prefix=settings.api_prefix)
 app.include_router(approvals_router.router, prefix=settings.api_prefix)

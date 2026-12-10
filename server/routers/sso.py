@@ -85,16 +85,17 @@ def _mail_link_origin(db: Session) -> str | None:
 
 def _token_pair(db: Session, request: Request, response: Response, user: User, method: str) -> dict[str, Any]:
     from core.auth import create_access_token, create_refresh_token
-    from routers.auth import _enroll_device, _token_claims
+    from routers.auth import _begin_session, _enroll_device
 
     if user.failed_login_attempts or user.locked_until:
         user.failed_login_attempts = 0
         user.locked_until = None
         db.add(user)
         db.commit()
-    access = create_access_token(data=_token_claims(user),
+    claims = _begin_session(db, user, request, method)
+    access = create_access_token(data=claims,
                                  expires_delta=timedelta(minutes=settings.access_token_expire_minutes))
-    refresh = create_refresh_token(data=_token_claims(user))
+    refresh = create_refresh_token(data=claims)
     with contextlib.suppress(Exception):
         write_audit_log(db, action="login", user_id=user.id, entity_type="user", entity_id=user.id,
                         details={"username": user.username, "method": method},

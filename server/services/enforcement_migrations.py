@@ -85,6 +85,79 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="p3-settings-manage", permission="settings.manage",
         what="change WebRTC, media source, uplink and Live View layout settings",
         announce=True),
+    # P3 network: camera LAN, firewall rules and the device firewall were
+    # superuser-only, the intrusion-detection logs any signed-in user's.
+    # network.view (Operator holds it) now reads them. network.manage gated
+    # nothing until now, so it is taken from every role but admin (with a
+    # one-click restore) rather than reaching roles that carried it idle.
+    EnforcementMigration(
+        id="p3-network-view", permission="network.view",
+        what="see the camera LAN, firewall rules, the device firewall and "
+             "intrusion-detection logs", announce=True),
+    EnforcementMigration(
+        id="p3-network-manage", permission="network.manage",
+        what="change the camera LAN, firewall rules and the device firewall", strip=True),
+    # Audit area: both names gated pages in the dashboard only; the audit log
+    # and the access log were superuser-only, and most compliance reports
+    # any signed-in user's. Holders get the data their page showed them, so
+    # nothing is taken: the notice names them, each one-click undoable.
+    EnforcementMigration(
+        id="p3-audit-view", permission="audit.view",
+        what="read the audit log and the camera access log", announce=True),
+    EnforcementMigration(
+        id="p3-compliance-view", permission="compliance.view",
+        what="see and export compliance reports for their cameras", announce=True),
+    # Recordings area: the name gated nothing, so it is taken from idle roles.
+    EnforcementMigration(
+        id="p3-recordings-manage", permission="recordings.manage",
+        what="change the recording schedule, storage and retention, and attach "
+             "orphaned footage", strip=True),
+    # AI area: ai.manage already approved adapter permissions; it now also
+    # sets the tier-0 gate, which was superuser-only. ai.view needs nothing:
+    # the reads it now gates were every signed-in user's.
+    EnforcementMigration(
+        id="p3-ai-manage", permission="ai.manage",
+        what="turn the tier-0 detection gate on or off", announce=True),
+    # Apps area: app actions were any signed-in user's (camera actions also
+    # needed the camera's manage right). Roles that manage cameras keep them;
+    # everyone else loses camera-less actions (D11).
+    EnforcementMigration(
+        id="p3-apps-actions", permission="apps.actions",
+        what="trigger app actions", sources=("cameras.manage",)),
+    # Cloud area: cloud.view gated the Cloud page; cloud.manage gated nothing
+    # and now writes cloud credentials, so idle roles lose it.
+    EnforcementMigration(
+        id="p3-cloud-view", permission="cloud.view",
+        what="see cloud streaming, cloud recording and cloud upload settings",
+        announce=True),
+    EnforcementMigration(
+        id="p3-cloud-manage", permission="cloud.manage",
+        what="change cloud settings and credentials, and use cloud AI providers",
+        strip=True),
+    # Integrations area: the same split as cloud.
+    EnforcementMigration(
+        id="p3-integrations-view", permission="integrations.view",
+        what="see integrations (MQTT, webhooks and the rest), secrets masked",
+        announce=True),
+    EnforcementMigration(
+        id="p3-integrations-manage", permission="integrations.manage",
+        what="add, change, test and remove integrations", strip=True),
+    # Firmware (host OS updates): firmware.view gated the Firmware and
+    # Updates pages; firmware.manage gated nothing and now applies updates.
+    EnforcementMigration(
+        id="p3-firmware-view", permission="firmware.view",
+        what="see the host system, its pending OS updates and the auto-update policy",
+        announce=True),
+    EnforcementMigration(
+        id="p3-firmware-manage", permission="firmware.manage",
+        what="apply host OS updates and set the auto-update policy", strip=True),
+    # cameras.view for people: listing and reading cameras (still only the
+    # ones a person is granted) took no permission. Everyone who watches,
+    # plays back or answers alarms keeps it.
+    EnforcementMigration(
+        id="p3-cameras-view", permission="cameras.view",
+        what="list and read the cameras they are granted",
+        sources=("live.view", "recordings.view", "alerts.view", "cameras.manage")),
 )
 
 
@@ -246,7 +319,8 @@ def run_pending(db: Session, migrations: Iterable[EnforcementMigration] | None =
             break
         try:
             changes = _apply(db, m, target)
-            store[m.id] = {"permission": m.permission, "ran_at": _now(), "changes": changes}
+            store[m.id] = {"permission": m.permission, "what": m.what, "ran_at": _now(),
+                           "changes": changes}
             _save(db, store)
             db.commit()
         except Exception:
@@ -273,9 +347,13 @@ def run_pending(db: Session, migrations: Iterable[EnforcementMigration] | None =
 
 
 def listing(db: Session) -> list[dict]:
-    """Every migration that ran here, newest first, with its changes."""
+    """Every migration that ran here, newest first, with its changes and
+    ``what`` the permission now guards (looked up for runs recorded before
+    it was stored)."""
     store = _load(db)
-    rows = [{"id": mid, **entry} for mid, entry in store.items() if isinstance(entry, dict)]
+    whats = {m.id: m.what for m in MIGRATIONS}
+    rows = [{"id": mid, **entry, "what": entry.get("what") or whats.get(mid)}
+            for mid, entry in store.items() if isinstance(entry, dict)]
     return sorted(rows, key=lambda r: str(r.get("ran_at") or ""), reverse=True)
 
 

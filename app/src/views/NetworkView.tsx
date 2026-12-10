@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useSnackbar } from '../components/Snackbar'
 import { useTranslation } from '../i18n'
+import { usePermissions } from '../hooks/usePermissions'
 
 const SUBTABS = [
   { key: 'camera-lan', label: 'Camera LAN' },
@@ -28,6 +29,11 @@ const SUBTABS = [
 ]
 
 export function NetworkView() {
+  // The page needs network.view (its route); saving the camera LAN needs
+  // network.manage and the uplink settings.manage (RBAC P3).
+  const { hasPermission } = usePermissions()
+  const canSaveLan = hasPermission('network.manage')
+  const canSaveUplink = hasPermission('settings.manage')
   const { t } = useTranslation()
   const location = useLocation()
   const active = (location.pathname.split('/network/')[1] || '').replace(/\/$/, '') || 'camera-lan'
@@ -184,7 +190,7 @@ export function NetworkView() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <button className="btn btn-primary" disabled={savingLan} onClick={saveLan}>{savingLan ? t('common.loading') : t('network.save')}</button>
+              <button className="btn btn-primary" disabled={savingLan || !canSaveLan} onClick={saveLan}>{savingLan ? t('common.loading') : t('network.save')}</button>
               {/* <button className="btn" onClick={async ()=>{ await apiService.isolateCameraLAN(); }}>Isolate from internet</button> */}
             </div>
           </div>
@@ -232,7 +238,7 @@ export function NetworkView() {
               </label>
             </div>
             <div className="flex items-center gap-2">
-              <button className="btn btn-primary" disabled={savingUplink} onClick={saveUplink}>{savingUplink ? t('common.loading') : t('network.save')}</button>
+              <button className="btn btn-primary" disabled={savingUplink || !canSaveUplink} onClick={saveUplink}>{savingUplink ? t('common.loading') : t('network.save')}</button>
             </div>
           </div>
         ) : (

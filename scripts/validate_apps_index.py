@@ -632,6 +632,18 @@ def validate_entry(
     # smart-doorbell NOTE): the store card already greys the app via its
     # unavailable task, and an install proceeds degraded exactly as the
     # app documents. Shipping the adapter service upgrades it silently.
+    # edge: true — the app's page reaches the LAN through <id>-edge, a TCP
+    # forwarder in the overlay (the app's own network cannot publish a
+    # port; docs/APP_NETWORK.md). The forwarder must exist, and the
+    # install command names it.
+    edge = entry.get("edge", False)
+    if not isinstance(edge, bool):
+        errors.append(f"{label}: edge must be true or false")
+        edge = False
+    elif edge and isinstance(app_id, str) and overlay_services is not None             and f"{app_id}-edge" not in overlay_services:
+        errors.append(f"{label}: edge is true but docker-compose.apps.yml has no "
+                      f"'{app_id}-edge' service")
+
     adapters = entry.get("requires_adapters", [])
     if not isinstance(adapters, list):
         errors.append(f"{label}: requires_adapters must be a list")
@@ -698,6 +710,8 @@ def validate_entry(
         # entry's id, nothing free-form.
         if isinstance(command, str) and isinstance(app_id, str):
             expected = _COMMAND_TEMPLATE.format(id=app_id)
+            if edge:
+                expected += f" {app_id}-edge"
             if command.strip() != expected:
                 errors.append(
                     f"{label}: install.command must be exactly "

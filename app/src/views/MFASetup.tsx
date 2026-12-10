@@ -93,7 +93,7 @@ export function MFASetup() {
           {/* This screen replaces every page, so it is the only way back to the
               login page. Hidden while the one-time recovery codes are shown. */}
           {!recoveryCodes && (
-            <button type="button" onClick={() => { logout(); navigate('/login', { replace: true }) }} className="shrink-0 text-sm text-[var(--text-dim)] hover:text-[var(--text)] underline">
+            <button type="button" onClick={() => { void logout().then(() => navigate('/login', { replace: true })) }} className="shrink-0 text-sm text-[var(--text-dim)] hover:text-[var(--text)] underline">
               {t('header.logout')}
             </button>
           )}
