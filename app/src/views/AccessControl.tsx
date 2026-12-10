@@ -46,7 +46,7 @@ export function AccessControl() {
   const { ref: pageRef, height } = useFillHeight<HTMLElement>()
   const active = (location.pathname.split('/rbac/')[1] || '').replace(/\/$/, '') || 'users'
   return (
-    <section ref={pageRef} className="flex flex-col gap-4" style={height ? { height } : undefined}>
+    <section ref={pageRef} className="flex flex-col gap-3" style={height ? { height } : undefined}>
       <div className="flex shrink-0 items-center justify-between">
         <h1 className="text-lg font-semibold">{t('nav.accessControl')}</h1>
       </div>
@@ -65,7 +65,7 @@ export function AccessControl() {
         ))}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-auto thin-scroll p-4 bg-[var(--panel)]">
+      <div className="flex-1 min-h-0 overflow-auto thin-scroll p-3 bg-[var(--panel)]">
         {active === 'users' ? (
           <UsersManager />
         ) : active === 'roles' ? (

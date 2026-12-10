@@ -299,31 +299,33 @@ export function UsersManager() {
 
   return (
     // Fills the panel; only the table scrolls, under a sticky header row.
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      {isSuper && <DelegationSwitch />}
-      <div className="flex items-center gap-2">
-        <h2 className="text-base font-semibold">{t('admin.users')}</h2>
-        <div className="ml-auto flex items-center gap-2 text-sm">
-          <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }}>
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      {/* One toolbar: which users, the delegation switch, paging, add. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--border)]">
+        <div className="flex gap-1" role="tablist" aria-label="User status">
+          {(['active', 'deactivated'] as const).map((view) => (
+            <button
+              key={view}
+              type="button"
+              role="tab"
+              aria-selected={userView === view}
+              className={`px-3 py-2 text-sm border-b-2 -mb-px ${userView === view ? 'border-[var(--accent)] text-[var(--accent)] font-semibold' : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'}`}
+              onClick={() => { setPage(1); setUserView(view); setError(null) }}
+            >
+              {view === 'active' ? 'Active users' : 'Deactivated users'}
+            </button>
+          ))}
+        </div>
+        {isSuper && <DelegationSwitch compact />}
+        <div className="ml-auto flex items-center gap-2 pb-1 text-sm">
+          <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t('admin.previous')}</button>
+          <span className="whitespace-nowrap">{t('admin.page')} {page} / {totalPages}</span>
+          <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50" disabled={!hasNext} onClick={() => setPage((p) => p + 1)}>{t('admin.next')}</button>
+          <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }} aria-label={t('admin.page')}>
             {[10, 20, 50].map(n => <option key={n} value={n}>{n}/page</option>)}
           </select>
-          {canManage && <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={() => { setShowCreateDialog(true); setEditing(null); resetForm(); setError(null) }}>{t('admin.addUser')}</button>}
+          {canManage && <button className="px-2 py-1 bg-[var(--accent)] text-white whitespace-nowrap" onClick={() => { setShowCreateDialog(true); setEditing(null); resetForm(); setError(null) }}>{t('admin.addUser')}</button>}
         </div>
-      </div>
-
-      <div className="flex gap-1 border-b border-[var(--border)]" role="tablist" aria-label="User status">
-        {(['active', 'deactivated'] as const).map((view) => (
-          <button
-            key={view}
-            type="button"
-            role="tab"
-            aria-selected={userView === view}
-            className={`px-4 py-2 text-sm border-b-2 ${userView === view ? 'border-[var(--accent)] text-[var(--accent)] font-semibold' : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'}`}
-            onClick={() => { setPage(1); setUserView(view); setError(null) }}
-          >
-            {view === 'active' ? 'Active users' : 'Deactivated users'}
-          </button>
-        ))}
       </div>
 
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
@@ -559,9 +561,9 @@ export function UsersManager() {
         />
       )}
 
-      <div className="flex-1 min-h-[240px] overflow-auto thin-scroll border border-[var(--border)]">
+      <div className="flex-1 min-h-[200px] overflow-auto thin-scroll border border-[var(--border)]">
         <table className="w-full text-sm">
-          <thead className="sticky top-0 z-10 bg-[var(--panel-2)] text-left shadow-[0_1px_0_var(--border)]">
+          <thead className="sticky top-0 z-10 bg-[var(--panel-2)] text-left whitespace-nowrap shadow-[0_1px_0_var(--border)]">
             <tr>
               <th className="p-2">{t('admin.username')}</th>
               <th className="p-2">{t('admin.email')}</th>
@@ -581,8 +583,8 @@ export function UsersManager() {
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]">
-                <td className="p-2">{u.username}</td>
-                <td className="p-2">{u.email}</td>
+                <td className="p-2 whitespace-nowrap">{u.username}</td>
+                <td className="p-2 whitespace-nowrap">{u.email}</td>
                 <td className="p-2">
                   {roles.find(r => r.id === u.role_id)?.name ?? u.role_id}
                   {(u.extra_role_ids?.length ?? 0) > 0 && (
@@ -627,7 +629,7 @@ export function UsersManager() {
                   </span>
                 </td>
                 <td className="p-2">{u.is_superuser ? t('common.yes') : t('common.no')}</td>
-                <td className="p-2 text-xs">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
+                <td className="p-2 text-xs whitespace-nowrap">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
                 <td className="p-2">
                   {u.is_superuser ? (
                     <span className="text-xs text-[var(--text-dim)]" title={t('admin.alarmSoundSuperuser')}>{t('common.yes')}</span>
@@ -679,11 +681,6 @@ export function UsersManager() {
         </table>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 text-sm">
-        <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t('admin.previous')}</button>
-        <span>{t('admin.page')} {page} / {totalPages}</span>
-        <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" disabled={!hasNext} onClick={() => setPage((p) => p + 1)}>{t('admin.next')}</button>
-      </div>
     </div>
   )
 }
