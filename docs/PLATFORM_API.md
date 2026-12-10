@@ -136,9 +136,19 @@ A superuser implicitly holds every permission.
 |---|---|---|
 | Create | `POST /cameras/` | `cameras.manage`; the creator becomes the camera's **owner** |
 | List / read | `GET /cameras/`, `GET /cameras/{id}` | scoped — see below |
-| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | owner, `can_manage` grantee, or superuser |
-| Discover | `GET /cameras/by-ip/{ip}`, `POST /cameras/{id}/test-connection`, `POST /cameras/{id}/probe-transport` | |
-| Streams | `GET /cameras/{id}/stream/urls`, `GET /cameras/{id}/snapshot`, PTZ routes | |
+| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | `cameras.manage` + the camera at the manage tier |
+| Discover | `GET /cameras/by-ip/{ip}` | signed in |
+| Connection and transport | `POST /cameras/{id}/test-connection`, `POST /cameras/{id}/probe-transport`, `PUT /cameras/{id}/transport-security`, `POST /cameras/{id}/provision-mediamtx` | `cameras.manage` + manage tier |
+| Media server status | `GET /cameras/{id}/mediamtx-status` | `cameras.view` + view tier |
+| Streams | `GET /cameras/{id}/stream/urls`, `GET /cameras/{id}/snapshot` | `live.view` + view tier |
+| PTZ | `/cameras/{id}/ptz/*` | `ptz.control` + manage tier |
+
+Each per-camera route checks two layers: the permission for the action,
+and the camera at a **tier**. *View*: the owner, a `can_view` grant or a
+superuser. *Manage*: the owner, a `can_manage` grant or a superuser. An
+API token reaches only the cameras in its allow-list, within its
+owner's. `GET /cameras/{id}/permissions/check?require_manage=` answers
+the same question.
 | Skills | `GET /cameras/assignable-skills`; `assignments` on create/update | `cameras.manage` |
 
 ### Assignments — what a camera *does*
