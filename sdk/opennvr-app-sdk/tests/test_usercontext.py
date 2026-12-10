@@ -75,6 +75,24 @@ def test_anything_wrong_means_no_user(bad):
     assert uc.verify_user_context(bad(), SECRET, audience="my-app") is None
 
 
+def test_version_2_carries_permissions_by_name():
+    u = uc.verify_user_context(mint(_claims(v=2, permissions=["alerts.sound", "apps.install"])),
+                               SECRET, audience="my-app")
+    assert u.version == 2
+    assert u.has_permission("apps.install") and not u.has_permission("users.manage")
+    wild = uc.verify_user_context(mint(_claims(v=2, permissions=["full_access"])), SECRET, audience="my-app")
+    assert wild.has_permission("users.manage")
+
+
+def test_an_older_core_falls_back_to_the_superuser_flag():
+    u = uc.verify_user_context(mint(_claims()), SECRET, audience="my-app")
+    assert u.version == 1 and u.permissions is None
+    assert not u.has_permission("apps.install")
+    su = uc.verify_user_context(mint(_claims(is_superuser=True, cameras=None, manage=None)),
+                                SECRET, audience="my-app")
+    assert su.has_permission("apps.install")
+
+
 def test_no_secret_means_no_user():
     assert uc.verify_user_context(mint(_claims()), None) is None
     assert uc.signing_secret(None) is None and uc.signing_secret(APP_KEY) == SECRET

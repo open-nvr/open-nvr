@@ -97,6 +97,7 @@ from routers import (
     network as network_router,
     guardscan as guardscan_router,
     occupancy as occupancy_router,
+    vehicles as vehicles_router,
     onvif as onvif_router,
     orphaned_recordings,
     password_policy,
@@ -204,6 +205,19 @@ async def lifespan(app: FastAPI):
             db.close()
     except Exception as e:
         main_logger.error(f"Camera uuid backfill failed: {e}", exc_info=True)
+
+    # The built-in All cameras group: a create_all-bootstrapped database
+    # skips the migration that makes it.
+    try:
+        db = SessionLocal()
+        try:
+            from services.camera_groups import ensure_all_group
+
+            ensure_all_group(db)
+        finally:
+            db.close()
+    except Exception as e:
+        main_logger.error(f"All cameras group check failed: {e}", exc_info=True)
 
     # Integration secrets written before they were encrypted at rest are
     # sealed on the next write; do that write now, once, so no plain
@@ -742,6 +756,18 @@ async def lifespan(app: FastAPI):
     spawn_background(background_occupancy_event_consumer(),
                      name="occupancy-event-consumer")
 
+    # Vehicle tracks: consume vehicle.pose.v1 (drones, ROVs, robots) into
+    # the vehicle cameras' tracks (EVENT_CONTRACTS.md). Same posture.
+    async def background_vehicle_pose_consumer():
+        async def _loop():
+            from services.vehicle_pose_consumer import run_consumer_loop
+
+            await run_consumer_loop()
+
+        await run_consumer_forever("Vehicle pose consumer", _loop)
+
+    spawn_background(background_vehicle_pose_consumer(), name="vehicle-pose-consumer")
+
     # Agentic Workflows (RFC #620): app alerts start the workflows they
     # trigger. Same best-effort posture as the consumers above.
     async def background_workflow_engine():
@@ -1278,6 +1304,7 @@ app.include_router(
 app.include_router(system, prefix=settings.api_prefix)
 app.include_router(events_router, prefix=settings.api_prefix)
 app.include_router(occupancy_router.router, prefix=settings.api_prefix)
+app.include_router(vehicles_router.router, prefix=settings.api_prefix)
 app.include_router(guardscan_router.router, prefix=settings.api_prefix)
 app.include_router(workflows_router.router, prefix=settings.api_prefix)
 app.include_router(approvals_router.router, prefix=settings.api_prefix)
