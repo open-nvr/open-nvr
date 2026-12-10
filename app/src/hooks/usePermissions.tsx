@@ -301,6 +301,9 @@ export const NAV_PERMISSIONS = {
   '/app-catalog': 'apps.view',
   '/byom': 'byom.manage',
   '/compliance': 'compliance.view',
+  // Footage approvals (RBAC P6-5): requesters see their own requests,
+  // approvers what waits for them; both work with recorded footage.
+  '/footage-approvals': 'recordings.view',
   '/alerts-incidents': 'alerts.view',
   '/alarms': 'alerts.view',
   '/integrations': 'integrations.view',

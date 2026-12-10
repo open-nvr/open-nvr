@@ -43,9 +43,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user
 from core.database import get_db
-from core.permissions import user_has_permission
+from core.permissions import RequirePersonPermission, user_has_permission
 from models import AppAlert, Camera, CameraZone, EventText, TimelineEvent, User, VisitDescriptor
 
 # The internal door is defined once, next to the pipeline's write routes;
@@ -64,6 +63,9 @@ from services.search_service import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["search"])
+
+# People need search.view (RBAC P3); an API token is held to TOKEN_ROUTES.
+SEARCH = RequirePersonPermission("search.view")
 
 #: A page of results is a screen of thumbnails, not a report.
 DEFAULT_LIMIT = 25
@@ -139,7 +141,7 @@ async def search_metrics(
 @router.post("/search/opened")
 async def search_opened(
     rank: int = Query(..., ge=1, le=10_000, description="1-based position in the result list."),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
 ):
     """The operator opened this result.
 
@@ -164,7 +166,7 @@ async def journey(
     window_minutes: float = Query(30.0, ge=1, le=240),
     max_hops: int = Query(6, ge=1, le=12),
     min_score: float = Query(0.35, ge=0.0, le=1.0),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
     db: Session = Depends(get_db),
 ):
     """Where this object went — the route across cameras.
@@ -216,7 +218,7 @@ async def journey(
 @router.get("/search/enrichment-plan")
 async def enrichment_plan(
     label: str | None = Query(None, description="Narrow to what is worth running on this class."),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
 ):
     """The skills that could describe a visit on this box, right now.
 
@@ -241,7 +243,7 @@ PERSON_KIND = "face_id"
 @router.get("/search/people")
 def search_people(
     limit: int = Query(200, ge=1, le=1000),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
     db: Session = Depends(get_db),
 ):
     """The people visits on this box have actually been attributed to.
@@ -466,7 +468,7 @@ async def search(
         None, ge=0, le=20,
         description="Re-rank the first N results with the box's own language model "
                     "(matching captions first); unset = SEARCH_RERANK_TOP; 0 = off."),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
     db: Session = Depends(get_db),
 ):
     """Search visits. Returns the interpretation, the page, and the total.
@@ -851,7 +853,7 @@ MAX_VOICE_BYTES = 2 * 1024 * 1024
 
 @router.get("/search/transcribe/status")
 async def transcribe_status(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
 ):
     """Can a spoken search be transcribed here? ``{available, adapter}``.
     The search page shows the microphone only on a yes: voice search
@@ -867,7 +869,7 @@ async def transcribe_status(
 async def transcribe_search(
     body: TranscribeBody,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
 ):
     """A spoken question → the words to search for.
 
@@ -1192,7 +1194,7 @@ async def search_summary(
     to: datetime | None = None,
     camera_id: int | None = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(SEARCH),
 ):
     """What happened between ``from`` and ``to`` (default now), per camera:
     events counted by label (and the first and last), alerts by severity.
