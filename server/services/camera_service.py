@@ -22,7 +22,7 @@ Handles camera creation, updates, and management.
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from core.camera_source import SOURCE_PUBLISHER, is_publisher
@@ -537,9 +537,12 @@ class CameraService:
     def user_has_permission(
         db: Session, camera_id: int, user_id: int, require_manage: bool = False
     ) -> bool:
-        """Check if user has permission to view or manage a camera: a grant
-        (or superuser). Owning a camera gives nothing by itself; its creator
-        holds an ordinary view+manage grant."""
+        """Check if user has permission to view or manage a camera: the
+        camera layer of services.camera_scope (a grant, a role's
+        every-camera tier, or superuser). Owning a camera gives nothing by
+        itself; its creator holds an ordinary view+manage grant."""
+        from services.camera_scope import can_manage_camera, can_view_camera
+
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             return False
@@ -548,16 +551,5 @@ class CameraService:
         camera = db.query(Camera).filter(Camera.id == camera_id).first()
         if not camera:
             return False
-        perm = (
-            db.query(CameraPermission)
-            .filter(
-                and_(
-                    CameraPermission.camera_id == camera_id,
-                    CameraPermission.user_id == user_id,
-                )
-            )
-            .first()
-        )
-        if not perm:
-            return False
-        return perm.can_manage if require_manage else perm.can_view
+        check = can_manage_camera if require_manage else can_view_camera
+        return check(db, user, camera_id)

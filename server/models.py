@@ -37,6 +37,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false as sa_false,
     text,
     true as sa_true,
 )
@@ -61,6 +62,11 @@ class Role(Base):
     #: for roles an administrator created.
     key = Column(String(32), unique=True, nullable=True, index=True)
     description = Column(Text, nullable=True)
+    #: Every camera, including ones added later, per tier (D13): like a
+    #: grant on each (services.camera_scope). Set by a superuser only.
+    all_cameras_view = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    all_cameras_manage = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    all_cameras_hear = Column(Boolean, nullable=False, default=False, server_default=sa_false())
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

@@ -56,6 +56,9 @@ export const userService = {
   createRole: (payload: { name: string; description?: string }) => api.post('/api/v1/roles/', payload),
   updateRole: (roleId: number, payload: { name?: string; description?: string }) => api.put(`/api/v1/roles/${roleId}`, payload),
   deleteRole: (roleId: number) => api.delete(`/api/v1/roles/${roleId}`),
+  // Every camera, including ones added later, per tier (superuser only).
+  setRoleCameras: (roleId: number, tiers: { view: boolean; manage: boolean; hear: boolean }) =>
+    api.put(`/api/v1/roles/${roleId}/cameras`, tiers),
 
   // Permissions
   getPermissions: () => api.get('/api/v1/permissions/'),

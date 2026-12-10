@@ -1020,21 +1020,15 @@ def get_cameras_by_ip(
             ip_address=request.client.host if request and request.client else None,
         )
     else:
-        # Get permitted cameras
-        permitted_subq = (
-            db.query(CameraPermission.camera_id)
-            .filter(
-                and_(
-                    CameraPermission.user_id == current_user.id,
-                    CameraPermission.can_view == True,
-                )
-            )
-            .subquery()
-        )
+        # The cameras they may see (a grant or a role's every-camera tier).
+        from services.camera_scope import visible_camera_ids
+
+        scope = visible_camera_ids(db, current_user)
         permitted_query = db.query(Camera).filter(
-            and_(Camera.ip_address == ip_address, Camera.id.in_(permitted_subq)),
-            Camera.deleted_at.is_(None),
+            Camera.ip_address == ip_address, Camera.deleted_at.is_(None),
         )
+        if scope is not None:
+            permitted_query = permitted_query.filter(Camera.id.in_(scope or {-1}))
         if active_only:
             permitted_query = permitted_query.filter(Camera.is_active == True)
         permitted_cameras = permitted_query.all()
@@ -1324,19 +1318,19 @@ def get_deleted_cameras(
 ):
     """List binned (soft-deleted) cameras — the Deleted Cameras page.
 
-    Superusers see every binned camera, other users those they hold a
-    view grant on (their history outlives the camera). These
+    Superusers see every binned camera, other users those they may see
+    (their history outlives the camera). These
     cameras can never be edited or reactivated; their recordings remain
     playable (via the returned ``path``) until retention removes them, and a
     superuser can purge them permanently via the hard-delete endpoint.
     """
     query = db.query(Camera).filter(Camera.deleted_at.isnot(None))
     if not current_user.is_superuser:
-        granted = db.query(CameraPermission.camera_id).filter(
-            CameraPermission.user_id == current_user.id,
-            CameraPermission.can_view == True,  # noqa: E712
-        )
-        query = query.filter(Camera.id.in_(granted))
+        from services.camera_scope import visible_camera_ids
+
+        scope = visible_camera_ids(db, current_user)
+        if scope is not None:
+            query = query.filter(Camera.id.in_(scope or {-1}))
     cameras = query.order_by(Camera.deleted_at.desc()).all()
 
     items = [

@@ -24,6 +24,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { useTranslation } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { Modal } from '../../components/Modal'
+import { Checkbox } from '../../components/ui/form'
 
 type Role = {
   id: number
@@ -31,9 +32,23 @@ type Role = {
   // Set on the built-in roles (admin, operator, viewer): they cannot be deleted.
   key?: string | null
   description?: string
+  // Every camera, including ones added later, per tier.
+  all_cameras_view?: boolean
+  all_cameras_manage?: boolean
+  all_cameras_hear?: boolean
   created_at?: string
   updated_at?: string | null
 }
+
+type Tiers = { view: boolean; manage: boolean; hear: boolean }
+const TIERS: { key: keyof Tiers; label: string }[] = [
+  { key: 'view', label: 'admin.allCamerasView' },
+  { key: 'manage', label: 'admin.allCamerasManage' },
+  { key: 'hear', label: 'admin.allCamerasHear' },
+]
+const tiersOf = (r: Role): Tiers => ({
+  view: !!r.all_cameras_view, manage: !!r.all_cameras_manage, hear: !!r.all_cameras_hear,
+})
 
 type RoleForm = {
   name: string
@@ -56,6 +71,7 @@ export function RolesManager() {
   const [showEditDialog, setShowEditDialog] = useState(false)
   const [editing, setEditing] = useState<Role | null>(null)
   const [form, setForm] = useState<RoleForm>({ name: '', description: '' })
+  const [tiers, setTiers] = useState<Tiers>({ view: false, manage: false, hear: false })
 
   const canAdmin = !!me?.is_superuser
 
@@ -94,6 +110,7 @@ export function RolesManager() {
     setShowCreateDialog(false)
     setError(null)
     setForm({ name: r.name, description: r.description || '' })
+    setTiers(tiersOf(r))
     setShowEditDialog(true)
   }
 
@@ -127,6 +144,10 @@ export function RolesManager() {
       setLoading(true)
       setError(null)
       await apiService.updateRole(editing.id, { name: form.name.trim(), description: form.description?.trim() || undefined })
+      const was = tiersOf(editing)
+      if (TIERS.some(({ key }) => was[key] !== tiers[key])) {
+        await apiService.setRoleCameras(editing.id, tiers)
+      }
       setShowEditDialog(false)
       setEditing(null)
       resetForm()
@@ -225,6 +246,22 @@ export function RolesManager() {
               <span className="text-xs text-[var(--text-dim)]">{t('admin.description')}</span>
               <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.description || ''} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </label>
+            <fieldset className="flex flex-col gap-2" data-testid="role-all-cameras">
+              <legend className="text-xs text-[var(--text-dim)]">{t('admin.allCameras')}</legend>
+              <div className="flex flex-wrap gap-4">
+                {TIERS.map(({ key, label }) => (
+                  <Checkbox
+                    key={key}
+                    className="!items-center !text-[13px]"
+                    label={t(label)}
+                    checked={tiers[key]}
+                    disabled={loading}
+                    onChange={(e) => setTiers((cur) => ({ ...cur, [key]: e.target.checked }))}
+                  />
+                ))}
+              </div>
+              <span className="text-xs text-[var(--text-dim)]">{t('admin.allCamerasHint')}</span>
+            </fieldset>
           </div>
           <div className="flex items-center justify-end gap-2 p-4 border-t border-[var(--border)]">
             <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setShowEditDialog(false); setEditing(null); resetForm(); setError(null) }}>{t('admin.cancel')}</button>
@@ -240,6 +277,7 @@ export function RolesManager() {
             <tr>
               <th className="p-2">{t('admin.name')}</th>
               <th className="p-2">{t('admin.description')}</th>
+              <th className="p-2">{t('admin.allCameras')}</th>
               <th className="p-2">{t('admin.actions')}</th>
             </tr>
           </thead>
@@ -248,6 +286,11 @@ export function RolesManager() {
               <tr key={r.id} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]">
                 <td className="p-2">{r.name}</td>
                 <td className="p-2">{r.description || ''}</td>
+                <td className="p-2 text-xs">
+                  {TIERS.some(({ key }) => tiersOf(r)[key])
+                    ? TIERS.filter(({ key }) => tiersOf(r)[key]).map(({ label }) => t(label)).join(', ')
+                    : <span className="text-[var(--text-dim)]">{t('admin.allCamerasNone')}</span>}
+                </td>
                 <td className="p-2 space-x-2">
                   <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" onClick={() => startEdit(r)}>{t('admin.edit')}</button>
                   {r.key
@@ -258,7 +301,7 @@ export function RolesManager() {
             ))}
             {paged.length === 0 && (
               <tr>
-                <td colSpan={3} className="p-3 text-center text-[var(--text-dim)]">{t('admin.noRoles')}</td>
+                <td colSpan={4} className="p-3 text-center text-[var(--text-dim)]">{t('admin.noRoles')}</td>
               </tr>
             )}
           </tbody>

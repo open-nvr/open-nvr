@@ -141,7 +141,7 @@ def _authorize_camera_ip(db: Session, user, ip: str, *, action: str) -> None:
     pass; deleted cameras do not count as registered."""
     if getattr(user, "is_superuser", False):
         return
-    from models import Camera, CameraPermission
+    from models import Camera
 
     registered = (
         db.query(Camera)
@@ -155,18 +155,10 @@ def _authorize_camera_ip(db: Session, user, ip: str, *, action: str) -> None:
             status_code=403,
             detail=f"No registered camera at {ip}; add it first to control it.",
         )
-    flag = CameraPermission.can_manage if action == "manage" \
-        else CameraPermission.can_view
-    granted = (
-        db.query(CameraPermission.id)
-        .filter(
-            CameraPermission.user_id == user.id,
-            CameraPermission.camera_id.in_([c.id for c in registered]),
-            flag == True,  # noqa: E712 — SQLAlchemy column comparison
-        )
-        .first()
-    )
-    if granted is None:
+    from services.camera_scope import manageable_camera_ids, visible_camera_ids
+
+    scope = (manageable_camera_ids if action == "manage" else visible_camera_ids)(db, user)
+    if scope is not None and not any(c.id in scope for c in registered):
         raise HTTPException(
             status_code=403,
             detail="Not enough permissions to access this camera",

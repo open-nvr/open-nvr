@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_superuser
 from core.database import get_db
 from models import Role, User
-from schemas import RoleCreate, RoleList, RoleResponse, RoleUpdate
+from schemas import RoleCameras, RoleCreate, RoleList, RoleResponse, RoleUpdate
 from services.audit_service import audit_request
 
 router = APIRouter(prefix="/roles", tags=["roles"])
@@ -116,6 +116,39 @@ async def update_role(
         audit_request(db, request, action="role.rename", user_id=current_user.id,
                       entity_type="role", entity_id=role.id,
                       details={"from": old_name, "to": role.name, "key": role.key})
+    return role
+
+
+@router.put("/{role_id}/cameras", response_model=RoleResponse)
+async def set_role_cameras(
+    role_id: int,
+    payload: RoleCameras,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_superuser),
+):
+    """Which tiers the role holds on EVERY camera, including ones added
+    later (superuser only): like a grant on each. The permission for the
+    action (live.view, cameras.manage, ...) still comes from the role."""
+    role = db.query(Role).filter(Role.id == role_id).first()
+    if not role:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
+        )
+    before = {t: bool(getattr(role, f"all_cameras_{t}")) for t in ("view", "manage", "hear")}
+    after = {"view": payload.view, "manage": payload.manage, "hear": payload.hear}
+    for tier, on in after.items():
+        setattr(role, f"all_cameras_{tier}", on)
+    db.commit()
+    db.refresh(role)
+    if after != before:
+        from services import api_tokens
+
+        # API tokens act with their owner's rights: drop their cached view.
+        api_tokens.invalidate_caches()
+        audit_request(db, request, action="role.cameras", user_id=current_user.id,
+                      entity_type="role", entity_id=role.id,
+                      details={"name": role.name, "from": before, "to": after})
     return role
 
 
