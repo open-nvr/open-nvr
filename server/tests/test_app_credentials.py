@@ -538,6 +538,40 @@ def platform(env, monkeypatch):
     return tc, ids, SessionLocal, key
 
 
+def test_track_frame_reads_the_detector_for_the_apps_own_cameras(platform, monkeypatch):
+    """The detector's picture of a track, read for the app: apps are not on
+    the network the detect-pipeline serves (it takes no credential and
+    serves every camera)."""
+    import httpx
+
+    tc, ids, _, key = platform
+    asked = []
+
+    def _pipeline(request: httpx.Request) -> httpx.Response:
+        asked.append((request.url.path, dict(request.url.params)))
+        if request.url.path == "/best_frame" and request.url.params.get("track") == "7":
+            return httpx.Response(200, content=b"\xff\xd8best")
+        if request.url.path == "/latest_frame":
+            return httpx.Response(200, content=b"\xff\xd8latest")
+        return httpx.Response(404)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(_pipeline), **{k: v for k, v in kw.items() if k != "transport"}))
+    monkeypatch.setattr(settings, "detect_pipeline_metrics_url", "http://detect-pipeline:9109", raising=False)
+    gate = ids["gate"]
+    r = tc.get(f"/internal/app/cameras/{gate}/track-frame", params={"track": "7"}, headers=_app(key))
+    assert r.status_code == 200 and r.content == b"\xff\xd8best"
+    assert asked[0] == ("/best_frame", {"camera": f"cam{gate}", "track": "7"})
+    # An unknown track: the camera's newest frame instead.
+    r = tc.get(f"/internal/app/cameras/{gate}/track-frame", params={"track": "8"}, headers=_app(key))
+    assert r.content == b"\xff\xd8latest"
+    # A camera outside the roster is never read.
+    before = len(asked)
+    assert tc.get(f"/internal/app/cameras/{ids['yard']}/track-frame", headers=_app(key)).status_code == 404
+    assert len(asked) == before
+
+
 def test_snapshot_and_recordings_follow_the_roster(platform):
     tc, ids, _, key = platform
     r = tc.get(f"/internal/app/cameras/{ids['gate']}/snapshot", headers=_app(key))

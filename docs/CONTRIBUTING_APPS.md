@@ -228,7 +228,7 @@ fill every field. Here it is inline for reference:
           expose:
             - "9210"
           networks:
-            - opennvr_internal
+            - opennvr_apps          # the apps network; never opennvr_internal (docs/APP_NETWORK.md)
     command: docker compose up -d my-app
 ```
 

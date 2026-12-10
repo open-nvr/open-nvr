@@ -1649,10 +1649,10 @@ services:
   # Attendly — classroom, hostel-gate, mess and staff attendance by
   # face. A first-party app whose source is not published: it is
   # pulled as a signed image (ghcr.io/open-nvr/attendly), never built
-  # from this checkout. A full application with its own web UI,
-  # so unlike the other catalog apps it publishes a host port (:9300)
-  # the way the Camera Agent does; the App Catalog card's "Open app"
-  # opens that UI in a new tab. Frames come from core's snapshot
+  # from this checkout. A full application with its own web UI, so
+  # unlike the other catalog apps it has a host port (:9300), published
+  # by attendly-edge below; the App Catalog card's "Open app" opens
+  # that UI in a new tab. Frames come from core's snapshot
   # path, detection and recognition go through KAI-C to the
   # InsightFace adapter pair above (provisioned with it), gate
   # decisions go on the bus for the gate-controller app.
@@ -1702,13 +1702,9 @@ services:
       # The certificate the HTTPS listener serves: OpenNVR's own.
       nginx-certs-init:
         condition: service_completed_successfully
-    ports:
-      # LAN edge — bind host follows nginx; auth: OpenNVR login.
-      # HTTPS (container :9301): a browser lets a page use the webcam only
-      # on https://, and registration is done from the webcam. Plain HTTP
-      # stays on container :9300 for core's probes and the healthcheck,
-      # inside the Docker network only.
-      - "${NGINX_BIND_HOST:-0.0.0.0}:9300:9301"
+    # No ports: here. HTTPS (container :9301) reaches the LAN through
+    # attendly-edge; plain HTTP stays on container :9300 for core's
+    # probes and the healthcheck, inside the Docker network only.
     environment:
       # Class windows and meal hours are local times of day; must match
       # core's TZ. Default Asia/Kolkata; set TZ in .env for another site.
@@ -1742,8 +1738,11 @@ services:
       - opennvr_attendly_data:/data
       - ./nginx-certs:/certs:ro
       - ./data/plugin-keys/attendly:/run/opennvr-plugin:ro
+    # opennvr_apps only, like every app: core, the buses, KAI-C (in core)
+    # and the face adapter are all there. Not opennvr_internal, which
+    # has a route to the internet past the egress proxy and to services
+    # that take no credential (docs/APP_NETWORK.md, "Apps with a page").
     networks:
-      - opennvr_internal
       - opennvr_apps
     healthcheck:
       test: ["CMD", "python", "-c", "import httpx, sys; sys.exit(0 if httpx.get('http://127.0.0.1:9300/health', timeout=3).status_code == 200 else 1)"]
@@ -1751,6 +1750,37 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 10
+
+  # The LAN door of attendly's page (nginx/app-edge): a TCP forward from
+  # host :9300 to attendly:9301. TLS passes through to the app. The app
+  # cannot publish the port itself: opennvr_apps has no route out, and
+  # Docker publishes nothing from such a network.
+  #
+  # Depends on attendly, not the other way round: on an upgrade the old
+  # attendly container still holds :9300 until it is recreated, and this
+  # one is created only after it. The app installer starts it with the
+  # app (`edge: true` in apps_index.yml).
+  attendly-edge:
+    profiles: [apps, attendly]
+    image: nginx:1.27-alpine
+    container_name: opennvr_attendly_edge
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      attendly:
+        condition: service_started
+    ports:
+      # LAN edge — bind host follows nginx; auth: the app's own login.
+      - "${NGINX_BIND_HOST:-0.0.0.0}:9300:9300"
+    environment:
+      - NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx
+      - APP_EDGE_LISTEN=9300
+      - APP_EDGE_UPSTREAM=attendly:9301
+    volumes:
+      - ./nginx/app-edge:/etc/nginx/templates:ro
+    networks:
+      - opennvr_apps_edge
+      - opennvr_apps
 
   # Stockwise (docs/apps/stockwise.md): cartons and sacks counted in, out
   # and between areas of a godown, from the person tracks core already
@@ -1779,11 +1809,9 @@ services:
       # The certificate the HTTPS listener serves: OpenNVR's own.
       nginx-certs-init:
         condition: service_completed_successfully
-    ports:
-      # LAN edge — bind host follows nginx; auth: OpenNVR login. HTTPS on
-      # container :9361; plain HTTP stays on :9360 inside the Docker
-      # network, for the healthcheck.
-      - "${NGINX_BIND_HOST:-0.0.0.0}:9360:9361"
+    # No ports: here. HTTPS (container :9361) reaches the LAN through
+    # stockwise-edge; plain HTTP stays on :9360 inside the Docker
+    # network, for the healthcheck.
     environment:
       # Opening hours and the day's totals are local times; match core's TZ.
       - TZ=${TZ:-Asia/Kolkata}
@@ -1812,8 +1840,8 @@ services:
       - opennvr_stockwise_data:/data
       - ./nginx-certs:/certs:ro
       - ./data/plugin-keys/stockwise:/run/opennvr-plugin:ro
+    # opennvr_apps only, as for Attendly.
     networks:
-      - opennvr_internal
       - opennvr_apps
     healthcheck:
       test: ["CMD", "python", "-c", "import httpx, sys; sys.exit(0 if httpx.get('http://127.0.0.1:9360/health', timeout=3).status_code == 200 else 1)"]
@@ -1822,12 +1850,48 @@ services:
       start_period: 30s
       retries: 10
 
+  # The LAN door of stockwise's page (nginx/app-edge): a TCP forward from
+  # host :9360 to stockwise:9361. TLS passes through to the app. The app
+  # cannot publish the port itself: opennvr_apps has no route out, and
+  # Docker publishes nothing from such a network.
+  #
+  # Depends on stockwise, not the other way round: on an upgrade the old
+  # stockwise container still holds :9360 until it is recreated, and this
+  # one is created only after it. The app installer starts it with the
+  # app (`edge: true` in apps_index.yml).
+  stockwise-edge:
+    profiles: [apps, stockwise]
+    image: nginx:1.27-alpine
+    container_name: opennvr_stockwise_edge
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      stockwise:
+        condition: service_started
+    ports:
+      # LAN edge — bind host follows nginx; auth: the app's own login.
+      - "${NGINX_BIND_HOST:-0.0.0.0}:9360:9360"
+    environment:
+      - NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx
+      - APP_EDGE_LISTEN=9360
+      - APP_EDGE_UPSTREAM=stockwise:9361
+    volumes:
+      - ./nginx/app-edge:/etc/nginx/templates:ro
+    networks:
+      - opennvr_apps_edge
+      - opennvr_apps
+
   # Remote sites (docs/PLUGIN_FEATURES.md): a plugin that provides the
   # "sites" feature. Core's gateway forwards /api/v1/sites and
   # /api/v1/site-agent to it, at the address core's feature table names
   # (http://sites:9400). Least privilege: no site key (it registers with
   # its bootstrap token, then its own key), only nginx's certificate (the
-  # agents' pin, never the key), its own volume, no internet.
+  # agents' pin, never the key), its own volume.
+  #
+  # On opennvr_internal, the one app service that is: its setup check
+  # opens nginx's TLS port (SITE_SETUP_TLS_CHECK_HOST=nginx) and nginx is
+  # not on opennvr_apps. That network has a route out, so this plugin is
+  # not held to the egress proxy (docs/APP_NETWORK.md, "Exceptions").
   sites:
     profiles: [apps, sites]
     image: ${SITES_IMAGE:-ghcr.io/open-nvr/sites:0.1.4}
@@ -3005,6 +3069,13 @@ services:
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       - ADAPTER_NAME=open-vocab
       - ADAPTER_URL=http://open-vocab-adapter:9012
+
+networks:
+  # Where an app's LAN door lives (attendly-edge, stockwise-edge): a
+  # normal bridge, because Docker publishes no port from an internal
+  # network. Only the forwarders join it; the apps stay on opennvr_apps.
+  opennvr_apps_edge:
+    driver: bridge
 
 volumes:
   # Runtime cache for the selected caption/VQA adapter (caption-adapter).
