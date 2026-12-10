@@ -770,6 +770,17 @@ class TimelineEvent(Base):
         # filtered against every row the class ever produced, which for
         # "person" is most of the table (migration c1d2e3f4a5b6).
         Index("ix_events_label_start", "label", "started_at"),
+        # The other end of a time window. A visit overlaps [from, to) when it
+        # starts before `to` and ENDS at/after `from`, its end being
+        # coalesce(ended_at, started_at) (timeline_service.ENDS_AT). Nothing
+        # indexed that, and started_at has no lower bound in an overlap
+        # query, so every window query scanned the table (#1223). One plain
+        # btree serves class, camera and fleet-wide windows alike: the
+        # recent end of the range is where the operator asks, and a rare
+        # class is already served by ix_events_label. Declared here, not
+        # only in the migration, so a fresh install (create_all, then
+        # stamp head) gets it too.
+        Index("ix_events_end", text("coalesce(ended_at, started_at)")),
         # One visit = one (camera, track, start): ingest retries are
         # idempotent. NULLs (alarm/alert rows) never collide by SQL semantics.
         Index("uq_events_visit", "camera_id", "track_id", "started_at",
