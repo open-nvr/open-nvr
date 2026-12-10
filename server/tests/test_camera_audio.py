@@ -61,12 +61,19 @@ def _add_user(env, username, perms, hear=None):
 
 
 def _give_camera(env, username, cid):
-    """Editing a camera needs ownership (or superuser), as in production."""
+    """Make ``username`` the camera's creator, as adding it does in
+    production: ``owner_id`` plus a view+manage grant (its ``can_hear``
+    kept). Editing a camera needs that grant (or superuser)."""
     m = env.models
     s = env.Session()
     try:
         uid = s.query(m.User).filter_by(username=username).one().id
         s.query(m.Camera).filter_by(id=cid).update({"owner_id": uid})
+        row = s.query(m.CameraPermission).filter_by(user_id=uid, camera_id=cid).first()
+        if row is None:
+            s.add(m.CameraPermission(user_id=uid, camera_id=cid, can_view=True, can_manage=True))
+        else:
+            row.can_view, row.can_manage = True, True
         s.commit()
     finally:
         s.close()
@@ -213,12 +220,14 @@ def test_owner_without_the_permission_hears_nothing(env):
     assert _audio_ids(env, "pia") == []
 
 
-def test_owner_hears_own_camera_whatever_the_grant(env):
+def test_a_creators_sound_follows_their_grant(env):
+    # Owning a camera is an ordinary grant now (P1-3): a creator whose
+    # can_hear was turned off hears nothing there, like anyone else.
     _with_streams(env)
     _add_user(env, "omar", ["cameras.view", "live.audio"], hear={1: False, 2: False, 3: False})
     assert _audio_ids(env, "omar") == []
     _give_camera(env, "omar", 2)
-    assert _audio_ids(env, "omar") == [2]
+    assert _audio_ids(env, "omar") == []
 
 
 def test_full_access_role_hears_whatever_the_grant(env):

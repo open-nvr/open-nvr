@@ -22,6 +22,7 @@ import { useTranslation } from '../i18n'
 import { Play, Square, Server, Plus, Trash2, AlertCircle, CheckCircle, Loader2, Info, Shield, Pencil } from 'lucide-react'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Modal } from '../components/Modal'
+import { usePermissions } from '../hooks/usePermissions'
 
 type CloudSettings = {
   streaming: {
@@ -84,6 +85,8 @@ const DEFAULT_CLOUD: CloudSettings = {
 }
 
 export function Cloud() {
+  // The page needs cloud.view; every change needs cloud.manage (RBAC P3).
+  const canManage = usePermissions().hasPermission('cloud.manage')
   const { t } = useTranslation()
   const confirm = useConfirm()
   const [activeTab, setActiveTab] = useState<'streaming' | 's3'>('streaming')
@@ -513,7 +516,7 @@ export function Cloud() {
             <button
               className="btn btn-primary flex items-center gap-2"
               onClick={openAddDialog}
-              disabled={cameras.length === 0}
+              disabled={cameras.length === 0 || !canManage}
             >
               <Plus size={16} /> {t('cloud.addStream')}
             </button>
@@ -559,6 +562,7 @@ export function Cloud() {
                         <button
                           className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)]"
                           onClick={() => stopStream(target.target_id)}
+                          disabled={!canManage}
                           title="Stop Stream"
                         >
                           <Square size={16} />
@@ -567,6 +571,7 @@ export function Cloud() {
                         <button
                           className="p-2 bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] hover:bg-[color-mix(in_oklab,var(--ok)_14%,transparent)]"
                           onClick={() => startStream(target.target_id)}
+                          disabled={!canManage}
                           title="Start Stream"
                         >
                           <Play size={16} />
@@ -577,7 +582,7 @@ export function Cloud() {
                         className="p-2 bg-[var(--panel)] border border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)] hover:border-[var(--border)]"
                         onClick={() => openEditDialog(target)}
                         title="Edit"
-                        disabled={loading}
+                        disabled={loading || !canManage}
                       >
                         <Pencil size={16} />
                       </button>
@@ -585,6 +590,7 @@ export function Cloud() {
                       <button
                         className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)]"
                         onClick={() => deleteStreamTarget(target.target_id)}
+                        disabled={!canManage}
                         title="Delete"
                       >
                         <Trash2 size={16} />
@@ -602,7 +608,7 @@ export function Cloud() {
       {activeTab === 's3' && (
         <div className="space-y-4">
           <div className="flex justify-end">
-            <button className="btn btn-primary" onClick={saveCloudSettings} disabled={loading}>
+            <button className="btn btn-primary" onClick={saveCloudSettings} disabled={loading || !canManage}>
               {loading ? <Loader2 className="animate-spin" size={16} /> : 'Save Settings'}
             </button>
           </div>
