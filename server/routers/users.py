@@ -19,12 +19,15 @@ Users router for user management operations.
 Handles CRUD operations for users with proper authentication and authorization.
 """
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db
+from core.permissions import RequireAnyPermission
 from core.logging_config import main_logger
 from models import Camera, CameraPermission, Permission, User
 from routers.mfa import factor_out
@@ -189,7 +192,7 @@ def get_assignable_users(
     current_user: User = Depends(get_current_active_user),
 ):
     """Active users someone may give camera access to: id and name only.
-    For superusers, camera owners and holders of cameras.assign, who could
+    For superusers, camera creators and holders of cameras.assign, who could
     not search the full user list (superuser-only) to pick a user (#1154)."""
     from services.camera_grants import may_assign_anywhere
 
@@ -373,6 +376,8 @@ def update_user(
         except OverrideRefusedError as e:
             raise HTTPException(status_code=e.status_code, detail=str(e)) from e
         db.refresh(user)
+    if user_update.password and user.id != current_user.id:
+        _suspend_tokens(db, request, current_user, user.id, "password_reset")
     try:
         write_audit_log(
             db,
@@ -405,6 +410,26 @@ def _check_role(db: Session, current_user: User, role_id: int) -> None:
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
     delegation.check_role_assignable(db, current_user, role)
+
+
+def _suspend_tokens(db: Session, request: Request | None, actor: User, target_id: int,
+                    reason: str) -> None:
+    """An administrator reset someone's password or two-factor sign-in:
+    suspend that user's API tokens until they resume them (D17)."""
+    from services.api_tokens import suspend_user_tokens
+
+    ids = suspend_user_tokens(db, target_id, reason)
+    if ids:
+        try:
+            write_audit_log(
+                db, action="api_token.suspend", user_id=actor.id,
+                entity_type="user", entity_id=target_id,
+                details={"reason": reason, "token_ids": ids},
+                ip=request.client.host if request and request.client else None,
+                user_agent=request.headers.get("user-agent") if request else None,
+            )
+        except Exception as e:
+            main_logger.warning(f"Failed to write audit log (api_token.suspend): {e}")
 
 
 def _require_mfa_code(current_user: User, mfa_code: str | None) -> None:
@@ -600,6 +625,7 @@ async def reset_user_mfa(
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (mfa.admin_reset): {e}")
     delegation.notify(db, current_user, "mfa.admin_reset", target)
+    _suspend_tokens(db, request, current_user, target.id, "mfa_reset")
 
     notified = False
     if target.email:
@@ -821,8 +847,8 @@ def get_user_cameras(
     """One user's access to each camera (#1154, step 4): their grant and
     what they can actually do once their permissions are counted too.
 
-    Superusers see every camera; a camera owner or a holder of
-    cameras.assign sees the cameras they may give access to. ``may_give``
+    Superusers see every camera; a holder of cameras.assign, or the
+    person who added a camera (while they manage it), sees the cameras they may give access to. ``may_give``
     is the most the caller may turn on there."""
     from core.permissions import user_has_permission
     from services.camera_audio import audible_camera_ids
@@ -873,7 +899,7 @@ def get_user_cameras(
                 "manage": may_manage and (manageable is None or c.id in manageable),
                 "hear": c.id in audible,
             },
-            "editable": not own and not target.is_superuser and c.owner_id != target.id,
+            "editable": not own and not target.is_superuser,
             "may_give": {"view": top.view, "manage": top.manage, "hear": top.hear},
         })
     return {
@@ -882,6 +908,55 @@ def get_user_cameras(
         "is_superuser": bool(target.is_superuser),
         "cameras": rows,
     }
+
+
+# ── time-limited access (RBAC P6-4) ──────────────────────────────────────
+
+
+class _Expiry(BaseModel):
+    kind: str
+    key: str
+    expires_at: datetime | None = None
+
+
+@router.get("/{user_id}/access-expiry")
+def get_user_access_expiry(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_VIEW),
+):
+    """What ``user_id`` was given that can carry an end date (overrides,
+    extra roles, camera grants, camera-group access), with the end dates."""
+    from services.access_expiry import list_for
+
+    target = _override_target(db, user_id)
+    return {"user_id": target.id, "items": [e.as_dict() for e in list_for(db, target)]}
+
+
+@router.put("/{user_id}/access-expiry")
+def set_user_access_expiry(
+    user_id: int,
+    body: _Expiry,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireAnyPermission("users.manage", "cameras.assign")),
+):
+    """Set or clear (``expires_at: null``) when one item of the user's access
+    ends. Ending it sooner needs the right to change that item; ending it
+    later or never needs the right to give it. Audited; the server removes
+    the item, and audits that too, once the end date passes."""
+    from services.access_expiry import ExpiryRefusedError, set_expiry
+    from services.api_tokens import is_token_principal
+
+    if is_token_principal(current_user):
+        raise HTTPException(status_code=403, detail="API tokens cannot change access.")
+    target = _override_target(db, user_id)
+    try:
+        entry = set_expiry(db, current_user, target, body.kind, body.key, body.expires_at,
+                           request=request)
+    except ExpiryRefusedError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
+    return entry.as_dict()
 
 
 # ── several roles per user (#1154 step 6) ───────────────────────────────

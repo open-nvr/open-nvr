@@ -72,6 +72,7 @@ def _camera_rights(db: Session, user: User, camera: Camera) -> dict[str, Any]:
             "permission": perm, "permission_source": p["source"],
             "permission_roles": p["roles"],
             "camera_tier": tier, "camera_source": c.source,
+            "camera_via": getattr(c, "via", ""),
         }
     return out
 
@@ -80,7 +81,9 @@ def _describe_source(right: dict[str, Any]) -> str:
     """One readable line for a CSV cell: why it is allowed or refused."""
     roles = ", ".join(right["permission_roles"])
     perm = right["permission_source"] + (f" ({roles})" if roles else "")
-    return f"{right['permission']}: {perm}; camera {right['camera_tier']}: {right['camera_source']}"
+    via = f" ({right['camera_via']})" if right.get("camera_via") else ""
+    return (f"{right['permission']}: {perm}; "
+            f"camera {right['camera_tier']}: {right['camera_source']}{via}")
 
 
 def _csv(filename: str, header: list[str], rows: list[list[Any]]) -> Response:

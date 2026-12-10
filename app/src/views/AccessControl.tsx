@@ -23,6 +23,8 @@ import { PermissionsManager } from './settings/PermissionsManager'
 import { PasswordPolicy } from './settings/PasswordPolicy'
 import { AuthenticationSettings } from './settings/AuthenticationSettings'
 import { AccessReport } from './settings/AccessReport'
+import { CameraGroupsManager } from './settings/CameraGroupsManager'
+import { useFillHeight } from '../hooks/useFillHeight'
 import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation } from '../i18n'
 
@@ -33,21 +35,24 @@ export function AccessControl() {
     { key: 'users', label: t('admin.users') },
     { key: 'roles', label: t('admin.roles') },
     { key: 'permissions', label: t('admin.permissions') },
+    { key: 'camera-groups', label: t('cameraGroups.tab') },
     { key: 'password-policy', label: t('admin.passwordPolicy') },
     { key: 'authentication', label: t('admin.authentication') },
     // Who can do what, and why: for auditors (audit.view).
     ...(hasPermission('audit.view') ? [{ key: 'access-report', label: t('accessReport.tab') }] : []),
   ]
   const location = useLocation()
+  // The page fills the window: title and tabs stay put, the panel scrolls.
+  const { ref: pageRef, height } = useFillHeight<HTMLElement>()
   const active = (location.pathname.split('/rbac/')[1] || '').replace(/\/$/, '') || 'users'
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between">
+    <section ref={pageRef} className="flex flex-col gap-3" style={height ? { height } : undefined}>
+      <div className="flex shrink-0 items-center justify-between">
         <h1 className="text-lg font-semibold">{t('nav.accessControl')}</h1>
       </div>
 
       {/* Top-style navigation like Configuration tabs */}
-      <div className="bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4">
+      <div className="shrink-0 bg-[var(--accent)] text-white px-3 py-2 text-sm flex flex-wrap items-center gap-4">
         {subtabs.map((s) => (
           <NavLink
             key={s.key}
@@ -60,7 +65,7 @@ export function AccessControl() {
         ))}
       </div>
 
-      <div className="p-4 bg-[var(--panel)]">
+      <div className="flex-1 min-h-0 overflow-auto thin-scroll p-3 bg-[var(--panel)]">
         {active === 'users' ? (
           <UsersManager />
         ) : active === 'roles' ? (
@@ -71,6 +76,8 @@ export function AccessControl() {
           <PasswordPolicy />
         ) : active === 'authentication' ? (
           <AuthenticationSettings />
+        ) : active === 'camera-groups' ? (
+          <CameraGroupsManager />
         ) : active === 'access-report' ? (
           <AccessReport />
         ) : (

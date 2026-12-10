@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from core.logging_config import camera_logger
-from models import Camera, CameraConfig, CameraPermission, User
+from models import Camera, CameraConfig, User
 from schemas import CameraConfigCreate, CameraConfigUpdate
 from services.mediamtx_admin_service import MediaMtxAdminService
 from services.transport_probe_service import TransportPolicyViolation
@@ -46,35 +46,12 @@ class CameraConfigService:
         )
         if not cam:
             raise HTTPException(status_code=404, detail="Camera not found")
-        if user.is_superuser or cam.owner_id == user.id:
+        from services.camera_scope import can_manage_camera, can_view_camera
+
+        check = can_manage_camera if manage_required else can_view_camera
+        if check(db, user, camera_id):
             return cam
-        if manage_required:
-            perm = (
-                db.query(CameraPermission)
-                .filter(
-                    CameraPermission.camera_id == camera_id,
-                    CameraPermission.user_id == user.id,
-                    CameraPermission.can_manage == True,
-                )
-                .first()
-            )
-            if perm:
-                return cam
-            raise HTTPException(status_code=403, detail="Not enough permissions")
-        else:
-            # read-only access requires can_view
-            perm = (
-                db.query(CameraPermission)
-                .filter(
-                    CameraPermission.camera_id == camera_id,
-                    CameraPermission.user_id == user.id,
-                    CameraPermission.can_view == True,
-                )
-                .first()
-            )
-            if perm:
-                return cam
-            raise HTTPException(status_code=403, detail="Not enough permissions")
+        raise HTTPException(status_code=403, detail="Not enough permissions")
 
     @staticmethod
     def get_config(db: Session, camera_id: int) -> CameraConfig | None:

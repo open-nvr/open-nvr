@@ -184,6 +184,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw mfaErr
       }
 
+      // Single sign-in ("ask"): the page offers to sign the other session out.
+      if (e?.status === 409 && payload?.error === 'session_conflict') {
+        setState((s) => ({ ...s, loading: false, error: null }))
+        throw e
+      }
+
       const message = buildErrorMessage(payload, detail || e?.message || 'Login failed')
       setState((s) => ({ ...s, loading: false, error: message }))
       throw e

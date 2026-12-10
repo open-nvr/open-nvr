@@ -34,6 +34,8 @@ type Right = {
   permission_roles: string[]
   camera_tier: string
   camera_source: string
+  // The group (or role) that gave the camera tier, when one did.
+  camera_via?: string
 }
 type Rights = Record<string, Right>
 type CameraReport = {
@@ -68,7 +70,7 @@ export function AccessReport() {
     superuser: t('accessReport.src.superuser'), role: t('accessReport.src.role'),
     wildcard: t('accessReport.src.wildcard'), wildcard_denied: t('accessReport.src.wildcardDenied'),
     override: t('accessReport.src.override'), owner: t('accessReport.src.owner'),
-    grant: t('accessReport.src.grant'), audio_off_for_user: t('accessReport.src.audioOff'),
+    grant: t('accessReport.src.grant'), group: t('accessReport.src.group'), audio_off_for_user: t('accessReport.src.audioOff'),
     none: t('accessReport.src.none'),
   }
   const ACTIONS: Record<string, string> = {
@@ -79,7 +81,7 @@ export function AccessReport() {
   const src = (s: string, roles: string[] = []) =>
     `${SOURCES[s] ?? s}${roles.length ? ` (${roles.join(', ')})` : ''}`
   const why = (r: Right) =>
-    `${r.permission}: ${src(r.permission_source, r.permission_roles)} · ${t('accessReport.cameraTier', { tier: r.camera_tier })}: ${src(r.camera_source)}`
+    `${r.permission}: ${src(r.permission_source, r.permission_roles)} · ${t('accessReport.cameraTier', { tier: r.camera_tier })}: ${src(r.camera_source, r.camera_via ? [r.camera_via] : [])}`
 
   useEffect(() => {
     if (!canRead) return

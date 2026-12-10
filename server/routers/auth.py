@@ -19,6 +19,7 @@ Authentication router for login and token management.
 Handles user authentication and JWT token generation.
 """
 
+import contextlib
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
@@ -262,7 +263,7 @@ async def first_time_setup_verify(
         user_agent=request.headers.get("user-agent") if request else None,
     )
 
-    claims = _token_claims(user)
+    claims = _begin_session(db, user, request, "setup")
     access_token = create_access_token(
         data=claims,
         expires_delta=timedelta(minutes=settings.access_token_expire_minutes),
@@ -410,6 +411,26 @@ def _token_claims(user: User, sid: str | None = None) -> dict:
 
     return {"sub": user.username, "ver": int(user.token_version or 0),
             "sid": sid or sessions.new_sid()}
+
+
+def _begin_session(db: Session, user: User, request: Request | None, method: str) -> dict:
+    """The claims for a new sign-in, after the single sign-in policy: other
+    sessions may be ended, or (``ask``) the sign-in stops here with 409 and
+    a takeover ticket (services.single_session). Call only once the person
+    has fully proved who they are."""
+    from services import sessions, single_session
+
+    try:
+        sid = single_session.begin(db, user, request, method)
+    except single_session.SessionConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "error": "session_conflict",
+            "message": "This account is signed in somewhere else. Sign out the other "
+                       "session to continue here.",
+            "sessions": [sessions.describe(o) for o in e.others],
+            "takeover_token": e.ticket,
+        }) from e
+    return _token_claims(user, sid=sid)
 
 
 def _mfa_login_required(db: Session, user: User) -> bool:
@@ -581,7 +602,7 @@ async def login_for_access_token(
         db.commit()
 
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    claims = _token_claims(user)
+    claims = _begin_session(db, user, request, "password")
     access_token = create_access_token(data=claims, expires_delta=access_token_expires)
     refresh_token = create_refresh_token(data=claims)
 
@@ -737,7 +758,7 @@ async def login_with_json(
         db.commit()
 
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    claims = _token_claims(user)
+    claims = _begin_session(db, user, request, "password")
     access_token = create_access_token(data=claims, expires_delta=access_token_expires)
     refresh_token = create_refresh_token(data=claims)
     try:
@@ -875,8 +896,16 @@ async def refresh_access_token(
         raise credentials_exception                   # password changed since (no ver = 0): sign in again
     from services import sessions
 
-    if sessions.is_revoked(db, payload.get("sid")):
+    ended = sessions.revoked_reason(db, payload.get("sid"))
+    if ended == sessions.REPLACED:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Signed out: this account signed in somewhere else.",
+            headers={"WWW-Authenticate": "Bearer", "X-Session-Ended": "replaced"},
+        )
+    if ended:
         raise credentials_exception                   # signed out of this session
+    sessions.touch(db, payload.get("sid"))
 
     # The same sign-in carries on: a logout of it ends the new pair too.
     claims = _token_claims(user, sid=payload.get("sid"))
@@ -887,6 +916,44 @@ async def refresh_access_token(
         "refresh_token": new_refresh_token,
         "token_type": "bearer",
     }
+
+
+class TakeoverRequest(BaseModel):
+    takeover_token: str
+
+
+@router.post("/session-takeover", response_model=Token)
+async def session_takeover(
+    body: TakeoverRequest,
+    db: Session = Depends(get_db),
+    request: Request = None,
+    response: Response = None,
+):
+    """Finish a sign-in that the single sign-in policy stopped (409
+    ``session_conflict``): sign the account's other sessions out and issue
+    this one's tokens. The ticket is single-use and lasts a few minutes;
+    the password and code were already checked when it was issued."""
+    from services import single_session
+
+    try:
+        user, method = single_session.redeem(db, body.takeover_token)
+    except single_session.TakeoverRefusedError as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
+    sid = single_session.begin(db, user, request, method, end_others=True)
+    claims = _token_claims(user, sid=sid)
+    access_token = create_access_token(
+        data=claims, expires_delta=timedelta(minutes=settings.access_token_expire_minutes))
+    refresh_token = create_refresh_token(data=claims)
+    with contextlib.suppress(Exception):
+        write_audit_log(
+            db, action="login", user_id=user.id, entity_type="user", entity_id=user.id,
+            details={"username": user.username, "method": method, "took_over": True},
+            ip=request.client.host if request and request.client else None,
+            user_agent=request.headers.get("user-agent") if request else None,
+        )
+    device_token = _enroll_device(db, request, response, user.id)
+    return {"access_token": access_token, "refresh_token": refresh_token,
+            "token_type": "bearer", "device_token": device_token}
 
 
 class LogoutRequest(BaseModel):

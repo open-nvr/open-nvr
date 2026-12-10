@@ -8,6 +8,52 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Camera groups are just sets of cameras.** A built-in **All cameras**
+  group holds every camera, including ones added later, and cannot be
+  changed or deleted; it replaces the role "Every camera" ticks (the
+  upgrade gives each role the same levels on All cameras, so nobody gains
+  or loses a camera). The Camera groups page only makes and edits groups,
+  picking cameras from their stills with a search. On the Cameras page,
+  filter by group, or select cameras and add them to a group (or make a
+  new one). On the Roles page a role is given any number of groups and
+  single cameras (new: a role can hold one camera); on the Users page a
+  person is given groups beside their own camera grants, and sees what
+  their roles give them.
+
+- **One sign-in per person, if you want it.** Off by default. A
+  superuser can turn it on under Settings → Authentication → One sign-in
+  per person, for everyone or only for chosen roles. Two modes:
+  *newest sign-in wins* (signing in ends the person's other sessions;
+  the old screen returns to the login page with a note saying why), or
+  *ask first* (the second sign-in stops and shows the other session:
+  device, IP address, when it started and was last active, with a
+  "Sign out the other session and continue" button). A session idle for
+  more than 10 minutes, or signed out, does not count. API tokens are
+  not sessions and are not affected.
+
+- **Two-person approval for footage (RBAC P6-5).** Off by default. A
+  superuser can make exporting a clip, deleting recordings, or both, need
+  a second person (Governance → Footage approvals). The export or delete
+  is then sent for approval instead of happening. Someone else holding
+  the new `recordings.approve` permission, who can see that camera,
+  approves it, and the person who asked does it once within 30 minutes.
+  Unanswered requests expire after 24 hours; every step is audited. The
+  new permission goes to nobody but administrators on upgrade.
+- **Time-limited access (RBAC P6-4).** Users → End dates: give a
+  person's permission overrides, extra roles, camera grants and camera
+  groups an end date (a contractor for one week). The server removes each
+  item within half a minute of its date and records it in the audit log.
+  Ending access sooner needs only the right to change it; keeping it
+  longer needs the right to give it (a deny override that ends gives the
+  permission back, so it counts as giving). Nothing has an end date after
+  upgrade.
+- **Camera groups (RBAC P6-1).** Access Control → Camera groups: named
+  sets of cameras ("Floor 2", "Entrances"). Give a group to a role or to a
+  person with See, Manage and Hear, and they reach every camera in it,
+  including cameras added to the group later; what they may do there still
+  comes from their permissions. Superusers change groups, and every change
+  is audited. The access report names the group behind each right. A new
+  feature: nothing changes on upgrade.
 - **Access report (RBAC P6-2).** Access Control → Access report answers
   the two questions an auditor asks: who can see, watch live, play back,
   hear or manage a camera, and what a person can do. Each right names what
@@ -38,6 +84,38 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   *Everything*. The users list marks a role that single sign-on can replace
   at each sign-in; `GET /users` answers carry `sso_linked` per user and
   `sso_role_map` for the site.
+- **Put a test site on any branch or commit.** `./start.sh update --ref
+  <branch|commit> --unsigned` (`.\start.ps1` on Windows) switches a site
+  to a build that has no signed release manifest, with the updater's
+  backup and automatic go-back. It pulls CI's `sha-<7>` images for that
+  commit and refuses unless each one's revision label is that commit. It
+  then checks that core reports the commit and that the database is at
+  that build's migration head. It runs only with `--unsigned`, only by
+  hand (never from the app or the update runner), and takes no release
+  options. `--dry-run` stops after the images are checked. `update
+  --restore <backup>` now also moves the folder back for a backup that
+  `--ref` took. Release updates refuse such a site until it is restored.
+
+- **Mission reports for drones and ROVs.** `GET /api/v1/vehicles/{camera_id}/report`
+  is the vehicle's last flight (or dive), found from arm to disarm within
+  the last 24 hours, or any window given: its numbers (time, distance,
+  highest, deepest), its track, and what its camera found where.
+  `?format=html` is one self-contained page: the track drawn as inline SVG
+  with each finding numbered where it was seen (depth over time for an ROV
+  with no position fix), and the findings' pictures embedded for users who
+  may see recordings. No map tiles and no scripts, so it opens offline and
+  can be saved or mailed.
+
+- **Vehicle tracks and geotagged detections.** Core consumes
+  `vehicle.pose.v1` into a vehicle camera's track (`vehicle_poses`,
+  30-day retention). `GET /api/v1/vehicles` lists the vehicle cameras with
+  their last pose; `/vehicles/{camera_id}/track` returns the poses over a
+  window and what they add up to (distance, time, highest, deepest);
+  `/vehicles/{camera_id}/findings` returns that camera's detections, each
+  placed by the nearest pose within 3 s (`where: null` when none is that
+  close). Tested end to end on ArduPilot SITL: a flight of about 100 m at
+  20 m read back as 101.5 m, highest 20 m.
+
 - **Drone and ROV positions over MAVLink** (`examples/mavlink-bridge/`)
   and the **`vehicle.pose.v1`** contract. The bridge listens to PX4,
   ArduPilot and ArduSub vehicles (UDP, TCP or a telemetry radio) and

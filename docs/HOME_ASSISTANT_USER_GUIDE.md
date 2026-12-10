@@ -183,6 +183,7 @@ Home Assistant integration, name it: `to: house`.
 | A switch/button does nothing | The token lacks the scope (`cameras.manage`, `ptz.control`, `settings.manage`, `events.create`). Commands are also rate-limited and never run from **retained** messages. |
 | Everything is there twice | Two paths are on (MQTT discovery + native integration), or the deprecated `home-assistant-relay` app is enabled. The native integration raises a repair for both; keep one. |
 | Entities go *unavailable* after a while | The token was revoked or expired — the bridge stops within a minute. Create a token and update the integration. |
+| Everything stopped after an administrator reset your password or two-factor sign-in | The reset **suspends** your API tokens, in case the account was in the wrong hands. Sign in with your new credentials, open **Settings > API Tokens** and press **Resume** on the token Home Assistant uses. Nothing else needs changing. |
 | I deleted the integration but Home Assistant still lists the devices | OpenNVR clears its retained topics when you delete, disable, or move the integration; that needs the broker reachable at that moment. If it wasn't, delete the devices in Home Assistant by hand. |
 | The broker password shows as `••••••••` | That is the mask; the stored password is unchanged. Type a new one only to replace it. |
 | `mqtt_discovery` is `false` in `/system/info` | No MQTT integration is enabled with discovery on, or the bridge is reconnecting; the log says which. |

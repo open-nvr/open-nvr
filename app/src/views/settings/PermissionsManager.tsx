@@ -16,6 +16,7 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import { useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
@@ -64,7 +65,14 @@ export function PermissionsManager() {
   const [error, setError] = useState<string | null>(null)
   const [roles, setRoles] = useState<Role[]>([])
   const [permissions, setPermissions] = useState<Permission[]>([])
-  const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null)
+  // The role is in the URL (?role=id), so the Roles page can link to it.
+  const [params, setParams] = useSearchParams()
+  const urlRole = Number(params.get('role')) || null
+  const [selectedRoleId, setSelectedRoleIdState] = useState<number | null>(urlRole)
+  const setSelectedRoleId = (id: number) => {
+    setSelectedRoleIdState(id)
+    setParams((cur) => { const n = new URLSearchParams(cur); n.set('role', String(id)); return n }, { replace: true })
+  }
   const [assignedIds, setAssignedIds] = useState<number[]>([])
   // Bumped when an undo below changes what roles hold, to read the role again.
   const [reloads, setReloads] = useState(0)
@@ -95,8 +103,8 @@ export function PermissionsManager() {
         const permsList = (permsRes.data && (permsRes.data as any).permissions) ? (permsRes.data as any).permissions : (Array.isArray(permsRes.data) ? permsRes.data : [])
         setRoles(rolesList)
         setPermissions(permsList)
-        if (!selectedRoleId && rolesList.length > 0) {
-          setSelectedRoleId(rolesList[0].id)
+        if ((!selectedRoleId || !rolesList.some((r: Role) => r.id === selectedRoleId)) && rolesList.length > 0) {
+          setSelectedRoleIdState(rolesList[0].id)
         }
       } catch (e: any) {
         setError(extractApiError(e, t('admin.failedLoadPermissions')))
