@@ -42,6 +42,10 @@ type AuthState = {
   user: User | null
   token: string | null
   loading: boolean
+  // The start-up check (saved token, first-time setup) is still running.
+  // Separate from loading, which a sign-in also sets: a page that waits on
+  // it must not take the sign-in form away mid-attempt.
+  checking: boolean
   error: string | null
   setupRequired: boolean
   // The pending admin account's username (DEFAULT_ADMIN_USERNAME), from
@@ -88,7 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(() => {
     const saved = localStorage.getItem(TOKEN_KEY)
     if (saved) apiSetToken(saved)
-    return { user: null, token: saved, loading: true, error: null, setupRequired: false, setupUsername: null }
+    return { user: null, token: saved, loading: true, checking: true, error: null, setupRequired: false, setupUsername: null }
   })
 
   // Bootstrap: check-setup and /me used to run serially, blanking the app for
@@ -102,14 +106,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ])
 
       if (setupRes.status === 'fulfilled' && setupRes.value.data.setup_required) {
-        setState((s) => ({ ...s, setupRequired: true, setupUsername: setupRes.value.data.username ?? null, loading: false }))
+        setState((s) => ({ ...s, setupRequired: true, setupUsername: setupRes.value.data.username ?? null, loading: false, checking: false }))
         return
       }
 
       if (meRes.status === 'fulfilled') {
-        setState((s) => ({ ...s, user: meRes.value.data, loading: false }))
+        setState((s) => ({ ...s, user: meRes.value.data, loading: false, checking: false }))
       } else {
-        setState((s) => ({ ...s, loading: false }))
+        setState((s) => ({ ...s, loading: false, checking: false }))
       }
     }
     bootstrap()
@@ -132,7 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setDeviceToken(data.device_token)
       setToken(data.access_token, data.refresh_token)
       const me = await apiService.me()
-      setState({ user: me.data, token: data.access_token, loading: false, error: null, setupRequired: false, setupUsername: null })
+      setState({ user: me.data, token: data.access_token, loading: false, checking: false, error: null, setupRequired: false, setupUsername: null })
     } catch (e: any) {
       setToken(null, null)
       setState((s) => ({ ...s, loading: false, error: e?.data?.detail || e?.message || 'Sign-in failed' }))
@@ -152,7 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setDeviceToken(data.device_token)
       setToken(token, refreshToken)
       const me = await apiService.me()
-      setState({ user: me.data, token, loading: false, error: null, setupRequired: false, setupUsername: null })
+      setState({ user: me.data, token, loading: false, checking: false, error: null, setupRequired: false, setupUsername: null })
     } catch (e: any) {
       const payload = getErrorPayload(e)
       const detail = payload?.message || e?.data?.detail || ''
@@ -220,7 +224,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     stopAllSessions()
     clearFrames()
     setToken(null, null)
-    setState({ user: null, token: null, loading: false, error: null, setupRequired: false, setupUsername: null })
+    setState({ user: null, token: null, loading: false, checking: false, error: null, setupRequired: false, setupUsername: null })
   }, [setToken])
 
   const refreshUser = useCallback(async () => {
