@@ -41,7 +41,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from core.database import Base  # noqa: E402
 from models import (  # noqa: E402
-    Camera, EventText, Role, TimelineEvent, User, VisitDescriptor,
+    Camera, CameraPermission, EventText, Role, TimelineEvent, User, VisitDescriptor,
 )
 from services.search_query import parse_query  # noqa: E402
 from services.search_service import (  # noqa: E402
@@ -209,6 +209,9 @@ def _camera(db, cam_id: int, name: str) -> Camera:
     cam = Camera(id=cam_id, name=name, ip_address=f"10.0.0.{cam_id}",
                  rtsp_url=f"rtsp://x/{cam_id}", owner_id=1)
     db.add(cam)
+    db.commit()
+    # Adding a camera grants its creator view+manage, as in production.
+    db.add(CameraPermission(user_id=1, camera_id=cam_id, can_view=True, can_manage=True))
     db.commit()
     return cam
 

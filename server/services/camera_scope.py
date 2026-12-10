@@ -12,11 +12,13 @@ alarms or occupancy; a user granted nothing saw every alarm on the
 site. This module is the single rule every surface calls:
 
 * **superuser** — everything.
-* **view**  — cameras the user owns, plus cameras with a
-  ``CameraPermission.can_view`` grant.
-* **manage** — cameras the user owns, plus ``can_manage`` grants.
-* **owner-less cameras** (legacy rows, ``owner_id`` NULL) are visible to
-  superusers only until an owner or a grant is assigned.
+* **view**  — cameras with a ``CameraPermission.can_view`` grant.
+* **manage** — cameras with a ``can_manage`` grant.
+* Owning a camera gives nothing by itself: ``owner_id`` records who added
+  it. Adding a camera grants its creator view and manage, and the upgrade
+  to explicit grants (migration d3e5f7a9b1c2) gave every owner the same, so
+  an administrator can take a creator's access away like anyone else's.
+* A camera nobody holds a grant on is visible to superusers only.
 * A soft-deleted (binned) camera stays in the scope of the people who
   could see it: its history, plates and recordings outlive it (the
   Deleted Cameras page relies on this), and the camera routes themselves
@@ -69,7 +71,7 @@ def _token_scoped(owner_scope: set[int] | None, principal) -> set[int] | None:
 
 
 def visible_camera_ids(db: Session, user) -> set[int] | None:
-    """Ids of every camera ``user`` may SEE — own + can_view grants,
+    """Ids of every camera ``user`` may SEE — can_view grants,
     binned cameras included (their history outlives them) — or ``None``
     for a superuser (no restriction).
 
@@ -86,19 +88,18 @@ def visible_camera_ids(db: Session, user) -> set[int] | None:
         return None
     from models import Camera, CameraPermission
 
-    owned = db.query(Camera.id).filter(Camera.owner_id == user.id)
     granted = (
         db.query(Camera.id)
         .join(CameraPermission, CameraPermission.camera_id == Camera.id)
         .filter(CameraPermission.user_id == user.id,
                 CameraPermission.can_view == True)  # noqa: E712
     )
-    return {row[0] for row in owned.all()} | {row[0] for row in granted.all()}
+    return {row[0] for row in granted.all()}
 
 
 def manageable_camera_ids(db: Session, user) -> set[int] | None:
-    """Ids of every camera ``user`` may CONTROL / configure — own +
-    can_manage grants — or ``None`` for a superuser. For an API token: the
+    """Ids of every camera ``user`` may CONTROL / configure — can_manage
+    grants — or ``None`` for a superuser. For an API token: the
     owner's manageable cameras intersected with the token's allow-list."""
     if user is None:
         return set()
@@ -110,14 +111,13 @@ def manageable_camera_ids(db: Session, user) -> set[int] | None:
         return None
     from models import Camera, CameraPermission
 
-    owned = db.query(Camera.id).filter(Camera.owner_id == user.id)
     granted = (
         db.query(Camera.id)
         .join(CameraPermission, CameraPermission.camera_id == Camera.id)
         .filter(CameraPermission.user_id == user.id,
                 CameraPermission.can_manage == True)  # noqa: E712
     )
-    return {row[0] for row in owned.all()} | {row[0] for row in granted.all()}
+    return {row[0] for row in granted.all()}
 
 
 def can_view_camera(db: Session, user, camera_id: int) -> bool:
@@ -138,7 +138,7 @@ TIERS = ("view", "manage", "hear")
 
 class CameraDecision(NamedTuple):
     """Whether a user reaches a camera at a tier, and why: ``superuser``,
-    ``owner``, ``grant``, ``audio_off_for_user`` (a grant that sees but does
+    ``grant``, ``audio_off_for_user`` (a grant that sees but does
     not hear), ``token_allow_list`` (an API token not listing the camera),
     or ``none``."""
 
@@ -147,7 +147,7 @@ class CameraDecision(NamedTuple):
 
 
 def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecision:
-    """The camera layer only: owner, grant or superuser, per tier. The
+    """The camera layer only: a grant or superuser, per tier. The
     permission for the action (live.view, cameras.manage, ...) is the other
     layer and is checked by the route."""
     if tier not in TIERS:
@@ -163,8 +163,6 @@ def explain_camera(db: Session, user, camera, tier: str = "view") -> CameraDecis
         return explain_camera(db, user.user, camera, tier)
     if _is_superuser(user):
         return CameraDecision(True, "superuser")
-    if camera.owner_id is not None and camera.owner_id == user.id:
-        return CameraDecision(True, "owner")
     from models import CameraPermission
 
     grant = (db.query(CameraPermission)

@@ -93,9 +93,10 @@ def test_superuser_sees_any_camera():
     assert _can_view_camera(FakeUser(1, superuser=True), FakeCamera(9, owner_id=2), db)
 
 
-def test_owner_sees_own_camera():
+def test_owning_alone_shows_nothing():
+    # owner_id records who added the camera; access is the grant (P1-3).
     db = FakeSession(cameras=[], grant_result=None)
-    assert _can_view_camera(FakeUser(5, ), FakeCamera(9, owner_id=5), db)
+    assert not _can_view_camera(FakeUser(5), FakeCamera(9, owner_id=5), db)
 
 
 def test_null_owner_camera_is_superuser_only():
@@ -121,12 +122,12 @@ def test_non_owner_with_grant_allowed():
 # ---- _viewable_cameras filtering ----
 
 def test_viewable_filters_out_foreign_cameras():
-    mine = FakeCamera(1, owner_id=5)
+    mine = FakeCamera(1, owner_id=5)        # owning alone: hidden (P1-3)
     orphan = FakeCamera(2, owner_id=None)   # legacy null-owner: superuser-only
     foreign = FakeCamera(3, owner_id=99)    # not mine, no grant: hidden
     db = FakeSession(cameras=[mine, orphan, foreign], grant_result=None)
     got = {c.id for c in _viewable_cameras(db, FakeUser(5))}
-    assert got == {1}
+    assert got == set()
 
 
 def test_viewable_superuser_sees_all():

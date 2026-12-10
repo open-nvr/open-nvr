@@ -1616,7 +1616,7 @@ export const translations: TranslationCatalog = {
   'userCams.camera': 'Camera',
   'userCams.access': 'Access',
   'userCams.canDo': 'Can do',
-  'userCams.owner': 'Owner: full access',
+  'userCams.owner': 'Added this camera',
   'userCams.locked': 'You cannot change this access',
   'userCams.beyondYou': 'You do not have this on the camera yourself',
   'userCams.watchLive': 'watch live',

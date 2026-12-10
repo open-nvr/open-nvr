@@ -124,6 +124,9 @@ def env(monkeypatch):
         db.add(cam)
         db.flush()
         if mine:
+            # Added by the viewer: the creator grant, as in production.
+            db.add(CameraPermission(user_id=viewer.id, camera_id=cam.id,
+                                    can_view=True, can_manage=True))
             owned.append(cam.id)
         elif i % 4 == 1:
             db.add(CameraPermission(user_id=viewer.id, camera_id=cam.id, can_view=True))
