@@ -19,6 +19,7 @@
 import { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation, useDateFormat } from '../i18n'
 import { extractApiError } from '../lib/apiError'
 import { RecordingBrowser } from '../components/RecordingBrowser'
@@ -91,9 +92,11 @@ const AVAILABLE_TASKS = [
 export function AIModelsBYOM() {
   const fmt = useDateFormat()
   const { user } = useAuth()
+  const { hasPermission } = usePermissions()
   const { t } = useTranslation()
   const confirm = useConfirm()
-  const canAdmin = !!user?.is_superuser
+  // The model routes need byom.manage (superusers hold every permission).
+  const canAdmin = hasPermission('byom.manage')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)

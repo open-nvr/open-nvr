@@ -22,6 +22,7 @@ import { BellRing, PhoneCall, Shield, Volume2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { playTestSound } from '../lib/alarmSound'
 import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { api } from '../lib/api'
 import { apiService } from '../lib/apiService'
@@ -58,6 +59,7 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
   // cameras' alarms and a read-only view of how the site rings.
   const { user } = useAuth()
   const isAdmin = !!user?.is_superuser
+  const { hasPermission } = usePermissions()
   const [onlyUnacked, setOnlyUnacked] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<string | null>(null)
   const [typeFilter, setTypeFilter] = useState<string | null>(null)
@@ -289,7 +291,7 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
         )}
 
-        <SiteModeCard canChange={isAdmin} />
+        <SiteModeCard canChange={hasPermission('settings.manage')} />
         {isAdmin && <AlarmActionsCard />}
       </div>
 
