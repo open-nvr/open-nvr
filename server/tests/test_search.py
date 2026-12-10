@@ -1190,7 +1190,7 @@ class TestWhyEmpty:
 
         _camera(db, 1, "cam1")
         _visit(db, camera_id=1, label="car", minutes_ago=1)
-        monkeypatch.setattr(search_router, "count_search_events",
+        monkeypatch.setattr(search_router, "count_search_events_capped",
                             _counting_then(boom, first=0))
         resp = client.get("/api/v1/search",
                           params={"q": "car today", "text": "nope"})
@@ -1199,13 +1199,15 @@ class TestWhyEmpty:
 
 
 def _counting_then(after, *, first=0):
-    """count_search_events that answers `first` once, then raises."""
+    """count_search_events_capped that answers `first` once, then raises."""
+    from services.search_service import CountResult
+
     calls = {"n": 0}
 
     def wrapped(*a, **k):
         calls["n"] += 1
         if calls["n"] == 1:
-            return first
+            return CountResult(first)
         return after(*a, **k)
 
     return wrapped
