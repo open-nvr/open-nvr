@@ -759,6 +759,9 @@ def _serialize_app(row: InstalledApp) -> dict[str, Any]:
         "last_seen": row.last_seen,
         "manifest": row.manifest_json,
         "config": row.config_json or {},
+        # What the app may do on the apps bus beyond the base set, and what
+        # a newer manifest asks for that waits for approval.
+        "scopes": _scopes_view(row),
         # Credential state only — the key itself is returned once, at issue.
         "has_api_key": bool(row.api_key_hash),
         "api_key_issued_at": row.api_key_issued_at,
@@ -786,6 +789,16 @@ def _serialize_app(row: InstalledApp) -> dict[str, Any]:
         # removal is off or refused — the catalog shows it beside the
         # refusal instead of a bare "disabled" note.
         "remove_command": removal_command(row.id),
+    }
+
+
+def _scopes_view(row: InstalledApp) -> dict[str, Any]:
+    from services.nats_users import pending_grants, wanted_grants
+
+    approved = getattr(row, "approved_scopes", None)
+    return {
+        "approved": approved if approved is not None else wanted_grants(row.manifest_json),
+        "pending": pending_grants(row.manifest_json, approved),
     }
 
 
@@ -1095,9 +1108,15 @@ async def register_app(
     # What this app may do on the apps bus is derived from its manifest
     # (requires_scopes, provides). Remembered before the manifest is
     # replaced, so a registration that changes it is seen as one.
-    from services.nats_users import app_permissions
+    from services.nats_users import app_permissions, pending_grants, wanted_grants
 
-    bus_before = None if created else app_permissions(app_id, row.manifest_json)
+    if not created and row.approved_scopes is None:
+        # A row from before approvals: what its manifest asked for until
+        # now is what it was granted. Anything this registration adds
+        # waits for approval like any other widening.
+        row.approved_scopes = wanted_grants(row.manifest_json)
+    bus_before = None if created else app_permissions(app_id, row.manifest_json, row.approved_scopes)
+    pending_before = None if created else pending_grants(row.manifest_json, row.approved_scopes)
 
     row.name = str(manifest["name"])
     row.version = str(manifest["version"])
@@ -1106,6 +1125,11 @@ async def register_app(
     row.category = manifest.get("category")
     row.url = request.url.rstrip("/")
     row.manifest_json = manifest
+    if created:
+        # Approved at install: whoever deployed the app (the one-click
+        # installer needs apps.install) deployed what its manifest asks.
+        row.approved_scopes = wanted_grants(manifest)
+    pending_now = pending_grants(manifest, row.approved_scopes)
     row.status = "registered"
     row.last_seen = datetime.now(UTC)
     # An app the operator deployed is ON. ``enabled`` is now enforced —
@@ -1160,7 +1184,7 @@ async def register_app(
     # credential. It used to be rewritten only when a key was issued, so
     # an upgrade whose manifest asked for a new event scope was granted
     # and audited here and still refused on the bus until core restarted.
-    if issued_key is not None or created or app_permissions(app_id, manifest) != bus_before:
+    if issued_key is not None or created or             app_permissions(app_id, manifest, row.approved_scopes) != bus_before:
         _sync_bus_users(db)
 
     actor_user = principal if isinstance(principal, User) else None
@@ -1192,19 +1216,28 @@ async def register_app(
     # "every grant audited"), the manifest snapshot makes grants
     # catalog-visible, and the audit trail is what a future deny policy
     # or bus-side enforcement (per-app NATS users) will reconcile from.
-    scopes = manifest.get("requires_scopes") or []
-    if isinstance(scopes, list):
-        for scope in scopes:
-            if not isinstance(scope, str) or not scope.strip():
-                continue
+    # Scopes are granted at install; a later manifest that asks for more
+    # is held until a superuser approves it (POST /apps/{id}/scopes/approve)
+    # and is audited once each time what is pending changes.
+    if created:
+        for scope in (row.approved_scopes or {}).get("scopes") or []:
             write_audit_log(
                 db,
                 action="app.scope_granted",
                 user_id=actor_user.id if actor_user is not None else None,
                 entity_type="app",
                 entity_id=app_id,
-                details={"scope": scope.strip(), "policy": "grant-on-registration"},
+                details={"scope": scope, "policy": "approved-at-install"},
             )
+    elif pending_now != pending_before and (pending_now["scopes"] or pending_now["families"]):
+        write_audit_log(
+            db,
+            action="app.scope_pending",
+            user_id=actor_user.id if actor_user is not None else None,
+            entity_type="app",
+            entity_id=app_id,
+            details={"pending": pending_now, "version": row.version},
+        )
     if trial_started:
         write_audit_log(
             db,
@@ -1358,6 +1391,36 @@ async def enable_app(
         user_id=current_user.id,
         entity_type="app",
         entity_id=app_id,
+    )
+    return _serialize_app(row)
+
+
+@router.post("/{app_id}/scopes/approve")
+async def approve_app_scopes(
+    app_id: str,
+    current_user: User = Depends(get_current_superuser),
+    db: Session = Depends(get_db),
+):
+    """Approve what the app's current manifest asks for on the apps bus
+    (event scopes to read, event families to publish). Superuser, like
+    enabling an app: a new event family can act on the site (a gate
+    relay acts on ``access.decided``)."""
+    from services.nats_users import pending_grants, wanted_grants
+
+    row = _get_app_or_404(db, app_id)
+    pending = pending_grants(row.manifest_json, row.approved_scopes)
+    row.approved_scopes = wanted_grants(row.manifest_json)
+    db.commit()
+    db.refresh(row)
+    _sync_bus_users(db)
+    write_audit_log(
+        db,
+        action="app.scope_approved",
+        user_id=current_user.id,
+        entity_type="app",
+        entity_id=app_id,
+        details={"approved": row.approved_scopes, "was_pending": pending,
+                 "version": row.version},
     )
     return _serialize_app(row)
 
