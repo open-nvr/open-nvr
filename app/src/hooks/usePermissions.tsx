@@ -16,7 +16,7 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
 import { setAccountAlarmSound } from '../lib/alarmSound'
@@ -48,6 +48,16 @@ type PermissionsContextType = PermissionsState & {
 
 const PermissionsContext = createContext<PermissionsContextType | undefined>(undefined)
 
+/** lib/api fires this on a 403 it has no other use for: the account's
+ *  rights may have changed under the dashboard (RBAC plan P4a). */
+export const PERMISSIONS_STALE_EVENT = 'permissions-stale'
+
+/** At most one background re-read per this many ms, whatever asks. */
+const REFRESH_THROTTLE_MS = 10_000
+/** Re-read while the tab is visible, so a change made by an administrator
+ *  reaches an open dashboard without a reload. */
+const REFRESH_INTERVAL_MS = 120_000
+
 export function PermissionsProvider({ children }: { children: React.ReactNode }) {
   const { token, user } = useAuth()
   const [state, setState] = useState<PermissionsState>({
@@ -58,14 +68,24 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
     error: null,
   })
 
+  // The first answer per sign-in shows as loading; later re-reads happen in
+  // the background, so screens gated on a permission do not flicker.
+  const loadedFor = useRef<string | null>(null)
+  const lastFetch = useRef(0)
+
   const fetchPermissions = useCallback(async () => {
     if (!token) {
+      loadedFor.current = null
       setState({ permissions: [], isSuperuser: false, delegatedAdmin: false, loading: false, error: null })
       return
     }
+    lastFetch.current = Date.now()
     try {
-      setState((s) => ({ ...s, loading: true, error: null }))
+      if (loadedFor.current !== token) {
+        setState((s) => ({ ...s, loading: true, error: null }))
+      }
       const { data } = await apiService.myPermissions()
+      loadedFor.current = token
       setState({
         permissions: data.permissions || [],
         isSuperuser: data.is_superuser || false,
@@ -85,6 +105,31 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     fetchPermissions()
   }, [fetchPermissions, user?.id])
+
+  // Background re-reads: after a 403 the dashboard did not expect, when the
+  // tab comes back, and every couple of minutes while it is visible.
+  useEffect(() => {
+    if (!token) return
+    const maybeRefresh = () => {
+      if (Date.now() - lastFetch.current < REFRESH_THROTTLE_MS) return
+      void fetchPermissions()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') maybeRefresh()
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') maybeRefresh()
+    }, REFRESH_INTERVAL_MS)
+    window.addEventListener(PERMISSIONS_STALE_EVENT, maybeRefresh)
+    window.addEventListener('focus', maybeRefresh)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener(PERMISSIONS_STALE_EVENT, maybeRefresh)
+      window.removeEventListener('focus', maybeRefresh)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [token, fetchPermissions])
 
   const hasPermission = useCallback(
     (permission: string) => {
@@ -160,6 +205,19 @@ export function useAlarmSoundDenied(): boolean {
 /** Alarms and their photos need alerts.view (#1155). */
 export function useAlertsViewDenied(): boolean {
   return useKnownMissing('alerts.view')
+}
+
+/**
+ * Whether the account holds ``permission``: true, false, or undefined while
+ * that is not known (loading, or the permissions could not be read). Use
+ * undefined to show a placeholder rather than a refusal; the server stays
+ * the judge.
+ */
+export function useCan(permission: string | null): boolean | undefined {
+  const ctx = useContext(PermissionsContext)
+  if (permission === null) return true
+  if (!ctx || ctx.loading || ctx.error) return undefined
+  return ctx.hasPermission(permission)
 }
 
 function useKnownMissing(permission: string): boolean {
