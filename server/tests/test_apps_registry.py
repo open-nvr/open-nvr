@@ -1533,11 +1533,76 @@ def test_a_bootstrap_token_registers_nothing_else(auth_client, plugin_token, tmp
     assert (tmp_path / "sites" / "token").read_text().strip() == plugin_token
 
 
-def test_only_features_in_cores_table_have_a_token(plugin_token, tmp_path):
+def test_features_and_catalog_apps_have_a_token_and_nothing_else(plugin_token, tmp_path):
     from services import pro_features
 
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(f.app_id for f in pro_features.FEATURES.values())
+    from routers.apps import _load_apps_index
+
+    catalog = {e.id for e in _load_apps_index()}
+    expected = {f.app_id for f in pro_features.FEATURES.values()} | catalog
+    assert {p.name for p in tmp_path.iterdir()} == expected
+    assert "loitering-detection" in catalog
     assert not pro_features.bootstrap_token_ok("loitering-detection", plugin_token)
+    assert not pro_features.bootstrap_token_ok("not-in-the-catalog", "anything")
+
+
+def test_an_id_that_could_leave_the_keys_folder_gets_no_token(monkeypatch, tmp_path):
+    from services import pro_features
+
+    monkeypatch.setenv("OPENNVR_PLUGIN_KEYS_DIR", str(tmp_path / "keys"))
+    monkeypatch.setattr(pro_features, "_catalog_app_ids", lambda: {"../escape", "Upper", "ok-app"})
+    pro_features.ensure_bootstrap_tokens()
+    assert "ok-app" in pro_features.bootstrap_app_ids()
+    assert not (tmp_path / "escape").exists()
+    assert not (tmp_path / "keys" / "Upper").exists()
+    assert (tmp_path / "keys" / "ok-app" / "token").is_file()
+
+
+# ─── A catalog app's registration, with its own bootstrap token ──────────
+
+
+def _register_catalog_app(client, token, app_id="loitering-detection", wants_key=True):
+    return client.post(
+        "/apps/register",
+        json={"url": f"http://{app_id}:9200", "wants_key": wants_key,
+              "manifest": _manifest(id=app_id, name=app_id)},
+        headers={"X-OpenNVR-Plugin-Token": token},
+    )
+
+
+def test_a_catalog_app_registers_with_its_own_token_not_the_site_key(auth_client, plugin_token, tmp_path):
+    token = (tmp_path / "loitering-detection" / "token").read_text().strip()
+    resp = _register_catalog_app(auth_client, token)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["api_key"].startswith("oak_loitering-detection_")
+    with auth_client.session_factory() as s:
+        row = (s.query(AuditLog).filter(AuditLog.action == "app.register")
+               .order_by(AuditLog.id.desc()).first())
+        assert '"registered_by": "bootstrap:loitering-detection"' in row.details
+
+
+def test_a_catalog_apps_token_registers_only_that_app(auth_client, plugin_token, tmp_path):
+    token = (tmp_path / "loitering-detection" / "token").read_text().strip()
+    assert _register_catalog_app(auth_client, token, app_id="line-crossing").status_code == 401
+    assert _register_catalog_app(auth_client, token, app_id="sites").status_code == 401
+    with auth_client.session_factory() as s:
+        assert s.query(InstalledApp).count() == 0
+
+
+def test_a_recreated_catalog_app_gets_a_fresh_key_with_its_token(auth_client, plugin_token, tmp_path):
+    """Most app containers keep no key across a recreate: the token, not the
+    site key, gets the new one, and the old key stops working."""
+    token = (tmp_path / "loitering-detection" / "token").read_text().strip()
+    first = _register_catalog_app(auth_client, token).json()["api_key"]
+    second = _register_catalog_app(auth_client, token)
+    assert second.status_code == 200, second.text
+    fresh = second.json()["api_key"]
+    assert fresh != first
+    old = auth_client.get("/apps/loitering-detection/status", headers={"X-Internal-Api-Key": first})
+    assert old.status_code == 401
+    # Asking for no key keeps the one it has.
+    again = _register_catalog_app(auth_client, token, wants_key=False)
+    assert again.status_code == 200 and "api_key" not in again.json()
 
 
 
@@ -1579,3 +1644,44 @@ def test_a_bootstrap_token_that_is_not_text_is_refused_cleanly(auth_client, plug
     resp = auth_client.post("/apps/register", json={"url": "http://sites:9400", "manifest": _manifest(id="sites")},
                             headers={"X-OpenNVR-Plugin-Token": "töken".encode("latin-1")})
     assert resp.status_code == 401
+
+
+# ─── KAI-C asks core whose an app key is ────────────────────────────────
+
+
+def _site_registered_key(client) -> str:
+    resp = client.post(
+        "/apps/register",
+        json={"url": "http://loitering:9200", "manifest": _manifest(), "wants_key": True},
+        headers={"X-Internal-Api-Key": _effective_internal_key()},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["api_key"]
+
+
+def test_registration_tells_the_app_kaic_takes_its_key(auth_client):
+    resp = auth_client.post(
+        "/apps/register",
+        json={"url": "http://loitering:9200", "manifest": _manifest(), "wants_key": True},
+        headers={"X-Internal-Api-Key": _effective_internal_key()},
+    )
+    assert resp.json()["registry"]["kaic"] == {"auth": "app_key"}
+
+
+def test_introspect_answers_whose_key_it_is(auth_client):
+    key = _site_registered_key(auth_client)
+    site = {"X-Internal-Api-Key": _effective_internal_key()}
+    live = auth_client.post("/apps/keys/introspect", json={"key": key}, headers=site)
+    assert live.status_code == 200
+    assert live.json() == {"active": True, "app_id": "loitering-detection", "enabled": True}
+    for other in ("oak_loitering-detection_" + "0" * 32, "not-a-key"):
+        dead = auth_client.post("/apps/keys/introspect", json={"key": other}, headers=site)
+        assert dead.json()["active"] is False
+
+
+def test_only_the_site_key_may_introspect(auth_client):
+    key = _site_registered_key(auth_client)
+    for headers in ({}, {"X-Internal-Api-Key": key}, {"X-Internal-Api-Key": "wrong"},
+                    {"Authorization": f"Bearer {create_access_token({'sub': 'operator'})}"}):
+        resp = auth_client.post("/apps/keys/introspect", json={"key": key}, headers=headers)
+        assert resp.status_code == 401, headers

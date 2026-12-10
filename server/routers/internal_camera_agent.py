@@ -63,6 +63,7 @@ router = APIRouter(prefix="/internal/camera-agent", tags=["internal-camera-agent
 
 
 def _require_internal_key(
+    request: Request,
     x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
     x_internal_api_key_alt: str | None = Header(default=None, alias="X-Internal-API-Key"),
     db: Session = Depends(get_db),
@@ -91,6 +92,9 @@ def _require_internal_key(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid internal api key",
         )
+    from services import site_key_usage
+
+    site_key_usage.note(request)
     return None
 
 

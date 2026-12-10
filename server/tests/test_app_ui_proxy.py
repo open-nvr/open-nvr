@@ -64,4 +64,5 @@ def test_register_route_audits_scope_grants():
     # registration writes one app.scope_granted row per manifest scope.
     src = (_HERE / "routers" / "apps.py").read_text()
     assert 'action="app.scope_granted"' in src
-    assert '"policy": "grant-on-registration"' in src
+    assert '"policy": "approved-at-install"' in src
+    assert 'action="app.scope_pending"' in src
