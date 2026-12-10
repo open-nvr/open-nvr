@@ -412,6 +412,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Mission report drawing.** The start and end markers are drawn over the
+  findings (they were hidden when findings clustered at home), the start
+  is a ring so it shows when a vehicle lands where it took off, and the
+  scale bar is a round 1, 2 or 5 × 10ⁿ metres about a quarter of the
+  drawing (it was 10 m on a 130 m flight).
+
 - **Deleting a camera checks that its stream really stopped (part of #926).**
   A delete could leave the camera's MediaMTX path running and recording,
   with nothing recorded about why.
