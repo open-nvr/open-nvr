@@ -249,7 +249,7 @@ def test_adapter_governance_needs_ai_manage(path):
 def test_camera_edit_and_delete_need_cameras_manage(method):
     names = _gate_names(cameras_router.router, "/cameras/{camera_id}", method)
     assert "require_permission[cameras.manage]" in names
-    assert "get_camera_or_403" in names       # ownership still required too
+    assert "require_camera[manage]" in names  # the camera at the manage tier too
 
 
 # ── admin password reset ──────────────────────────────────────────────
