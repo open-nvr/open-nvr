@@ -30,6 +30,12 @@ from tests.test_search import (  # noqa: F401 — fixtures used by name
     db,
 )
 
+# Imported at collection, not first inside a test: conftest drops the
+# core.* modules a test module imported when that module ends, and a
+# router imported first here would keep pointing at the dropped core.auth,
+# so the next module's auth override would miss it ("Not authenticated").
+import routers.search  # noqa: E402,F401
+
 
 @pytest.fixture(autouse=True)
 def _fresh_exact_state():
