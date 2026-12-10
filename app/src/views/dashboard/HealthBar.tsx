@@ -1,9 +1,22 @@
 // Copyright (c) 2026 OpenNVR
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
+import {
+  Activity,
+  Brain,
+  CircleDot,
+  Clock,
+  GripVertical,
+  HardDrive,
+  ScanEye,
+  Server,
+  Video,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { useDateFormat, useTranslation } from '../../i18n'
 import { useCameraStatusConnected } from '../../hooks/useCameraStatus'
 import {
@@ -14,7 +27,7 @@ import {
   useSystemResources,
   useTier0Health,
 } from '../../lib/queries'
-import { formatBytes } from './WidgetFrame'
+import { DRAG_HANDLE_CLASS, NO_DRAG_CLASS, formatBytes } from './WidgetFrame'
 
 type Level = 'ok' | 'warn' | 'crit' | 'unknown'
 
@@ -36,24 +49,66 @@ function Dot({ level, pulse }: { level: Level; pulse?: boolean }) {
   )
 }
 
-function Chip({ level, label, value, title, to }: { level: Level; label: string; value: string; title?: string; to?: string }) {
-  const body = (
+/** How the chips are drawn. Tall: two lines (icon and label over the
+ *  value), when the widget is tall enough. Flat: one line. Full or short
+ *  label, whichever fits; "wrap" is short flat chips flowing over lines. */
+type ChipMode = { tall: boolean; label: 'full' | 'short'; wrap: boolean }
+
+/** One health signal, as the strip renders it. */
+type ChipSpec = { key: string; level: Level; icon: LucideIcon; label: string; short: string; value: string; title?: string; to?: string }
+
+/**
+ * A health chip: status dot, icon, a label, the value. The label is the
+ * full one ("MEDIA SERVER") where it fits and a short word ("Media")
+ * otherwise, with the full one in the tooltip and the accessible name, so
+ * a narrow widget still shows every chip rather than clipping the last
+ * ones (#1224). Icon and word together: an icon alone beside "Up" or "4/4"
+ * did not say what was up.
+ */
+function Chip({ spec, mode, measure }: { spec: ChipSpec; mode: ChipMode; measure?: boolean }) {
+  const { level, label, short, value, title, to, icon: Icon } = spec
+  const full = mode.label === 'full'
+  const ink = level === 'ok' || level === 'unknown' ? 'var(--text)' : LEVEL_INK[level]
+  const name = (
+    <span className={clsx('text-[var(--text-dim)]', full ? 'uppercase tracking-wider text-[10px]' : 'text-[11px]')} aria-hidden={!full || undefined}>
+      {full ? label : short}
+    </span>
+  )
+  const body = mode.tall ? (
+    <span className="flex flex-col justify-center gap-0.5 min-w-0">
+      <span className="flex items-center gap-1.5">
+        <Dot level={level} />
+        <Icon size={13} className="shrink-0 text-[var(--text-dim)]" aria-hidden="true" />
+        {name}
+      </span>
+      <span className="font-mono tabular-nums text-[13px] pl-3.5" style={{ color: ink }}>{value}</span>
+    </span>
+  ) : (
     <>
       <Dot level={level} />
-      <span className="text-[var(--text-dim)] uppercase tracking-wider text-[10px]">{label}</span>
-      <span
-        className="font-mono tabular-nums text-[11px]"
-        style={{ color: level === 'ok' || level === 'unknown' ? 'var(--text)' : LEVEL_INK[level] }}
-      >
-        {value}
-      </span>
+      <Icon size={13} className="shrink-0 text-[var(--text-dim)]" aria-hidden="true" />
+      {name}
+      <span className="font-mono tabular-nums text-[11px]" style={{ color: ink }}>{value}</span>
     </>
   )
-  const cls = 'flex items-center gap-1.5 px-2.5 h-full border-l border-[var(--border)] whitespace-nowrap'
+  const cls = clsx(
+    'flex items-center gap-1.5 border-l border-[var(--border)] whitespace-nowrap',
+    mode.wrap ? 'h-6 px-2' : 'h-full',
+    !mode.wrap && (mode.tall ? 'px-3' : full ? 'px-2.5' : 'px-2'),
+  )
+  // The measuring copies are never links: they are invisible and inert.
+  if (measure) return <div className={cls}>{body}</div>
+  const tip = full ? title : [`${label}: ${value}`, title].filter(Boolean).join('\n')
+  const content = (
+    <>
+      {body}
+      {!full && <span className="sr-only">{label}</span>}
+    </>
+  )
   return to ? (
-    <Link to={to} title={title} className={clsx(cls, 'hover:bg-[var(--panel)]')}>{body}</Link>
+    <Link to={to} title={tip} className={clsx(cls, NO_DRAG_CLASS, 'hover:bg-[var(--panel)]')}>{content}</Link>
   ) : (
-    <div title={title} className={cls}>{body}</div>
+    <div title={tip} className={cls}>{content}</div>
   )
 }
 
@@ -90,13 +145,11 @@ function formatUptime(s: number): string {
 }
 
 /**
- * The line of service health that sits above the widget grid and never
- * moves: whether the core, the media server and the AI engine answer,
- * whether live status is flowing, and how recording and storage are doing.
- * Pinned rather than a widget because it is the one thing an operator must
- * see first, whatever they have done to the rest of the layout.
+ * Every service-health signal the dashboard shows, and the verdict over
+ * them. Shared by the strip and by the compact alert that stands in for it
+ * when an operator has hidden the strip, so both always agree.
  */
-export function HealthBar({ actions }: { actions?: ReactNode }) {
+function useServiceHealth() {
   const { t } = useTranslation()
   const fmt = useDateFormat()
   const core = useCoreHealth()
@@ -222,83 +275,243 @@ export function HealthBar({ actions }: { actions?: ReactNode }) {
           : t('dashboard.health.checking')
   const detail = (problems.length ? problems : warnings).join(' · ')
 
+
+  const chips: ChipSpec[] = [
+    {
+      key: 'core',
+      level: coreLevel,
+      short: t('dashboard.health.short.core'),
+      icon: Server,
+      label: t('dashboard.health.coreApi'),
+      value: coreLevel === 'crit' ? t('dashboard.health.unreachable') : core.data?.version ? `v${core.data.version}` : '…',
+      title: core.data?.uptime_s != null ? `${t('dashboard.health.uptime')} ${formatUptime(core.data.uptime_s)}` : undefined,
+    },
+    {
+      key: 'media',
+      level: mtxLevel,
+      short: t('dashboard.health.short.media'),
+      icon: Video,
+      label: t('dashboard.health.mediaServer'),
+      value: mtxLevel === 'crit' ? t('dashboard.health.down') : mtxLevel === 'ok' ? t('dashboard.health.up') : '…',
+      to: '/settings',
+    },
+    {
+      key: 'ai',
+      level: aiLevel,
+      short: t('dashboard.health.short.ai'),
+      icon: Brain,
+      label: t('dashboard.health.aiEngine'),
+      value: aiLevel === 'warn' ? t('dashboard.health.unavailable') : aiLevel === 'ok' ? t('dashboard.health.up') : '…',
+      title: kaic.data?.message ?? undefined,
+      to: '/ai-adapters',
+    },
+    {
+      key: 'detection',
+      level: detLevel,
+      short: t('dashboard.health.short.detection'),
+      icon: ScanEye,
+      label: t('dashboard.health.detection'),
+      value: detValue,
+      title: detTitle,
+      to: '/ai-adapters',
+    },
+    {
+      key: 'events',
+      level: eventsLevel,
+      short: t('dashboard.health.short.events'),
+      icon: Activity,
+      label: t('dashboard.health.liveEvents'),
+      value: socketUp ? t('dashboard.health.streaming') : t('dashboard.health.reconnecting'),
+      title: socketUp ? undefined : t('dashboard.reconnectingHint'),
+    },
+    {
+      key: 'recording',
+      level: recLevel,
+      short: t('dashboard.health.short.recording'),
+      icon: CircleDot,
+      label: t('dashboard.health.recording'),
+      value: cams.data ? `${recording}/${list.length}${stalled ? ` · ${stalled} ${t('dashboard.stalled')}` : ''}` : '…',
+      to: '/cameras',
+    },
+    {
+      key: 'storage',
+      level: diskLevel,
+      short: t('dashboard.health.short.storage'),
+      icon: HardDrive,
+      label: t('dashboard.health.storage'),
+      value: disk ? `${formatBytes(disk.free)} ${t('dashboard.free')}${rotation ? ` · ${t('dashboard.health.rotatingShort')}` : ''}` : diskLevel === 'crit' ? t('dashboard.health.error') : '…',
+      title: rotation?.description ?? (disk ? `${disk.path} · ${Math.round(disk.percent)}% ${t('dashboard.used')}` : res.data?.disk_error ?? undefined),
+    },
+  ]
+  if (showClock) {
+    chips.push({ key: 'clock', level: clockLevel, icon: Clock, short: t('dashboard.health.short.clock'), label: t('dashboard.health.clock'), value: clockValue, title: clockTitle })
+  }
+
+  return { overall, verdict, detail, chips }
+}
+
+/** Below this height the widget draws flat, one-line chips. */
+const TALL_MIN_PX = 52
+
+/**
+ * Pick how the chips are laid out from what fits: full labels if they fit,
+ * short words if those do, and otherwise short chips wrapping onto more
+ * lines; two-line tiles when the widget is tall enough. Measured, not
+ * breakpoints, because what fits depends on the language and the values
+ * (a stalled count, a clock warning). Invisible copies of each rendering
+ * are measured, so the choice never depends on the mode it is in and
+ * cannot flip-flop.
+ */
+function useChipMode(allowTall: boolean) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  const refs = {
+    tallFull: useRef<HTMLDivElement>(null),
+    tallShort: useRef<HTMLDivElement>(null),
+    flatFull: useRef<HTMLDivElement>(null),
+    flatShort: useRef<HTMLDivElement>(null),
+  }
+  const [mode, setMode] = useState<ChipMode>({ tall: false, label: 'full', wrap: false })
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    const els = [refs.tallFull.current, refs.tallShort.current, refs.flatFull.current, refs.flatShort.current]
+    if (!row || els.some((e) => !e)) return
+    const [tf, ts, ff, fs] = els as HTMLDivElement[]
+    const decide = () => {
+      const w = row.clientWidth
+      const tall = allowTall && row.clientHeight >= TALL_MIN_PX
+      const next: ChipMode = tall
+        ? tf.offsetWidth <= w ? { tall, label: 'full', wrap: false }
+          : ts.offsetWidth <= w ? { tall, label: 'short', wrap: false }
+            : { tall: false, label: 'short', wrap: true }
+        : ff.offsetWidth <= w ? { tall, label: 'full', wrap: false }
+          : fs.offsetWidth <= w ? { tall, label: 'short', wrap: false }
+            : { tall: false, label: 'short', wrap: true }
+      setMode((p) => (p.tall === next.tall && p.label === next.label && p.wrap === next.wrap ? p : next))
+    }
+    decide()
+    const ro = new ResizeObserver(decide)
+    ro.observe(row)
+    els.forEach((e) => ro.observe(e!))
+    return () => ro.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowTall])
+  return { rowRef, refs, mode }
+}
+
+/**
+ * Service health, as a dashboard widget: whether the core, the media
+ * server and the AI engine answer, whether live status is flowing, and how
+ * recording and storage are doing. It starts on top of the grid because it
+ * is the one thing an operator must see first, but like any widget it can
+ * be moved, resized or removed (#1226); HealthAlert keeps a problem on
+ * screen when it is gone. No title bar: in Customise mode a grip on its
+ * left edge drags it and a cross on its right removes it.
+ *
+ * autoHeight: the stacked (phone) dashboard, where the widget takes the
+ * height of its content instead of a grid cell's.
+ */
+export function HealthBar({ editing, onRemove, autoHeight }: { editing?: boolean; onRemove?: () => void; autoHeight?: boolean }) {
+  const { t } = useTranslation()
+  const { overall, verdict, detail, chips } = useServiceHealth()
+  const { rowRef, refs, mode } = useChipMode(!autoHeight)
+
   return (
-    // Not overflow-hidden: the edit-mode "Add widget" menu drops out of this
-    // bar, and clipping here swallowed it.
-    <div className="h-11 shrink-0 flex items-stretch border border-[var(--border)] bg-[var(--panel-2)] relative z-20">
-      <div
-        className="flex items-center gap-2.5 pl-3 pr-4 min-w-0 shrink-0"
-        style={{ boxShadow: `inset 3px 0 0 ${LEVEL_INK[overall]}` }}
-        role="status"
-        aria-live="polite"
-      >
-        <Dot level={overall} pulse={overall === 'crit'} />
-        <div className="leading-tight min-w-0">
-          <div className="text-[13px] font-semibold text-[var(--text)] whitespace-nowrap">{verdict}</div>
-          <div className="text-[10px] text-[var(--text-dim)] truncate max-w-[18rem]">
-            {detail || t('dashboard.health.allServices')}
+    // A container, so a narrow widget (phone, split screen) moves the chips
+    // onto a line of their own. Framed like the other widgets.
+    <div
+      className={clsx(
+        '@container border bg-[var(--panel-2)] relative overflow-hidden',
+        autoHeight ? '' : 'h-full',
+        editing ? 'border-[color-mix(in_oklab,var(--accent)_55%,var(--border))]' : 'border-[var(--border)]',
+      )}
+    >
+      <div className={clsx('flex items-stretch @max-[640px]:flex-wrap', autoHeight ? 'min-h-11' : 'h-full')}>
+        {editing && (
+          <div
+            className={clsx(DRAG_HANDLE_CLASS, 'shrink-0 flex items-center px-1 cursor-move select-none border-r border-[var(--border)] bg-[color-mix(in_oklab,var(--bg-2)_55%,var(--panel-2))]')}
+            title={t('dashboard.w.health')}
+          >
+            <GripVertical size={13} className="text-[var(--text-dim)]" aria-hidden="true" />
+          </div>
+        )}
+        <div
+          className="flex items-center gap-2.5 pl-3 pr-4 py-1 min-w-0 shrink-0 @max-[640px]:flex-1 @max-[640px]:shrink"
+          style={{ boxShadow: editing ? undefined : `inset 3px 0 0 ${LEVEL_INK[overall]}` }}
+          role="status"
+          aria-live="polite"
+        >
+          <Dot level={overall} pulse={overall === 'crit'} />
+          <div className="leading-tight min-w-0">
+            <div className={clsx('font-semibold text-[var(--text)] whitespace-nowrap truncate', mode.tall ? 'text-[15px]' : 'text-[13px]')}>{verdict}</div>
+            <div className="text-[10.5px] text-[var(--text-dim)] truncate max-w-[18rem]">
+              {detail || t('dashboard.health.allServices')}
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="flex items-stretch min-w-0 overflow-x-auto no-scrollbar">
-        <Chip
-          level={coreLevel}
-          label={t('dashboard.health.coreApi')}
-          value={coreLevel === 'crit' ? t('dashboard.health.unreachable') : core.data?.version ? `v${core.data.version}` : '…'}
-          title={core.data?.uptime_s != null ? `${t('dashboard.health.uptime')} ${formatUptime(core.data.uptime_s)}` : undefined}
-        />
-        <Chip
-          level={mtxLevel}
-          label={t('dashboard.health.mediaServer')}
-          value={mtxLevel === 'crit' ? t('dashboard.health.down') : mtxLevel === 'ok' ? t('dashboard.health.up') : '…'}
-          to="/settings"
-        />
-        <Chip
-          level={aiLevel}
-          label={t('dashboard.health.aiEngine')}
-          value={aiLevel === 'warn' ? t('dashboard.health.unavailable') : aiLevel === 'ok' ? t('dashboard.health.up') : '…'}
-          title={kaic.data?.message ?? undefined}
-          to="/ai-adapters"
-        />
-        <Chip
-          level={detLevel}
-          label={t('dashboard.health.detection')}
-          value={detValue}
-          title={detTitle}
-          to="/ai-adapters"
-        />
-        <Chip
-          level={eventsLevel}
-          label={t('dashboard.health.liveEvents')}
-          value={socketUp ? t('dashboard.health.streaming') : t('dashboard.health.reconnecting')}
-          title={socketUp ? undefined : t('dashboard.reconnectingHint')}
-        />
-        <Chip
-          level={recLevel}
-          label={t('dashboard.health.recording')}
-          value={cams.data ? `${recording}/${list.length}${stalled ? ` · ${stalled} ${t('dashboard.stalled')}` : ''}` : '…'}
-          to="/cameras"
-        />
-        <Chip
-          level={diskLevel}
-          label={t('dashboard.health.storage')}
-          value={disk ? `${formatBytes(disk.free)} ${t('dashboard.free')}${rotation ? ` · ${t('dashboard.health.rotatingShort')}` : ''}` : diskLevel === 'crit' ? t('dashboard.health.error') : '…'}
-          title={rotation?.description ?? (disk ? `${disk.path} · ${Math.round(disk.percent)}% ${t('dashboard.used')}` : res.data?.disk_error ?? undefined)}
-        />
-        {showClock && (
-          <Chip
-            level={clockLevel}
-            label={t('dashboard.health.clock')}
-            value={clockValue}
-            title={clockTitle}
-          />
+        <div
+          ref={rowRef}
+          className={clsx(
+            'flex-1 min-w-0 flex items-stretch',
+            mode.wrap ? 'flex-wrap content-center overflow-y-auto' : 'overflow-hidden',
+            '@max-[640px]:order-last @max-[640px]:basis-full @max-[640px]:border-t @max-[640px]:border-[var(--border)]',
+          )}
+        >
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={mode} />)}
+        </div>
+
+        {editing && onRemove && (
+          <div className={clsx(NO_DRAG_CLASS, 'ml-auto shrink-0 flex items-center px-1.5 border-l border-[var(--border)]')}>
+            <button
+              type="button"
+              onClick={onRemove}
+              className="p-1 text-[var(--text-dim)] hover:text-[var(--danger)] hover:bg-[var(--panel)]"
+              title={t('dashboard.removeWidget')}
+              aria-label={t('dashboard.removeWidget')}
+            >
+              <X size={13} />
+            </button>
+          </div>
         )}
       </div>
 
-      <div className="ml-auto flex items-stretch shrink-0">
-        {actions && <div className="flex items-center gap-1.5 px-2 border-l border-[var(--border)]">{actions}</div>}
+      {/* The renderings, measured off-screen to pick the mode. */}
+      <div className="absolute left-0 top-0 h-0 overflow-hidden invisible pointer-events-none" aria-hidden="true" inert>
+        <div ref={refs.tallFull} className="flex w-max h-14">
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: true, label: 'full', wrap: false }} measure />)}
+        </div>
+        <div ref={refs.tallShort} className="flex w-max h-14">
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: true, label: 'short', wrap: false }} measure />)}
+        </div>
+        <div ref={refs.flatFull} className="flex w-max h-11">
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: false, label: 'full', wrap: false }} measure />)}
+        </div>
+        <div ref={refs.flatShort} className="flex w-max h-11">
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: false, label: 'short', wrap: false }} measure />)}
+        </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * What stands in for the health widget when an operator has removed it:
+ * nothing while all is well, and a one-line verdict naming what is wrong
+ * otherwise, so taking the widget off never hides an outage (#1226).
+ */
+export function HealthAlert({ className }: { className?: string }) {
+  const { verdict, detail, overall } = useServiceHealth()
+  if (overall !== 'warn' && overall !== 'crit') return null
+  return (
+    <div
+      className={clsx('flex items-center gap-2.5 pl-3 pr-3 py-1.5 min-w-0 border border-[var(--border)] bg-[var(--panel-2)]', className)}
+      style={{ boxShadow: `inset 3px 0 0 ${LEVEL_INK[overall]}` }}
+      role="status"
+      aria-live="polite"
+    >
+      <Dot level={overall} pulse={overall === 'crit'} />
+      <span className="text-[12px] font-semibold text-[var(--text)] whitespace-nowrap">{verdict}</span>
+      {detail && <span className="text-[11px] min-w-0 truncate" style={{ color: LEVEL_INK[overall] }} title={detail}>{detail}</span>}
     </div>
   )
 }
