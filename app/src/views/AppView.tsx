@@ -48,6 +48,7 @@ import {
   isForbidden,
   isNotFound,
   LicensePanel,
+  ScopesPanel,
 } from './AppCatalog'
 import { useAuth } from '../auth/AuthContext'
 import { AppNoCamerasNotice } from './apps/AppSetup'
@@ -331,6 +332,7 @@ export function AppView() {
       {app.manifest?.entitlement === 'license_key' && (
         <LicensePanel app={app} isAdmin={isAdmin} />
       )}
+      <ScopesPanel app={app} isAdmin={isAdmin} />
       {/* The app's cameras and the skills it brings them — on the app's page,
           like every other application page. */}
       <AppCamerasCard app={app} />

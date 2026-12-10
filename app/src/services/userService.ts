@@ -18,6 +18,10 @@
 
 import { api } from '../lib/api'
 
+type Tiers = { view: boolean; manage: boolean; hear: boolean }
+export type GroupTiers = Tiers & { group_id: number }
+export type CameraTiers = Tiers & { camera_id: number }
+
 export const userService = {
   // Users
   getUsers: (params: Record<string, any> = {}) => api.get('/api/v1/users/', { params }),
@@ -64,12 +68,20 @@ export const userService = {
   createRole: (payload: { name: string; description?: string }) => api.post('/api/v1/roles/', payload),
   updateRole: (roleId: number, payload: { name?: string; description?: string }) => api.put(`/api/v1/roles/${roleId}`, payload),
   deleteRole: (roleId: number) => api.delete(`/api/v1/roles/${roleId}`),
-  // Every camera, including ones added later, per tier (superuser only).
-  setRoleCameras: (roleId: number, tiers: { view: boolean; manage: boolean; hear: boolean }) =>
-    api.put(`/api/v1/roles/${roleId}/cameras`, tiers),
-  // Camera groups (RBAC P6-1): named sets of cameras that roles and people
-  // reach per tier. Changing them is superuser-only.
+  // Camera groups: named sets of cameras ("All cameras" is built in and
+  // holds every camera). Roles and people are given groups, and roles
+  // single cameras, per tier. Changing them is superuser-only.
   getCameraGroups: () => api.get('/api/v1/camera-groups/'),
+  // Group names for the Cameras page filter (anyone who sees cameras).
+  getCameraGroupNames: () => api.get('/api/v1/camera-groups/names'),
+  addCamerasToGroup: (groupId: number, cameraIds: number[]) =>
+    api.post(`/api/v1/camera-groups/${groupId}/cameras`, { camera_ids: cameraIds }),
+  getRoleCameraAccess: (roleId: number) => api.get(`/api/v1/camera-groups/access/roles/${roleId}`),
+  setRoleCameraAccess: (roleId: number, body: { groups: GroupTiers[]; cameras: CameraTiers[] }) =>
+    api.put(`/api/v1/camera-groups/access/roles/${roleId}`, body),
+  getUserCameraGroups: (userId: number) => api.get(`/api/v1/camera-groups/access/users/${userId}`),
+  setUserCameraGroups: (userId: number, groups: GroupTiers[]) =>
+    api.put(`/api/v1/camera-groups/access/users/${userId}`, { groups }),
   createCameraGroup: (body: { name: string; description?: string; camera_ids: number[] }) =>
     api.post('/api/v1/camera-groups/', body),
   updateCameraGroup: (groupId: number, body: { name?: string; description?: string; camera_ids?: number[] }) =>
