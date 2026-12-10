@@ -171,6 +171,9 @@ def test_list_camera_permissions(env):
                  owner_id=users["operator"].id, is_active=True)
     s.add(cam)
     s.flush()
+    # The operator added it: adding a camera grants its creator view+manage.
+    s.add(CameraPermission(user_id=users["operator"].id, camera_id=cam.id,
+                           can_view=True, can_manage=True))
     s.add(CameraPermission(user_id=users["viewer"].id, camera_id=cam.id,
                            can_view=True, can_manage=False))
     s.commit()
@@ -178,7 +181,7 @@ def test_list_camera_permissions(env):
     s.close()
 
     # A stranger to the camera cannot enumerate its grants (403 from the
-    # same owner-or-superuser gate that assigning uses).
+    # same gate that assigning uses).
     current["user"] = users["viewer"]
     assert tc.get(f"/api/v1/cameras/{cam_id}/permissions").status_code == 403
 

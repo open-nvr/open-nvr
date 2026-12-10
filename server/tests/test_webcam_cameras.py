@@ -66,7 +66,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 import core.auth as core_auth  # noqa: E402
 from core.camera_source import PUBLISH_TOKEN_MINUTES, PUBLISHER_IP_SENTINEL  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Camera, CameraConfig, Permission, Role, RolePermission, User  # noqa: E402
+from models import Camera, CameraConfig, CameraPermission, Permission, Role, RolePermission, User  # noqa: E402
 from schemas import CameraCreate, CameraResponse  # noqa: E402
 
 WEBCAM = {"name": "Front desk webcam", "source_type": "publisher"}
@@ -231,7 +231,7 @@ def test_the_provision_route_keeps_a_webcams_sub(monkeypatch):
         sent.update(kwargs)
         return {"status": "ok"}
 
-    monkeypatch.setattr(r.CameraService, "get_camera_by_id", staticmethod(lambda **_: cam))
+    monkeypatch.setattr(r, "_camera_at", lambda *a, **k: cam)
     monkeypatch.setattr(m.MediaMtxAdminService, "push_publisher_path", staticmethod(_push))
     monkeypatch.setattr(r, "_log_provision_start", lambda *a, **k: None)
     monkeypatch.setattr(r, "_log_provision_result", lambda *a, **k: None)
@@ -664,6 +664,10 @@ def test_whip_needs_cameras_manage_and_a_webcam(env):
     ip = Camera(name="Gate", ip_address="10.0.0.7", port=554, rtsp_url="rtsp://10.0.0.7/s",
                 owner_id=env.users["operator"].id, is_active=True)
     s.add(ip)
+    s.flush()
+    # The operator added it: the creator grant, as in production.
+    s.add(CameraPermission(user_id=env.users["operator"].id, camera_id=ip.id,
+                           can_view=True, can_manage=True))
     s.commit()
     ip_id = ip.id
     s.close()

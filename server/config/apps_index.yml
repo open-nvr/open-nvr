@@ -654,6 +654,11 @@
   author: OpenNVR
   contact: https://github.com/open-nvr/open-nvr/issues
   network_egress: []
+  # Its page reaches the LAN through <id>-edge, a TCP forwarder in
+  # docker-compose.apps.yml: the app itself is on opennvr_apps, which
+  # cannot publish a port. The installer starts and removes it with the
+  # app.
+  edge: true
   install:
     compose: |
       # INFORMATIONAL — this service already ships in
@@ -677,8 +682,8 @@
           volumes:
             - opennvr_attendly_data:/data
           networks:
-            - opennvr_internal
-    command: docker compose up -d attendly
+            - opennvr_apps
+    command: docker compose up -d attendly attendly-edge
 
 - id: stockwise
   name: Stockwise
@@ -708,6 +713,11 @@
   author: OpenNVR
   contact: https://github.com/open-nvr/open-nvr/issues
   network_egress: []
+  # Its page reaches the LAN through <id>-edge, a TCP forwarder in
+  # docker-compose.apps.yml: the app itself is on opennvr_apps, which
+  # cannot publish a port. The installer starts and removes it with the
+  # app.
+  edge: true
   install:
     compose: |
       # INFORMATIONAL — this service already ships in
@@ -730,8 +740,8 @@
           volumes:
             - opennvr_stockwise_data:/data
           networks:
-            - opennvr_internal
-    command: docker compose up -d stockwise
+            - opennvr_apps
+    command: docker compose up -d stockwise stockwise-edge
 
 - id: sites
   name: Remote sites

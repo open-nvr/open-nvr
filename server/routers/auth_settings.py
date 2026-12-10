@@ -141,3 +141,39 @@ async def test_oidc(body: OidcTest, _: Any = Depends(get_current_superuser)):
             "scopes_supported": doc.get("scopes_supported"), "claims_supported": doc.get("claims_supported"),
             "pkce": "S256" in (doc.get("code_challenge_methods_supported") or []),
             "keys": len(keys.get("keys") or [])}
+
+
+# ── single sign-in (one open session per account) ───────────────────
+
+class SingleSessionUpdate(BaseModel):
+    mode: str = Field(..., pattern="^(off|newest_wins|ask)$")
+    #: Only people holding one of these roles (primary or extra); empty
+    #: means everyone, superusers included.
+    role_ids: list[int] = []
+
+
+@router.get("/single-session")
+async def get_single_session(db: Session = Depends(get_db),
+                             _: Any = Depends(get_current_superuser)):
+    from services import single_session
+
+    return single_session.policy(db)
+
+
+@router.put("/single-session")
+async def put_single_session(payload: SingleSessionUpdate, request: Request,
+                             db: Session = Depends(get_db),
+                             user: Any = Depends(get_current_superuser)):
+    """Allow each account one open session at a time: ``newest_wins`` ends
+    the other sessions at sign-in; ``ask`` stops the new sign-in and offers
+    to sign the other sessions out. ``role_ids`` limits it to those roles."""
+    from services import single_session
+
+    before = single_session.policy(db)
+    try:
+        out = single_session.set_policy(db, payload.mode, payload.role_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if out != before:
+        _audit(db, request, user, "single_session", {"before": before, "after": out})
+    return out
