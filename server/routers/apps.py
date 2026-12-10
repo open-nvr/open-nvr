@@ -49,7 +49,7 @@ import httpx
 import yaml
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1251,7 +1251,48 @@ def _registry_info() -> dict[str, Any]:
     # yet; the SDK then falls back to the configured nats_url + token.
     if settings.nats_apps_url:
         info["bus"] = {"url": settings.nats_apps_url, "auth": "app_key"}
+    # KAI-C ships in core's image and checks an app key with
+    # POST /apps/keys/introspect: an app may run inference with its own
+    # key rather than the site key. An older core says nothing, and the
+    # SDK keeps sending the site key there.
+    info["kaic"] = {"auth": "app_key"}
     return info
+
+
+class AppKeyIntrospect(BaseModel):
+    key: str = Field(..., max_length=256)
+
+
+def _require_site_key(
+    x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
+) -> None:
+    """The site key (``INTERNAL_API_KEY``) and nothing else: no app key,
+    no user. 401 otherwise."""
+    expected = _internal_api_key()
+    if not (expected and x_internal_api_key
+            and secrets.compare_digest(x_internal_api_key.encode("utf-8"), expected.encode("utf-8"))):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Only the site key may introspect app keys")
+
+
+@router.post("/keys/introspect", dependencies=[Depends(_require_site_key)])
+async def introspect_app_key(
+    body: AppKeyIntrospect,
+    db: Session = Depends(get_db),
+):
+    """Whose app key is this? For KAI-C, which accepts an app's own key on
+    its inference routes and asks core whether the key is live.
+
+    Only the site key may ask: the answer says whether a guessed key is
+    real. Answers ``{"active": false}`` for anything that is not a live
+    app key, so KAI-C caches a refusal the same way as an acceptance.
+    """
+    if not looks_like_app_key(body.key):
+        return {"active": False, "app_id": None}
+    row = resolve_app_key(db, body.key)
+    if row is None:
+        return {"active": False, "app_id": None}
+    return {"active": True, "app_id": row.id, "enabled": bool(row.enabled)}
 
 
 class OverlayToggle(BaseModel):
