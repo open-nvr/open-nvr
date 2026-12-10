@@ -668,8 +668,9 @@ class RolePermissionsSet(BaseModel):
 
 
 class CameraPermissionEntry(BaseModel):
-    """One row of ``GET /cameras/{id}/permissions``: a grant, or the
-    owner (who holds every right implicitly)."""
+    """One row of ``GET /cameras/{id}/permissions``: a grant.
+    ``is_owner`` marks the person who added the camera; their access is
+    this grant like anyone else's."""
 
     user_id: int
     username: str | None = None
@@ -892,6 +893,8 @@ class UserResponse(UserBase):
     # second factor (services.mfa_policy).
     mfa_required: bool = True
     auth_provider: str | None = None
+    # Linked to the site's identity provider (models.User.sso_linked).
+    sso_linked: bool = False
     # Whether this account's dashboard plays alarm sounds (visual alerts
     # always show): the account holds alerts.sound.
     alarm_sound_enabled: bool = True
@@ -1083,6 +1086,9 @@ class Token(BaseModel):
 class TokenData(BaseModel):
     username: str | None = None
     ver: int | None = None
+    # The sign-in this token belongs to (services.sessions); None on tokens
+    # from before sessions existed.
+    sid: str | None = None
 
 
 class UserLogin(BaseModel):
@@ -1163,6 +1169,10 @@ class SecuritySettingResponse(BaseModel):
 class UserList(BaseModel):
     users: list[UserResponse]
     total: int
+    # Single sign-on is on and maps provider groups to roles (or to
+    # superuser): a linked account's role then follows the provider at
+    # each sign-in, so the dashboard marks it as set by single sign-on.
+    sso_role_map: bool = False
 
 
 class CameraList(BaseModel):

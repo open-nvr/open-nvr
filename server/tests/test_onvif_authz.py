@@ -95,6 +95,9 @@ def harness(monkeypatch):
                role_id=1, is_superuser=True))
     s.add(Camera(id=1, name="Gate", ip_address=CAM_IP, owner_id=OWNER,
                  is_active=True, rtsp_url="rtsp://gate/stream"))
+    # The owner added the camera, which grants its creator view+manage.
+    s.add(CameraPermission(user_id=OWNER, camera_id=1, can_view=True,
+                           can_manage=True))
     s.add(CameraPermission(user_id=VIEWER, camera_id=1, can_view=True,
                            can_manage=False))
     s.add(CameraPermission(user_id=MANAGER, camera_id=1, can_view=True,
@@ -166,7 +169,7 @@ def test_stranger_is_refused_everything_on_a_registered_camera(harness):
                                           "password": "b"}).status_code == 403
 
 
-def test_owner_and_superuser_pass(harness):
+def test_creator_and_superuser_pass(harness):
     client, state, _ = harness
     for uid in (OWNER, ROOT):
         _as(state, uid)

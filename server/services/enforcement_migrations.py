@@ -151,6 +151,13 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="p3-firmware-manage", permission="firmware.manage",
         what="apply host OS updates and set the auto-update policy", strip=True),
+    # cameras.view for people: listing and reading cameras (still only the
+    # ones a person is granted) took no permission. Everyone who watches,
+    # plays back or answers alarms keeps it.
+    EnforcementMigration(
+        id="p3-cameras-view", permission="cameras.view",
+        what="list and read the cameras they are granted",
+        sources=("live.view", "recordings.view", "alerts.view", "cameras.manage")),
 )
 
 
@@ -312,7 +319,8 @@ def run_pending(db: Session, migrations: Iterable[EnforcementMigration] | None =
             break
         try:
             changes = _apply(db, m, target)
-            store[m.id] = {"permission": m.permission, "ran_at": _now(), "changes": changes}
+            store[m.id] = {"permission": m.permission, "what": m.what, "ran_at": _now(),
+                           "changes": changes}
             _save(db, store)
             db.commit()
         except Exception:
@@ -339,9 +347,13 @@ def run_pending(db: Session, migrations: Iterable[EnforcementMigration] | None =
 
 
 def listing(db: Session) -> list[dict]:
-    """Every migration that ran here, newest first, with its changes."""
+    """Every migration that ran here, newest first, with its changes and
+    ``what`` the permission now guards (looked up for runs recorded before
+    it was stored)."""
     store = _load(db)
-    rows = [{"id": mid, **entry} for mid, entry in store.items() if isinstance(entry, dict)]
+    whats = {m.id: m.what for m in MIGRATIONS}
+    rows = [{"id": mid, **entry, "what": entry.get("what") or whats.get(mid)}
+            for mid, entry in store.items() if isinstance(entry, dict)]
     return sorted(rows, key=lambda r: str(r.get("ran_at") or ""), reverse=True)
 
 

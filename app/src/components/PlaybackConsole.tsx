@@ -38,6 +38,9 @@ import {
   Radio,
 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
+import { extractApiError } from '../lib/apiError'
+import { useSnackbar } from './Snackbar'
+import { useTranslation } from '../i18n'
 import { displayAspect, isStretched } from '../lib/aspect'
 import type { AspectOverride } from '../lib/aspect'
 import { useVideoSize } from '../hooks/useVideoAspect'
@@ -114,6 +117,8 @@ export function PlaybackConsole({
   onClose,
   displayAspectOverride,
 }: PlaybackConsoleProps) {
+  const { t } = useTranslation()
+  const { showError } = useSnackbar()
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const hlsRef = useRef<Hls | null>(null)
@@ -650,6 +655,8 @@ export function PlaybackConsole({
       setSelection(null)
     } catch (e) {
       console.error('[Playback] Clip export failed:', e)
+      // Say why: a site with two-person approval answers "sent for approval".
+      showError(extractApiError(e, t('playback.exportFailed')))
     } finally {
       setExporting(false)
     }

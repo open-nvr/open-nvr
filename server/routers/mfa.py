@@ -160,7 +160,13 @@ def turn_off_mfa(
     except mfa_service.MfaResetRefused as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _audit(db, request, current_user, "mfa.self_disabled", details)
-    claims = {"sub": current_user.username, "ver": int(current_user.token_version or 0)}
+    from routers.auth import _token_claims
+
+    # A new sign-in: the reset ended every session, this one included.
+    claims = _token_claims(current_user)
+    from services import sessions
+
+    sessions.register(db, current_user, claims["sid"], request, "mfa_reset")
     return MfaTurnOffResponse(
         message="Two-step sign-in turned off",
         access_token=create_access_token(

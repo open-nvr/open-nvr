@@ -63,7 +63,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import core.auth as core_auth  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Camera, Permission, Role, RolePermission, User  # noqa: E402
+from models import Camera, CameraPermission, Permission, Role, RolePermission, User  # noqa: E402
 from schemas import CameraCreate  # noqa: E402
 from services import host_agent  # noqa: E402
 
@@ -213,6 +213,10 @@ def env(key_file, monkeypatch):
                      is_active=True, rtsp_url="rtsp://10.0.0.7/s"),
     }
     db.add_all(cams.values())
+    db.flush()
+    # The operator added them: the creator grant, as in production.
+    for c in cams.values():
+        db.add(CameraPermission(user_id=owner, camera_id=c.id, can_view=True, can_manage=True))
     db.commit()
     ids = {k: c.id for k, c in cams.items()}
     for u in users.values():

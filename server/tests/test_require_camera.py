@@ -19,8 +19,9 @@ def _session(ctx):
 
 
 def _setup(ctx):
-    """User 'pat' (non-superuser) and cameras 10..17, one per combination
-    of owner / can_view / can_manage / can_hear grants."""
+    """User 'pat' (non-superuser) and one camera per combination of
+    owner / can_view / can_manage / can_hear grants. Owning gives nothing
+    by itself (P1-3): the combinations prove it."""
     m = ctx.models
     s = ctx.Session()
     role = s.query(m.Role).filter_by(name="viewer").one()
@@ -60,9 +61,10 @@ def test_view_and_manage_agree_with_the_scope_sets(env):  # noqa: F811
 def test_hear_needs_view_and_no_audio_refusal(env):  # noqa: F811
     s, pat, cams = _setup(env)
     try:
-        for cid, (own, view, _manage, hear) in cams.items():
+        for cid, (_own, view, _manage, hear) in cams.items():
             cam = s.get(env.models.Camera, cid)
-            want = own or (bool(view) and hear is not False)
+            # Owning gives nothing by itself (P1-3): only the grant counts.
+            want = bool(view) and hear is not False
             assert camera_scope.explain_camera(s, pat, cam, "hear").allowed is want, cams[cid]
     finally:
         s.close()
@@ -72,11 +74,11 @@ def test_sources(env):  # noqa: F811
     s, pat, cams = _setup(env)
     try:
         admin = s.get(env.models.User, env.ids["admin"])
-        owned = next(c for c, v in cams.items() if v[0])
+        owned = next(c for c, v in cams.items() if v[0] and v[1] is None)
         granted = next(c for c, v in cams.items() if not v[0] and v[1] and v[3] is False)
         cam = lambda c: s.get(env.models.Camera, c)  # noqa: E731
         assert camera_scope.explain_camera(s, admin, cam(owned)).source == "superuser"
-        assert camera_scope.explain_camera(s, pat, cam(owned)).source == "owner"
+        assert camera_scope.explain_camera(s, pat, cam(owned))[:2] == (False, "none")
         assert camera_scope.explain_camera(s, pat, cam(granted)).source == "grant"
         assert camera_scope.explain_camera(s, pat, cam(granted), "hear").source == "audio_off_for_user"
         with pytest.raises(ValueError):
@@ -88,17 +90,18 @@ def test_sources(env):  # noqa: F811
 def test_require_camera_404s_unknown_and_binned_unless_asked(env):  # noqa: F811
     s, pat, cams = _setup(env)
     try:
-        owned = next(c for c, v in cams.items() if v[0])
+        seen = next(c for c, v in cams.items() if v[1])
         with pytest.raises(HTTPException) as e:
             camera_scope.require_camera(s, pat, 99999)
         assert e.value.status_code == 404
-        s.get(env.models.Camera, owned).deleted_at = datetime.now(UTC)
+        s.get(env.models.Camera, seen).deleted_at = datetime.now(UTC)
         s.commit()
         with pytest.raises(HTTPException) as e:
-            camera_scope.require_camera(s, pat, owned)
+            camera_scope.require_camera(s, pat, seen)
         assert e.value.status_code == 404
-        assert camera_scope.require_camera(s, pat, owned, include_binned=True).id == owned
-        nothing = next(c for c, v in cams.items() if not v[0] and v[1] is None)
+        assert camera_scope.require_camera(s, pat, seen, include_binned=True).id == seen
+        # Owned but never granted: refused like any other camera.
+        nothing = next(c for c, v in cams.items() if v[0] and v[1] is None)
         with pytest.raises(HTTPException) as e:
             camera_scope.require_camera(s, pat, nothing)
         assert e.value.status_code == 403
@@ -111,15 +114,15 @@ def test_an_api_token_is_limited_to_its_allow_list(env):  # noqa: F811
 
     s, pat, cams = _setup(env)
     try:
-        owned = sorted(c for c, v in cams.items() if v[0])
-        token = SimpleNamespace(user=pat, camera_ids=[owned[0]], token_id=1,
+        seen = sorted(c for c, v in cams.items() if v[1])
+        token = SimpleNamespace(user=pat, camera_ids=[seen[0]], token_id=1,
                                 is_superuser=False)
         from services import api_tokens
         orig = api_tokens.is_token_principal
         api_tokens.is_token_principal = lambda p: p is token or orig(p)
         try:
-            yes = camera_scope.explain_camera(s, token, s.get(env.models.Camera, owned[0]))
-            no = camera_scope.explain_camera(s, token, s.get(env.models.Camera, owned[1]))
+            yes = camera_scope.explain_camera(s, token, s.get(env.models.Camera, seen[0]))
+            no = camera_scope.explain_camera(s, token, s.get(env.models.Camera, seen[1]))
         finally:
             api_tokens.is_token_principal = orig
         assert yes.allowed and not no.allowed and no.source == "token_allow_list"
