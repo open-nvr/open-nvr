@@ -54,18 +54,20 @@ def camera_audio_on(camera) -> bool:
 def _hearable_ids(db: Session, user) -> set[int] | None:
     """Cameras a signed-in user may hear before the camera's own switch:
     ``None`` for administrators (every camera they can see), otherwise the
-    grants that allow viewing and hearing. A role with ``all_cameras_hear``
-    hears every camera it can see, like an administrator."""
-    from services.camera_scope import role_wide_tiers
+    grants that allow viewing and hearing, and cameras or groups given to
+    them or a role with hearing. The All cameras group given with hearing
+    hears every camera they can see, like an administrator."""
+    from services.camera_groups import group_camera_ids, role_camera_ids, wide_tiers
 
-    if user_has_permission(user, "full_access") or "hear" in role_wide_tiers(user):
+    if user_has_permission(user, "full_access") or "hear" in wide_tiers(db, user):
         return None
     granted = db.query(CameraPermission.camera_id).filter(
         CameraPermission.user_id == user.id,
         CameraPermission.can_view == True,  # noqa: E712
         CameraPermission.can_hear.isnot(False),
     )
-    return {cid for (cid,) in granted.all()}
+    return ({cid for (cid,) in granted.all()} | role_camera_ids(db, user, "hear")
+            | group_camera_ids(db, user, "hear"))
 
 
 def may_hear_camera(db: Session, user, camera) -> bool:

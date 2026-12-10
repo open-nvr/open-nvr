@@ -206,6 +206,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         main_logger.error(f"Camera uuid backfill failed: {e}", exc_info=True)
 
+    # The built-in All cameras group: a create_all-bootstrapped database
+    # skips the migration that makes it.
+    try:
+        db = SessionLocal()
+        try:
+            from services.camera_groups import ensure_all_group
+
+            ensure_all_group(db)
+        finally:
+            db.close()
+    except Exception as e:
+        main_logger.error(f"All cameras group check failed: {e}", exc_info=True)
+
     # Integration secrets written before they were encrypted at rest are
     # sealed on the next write; do that write now, once, so no plain
     # password outlives the upgrade.

@@ -62,11 +62,10 @@ class Role(Base):
     #: for roles an administrator created.
     key = Column(String(32), unique=True, nullable=True, index=True)
     description = Column(Text, nullable=True)
-    #: Every camera, including ones added later, per tier (D13): like a
-    #: grant on each (services.camera_scope). Set by a superuser only.
-    all_cameras_view = Column(Boolean, nullable=False, default=False, server_default=sa_false())
-    all_cameras_manage = Column(Boolean, nullable=False, default=False, server_default=sa_false())
-    all_cameras_hear = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    # Every camera, including ones added later, is the built-in "All
+    # cameras" group given to the role (CameraGroupAccess). The old
+    # roles.all_cameras_* columns stay in the database for an older core
+    # (migration a7c9e1b3d5f8 moved them into the group) but are not read.
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
@@ -1669,12 +1668,18 @@ class CameraGroup(Base):
     """A named set of cameras ("Floor 2", "Entrances", RBAC P6-1). Roles and
     people given the group reach every camera in it at the tiers of their
     CameraGroupAccess row, like a grant on each, including cameras added to
-    the group later. The permission for the action still comes from roles."""
+    the group later. The permission for the action still comes from roles.
+
+    The built-in group with ``key == "all"`` ("All cameras") has no member
+    rows: it holds every camera there is, and cannot be edited or deleted
+    (services.camera_groups)."""
 
     __tablename__ = "camera_groups"
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False, unique=True)
+    #: ``all`` for the built-in All cameras group; NULL for every other.
+    key = Column(String(32), nullable=True, unique=True)
     description = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -1710,6 +1715,23 @@ class CameraGroupAccess(Base):
     # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
     expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
+
+class RoleCameraAccess(Base):
+    """A role's tiers on one camera: what a CameraPermission grant is for a
+    person, given to everyone holding the role (as their primary role or an
+    extra one). Set by a superuser from the Roles page."""
+
+    __tablename__ = "role_camera_access"
+    __table_args__ = (UniqueConstraint("role_id", "camera_id", name="uq_role_camera"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="CASCADE"), nullable=False,
+                     index=True)
+    camera_id = Column(Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False,
+                       index=True)
+    can_view = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_manage = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_hear = Column(Boolean, nullable=False, default=False, server_default=sa_false())
 
 
 class FootageRequest(Base):

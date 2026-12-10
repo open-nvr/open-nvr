@@ -8,6 +8,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Camera groups are just sets of cameras.** A built-in **All cameras**
+  group holds every camera, including ones added later, and cannot be
+  changed or deleted; it replaces the role "Every camera" ticks (the
+  upgrade gives each role the same levels on All cameras, so nobody gains
+  or loses a camera). The Camera groups page only makes and edits groups,
+  picking cameras from their stills with a search. On the Cameras page,
+  filter by group, or select cameras and add them to a group (or make a
+  new one). On the Roles page a role is given any number of groups and
+  single cameras (new: a role can hold one camera); on the Users page a
+  person is given groups beside their own camera grants, and sees what
+  their roles give them.
+
 - **One sign-in per person, if you want it.** Off by default. A
   superuser can turn it on under Settings → Authentication → One sign-in
   per person, for everyone or only for chosen roles. Two modes:
