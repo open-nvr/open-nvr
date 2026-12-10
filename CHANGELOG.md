@@ -400,6 +400,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Reports shows the access log only to `audit.view`. On upgrade nothing is
   granted or taken: an Incidents notice names who holds each, and each can
   be undone under Settings → Permissions.
+- **Recording settings follow permissions (RBAC P3, recordings area).** The
+  recording schedule, storage and retention, and orphaned footage, were for
+  superusers only. Roles with *Recording schedule, storage and retention*
+  (`recordings.manage`) now read and change them, and list, rescan and
+  attach orphaned footage. Deleting orphaned footage and the switch that
+  allows pausing recording stay superuser-only. On upgrade
+  `recordings.manage`, which gated nothing before, is taken from every role
+  but the administrator's; each can be restored under Settings →
+  Permissions.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped

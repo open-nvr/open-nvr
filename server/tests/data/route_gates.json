@@ -55,7 +55,6 @@
   "integrations.view",
   "live.audio",
   "onvif.discover",
-  "recordings.manage",
   "recordings.pause"
  ],
  "public": [
