@@ -28,6 +28,7 @@ import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useSnackbar } from '../../components/Snackbar'
+import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useTranslation } from '../../i18n'
 
 type Me = {
@@ -48,6 +49,7 @@ export function MyAccount() {
   const { t } = useTranslation()
   const { showSuccess } = useSnackbar()
   const { refreshUser, logout } = useAuth()
+  const confirm = useConfirm()
   const { refresh: refreshPermissions } = usePermissions()
   const [me, setMe] = useState<Me | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -101,7 +103,7 @@ export function MyAccount() {
       if (newPassword) {
         // A new password ends every session, this one included.
         showSuccess(t('account.passwordChanged'))
-        logout()
+        await logout()
         return
       }
       showSuccess(t('account.saved'))
@@ -187,6 +189,18 @@ export function MyAccount() {
       <button type="submit" className="px-3 py-1.5 bg-[var(--accent)] text-white text-sm disabled:opacity-50" disabled={!canSave}>
         {t('account.save')}
       </button>
+
+      <fieldset className="border border-[var(--border)] p-3 space-y-2 text-sm">
+        <legend className="px-1 font-semibold">{t('account.sessions')}</legend>
+        <div className="text-xs text-[var(--text-dim)]">{t('account.sessionsNote')}</div>
+        <button type="button" className="px-3 py-1.5 border border-[var(--border)] text-sm disabled:opacity-50"
+          disabled={busy} data-testid="my-account-sign-out-everywhere"
+          onClick={async () => {
+            if (await confirm({ title: t('account.signOutEverywhereConfirm'), confirmLabel: t('account.signOutEverywhere'), danger: true })) void logout({ everywhere: true })
+          }}>
+          {t('account.signOutEverywhere')}
+        </button>
+      </fieldset>
     </form>
   )
 }

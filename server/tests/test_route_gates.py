@@ -36,6 +36,7 @@ BASELINE = SERVER / "tests" / "data" / "route_gates.json"
 MACHINE = {
     "_require_internal_key", "_provider", "_acting_user", "_require_agent",
     "get_register_principal", "get_read_principal", "egress_check",
+    "_require_site_key",
 }
 #: Handlers that read the credential themselves (recordings: a bearer;
 #: media-server hooks: their secret; signed media: the signature; the

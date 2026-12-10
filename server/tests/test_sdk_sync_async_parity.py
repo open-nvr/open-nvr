@@ -153,6 +153,7 @@ def test_shared_types_are_imported_not_copied():
 #: written down, not arrived at by forgetting.
 _ROUTE_WRAPPERS: dict[str, str] = {
     "GET /cameras/{camera_id}/snapshot": "snapshot",
+    "GET /cameras/{camera_id}/track-frame": "track_frame",
     "GET /cameras/{camera_id}/description": "description",
     "PUT /cameras/{camera_id}/stay-active": "stay_active",
     "GET /cameras/{camera_id}/stream": "stream",

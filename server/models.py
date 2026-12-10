@@ -37,6 +37,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false as sa_false,
     text,
     true as sa_true,
 )
@@ -61,6 +62,10 @@ class Role(Base):
     #: for roles an administrator created.
     key = Column(String(32), unique=True, nullable=True, index=True)
     description = Column(Text, nullable=True)
+    # Every camera, including ones added later, is the built-in "All
+    # cameras" group given to the role (CameraGroupAccess). The old
+    # roles.all_cameras_* columns stay in the database for an older core
+    # (migration a7c9e1b3d5f8 moved them into the group) but are not read.
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
@@ -141,6 +146,8 @@ class UserPermissionOverride(Base):
     allow = Column(Boolean, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
     # Joined: the rule needs the name on every check, never a query each.
     permission = relationship("Permission", lazy="joined")
@@ -164,6 +171,8 @@ class UserExtraRole(Base):
                      nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
 
 class User(Base):
@@ -568,6 +577,8 @@ class CameraPermission(Base):
     # before the column keeps its audio and the additive self-heal can add it.
     can_hear = Column(Boolean, nullable=True, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
     # Relationships
     camera = relationship("Camera", back_populates="permissions")
@@ -758,6 +769,17 @@ class TimelineEvent(Base):
         # filtered against every row the class ever produced, which for
         # "person" is most of the table (migration c1d2e3f4a5b6).
         Index("ix_events_label_start", "label", "started_at"),
+        # The other end of a time window. A visit overlaps [from, to) when it
+        # starts before `to` and ENDS at/after `from`, its end being
+        # coalesce(ended_at, started_at) (timeline_service.ENDS_AT). Nothing
+        # indexed that, and started_at has no lower bound in an overlap
+        # query, so every window query scanned the table (#1223). One plain
+        # btree serves class, camera and fleet-wide windows alike: the
+        # recent end of the range is where the operator asks, and a rare
+        # class is already served by ix_events_label. Declared here, not
+        # only in the migration, so a fresh install (create_all, then
+        # stamp head) gets it too.
+        Index("ix_events_end", text("coalesce(ended_at, started_at)")),
         # One visit = one (camera, track, start): ingest retries are
         # idempotent. NULLs (alarm/alert rows) never collide by SQL semantics.
         Index("uq_events_visit", "camera_id", "track_id", "started_at",
@@ -1653,6 +1675,140 @@ class TenantQuota(Base):
     )
 
 
+class CameraGroup(Base):
+    """A named set of cameras ("Floor 2", "Entrances", RBAC P6-1). Roles and
+    people given the group reach every camera in it at the tiers of their
+    CameraGroupAccess row, like a grant on each, including cameras added to
+    the group later. The permission for the action still comes from roles.
+
+    The built-in group with ``key == "all"`` ("All cameras") has no member
+    rows: it holds every camera there is, and cannot be edited or deleted
+    (services.camera_groups)."""
+
+    __tablename__ = "camera_groups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False, unique=True)
+    #: ``all`` for the built-in All cameras group; NULL for every other.
+    key = Column(String(32), nullable=True, unique=True)
+    description = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CameraGroupMember(Base):
+    """A camera in a group."""
+
+    __tablename__ = "camera_group_members"
+
+    group_id = Column(Integer, ForeignKey("camera_groups.id", ondelete="CASCADE"), primary_key=True)
+    camera_id = Column(Integer, ForeignKey("cameras.id", ondelete="CASCADE"), primary_key=True,
+                       index=True)
+
+
+class CameraGroupAccess(Base):
+    """A role's or a person's tiers on every camera of a group: exactly one
+    of ``role_id`` and ``user_id`` is set."""
+
+    __tablename__ = "camera_group_access"
+    __table_args__ = (
+        UniqueConstraint("group_id", "role_id", name="uq_camera_group_role"),
+        UniqueConstraint("group_id", "user_id", name="uq_camera_group_user"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    group_id = Column(Integer, ForeignKey("camera_groups.id", ondelete="CASCADE"), nullable=False,
+                      index=True)
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="CASCADE"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    can_view = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_manage = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_hear = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    # RBAC P6-4: when this ends (UTC); services.access_expiry removes it then.
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
+
+
+class RoleCameraAccess(Base):
+    """A role's tiers on one camera: what a CameraPermission grant is for a
+    person, given to everyone holding the role (as their primary role or an
+    extra one). Set by a superuser from the Roles page."""
+
+    __tablename__ = "role_camera_access"
+    __table_args__ = (UniqueConstraint("role_id", "camera_id", name="uq_role_camera"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="CASCADE"), nullable=False,
+                     index=True)
+    camera_id = Column(Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False,
+                       index=True)
+    can_view = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_manage = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+    can_hear = Column(Boolean, nullable=False, default=False, server_default=sa_false())
+
+
+class FootageRequest(Base):
+    """A footage export or deletion waiting for a second person (RBAC P6-5).
+
+    Made by the server when the site's two-person policy is on and someone
+    asks for the action. A holder of ``recordings.approve`` who is not the
+    requester approves or denies it; an approval lets the requester do
+    exactly that action, once, within ``use_by``. services.footage_approval.
+    """
+
+    __tablename__ = "footage_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # export | delete_segment | delete_orphan
+    kind = Column(String(20), nullable=False)
+    camera_id = Column(Integer, ForeignKey("cameras.id", ondelete="SET NULL"), nullable=True,
+                       index=True)
+    # What exactly: {"start", "duration"} | {"segment"} | {"orphan_id"}
+    params = Column(JSON, nullable=False)
+    requested_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+                          index=True)
+    # pending | approved | denied | used | expired
+    state = Column(String(16), nullable=False, default="pending", index=True)
+    decided_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+    note = Column(String(300), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    use_by = Column(DateTime(timezone=True), nullable=True)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class RevokedSession(Base):
+    """A signed-in session that was ended (logout): its access and refresh
+    tokens carry this ``sid`` and are refused until they would have expired
+    anyway, when the row is pruned (services.sessions)."""
+
+    __tablename__ = "revoked_sessions"
+
+    sid = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Why, when not a plain sign-out: "replaced" by a newer sign-in of the
+    # same account under the single sign-in policy.
+    reason = Column(String(20), nullable=True)
+
+
+class UserSession(Base):
+    """One sign-in of an account (its ``sid``): where from and when last
+    used, so the account's open sessions can be listed, and ended or asked
+    about under the single sign-in policy (services.sessions)."""
+
+    __tablename__ = "user_sessions"
+
+    sid = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    # The account's token_version at sign-in: a password or MFA reset ends it.
+    token_version = Column(Integer, nullable=False, default=0)
+    method = Column(String(20), nullable=True)
+    ip = Column(String(64), nullable=True)
+    user_agent = Column(String(300), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class ApiToken(Base):
     """A long-lived API credential for a non-browser client (HA-101).
 
@@ -1685,6 +1841,12 @@ class ApiToken(Base):
     last_used_at = Column(DateTime(timezone=True), nullable=True)
     last_used_ip = Column(String(64), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
+    #: Set when an administrator reset the owner's password or two-factor
+    #: sign-in (RBAC plan D17): the token stops working until its owner,
+    #: signed in again, resumes it. ``suspended_reason``: password_reset |
+    #: mfa_reset.
+    suspended_at = Column(DateTime(timezone=True), nullable=True)
+    suspended_reason = Column(String(32), nullable=True)
     #: Set on a short-lived, read-only session token minted BY another token
     #: (``POST /api-tokens/session``, a dashboard card): it never outlives,
     #: and is revoked with, its parent.
@@ -1739,6 +1901,12 @@ class InstalledApp(Base):
     # proxy, on top of what its catalog listing declared
     # (services/app_egress.py). A JSON list of host rules.
     egress_allow = Column(JSON, nullable=True)
+    # What this app was approved to do on the apps bus beyond the base set
+    # (services/nats_users.py): {"scopes": [...], "families": [...]}. Set at
+    # first registration from the manifest; a later manifest that asks for
+    # more waits for a superuser's approval. NULL = from before approvals
+    # (the manifest's own asks stand).
+    approved_scopes = Column(JSON, nullable=True)
     # Licensed apps (manifest ``entitlement: license_key``): the key the
     # administrator entered, Fernet-encrypted at rest and never returned;
     # and the app's own verdict on it (services/app_entitlements.py).
@@ -1820,6 +1988,36 @@ class AppInstallIntent(Base):
     requested_by = Column(String(100), nullable=True)
     requested_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class VehiclePose(Base):
+    """Where a vehicle carrying a camera was: one ``vehicle.pose.v1`` from
+    the bus (a drone or ROV over MAVLink, a robot over ROS 2). Written by
+    ``services/vehicle_pose_consumer.py``; read as the camera's track, and
+    to say where each of its detections was seen. Retention: the consumer
+    prunes rows older than 30 days."""
+
+    __tablename__ = "vehicle_poses"
+    __table_args__ = (Index("ix_vehicle_poses_cam_ts", "camera_id", "ts"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    # The vehicle's camera, parsed from the handle ("cam7" -> 7): a track
+    # is scoped like everything else the camera recorded.
+    camera_id = Column(Integer, nullable=False)
+    vehicle = Column(String(64), nullable=False)
+    kind = Column(String(16), nullable=False)
+    ts = Column(DateTime(timezone=True), nullable=False)
+    lat = Column(Float, nullable=True)
+    lon = Column(Float, nullable=True)
+    alt_m = Column(Float, nullable=True)
+    rel_alt_m = Column(Float, nullable=True)
+    depth_m = Column(Float, nullable=True)
+    heading_deg = Column(Float, nullable=True)
+    ground_speed_mps = Column(Float, nullable=True)
+    fix = Column(String(8), nullable=False, default="none")
+    armed = Column(Boolean, nullable=False, default=False)
+    mode = Column(String(32), nullable=True)
+    battery_pct = Column(Integer, nullable=True)
 
 
 class OccupancySample(Base):

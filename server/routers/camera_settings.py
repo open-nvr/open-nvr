@@ -18,12 +18,13 @@
 Camera settings — read a camera's device configuration through its driver.
 
 Phase 0: capabilities, device info, network (read-only), storage (read-only).
-Every route resolves the camera via ``get_camera_or_403`` (ownership/superuser)
-and loads the camera's stored, encrypted credentials server-side — it never
+Every route resolves the camera via ``RequireCamera`` and loads the camera's stored, encrypted credentials server-side — it never
 accepts credentials as query parameters (unlike the legacy /onvif router).
 
-Access model: GET routes are readable by any user the camera resolves for
-(owner or superuser). EVERY mutating route additionally requires the
+Access model: device settings are the camera's configuration, so every
+route takes the camera at the manage tier (owner, a ``can_manage`` grant, or
+superuser); the current still is live content and takes the view tier with
+``live.view``. EVERY mutating route additionally requires the
 ``camera_device.write`` RBAC permission (superusers hold it implicitly) —
 device settings are read-only for ordinary users. This covers the dangerous
 operations in particular (on-camera account create/delete, reboot, config
@@ -41,7 +42,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.permissions import RequirePermission, RequirePersonPermission, get_camera_or_403
+from core.permissions import RequireCamera, RequirePermission, RequirePersonPermission
 from models import Camera, CameraCapability, CameraEvent, User
 from services.camera_drivers.capabilities import get_or_probe, probe_and_store
 from services.audit_service import write_audit_log
@@ -52,10 +53,10 @@ router = APIRouter(prefix="/cameras", tags=["camera-settings"])
 
 # Gate for every route that CHANGES the device (or exports its secrets).
 # Superusers pass implicitly; other users need the permission granted to their
-# role. Ordinary camera owners get read-only access to device settings.
+# role. Without it, whoever manages the camera reads its device settings only.
 require_device_write = RequirePermission("camera_device.write")
 # The camera's current picture is live content: live.view AND the camera
-# grant (get_camera_or_403) (#1155).
+# grant (RequireCamera("view")) (#1155).
 require_live_view = RequirePermission("live.view")
 
 
@@ -190,7 +191,7 @@ def _serialize_capability(row: CameraCapability) -> dict:
 
 @router.get("/{camera_id}/capabilities")
 async def get_capabilities(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -201,7 +202,7 @@ async def get_capabilities(
 
 @router.post("/{camera_id}/capabilities/refresh")
 async def refresh_capabilities(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -212,7 +213,7 @@ async def refresh_capabilities(
 
 @router.get("/{camera_id}/info")
 async def get_info(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -229,7 +230,7 @@ async def get_info(
 
 @router.get("/{camera_id}/network")
 async def get_network(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -246,7 +247,7 @@ async def get_network(
 
 @router.get("/{camera_id}/storage")
 async def get_storage(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -263,7 +264,7 @@ async def get_storage(
 
 @router.get("/{camera_id}/imaging")
 async def get_imaging(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -280,7 +281,7 @@ async def get_imaging(
 @router.put("/{camera_id}/imaging")
 async def set_imaging(
     payload: ImagingUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -297,7 +298,7 @@ async def set_imaging(
 
 @router.get("/{camera_id}/encoder")
 async def get_encoder(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -315,7 +316,7 @@ async def get_encoder(
 async def set_encoder(
     config_token: str,
     payload: EncoderUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -337,7 +338,7 @@ async def set_encoder(
 
 @router.get("/{camera_id}/osd")
 async def get_osd(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -354,7 +355,7 @@ async def get_osd(
 @router.put("/{camera_id}/osd")
 async def set_osd(
     payload: OsdUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -370,7 +371,7 @@ async def set_osd(
 
 @router.get("/{camera_id}/motion")
 async def get_motion(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -387,7 +388,7 @@ async def get_motion(
 @router.put("/{camera_id}/motion")
 async def set_motion(
     payload: MotionUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -403,7 +404,7 @@ async def set_motion(
 
 @router.get("/{camera_id}/smart")
 async def get_smart(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -421,7 +422,7 @@ async def get_smart(
 async def set_smart(
     detector_key: str,
     payload: SmartUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -438,7 +439,7 @@ async def set_smart(
 
 @router.get("/{camera_id}/services")
 async def get_camera_services(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -456,7 +457,7 @@ async def get_camera_services(
 async def set_camera_service(
     service_key: str,
     payload: ServiceUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -481,7 +482,7 @@ async def set_camera_service(
 @router.get("/{camera_id}/snapshot-still")
 async def get_camera_snapshot_still(
     _viewer: User = Depends(require_live_view),
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("view")),
     db: Session = Depends(get_db),
 ):
     """A JPEG still pulled straight from the camera via its native API."""
@@ -497,7 +498,7 @@ async def get_camera_snapshot_still(
 @router.post("/{camera_id}/config-backup")
 async def export_camera_config(
     payload: ConfigBackupRequest,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -529,7 +530,7 @@ async def export_camera_config(
 
 @router.get("/{camera_id}/security")
 async def get_camera_security(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -547,7 +548,7 @@ async def get_camera_security(
 @router.put("/{camera_id}/security/ip-filter")
 async def set_camera_ip_filter(
     payload: IpFilterUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -586,7 +587,7 @@ async def set_camera_ip_filter(
 @router.put("/{camera_id}/security/cloud")
 async def set_camera_cloud(
     payload: CloudUpdate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -610,7 +611,7 @@ async def set_camera_cloud(
 
 @router.get("/{camera_id}/analytics-source")
 async def get_analytics_source(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -626,7 +627,7 @@ async def get_analytics_source(
 
 @router.post("/{camera_id}/events/subscribe")
 async def subscribe_events(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _writer: User = Depends(require_device_write),
 ):
     """Start streaming this camera's native alarms into OpenNVR (motion/tamper).
@@ -637,7 +638,7 @@ async def subscribe_events(
 
 @router.post("/{camera_id}/events/unsubscribe")
 async def unsubscribe_events(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _writer: User = Depends(require_device_write),
 ):
     """Stop streaming this camera's alarms."""
@@ -647,7 +648,7 @@ async def unsubscribe_events(
 
 @router.get("/{camera_id}/events/status")
 async def events_status(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
 ):
     return {
@@ -659,7 +660,7 @@ async def events_status(
 @router.get("/{camera_id}/events")
 async def list_events(
     limit: int = 50,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -686,7 +687,7 @@ async def list_events(
 
 @router.get("/{camera_id}/camera-users")
 async def list_camera_users(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -703,7 +704,7 @@ async def list_camera_users(
 @router.post("/{camera_id}/camera-users")
 async def create_camera_user(
     payload: CameraUserCreate,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -723,7 +724,7 @@ async def create_camera_user(
 @router.delete("/{camera_id}/camera-users/{username}")
 async def delete_camera_user(
     username: str,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -740,7 +741,7 @@ async def delete_camera_user(
 
 @router.post("/{camera_id}/reboot")
 async def reboot_camera(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -757,7 +758,7 @@ async def reboot_camera(
 
 @router.get("/{camera_id}/time")
 async def get_time(
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     _viewer: User = Depends(RequirePersonPermission("cameras.view")),
     db: Session = Depends(get_db),
 ):
@@ -774,7 +775,7 @@ async def get_time(
 @router.post("/{camera_id}/time/sync-manual")
 async def sync_time_manual(
     payload: ManualSyncRequest,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):
@@ -791,7 +792,7 @@ async def sync_time_manual(
 @router.put("/{camera_id}/time/ntp")
 async def set_time_ntp(
     payload: NtpRequest,
-    camera: Camera = Depends(get_camera_or_403),
+    camera: Camera = Depends(RequireCamera("manage")),
     db: Session = Depends(get_db),
     _writer: User = Depends(require_device_write),
 ):

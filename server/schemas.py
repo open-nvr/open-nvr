@@ -668,8 +668,9 @@ class RolePermissionsSet(BaseModel):
 
 
 class CameraPermissionEntry(BaseModel):
-    """One row of ``GET /cameras/{id}/permissions``: a grant, or the
-    owner (who holds every right implicitly)."""
+    """One row of ``GET /cameras/{id}/permissions``: a grant.
+    ``is_owner`` marks the person who added the camera; their access is
+    this grant like anyone else's."""
 
     user_id: int
     username: str | None = None
@@ -1085,6 +1086,9 @@ class Token(BaseModel):
 class TokenData(BaseModel):
     username: str | None = None
     ver: int | None = None
+    # The sign-in this token belongs to (services.sessions); None on tokens
+    # from before sessions existed.
+    sid: str | None = None
 
 
 class UserLogin(BaseModel):

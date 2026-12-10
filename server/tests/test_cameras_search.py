@@ -63,7 +63,7 @@ import core.auth as core_auth  # noqa: E402
 import services.camera_status_service as css  # noqa: E402
 from core.auth import create_access_token, get_password_hash  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Camera, Permission, Role, RolePermission, User  # noqa: E402
+from models import Camera, CameraPermission, Permission, Role, RolePermission, User  # noqa: E402
 from routers import cameras as cameras_router  # noqa: E402
 from services.camera_status_service import CameraStatusService  # noqa: E402
 
@@ -130,6 +130,10 @@ def env(monkeypatch):
             is_active=active, status="provisioned", location=location,
         )
         db.add(cam)
+        db.flush()
+        # Adding a camera grants its creator view+manage, as in production.
+        db.add(CameraPermission(user_id=owner_id, camera_id=cam.id,
+                                can_view=True, can_manage=True))
         db.commit()
         db.refresh(cam)
         return cam
@@ -196,7 +200,7 @@ def test_search_never_widens_a_users_view(env):
     # that would match it.
     assert "Stranger Garage" not in _names(_list(env, "owner"))
     assert _names(_list(env, "owner", q="garage")) == set()
-    assert _names(_list(env, "owner", q="door")) == {"Back Door"}
+    assert _names(_list(env, "owner", q="door")) == {"Back Door"}
 
 
 # ── Location ──────────────────────────────────────────────────────────
