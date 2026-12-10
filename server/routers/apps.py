@@ -641,6 +641,9 @@ def _service_or_user_principal(
     if x_internal_api_key is not None:
         expected = _internal_api_key()
         if expected and secrets.compare_digest(x_internal_api_key, expected):
+            from services import site_key_usage
+
+            site_key_usage.note(request)
             return None  # service identity
         # The SDK sends its one token as BOTH headers (it can't know
         # which kind the operator provisioned) — a non-matching key
