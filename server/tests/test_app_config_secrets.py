@@ -39,7 +39,7 @@ _lm.__getattr__ = lambda _n: _L()
 _lm.setup_logging = lambda *a, **k: None
 sys.modules.setdefault("core.logging_config", _lm)
 
-from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi import Depends, FastAPI, HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -123,9 +123,16 @@ def env():
             sess.close()
 
     current = {"principal": guard}
+
+    def _who(db=Depends(get_db)):
+        # A user as the real dependencies give it: loaded in the request's
+        # own session, so its role and permissions can be read.
+        who = current["principal"]
+        return db.get(User, who.id) if isinstance(who, User) else who
+
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[auth_mod.get_current_active_user] = lambda: current["principal"]
-    app.dependency_overrides[get_read_principal] = lambda: current["principal"]
+    app.dependency_overrides[auth_mod.get_current_active_user] = _who
+    app.dependency_overrides[get_read_principal] = _who
     with TestClient(app) as tc:
         yield tc, current, admin, guard, yard_key, SessionLocal
     engine.dispose()
@@ -203,3 +210,65 @@ def test_secret_looking_keys_are_masked_at_any_depth():
     m = apps_router.SECRET_MASK
     assert out == {"password": m, "nested": {"api_key": m, "list": [{"private_key": m}]},
                    "token_ttl": 60, "empty_secret": "", "name": "front"}
+
+
+def _give_apps_manage(SessionLocal, user):
+    from models import Permission, RolePermission
+
+    with SessionLocal() as s:
+        role = Role(name="app-manager")
+        perm = Permission(name="apps.manage")
+        s.add_all([role, perm])
+        s.flush()
+        s.add(RolePermission(role_id=role.id, permission_id=perm.id))
+        s.get(User, user.id).role_id = role.id
+        s.commit()
+
+
+def test_a_holder_of_apps_manage_reads_and_keeps_the_secrets_they_may_set(env):
+    """apps.manage lets a user who is not a superuser set every site-wide
+    setting, so they read them unmasked, and saving the form keeps them."""
+    tc, current, admin, guard, yard, SessionLocal = env
+    _give_apps_manage(SessionLocal, guard)
+    shown = tc.get("/apps/alert-notifier/config").json()["config"]
+    assert shown["channels"][0]["bot_token"] == BOT_TOKEN
+    assert shown["relay_login"] == "hunter2"
+    r = tc.put("/apps/alert-notifier/config", json=dict(shown, max_per_hour=10))
+    assert r.status_code == 200, r.text
+    with SessionLocal() as s:
+        stored = s.get(InstalledApp, "alert-notifier").config_json
+    assert stored["channels"][0]["bot_token"] == BOT_TOKEN
+    assert stored["relay_login"] == "hunter2" and stored["max_per_hour"] == 10
+    r = tc.put("/apps/alert-notifier/config", json=dict(shown, relay_login="new-login"))
+    assert r.status_code == 200, r.text
+    with SessionLocal() as s:
+        assert s.get(InstalledApp, "alert-notifier").config_json["relay_login"] == "new-login"
+
+
+def test_a_mask_saved_back_is_never_stored_whoever_saves_it(env):
+    """A form opened by someone who saw masks and saved by someone who may
+    change everything: the mask is not a value."""
+    tc, current, admin, guard, yard, SessionLocal = env
+    masked = tc.get("/apps/alert-notifier/config").json()["config"]
+    _assert_masked(masked)
+    for who in ("superuser", "apps.manage"):
+        if who == "superuser":
+            current["principal"] = admin
+        else:
+            _give_apps_manage(SessionLocal, guard)
+            current["principal"] = guard
+        r = tc.put("/apps/alert-notifier/config", json=dict(masked, max_per_hour=5))
+        assert r.status_code == 200, (who, r.text)
+        with SessionLocal() as s:
+            stored = s.get(InstalledApp, "alert-notifier").config_json
+        assert stored["channels"][0]["bot_token"] == BOT_TOKEN, who
+        assert stored["channels"][1]["headers"]["X-Api-Key"] == "k-1", who
+        assert stored["relay_login"] == "hunter2", who
+
+
+def test_restoring_a_mask_with_nothing_stored_leaves_it_empty():
+    out = apps_router._restore_masked(
+        {}, {"password": "p"},
+        {"password": apps_router.SECRET_MASK, "api_key": apps_router.SECRET_MASK,
+         "name": apps_router.SECRET_MASK})
+    assert out == {"password": "p", "api_key": "", "name": apps_router.SECRET_MASK}

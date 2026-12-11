@@ -439,7 +439,8 @@ def _scope_per_camera_config(manifest: dict, config: dict,
     return out
 
 
-#: What a non-superuser is shown in place of a stored secret.
+#: What a user who may not change an app's site-wide settings is shown in
+#: place of a stored secret.
 SECRET_MASK = "********"
 #: Config keys, at any depth, whose string values are treated as secrets
 #: even when the manifest does not say so (a bot token inside a channel
@@ -482,6 +483,32 @@ def _redact_config(manifest: dict, config: dict) -> dict:
             for k, v in (config or {}).items()}
 
 
+def _restore_masked(manifest: dict, stored: dict, incoming: dict) -> dict:
+    """``incoming`` with every :data:`SECRET_MASK` put back to the stored
+    value at the same place. The mask is what a reader was shown, never a
+    value to keep: whoever saves a form holding one (any caller, any
+    permission) leaves that secret as it was. A mask with nothing stored
+    behind it becomes an empty string."""
+    secret_names = _secret_param_names(manifest)
+
+    def walk(new: Any, old: Any, secret: bool) -> Any:
+        if isinstance(new, dict):
+            old = old if isinstance(old, dict) else {}
+            return {k: walk(v, old.get(k), secret or bool(_SECRET_KEY_RE.search(str(k))))
+                    for k, v in new.items()}
+        if isinstance(new, list):
+            old = old if isinstance(old, list) else []
+            return [walk(v, old[i] if i < len(old) else None, secret)
+                    for i, v in enumerate(new)]
+        if secret and new == SECRET_MASK:
+            return old if isinstance(old, str) else ""
+        return new
+
+    stored = stored or {}
+    return {k: walk(v, stored.get(k), k in secret_names or bool(_SECRET_KEY_RE.search(str(k))))
+            for k, v in (incoming or {}).items()}
+
+
 def _config_view(principal: Any, row: InstalledApp, db: Session,
                  visible: Any = None) -> dict:
     """The config of ``row`` as ``principal`` may read it.
@@ -489,7 +516,8 @@ def _config_view(principal: Any, row: InstalledApp, db: Session,
     * the site key (``None``): all of it, as platform components need;
     * an app key: its own app's, trimmed to the cameras picked for it,
       and nothing of any other app's;
-    * a superuser: all of it;
+    * a superuser, or a user holding ``apps.manage`` (who may set every
+      one of these settings): all of it;
     * any other user: trimmed to the cameras they can see, secrets masked.
 
     ``visible`` is a callable returning the user's visible camera ids,
@@ -507,6 +535,10 @@ def _config_view(principal: Any, row: InstalledApp, db: Session,
     if getattr(principal, "is_superuser", None) is True:
         return config
     if isinstance(principal, User):
+        from core.permissions import user_has_permission
+
+        if user_has_permission(principal, "apps.manage"):
+            return config
         if visible is None:
             from services.camera_scope import visible_camera_ids
 
@@ -1605,8 +1637,12 @@ async def get_app_config(
         config = _scope_per_camera_config(
             row.manifest_json or {}, config,
             visible_camera_ids(db, principal))
-        # Site-wide settings stay readable, their secrets do not.
-        config = _redact_config(row.manifest_json or {}, config)
+        # Site-wide settings stay readable; their secrets only to someone
+        # who may set them (apps.manage).
+        from core.permissions import user_has_permission
+
+        if not user_has_permission(principal, "apps.manage"):
+            config = _redact_config(row.manifest_json or {}, config)
     elif isinstance(principal, AppPrincipal):
         # The app itself gets per-camera settings (zones, ROIs) only for
         # the cameras picked for it. Stored entries for other cameras stay
@@ -1764,6 +1800,9 @@ async def update_app_config(
     manifest = row.manifest_json or {}
     from core.permissions import user_has_permission
 
+    # A mask is what a reader was shown, not a value: whoever saves it
+    # back keeps the stored secret.
+    config = _restore_masked(manifest, row.config_json or {}, config)
     # Site-wide settings need apps.manage (RBAC P3); per-camera entries need
     # only the right to manage that camera.
     if not user_has_permission(current_user, "apps.manage"):
