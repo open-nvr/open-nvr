@@ -169,7 +169,8 @@ export function PermissionsManager() {
 
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
 
-      <EnforcementChanges onChanged={() => setReloads(n => n + 1)} />
+      <EnforcementChanges onChanged={() => setReloads(n => n + 1)}
+                          role={roles.find(r => r.id === selectedRoleId)?.name} />
 
       {isAdminRole && <div className="text-sm text-[var(--text-dim)]">{t('admin.perm.adminRoleNote')}</div>}
       {holdsEverything && !isAdminRole && <div className="text-sm text-[var(--warn)]">{t('admin.perm.holdsEverything')}</div>}

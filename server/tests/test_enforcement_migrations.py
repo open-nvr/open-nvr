@@ -278,3 +278,75 @@ def test_shipped_migrations_have_unique_ids_and_known_permissions():
     ids = [m.id for m in em.MIGRATIONS]
     assert len(ids) == len(set(ids))
     assert all(m.permission in NAMES for m in em.MIGRATIONS)
+
+
+# ── a fresh install starts current ─────────────────────────────────────
+
+
+def _fresh_install(monkeypatch):
+    """create_initial_data on an empty database, as a new site's first start
+    does (admin pre-created so the bootstrap-token path is not exercised)."""
+    import core.database as cdb
+    import models
+    from core.config import settings
+    from scripts import init_db
+
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                        poolclass=StaticPool)
+    models.Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng)
+    monkeypatch.setattr(cdb, "SessionLocal", factory)
+    monkeypatch.setattr(init_db, "SessionLocal", factory)
+    s = factory()
+    admin_role = Role(name="admin", description="Administrator")
+    s.add(admin_role)
+    s.commit()
+    s.add(User(username=settings.default_admin_username, email="admin@example.invalid",
+               hashed_password="x", is_active=True, is_superuser=True, role_id=admin_role.id))
+    s.commit()
+    s.close()
+    init_db.create_initial_data()
+    return factory()
+
+
+def test_a_fresh_install_lists_no_upgrade_changes(monkeypatch):
+    """A new site has no yesterday: its first start (seed, then the startup
+    permission work) records every migration with nothing changed, so the
+    Permissions screen shows no "changes from the upgrade"."""
+    from services.permission_upgrade import run as upgrade_permissions
+
+    db = _fresh_install(monkeypatch)
+    try:
+        upgrade_permissions(db)
+        rows = em.listing(db)
+        assert {r["id"] for r in rows} == {m.id for m in em.MIGRATIONS}
+        assert [r["id"] for r in rows if r["changes"]] == []
+        # A later start runs nothing again.
+        assert em.run_pending(db) == []
+    finally:
+        db.close()
+
+
+def test_without_the_baseline_a_fresh_install_announced_its_own_defaults(monkeypatch):
+    """What mark_current prevents: the announce steps listed the operator
+    role's seeded permissions (settings.view, network.view, ...) as changes."""
+    monkeypatch.setattr(em, "mark_current", lambda db: [])
+    db = _fresh_install(monkeypatch)
+    try:
+        em.run_pending(db)
+        held = {(c["kind"], c.get("role"), r["permission"])
+                for r in em.listing(db) for c in r["changes"]}
+        assert (em.ROLE_HOLDS, "operator", "settings.view") in held
+    finally:
+        db.close()
+
+
+def test_mark_current_keeps_what_already_ran(env):
+    em.run_pending(env.db, [SEARCH])
+    before = em._load(env.db)
+    added = em.mark_current(env.db)
+    after = em._load(env.db)
+    assert SEARCH.id not in added
+    assert after[SEARCH.id] == before[SEARCH.id]
+    assert set(added) == {m.id for m in em.MIGRATIONS}
+    assert all(after[m.id]["changes"] == [] for m in em.MIGRATIONS)

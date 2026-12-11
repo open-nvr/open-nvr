@@ -41,7 +41,7 @@ from fastapi import HTTPException, status
 from jose import JWTError, jwt
 from sqlalchemy.orm import object_session
 
-from core.auth import build_account_locked_detail, get_lockout_policy, verify_password
+from core.auth import build_account_locked_detail, get_lockout_policy, lockout_reached, verify_password
 from core.config import settings
 from models import User
 from services import mfa_policy, mfa_service
@@ -78,7 +78,7 @@ def _refuse_if_locked(user: User) -> None:
 def _count_failure(db, user: User) -> None:
     max_attempts, lockout_mins = get_lockout_policy(db)
     user.failed_login_attempts = int(user.failed_login_attempts or 0) + 1
-    if user.failed_login_attempts >= max_attempts:
+    if lockout_reached(user.failed_login_attempts, max_attempts):
         user.locked_until = datetime.now(UTC) + timedelta(minutes=lockout_mins)
         user.failed_login_attempts = 0
     db.commit()

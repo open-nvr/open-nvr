@@ -43,7 +43,9 @@ security = HTTPBearer()
 
 
 def get_lockout_policy(db: Session) -> tuple[int, int]:
-    """Return `(max_attempts, lockout_minutes)` with safe defaults."""
+    """Return `(max_attempts, lockout_minutes)` with safe defaults.
+
+    ``max_attempts`` 0 means no lockout (see ``lockout_reached``)."""
     policy = db.query(PasswordPolicy).first()
     if not policy:
         return 5, 3
@@ -51,6 +53,13 @@ def get_lockout_policy(db: Session) -> tuple[int, int]:
     max_attempts = policy.max_failed_attempts if policy.max_failed_attempts is not None else 5
     lockout_mins = policy.lockout_minutes if policy.lockout_minutes is not None else 3
     return max_attempts, lockout_mins
+
+
+def lockout_reached(failed_attempts: int, max_attempts: int) -> bool:
+    """Whether ``failed_attempts`` wrong passwords or codes in a row lock the
+    account. ``max_attempts`` 0 turns lockout off: it used to lock at the
+    first failure, since any count is ``>= 0`` (#1252)."""
+    return max_attempts > 0 and failed_attempts >= max_attempts
 
 
 def build_account_locked_detail(locked_until: datetime) -> dict:
@@ -401,7 +410,7 @@ def authenticate_user(db: Session, username: str, password: str) -> tuple[User |
 
         max_attempts, lockout_mins = get_lockout_policy(db)
 
-        if user.failed_login_attempts >= max_attempts:
+        if lockout_reached(user.failed_login_attempts, max_attempts):
             user.locked_until = datetime.now(UTC) + timedelta(minutes=lockout_mins)
             user.failed_login_attempts = 0
             auth_logger.log_action(
@@ -425,7 +434,9 @@ def authenticate_user(db: Session, username: str, password: str) -> tuple[User |
                 "detail": build_account_locked_detail(user.locked_until),
             }
 
-        remaining_attempts = max(0, max_attempts - user.failed_login_attempts)
+        # No count to show when lockout is off.
+        remaining_attempts = (max(0, max_attempts - user.failed_login_attempts)
+                              if max_attempts > 0 else None)
         return None, {
             "status_code": status.HTTP_401_UNAUTHORIZED,
             "reason": "invalid_credentials",
