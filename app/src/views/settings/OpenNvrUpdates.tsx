@@ -281,7 +281,7 @@ export function OpenNvrUpdates() {
           </div>
         ) : (
           <p className="text-sm text-[var(--text-dim)]">
-            {s.policy.mode === 'off' ? t('upd.offNothingChecked') : s.last_check ? t('upd.upToDate') : t('upd.notCheckedYet')}
+            {s.policy.mode === 'off' ? t('upd.offNothingChecked') : !s.last_check ? t('upd.notCheckedYet') : s.last_check.result === 'error' ? t('upd.couldNotCheck') : t('upd.upToDate')}
           </p>
         )}
 
