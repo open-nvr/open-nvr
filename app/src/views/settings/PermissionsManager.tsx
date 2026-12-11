@@ -173,7 +173,7 @@ export function PermissionsManager() {
     <div className="space-y-3">
       {/* Stays at the top of the Access Control panel while the list scrolls:
           which role, the search, and Save are always in reach. */}
-      <div className="sticky top-0 z-10 -mx-3 -mt-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
+      <div className="sticky -top-3 z-10 -mx-3 -mt-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
         <h2 className="text-base font-semibold">{t('admin.permissions')}</h2>
         <label className="flex items-center gap-2 text-sm">
           <span className="text-[var(--text-dim)]">{t('admin.role')}</span>

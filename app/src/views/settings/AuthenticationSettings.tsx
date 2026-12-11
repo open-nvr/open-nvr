@@ -35,7 +35,7 @@ export function AuthenticationSettings() {
     // mention what is typed (a setting's name, its help, a field label).
     <SearchableSections
       className="max-w-5xl"
-      barClassName="sticky top-0 z-10 -mx-3 -mt-3 mb-3 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2"
+      barClassName="sticky -top-3 z-10 -mx-3 -mt-3 mb-3 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2"
       placeholder={t('authSettings.search')}
       noMatch={t('authSettings.searchNoMatch')}
       testId="sign-in-security"
