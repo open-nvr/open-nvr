@@ -7,11 +7,41 @@ Whatever the source, the bytes are only trusted after ``manifest.verify``.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from updater.manifest import MANIFEST_NAME, SIGNATURE_NAME, ManifestError
 
 GITHUB_RELEASES = "https://github.com/open-nvr/open-nvr/releases"
+
+# GitHub's release CDN now and then stalls a TLS handshake (seen from India
+# about once a day per download), and a check makes four downloads, so one
+# try each made the check fail most days. A stall is not an outage: the
+# next try a few seconds later almost always answers in well under a second.
+ATTEMPTS = 3
+BACKOFF = (2.0, 5.0)  # seconds before the 2nd and 3rd try
+CONNECT_TIMEOUT = 10.0  # TCP + TLS handshake; a stalled handshake fails fast
+
+
+def get(url: str, *, timeout: float = 30.0, attempts: int = ATTEMPTS, sleep=None):
+    """httpx GET following redirects, tried again on a network failure or a
+    5xx. Any other answer (200, 404, 403, …) is returned at once; the last
+    network error is raised as httpx.HTTPError when every try fails."""
+    import httpx
+
+    t = httpx.Timeout(timeout, connect=min(CONNECT_TIMEOUT, timeout))
+    for n in range(attempts):
+        if n:
+            (sleep or time.sleep)(BACKOFF[min(n - 1, len(BACKOFF) - 1)])
+        try:
+            r = httpx.get(url, follow_redirects=True, timeout=t)
+        except httpx.TransportError:
+            if n == attempts - 1:
+                raise
+            continue
+        if r.status_code < 500 or n == attempts - 1:
+            return r
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def urls(version: str | None, base: str | None = None, *, channel: str = "stable") -> tuple[str, str]:
@@ -41,9 +71,9 @@ def fetch(version: str | None, base: str | None = None, *, channel: str = "stabl
     out = []
     for url in urls(version, base, channel=channel):
         try:
-            r = httpx.get(url, follow_redirects=True, timeout=timeout)
+            r = get(url, timeout=timeout)
         except httpx.HTTPError as exc:
-            raise ManifestError(f"could not reach {url}: {exc}") from exc
+            raise ManifestError(f"could not reach {url} after {ATTEMPTS} tries: {exc}") from exc
         if r.status_code == 404:
             raise ManifestError(f"no signed manifest at {url}"
                                 + ("" if version else " (no release has one yet)"))
