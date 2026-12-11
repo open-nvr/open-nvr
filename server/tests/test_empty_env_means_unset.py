@@ -161,7 +161,10 @@ def test_the_server_starts_with_nothing_set_in_env(env):
     try:
         _settings()
     except ValidationError as exc:
-        broken = sorted({e["loc"][0] for e in exc.errors()})
+        # A check on the whole model (V-015, for one) reports no field:
+        # its ``loc`` is empty, so name it by its message instead.
+        broken = sorted({str(e["loc"][0]) if e["loc"] else e["msg"].split(":")[0]
+                         for e in exc.errors()})
         pytest.fail(
             "Settings() refuses to build when compose passes unset "
             "variables through as empty strings, which is what compose "
