@@ -80,7 +80,7 @@ import { AppConfigureButton, AppPageHeader } from './apps/AppSetup'
 import { AppCamerasCard } from './apps/AppCamerasCard'
 import { MoreMenu } from '../components/ui/MoreMenu'
 import { useConfirm } from '../components/ui/ConfirmDialog'
-import { useAlertsViewDenied } from '../hooks/usePermissions'
+import { useAlertsViewDenied, usePermissions } from '../hooks/usePermissions'
 
 export const LPR_TASK = 'license_plate_recognition'
 
@@ -688,6 +688,9 @@ export function Vehicles() {
   // gets the reads and alarms for their own cameras.
   const { user: me } = useAuth()
   const canConfigure = !!me?.is_superuser
+  // The Report tab reads GET /events/vehicle-report, gated on recordings.view.
+  const { hasPermission } = usePermissions()
+  const canReport = hasPermission('recordings.view')
   const [historyPlate, setHistoryPlate] = useState<string | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
   const [registerPrefill, setRegisterPrefill] = useState('')
@@ -1386,7 +1389,7 @@ export function Vehicles() {
           // instead, which is a different screen for the same setting.
           { key: 'gate', label: t('vehicles.gateSettings') },
           ] as const)
-            .filter((t) => canConfigure || t.key === 'reads' || t.key === 'alarms')
+            .filter((t) => canConfigure || t.key === 'reads' || t.key === 'alarms' || (t.key === 'report' && canReport))
             .map((t) => ({ key: t.key, label: t.label }))}
           active={tab}
           onChange={(k: string) => setTab(k as typeof tab)}

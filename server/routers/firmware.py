@@ -32,8 +32,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import SecuritySetting
 from services.audit_service import write_audit_log
 
@@ -198,20 +198,20 @@ def _get_auto_update_settings(db: Session) -> dict[str, Any]:
 
 
 @router.get("/system-info")
-async def get_system_info(current_user=Depends(get_current_superuser)):
+async def get_system_info(current_user=Depends(RequirePermission("firmware.view"))):
     """Get system information (OS, kernel, BIOS, etc.)."""
     return _get_system_info()
 
 
 @router.get("/update-status")
-async def get_update_status(current_user=Depends(get_current_superuser)):
+async def get_update_status(current_user=Depends(RequirePermission("firmware.view"))):
     """Check for available security/system updates."""
     return _check_updates()
 
 
 @router.get("/auto-update")
 async def get_auto_update_settings_endpoint(
-    db: Session = Depends(get_db), current_user=Depends(get_current_superuser)
+    db: Session = Depends(get_db), current_user=Depends(RequirePermission("firmware.view"))
 ):
     """Get auto-update configuration."""
     return _get_auto_update_settings(db)
@@ -221,7 +221,7 @@ async def get_auto_update_settings_endpoint(
 async def update_auto_update_settings(
     payload: dict[str, Any],
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("firmware.manage")),
     request: Request = None,
 ):
     """Update auto-update configuration."""
@@ -261,13 +261,14 @@ async def update_auto_update_settings(
 
 
 @router.post("/check-updates")
-async def check_updates_manual(current_user=Depends(get_current_superuser)):
+# Lists upgradable packages; changes nothing (RBAC P3).
+async def check_updates_manual(current_user=Depends(RequirePermission("firmware.view"))):
     """Manually trigger update check."""
     return _check_updates()
 
 
 @router.post("/apply-updates")
-async def apply_updates(current_user=Depends(get_current_superuser)):
+async def apply_updates(current_user=Depends(RequirePermission("firmware.manage"))):
     """Apply available updates (requires elevated privileges)."""
     try:
         os_type = platform.system()

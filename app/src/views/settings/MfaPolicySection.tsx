@@ -26,14 +26,16 @@ import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
 import { useSnackbar } from '../../components/Snackbar'
-import { Button } from '../../components/ui'
+import { Badge, Button } from '../../components/ui'
+import { Field, FormSection, Input } from '../../components/ui/form'
+import { OptionCard, SettingsPanel } from './SettingsPanel'
 import { StepUpCode, stepUpReady, usePasswordStepUp } from '../../components/StepUpCode'
 import { useTranslation } from '../../i18n'
 
 export type MfaPolicy = 'required' | 'admins' | 'optional'
 const POLICIES: MfaPolicy[] = ['required', 'admins', 'optional']
 
-const input = 'bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm w-full'
+const input = 'w-full bg-[var(--panel)] text-[var(--text)] border border-[var(--border)] rounded-[var(--radius-input)] px-2.5 py-1.5 text-sm focus:outline-none focus:border-[var(--accent)]'
 
 export function MfaPolicySection() {
   const { t } = useTranslation()
@@ -89,45 +91,48 @@ export function MfaPolicySection() {
     }
   }
 
-  return (
-    <section className="space-y-4" data-testid="mfa-policy">
-      <div className="flex items-center gap-2 text-base font-semibold"><KeyRound size={18} /> {t('mfaPolicy.title')}</div>
-      <p className="text-sm text-[var(--text-dim)]">{t('mfaPolicy.help')}</p>
+  const discard = () => { setDraft(current); setPassword(''); setCode(''); setError(null) }
 
-      <form onSubmit={save} className="space-y-3 max-w-2xl">
-        <fieldset className="space-y-2">
+  return (
+    <form onSubmit={save}>
+      <SettingsPanel
+        title={t('mfaPolicy.title')}
+        icon={<KeyRound size={14} />}
+        status={<Badge variant={current === 'optional' ? 'warning' : 'success'}>{t(`mfaPolicy.${current}`)}</Badge>}
+        description={t('mfaPolicy.help')}
+        testId="mfa-policy"
+        footer={(
+          <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-t border-[var(--border)] bg-[color-mix(in_oklab,var(--bg-2)_55%,var(--panel-2))]">
+            {changed && <span className="text-xs text-[var(--text-dim)]">{t('settingsUi.unsaved')}</span>}
+            <div className="ml-auto flex items-center gap-2">
+              <Button variant="ghost" disabled={!changed || busy} onClick={discard}>{t('settingsUi.discard')}</Button>
+              <Button variant="primary" type="submit" disabled={!changed || busy || !ready} data-testid="mfa-policy-save">
+                {busy ? t('mfaPolicy.saving') : t('mfaPolicy.save')}
+              </Button>
+            </div>
+          </div>
+        )}
+      >
+        <fieldset className="grid grid-cols-1 md:grid-cols-3 gap-2">
           <legend className="sr-only">{t('mfaPolicy.title')}</legend>
           {POLICIES.map((p) => (
-            <label
+            <OptionCard
               key={p}
-              className={`flex items-start gap-3 p-3 border cursor-pointer ${
-                draft === p ? 'border-[var(--accent)] bg-[var(--accent)]/5' : 'border-[var(--border)] hover:bg-[var(--panel-2)]'
-              }`}
-            >
-              <input
-                type="radio"
-                name="mfa-policy"
-                value={p}
-                checked={draft === p}
-                onChange={() => { setDraft(p); setError(null) }}
-                className="mt-1 accent-[var(--accent)]"
-                data-testid={`mfa-policy-${p}`}
-              />
-              <span className="space-y-0.5">
-                <span className="block text-sm font-medium">
-                  {t(`mfaPolicy.${p}`)}
-                  {p === current && <span className="ml-2 text-xs font-normal text-[var(--text-dim)]">{t('mfaPolicy.current')}</span>}
-                </span>
-                <span className="block text-xs text-[var(--text-dim)]">{t(`mfaPolicy.${p}Help`)}</span>
-              </span>
-            </label>
+              name="mfa-policy"
+              checked={draft === p}
+              onChange={() => { setDraft(p); setError(null) }}
+              title={t(`mfaPolicy.${p}`)}
+              help={t(`mfaPolicy.${p}Help`)}
+              note={p === current ? t('mfaPolicy.current') : undefined}
+              testId={`mfa-policy-${p}`}
+            />
           ))}
         </fieldset>
 
         {draft !== 'required' && (
           <div
             role="note"
-            className="flex items-start gap-2 p-3 text-sm border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_12%,transparent)]"
+            className="flex items-start gap-2 p-3 text-sm rounded-[var(--radius-card)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_12%,transparent)]"
             data-testid="mfa-policy-warning"
           >
             <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[var(--warn)]" />
@@ -141,34 +146,23 @@ export function MfaPolicySection() {
         )}
 
         {changed && (
-          <div className="space-y-3 p-3 border border-[var(--border)] bg-[var(--bg-2)]">
-            <p className="text-xs text-[var(--text-dim)]">
-              {passwordOnly ? t('mfaPolicy.confirmPassword') : t('mfaPolicy.confirmBoth')}
-            </p>
+          <FormSection title={t('mfaPolicy.confirmTitle')} description={passwordOnly ? t('mfaPolicy.confirmPassword') : t('mfaPolicy.confirmBoth')}>
             {willWallMe && <p className="text-xs text-[var(--warn)]">{t('mfaPolicy.willWallMe')}</p>}
             {error && <div role="alert" className="text-sm text-[var(--danger)]">{error}</div>}
-            <label className="block">
-              <span className="text-xs text-[var(--text-dim)]">{t('twoFactor.password')}</span>
-              <input className={input} type="password" autoComplete="current-password" value={password}
-                onChange={(e) => setPassword(e.target.value)} data-testid="mfa-policy-password" />
-            </label>
-            {!passwordOnly && (
-              <label className="block">
-                <span className="text-xs text-[var(--text-dim)]">{t('twoFactor.currentCode')}</span>
-                <StepUpCode value={code} onChange={setCode} className={`${input} tracking-widest`} data-testid="mfa-policy-code" />
-              </label>
-            )}
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => { setDraft(current); setPassword(''); setCode(''); setError(null) }}>
-                {t('twoFactor.cancel')}
-              </Button>
-              <Button variant="primary" type="submit" disabled={busy || !ready} data-testid="mfa-policy-save">
-                {busy ? t('mfaPolicy.saving') : t('mfaPolicy.save')}
-              </Button>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl">
+              <Field label={t('twoFactor.password')}>
+                <Input type="password" autoComplete="current-password" value={password}
+                  onChange={(e) => setPassword(e.target.value)} data-testid="mfa-policy-password" />
+              </Field>
+              {!passwordOnly && (
+                <Field label={t('twoFactor.currentCode')}>
+                  <StepUpCode value={code} onChange={setCode} className={`${input} tracking-widest`} data-testid="mfa-policy-code" />
+                </Field>
+              )}
             </div>
-          </div>
+          </FormSection>
         )}
-      </form>
-    </section>
+      </SettingsPanel>
+    </form>
   )
 }

@@ -19,6 +19,7 @@ export const GRID_COLS = 12
 export const GRID_ROWS = 24
 
 export type WidgetId =
+  | 'health'
   | 'vitals'
   | 'live'
   | 'alarms'
@@ -32,6 +33,7 @@ export type WidgetPlacement = { i: WidgetId; x: number; y: number; w: number; h:
 /** Size limits per widget, in grid units. A widget smaller than its minimum
  *  cannot show its content without clipping, so the resize handle stops there. */
 export const WIDGET_LIMITS: Record<WidgetId, { minW: number; minH: number }> = {
+  health: { minW: 3, minH: 2 },
   vitals: { minW: 4, minH: 3 },
   live: { minW: 3, minH: 5 },
   alarms: { minW: 3, minH: 4 },
@@ -42,20 +44,25 @@ export const WIDGET_LIMITS: Record<WidgetId, { minW: number; minH: number }> = {
 }
 
 /** Every widget, in the order the "Add widget" menu lists them. */
-export const ALL_WIDGETS: WidgetId[] = ['vitals', 'live', 'alarms', 'cameras', 'resources', 'footage', 'ids']
+export const ALL_WIDGETS: WidgetId[] = ['health', 'vitals', 'live', 'alarms', 'cameras', 'resources', 'footage', 'ids']
 
+// Service health is a widget like the rest (#1226): it starts on top, and
+// an operator can move it, resize it or take it off. It took its two rows
+// from the live wall and the bottom row.
 export const DEFAULT_LAYOUT: WidgetPlacement[] = [
-  { i: 'vitals', x: 0, y: 0, w: 12, h: 4 },
-  { i: 'live', x: 0, y: 4, w: 8, h: 12 },
-  { i: 'alarms', x: 8, y: 4, w: 4, h: 12 },
-  { i: 'resources', x: 0, y: 16, w: 4, h: 8 },
-  { i: 'cameras', x: 4, y: 16, w: 4, h: 8 },
-  { i: 'footage', x: 8, y: 16, w: 4, h: 8 },
+  { i: 'health', x: 0, y: 0, w: 12, h: 2 },
+  { i: 'vitals', x: 0, y: 2, w: 12, h: 4 },
+  { i: 'live', x: 0, y: 6, w: 8, h: 11 },
+  { i: 'alarms', x: 8, y: 6, w: 4, h: 11 },
+  { i: 'resources', x: 0, y: 17, w: 4, h: 7 },
+  { i: 'cameras', x: 4, y: 17, w: 4, h: 7 },
+  { i: 'footage', x: 8, y: 17, w: 4, h: 7 },
 ]
 
 /** Where a widget lands when added back from the menu: full width, below
  *  everything. The grid's vertical compaction then pulls it up into any gap. */
 const ADDED_SIZE: Record<WidgetId, { w: number; h: number }> = {
+  health: { w: 12, h: 2 },
   vitals: { w: 12, h: 4 },
   live: { w: 8, h: 12 },
   alarms: { w: 4, h: 10 },
@@ -65,12 +72,14 @@ const ADDED_SIZE: Record<WidgetId, { w: number; h: number }> = {
   ids: { w: 4, h: 8 },
 }
 
-// Bump when the widget set or grid geometry changes incompatibly; a stored
-// layout under an older version is discarded rather than half-applied.
-const STORAGE_VERSION = 1
+// Bump when the widget set or grid geometry changes incompatibly. v2 added
+// the health widget: a v1 layout is carried over with health put on top
+// (everything else moved down two rows), so nobody loses their arrangement
+// and nobody loses the health strip they had above it.
+const STORAGE_VERSION = 2
 
-function storageKey(userId: number | string | null | undefined) {
-  return `opennvr.dashboard.layout.v${STORAGE_VERSION}.${userId ?? 'anon'}`
+function storageKey(userId: number | string | null | undefined, version = STORAGE_VERSION) {
+  return `opennvr.dashboard.layout.v${version}.${userId ?? 'anon'}`
 }
 
 function isPlacement(v: unknown): v is WidgetPlacement {
@@ -85,7 +94,25 @@ function isPlacement(v: unknown): v is WidgetPlacement {
 function load(userId: number | string | null | undefined): WidgetPlacement[] | null {
   try {
     const raw = localStorage.getItem(storageKey(userId))
-    if (!raw) return null
+    if (raw) return parse(raw)
+    const v1 = localStorage.getItem(storageKey(userId, 1))
+    if (!v1) return null
+    const old = parse(v1)
+    if (!old) return null
+    const migrated: WidgetPlacement[] = [
+      { i: 'health', x: 0, y: 0, ...ADDED_SIZE.health },
+      ...old.filter((p) => p.i !== 'health').map((p) => ({ ...p, y: p.y + ADDED_SIZE.health.h })),
+    ]
+    save(userId, migrated)
+    return migrated
+  } catch {
+    // Storage blocked or corrupt: fall back to the default arrangement.
+    return null
+  }
+}
+
+function parse(raw: string): WidgetPlacement[] | null {
+  try {
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return null
     const seen = new Set<string>()
@@ -120,6 +147,7 @@ function save(userId: number | string | null | undefined, layout: WidgetPlacemen
 function clear(userId: number | string | null | undefined) {
   try {
     localStorage.removeItem(storageKey(userId))
+    localStorage.removeItem(storageKey(userId, 1))
   } catch {
     // ignore
   }

@@ -24,6 +24,7 @@ the fresh objects.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -43,6 +44,33 @@ def _restore_core_modules():
         if k not in before:
             del sys.modules[k]
     sys.modules.update(before)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _restore_environment():
+    """What a test file writes to ``os.environ`` ends with that file.
+
+    The same suites that purge ``core`` also rewrite the environment
+    directly, to build ``Settings`` against a known one
+    (``test_m1b_mediamtx_hardening._apply_env`` deletes and sets dozens of
+    variables). Without this the values stay for every file that runs
+    later in the same process. ``MEDIAMTX_BASE_URL=http://mediamtx:8889``
+    left behind made ``Settings()`` fail its V-015 check in three other
+    files, on whichever pytest-xdist worker ran that suite first.
+
+    Per file, not per test, for the same reason as the fixture above: a
+    file that sets its environment expects its own later tests to see it.
+    Variables set while the files are imported (the ``os.environ.setdefault``
+    lines at the top of many of them) are already in place when the first
+    file's snapshot is taken, so they are kept.
+    """
+    before = dict(os.environ)
+    yield
+    for key in [k for k in os.environ if k not in before]:
+        del os.environ[key]
+    for key, value in before.items():
+        if os.environ.get(key) != value:
+            os.environ[key] = value
 
 
 @pytest.fixture(autouse=True)

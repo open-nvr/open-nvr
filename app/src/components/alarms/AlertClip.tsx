@@ -21,7 +21,7 @@ import { VideoPlayer } from '../VideoPlayer'
 import type { InboxAlert } from '../../services/alertsInboxService'
 import { alarmSeenIso } from '../../services/alertsInboxService'
 import { useCameraAudio } from '../../lib/queries'
-import { useRecordingsViewDenied } from '../../hooks/usePermissions'
+import { useRecordingsExportDenied, useRecordingsViewDenied } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 
 /** Seconds before the alarm: most alarms fire AFTER what caused them
@@ -49,6 +49,7 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
   // An alarm reader without recordings.view: the server refuses the
   // footage (#1155), so say why instead of showing its 403.
   const noFootage = useRecordingsViewDenied()
+  const noDownload = useRecordingsExportDenied()
   const [exporting, setExporting] = useState(false)
   const cameraId = cameraNumber(alert.camera_id)
   const at = alarmSeenIso(alert)
@@ -110,7 +111,7 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
         <span className="text-[11px] font-medium">
           Footage: {LEAD_S} s before to {TAIL_S} s after the alarm
         </span>
-        {playable && !noFootage && !session.isError && (
+        {playable && !noFootage && !noDownload && !session.isError && (
           <Button variant="outline" size="sm" className="ml-auto"
                   onClick={download} disabled={exporting}>
             <Download size={13} /> {exporting ? 'Preparing…' : 'Download'}

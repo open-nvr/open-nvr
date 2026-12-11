@@ -4,8 +4,10 @@
 
 A tour is ordered pages. A page is one screenful: a layout, the camera on
 each of its tiles and how long to show them. Running a tour needs
-``live.view``; changing one needs ``cameras.manage`` (the camera-zones rule)
-and the right to manage every camera still in it.
+``live.view``; changing one needs ``tours.manage`` and the right to see
+every camera still in it. A tour only arranges what a wall shows: everyone
+running it still sees only their own cameras, so building one takes seeing
+the cameras, not managing them.
 
 A page never holds more cameras than its layout has tiles. One that does —
 a tour saved when a step paged through more cameras than its layout held,
@@ -41,7 +43,7 @@ from models import Camera, CameraTour, User
 from schemas import WindowDivisionSettings
 from services import camera_thumbnail as camera_thumbnail_service
 from services.audit_service import audit_request
-from services.camera_scope import can_view_camera, manageable_camera_ids, visible_camera_ids
+from services.camera_scope import can_view_camera, visible_camera_ids
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +74,7 @@ class _CappedRoute(APIRoute):
 router = APIRouter(prefix="/tours", tags=["tours"], route_class=_CappedRoute)
 
 _view = RequirePermission("live.view")
-_manage = RequirePermission("cameras.manage")
+_manage = RequirePermission("tours.manage")
 
 #: More than any layout has tiles (8x8): a longer list is split into pages.
 MAX_CAMERAS_PER_PAGE = 256
@@ -268,7 +270,7 @@ def _pages_of(tour: CameraTour, layouts: dict[str, int]) -> list[dict]:
 class _Scope:
     """What every tour read and write needs, loaded once per request: the
     usable layouts and their tiles, every camera not in the bin (``{id: is_active}``, one
-    query whatever the tours hold) and the caller's two camera scopes
+    query whatever the tours hold) and the cameras the caller may see
     (``None`` = unrestricted)."""
 
     def __init__(self, db: Session, user: User):
@@ -277,15 +279,14 @@ class _Scope:
                      db.query(Camera.id, Camera.is_active)
                      .filter(Camera.deleted_at.is_(None)).all()}
         self.visible = visible_camera_ids(db, user)
-        self.manageable = manageable_camera_ids(db, user)
 
     def editable(self, tour: CameraTour) -> bool:
         """May this caller change or delete the tour? Only when they may
-        manage every camera still in it: a save carrying one they cannot
-        manage is refused, and one they cannot see would be dropped."""
-        if self.manageable is None:
+        see every camera still in it: a save carrying one they cannot see is
+        refused, and one hidden from them would be dropped."""
+        if self.visible is None:
             return True
-        return all(int(c) in self.manageable
+        return all(int(c) in self.visible
                    for p in (tour.pages or []) for c in (p.get("camera_ids") or [])
                    if c is not None and int(c) in self.live)
 
@@ -335,10 +336,10 @@ def _validate(payload: TourIn, scope: _Scope) -> list[dict]:
             "message": "Unknown or disabled layout", "layout_ids": bad_layouts})
     wanted = {c for p in payload.pages for c in p.camera_ids if c is not None}
     bad = sorted(c for c in wanted if c not in scope.live
-                 or (scope.manageable is not None and c not in scope.manageable))
+                 or (scope.visible is not None and c not in scope.visible))
     if bad:
         raise HTTPException(status_code=422, detail={
-            "message": "Unknown cameras, or cameras you cannot manage", "camera_ids": bad})
+            "message": "Unknown cameras, or cameras you cannot see", "camera_ids": bad})
     return [q for p in payload.pages for q in _split(p.model_dump(), scope.layouts)]
 
 
@@ -352,7 +353,7 @@ def _tour_or_404(db: Session, tour_id: int) -> CameraTour:
 def _editable_or_403(tour: CameraTour, scope: _Scope) -> None:
     if not scope.editable(tour):
         raise HTTPException(status_code=403,
-                            detail="This tour includes cameras you cannot manage")
+                            detail="This tour includes cameras you cannot see")
 
 
 def _save(db: Session, tour_id: int, expected: int | None, values: dict) -> None:

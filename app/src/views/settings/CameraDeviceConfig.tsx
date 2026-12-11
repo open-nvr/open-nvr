@@ -19,6 +19,7 @@
 import { ChevronLeft, ExternalLink, Eye } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
 import { Badge, EmptyState, ErrorCard, Skeleton } from '../../components/ui'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
@@ -52,7 +53,10 @@ export function CameraDeviceConfig() {
   // Device settings are write-gated server-side (camera_device.write; superusers
   // implicitly). For everyone else this console is READ-ONLY and the direct
   // camera-portal link (full vendor admin UI) is not offered at all.
-  const canWrite = !!user?.is_superuser
+  const { hasPermission } = usePermissions()
+  const canWrite = hasPermission('camera_device.write')
+  // The camera's own web portal is its full admin surface: superusers only.
+  const canOpenPortal = !!user?.is_superuser
   const [cameras, setCameras] = useState<Cam[]>([])
   const [selected, setSelected] = useState<Cam | null>(null)
   const [loading, setLoading] = useState(true)
@@ -118,7 +122,7 @@ export function CameraDeviceConfig() {
               deep network config, SNMP/QoS/802.1x, storage, etc. Opens in a new
               tab; http:// lets the camera redirect to https if it forces TLS.
               Admin-only: the portal is the camera's full admin surface. */}
-          {canWrite && selected.ip_address && (
+          {canOpenPortal && selected.ip_address && (
             <a
               href={`http://${selected.ip_address}`}
               target="_blank"

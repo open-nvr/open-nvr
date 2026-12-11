@@ -91,6 +91,9 @@ def _require_internal_key(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid internal api key",
         )
+    from services import site_key_usage
+
+    site_key_usage.note(request)
     return None
 
 

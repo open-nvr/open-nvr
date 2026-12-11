@@ -97,6 +97,8 @@ from routers.apps import (  # noqa: E402
 class _StubUser:
     id = 1
     username = "tester"
+    # The index needs apps.view (RBAC P3); a superuser holds it.
+    is_superuser = True
 
 
 def _make_app():

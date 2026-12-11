@@ -29,8 +29,13 @@ from core.database import SessionLocal, init_db
 from models import Permission, Role, RolePermission, User
 from services.permission_catalog import (
     NEW_PERMISSIONS_ALARM_SOUND,
+    NEW_PERMISSIONS_APPS,
+    NEW_PERMISSIONS_SEARCH,
+    NEW_PERMISSIONS_TOURS,
     NEW_PERMISSIONS_AUDIO,
     NEW_PERMISSIONS_CAMERA_RIGHTS,
+    NEW_PERMISSIONS_FOOTAGE_APPROVAL,
+    NEW_PERMISSIONS_RECORDINGS_EXPORT,
     NEW_PERMISSIONS_HA,
     NEW_PERMISSIONS_UPDATE,
     NEW_PERMISSIONS_WORKFLOWS,
@@ -48,7 +53,8 @@ def create_initial_data():
             role = existing_roles.get(name)
             if role:
                 return role
-            role = Role(name=name, description=desc)
+            # The built-in roles' stable key (core.roles) is their first name.
+            role = Role(name=name, key=name, description=desc)
             db.add(role)
             db.commit()
             db.refresh(role)
@@ -197,7 +203,10 @@ def create_initial_data():
         # OpenNVR updates (UPD-301): admins only, like every new ability.
         for _perm in (*NEW_PERMISSIONS_HA, *NEW_PERMISSIONS_UPDATE, *NEW_PERMISSIONS_WORKFLOWS,
                       *NEW_PERMISSIONS_AUDIO, *NEW_PERMISSIONS_CAMERA_RIGHTS,
-                      *NEW_PERMISSIONS_ALARM_SOUND):
+                      *NEW_PERMISSIONS_ALARM_SOUND, *NEW_PERMISSIONS_APPS,
+                      *NEW_PERMISSIONS_SEARCH, *NEW_PERMISSIONS_FOOTAGE_APPROVAL,
+                      *NEW_PERMISSIONS_RECORDINGS_EXPORT,
+                      *NEW_PERMISSIONS_TOURS):
             get_or_create_perm(_perm.name, _perm.description)
 
         # Helper to set role permissions (replace)
@@ -217,6 +226,9 @@ def create_initial_data():
                 "cameras.manage",
                 "live.view",
                 "recordings.view",
+                # Downloading clips (the viewer role only watches).
+                "recordings.export",
+                "search.view",
                 "settings.view",
                 "network.view",
                 "onvif.discover",
@@ -224,6 +236,8 @@ def create_initial_data():
                 "alerts.sound",
                 "ai.view",
                 "apps.view",
+                # App actions follow cameras.manage (RBAC P3, apps area).
+                "apps.actions",
                 # ptz.control is an extra requirement on top of PTZ's
                 # existing ownership check (see services/permission_catalog),
                 # granted with live.view so it narrows nobody.
@@ -234,6 +248,8 @@ def create_initial_data():
                 "workflows.approve",
                 # Hearing camera audio, with live.view (#1149).
                 "live.audio",
+                # Live View tours, with cameras.manage.
+                "tours.manage",
             ],
         )
         set_role_perms(
@@ -242,6 +258,8 @@ def create_initial_data():
                 "cameras.view",
                 "live.view",
                 "recordings.view",
+                # Search follows cameras.view (RBAC P3).
+                "search.view",
                 "ptz.control",
                 "workflows.view",
                 "live.audio",
@@ -251,6 +269,13 @@ def create_initial_data():
                 "alerts.sound",
             ],
         )
+
+        # The roles hold today's defaults, so every enforcement migration is
+        # already as good as run: record them, or the first start announces
+        # the seeded permissions as upgrade changes (services.enforcement_migrations).
+        from services.enforcement_migrations import mark_current
+
+        mark_current(db)
 
         # Create admin user if not exists.
         #

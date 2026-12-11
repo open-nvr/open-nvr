@@ -565,15 +565,17 @@ class _MockRequest:
 
 
 def _install_camera_service_stub(monkeypatch, camera: _MockCamera | None):
-    """Patch CameraService.get_camera_by_id to return a fixed camera
-    (or None to simulate 404)."""
-    from services import camera_service as cs
+    """Patch the router's camera check to return a fixed camera, or to
+    raise 404 for None (as services.camera_scope.require_camera does)."""
+    import routers.cameras as cameras_router
+    from fastapi import HTTPException
 
-    monkeypatch.setattr(
-        cs.CameraService,
-        "get_camera_by_id",
-        staticmethod(lambda **kw: camera),
-    )
+    def _at(db, user, camera_id, tier):
+        if camera is None:
+            raise HTTPException(status_code=404, detail="Camera not found")
+        return camera
+
+    monkeypatch.setattr(cameras_router, "_camera_at", _at)
 
 
 def _install_probe_stub(monkeypatch, recorded_calls: list, outcome_value: str):
