@@ -30,6 +30,7 @@ import { CameraStatusProvider } from './hooks/useCameraStatus'
 import { SnackbarProvider } from './components/Snackbar'
 import { ConfirmProvider } from './components/ui/ConfirmDialog'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { reloadOnStale } from './lib/staleChunk'
 import { Login } from './views/Login'
 import { MFASetup } from './views/MFASetup'
 import { MFAVerify } from './views/MFAVerify'
@@ -45,35 +46,8 @@ import { I18nProvider } from './i18n'
 // auth bootstrap (dynamic import is cached: lazy() reuses the in-flight
 // fetch, so nothing is downloaded twice).
 
-// A failed chunk fetch usually means this tab's index.html is from a build
-// that was since replaced — the content-hashed chunk files it references no
-// longer exist on the server ("Failed to fetch dynamically imported
-// module"). One forced reload fetches the current index.html and everything
-// resolves; NVR tabs stay open across upgrades, so this happens after every
-// update. The sessionStorage guard stops a reload loop when the failure is
-// something else (server down, offline) — the second failure surfaces to the
-// route error boundary as before.
-const CHUNK_RELOAD_FLAG = 'opennvr.chunk-reloaded'
-function reloadOnStale<T>(importer: () => Promise<T>): () => Promise<T> {
-  return () =>
-    importer().then(
-      (m) => {
-        try { sessionStorage.removeItem(CHUNK_RELOAD_FLAG) } catch { /* private mode */ }
-        return m
-      },
-      (err) => {
-        let alreadyReloaded = true
-        try {
-          alreadyReloaded = sessionStorage.getItem(CHUNK_RELOAD_FLAG) === '1'
-          if (!alreadyReloaded) sessionStorage.setItem(CHUNK_RELOAD_FLAG, '1')
-        } catch { /* private mode: fall through to the error boundary */ }
-        if (alreadyReloaded) throw err
-        window.location.reload()
-        // The page is tearing down — never settle, so no error UI flashes.
-        return new Promise<T>(() => {})
-      },
-    )
-}
+// Every lazy route goes through reloadOnStale (lib/staleChunk): after an
+// upgrade an open tab's chunk URLs 404, and one reload picks up the new build.
 
 const importDashboard = reloadOnStale(() => import('./views/Dashboard'))
 const importLiveView = reloadOnStale(() => import('./views/LiveView'))
