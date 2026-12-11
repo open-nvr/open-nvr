@@ -927,6 +927,7 @@ export const translations: TranslationCatalog = {
   'admin.enforcement.show': 'Show',
   'admin.enforcement.hide': 'Hide',
   'admin.enforcement.undoneTag': 'undone',
+  'admin.enforcement.thisRole': 'role being edited',
   'admin.permissionsSaved': 'Permissions saved',
   'admin.save': 'Save',
   'admin.edit': 'Edit',

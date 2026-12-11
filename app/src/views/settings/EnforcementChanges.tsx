@@ -5,7 +5,10 @@
 
 // What an upgrade gave or took when OpenNVR started enforcing a permission
 // (server services/enforcement_migrations.py), with an undo per change.
-// Shown on the Permissions screen only when there is something to show.
+// Shown on the Permissions screen only when the upgrade gave or took
+// something (lib/enforcementChanges: "holds" records stay in the system
+// events log); folded to one line once every change is undone, and the
+// changes that concern the role being edited are marked.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, ShieldAlert } from 'lucide-react'
@@ -13,6 +16,7 @@ import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useDateFormat, useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
+import { concernsRole, isFolded, reviewable } from '../../lib/enforcementChanges'
 
 type Change = {
   n: number
@@ -28,7 +32,7 @@ type Migration = { id: string; permission: string; what?: string | null; ran_at:
 // Folded per browser until a new upgrade adds changes.
 const HIDDEN_KEY = 'opennvr.enforcementChanges.hidden'
 
-export function EnforcementChanges({ onChanged }: { onChanged?: () => void }) {
+export function EnforcementChanges({ onChanged, role }: { onChanged?: () => void; role?: string | null }) {
   const { t } = useTranslation()
   const fmt = useDateFormat()
   const { showSuccess } = useSnackbar()
@@ -36,11 +40,15 @@ export function EnforcementChanges({ onChanged }: { onChanged?: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [hiddenSig, setHiddenSig] = useState(() => localStorage.getItem(HIDDEN_KEY) ?? '')
+  // Opened on this visit although nothing is left to decide (not stored).
+  const [openedSig, setOpenedSig] = useState('')
 
   const load = useCallback(async () => {
     try {
       const res = await apiService.getEnforcementMigrations()
-      setRows(((res.data as any)?.migrations ?? []).filter((m: Migration) => m.changes?.length))
+      setRows(((res.data as any)?.migrations ?? [])
+        .map((m: Migration) => ({ ...m, changes: reviewable(m.changes) }))
+        .filter((m: Migration) => m.changes.length))
     } catch (e: any) {
       setError(extractApiError(e, t('admin.enforcement.failedLoad')))
     }
@@ -51,13 +59,18 @@ export function EnforcementChanges({ onChanged }: { onChanged?: () => void }) {
   const sig = useMemo(() => rows.map((m) => m.id).sort().join(','), [rows])
   const open = rows.reduce((n, m) => n + m.changes.filter((c) => !c.reverted_at).length, 0)
   const newest = rows.reduce((d, m) => (m.ran_at > d ? m.ran_at : d), '')
-  const collapsed = !!sig && hiddenSig === sig
+  const collapsed = isFolded(sig, hiddenSig, open, openedSig)
 
   const toggle = () => {
-    const next = collapsed ? '' : sig
-    if (next) localStorage.setItem(HIDDEN_KEY, next)
-    else localStorage.removeItem(HIDDEN_KEY)
-    setHiddenSig(next)
+    if (collapsed) {
+      localStorage.removeItem(HIDDEN_KEY)
+      setHiddenSig('')
+      setOpenedSig(sig)
+    } else {
+      localStorage.setItem(HIDDEN_KEY, sig)
+      setHiddenSig(sig)
+      setOpenedSig('')
+    }
   }
 
   const undo = async (id: string, n?: number) => {
@@ -126,6 +139,9 @@ export function EnforcementChanges({ onChanged }: { onChanged?: () => void }) {
                     <li key={c.n} className="flex items-center gap-2">
                       <span className="text-[var(--text-dim)]">•</span>
                       <span className={c.reverted_at ? 'line-through text-[var(--text-dim)]' : ''}>{label(c)}</span>
+                      {concernsRole(c, role) && (
+                        <span className="shrink-0 text-xs px-1 border border-[var(--accent)] text-[var(--accent)]">{t('admin.enforcement.thisRole')}</span>
+                      )}
                       {c.reverted_at && (
                         <span className="text-xs text-[var(--text-dim)]">
                           {c.revert_skipped ? t('admin.enforcement.changedSince') : `(${t('admin.enforcement.undoneTag')})`}
