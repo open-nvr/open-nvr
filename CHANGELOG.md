@@ -6,8 +6,25 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.13] — 2026-12-11
+
+Access control, security fixes, and apps that pay their way. Every page and route now follows a permission: live view, playback, clip download, alarms, search, settings, apps and the rest each have their own, a user can hold several roles and per-user exceptions, and camera access can be given by a non-superuser, grouped, time-limited, or made to need a second person's approval for footage; an access report shows who can see what. Nine security advisories are fixed, among them the password-reset link, which is now built only on `PUBLIC_HOSTNAME` or the saved Site address (**on upgrade, a site with mail configured and no `PUBLIC_HOSTNAME` sends no reset mail until an administrator saves the Site address**). Workflows start on more than app alerts, can be tried on recent events, and gain Telegram, Home Assistant and the remaining actions. Paid apps have licences and 14-day trials and update without an OpenNVR release. Drones and ROVs report position over MAVLink, with tracks, geotagged detections and mission reports; a ROS 2 bridge joins them. The detector passes each frame on at once, Qualcomm boards can decode video in hardware (opt-in), playback shows detection boxes, and the NVR has its own Prometheus metrics. Adapter pins at `0.1.13` (adds the `sface` face adapter, which may be used commercially). App SDK 0.17.0 (`sdk-v0.17.0`).
+
 ### Added
 
+- **App SDK 0.17.0: an app's own key reaches further, and the user context carries permissions.**
+  - `client.track_frame(camera, track)` (sync and async) returns the
+    detector's picture of one tracked object as JPEG, or the camera's
+    newest decoded frame when no track is named.
+  - The clients take the app's own key for KAI-C inference when the
+    site's KAI-C accepts it (`credentials.kaic_key`), so an app no longer
+    needs the shared internal key to run a model.
+  - A catalog app registers with its own bootstrap token
+    (`credentials.bootstrap_token`).
+  - The user context an app receives is versioned and carries the
+    signed-in user's permissions: `UserContext.has_permission(name)`.
+  - `VehiclePose` is the typed payload of `vehicle.pose.v1`.
+  - `opennvr-app validate` checks edge apps.
 - **Watching recordings no longer means downloading them.** Downloading a
   clip now needs its own permission, **Download recording clips**
   (`recordings.export`), as well as playback (`recordings.view`). A role
@@ -7768,7 +7785,8 @@ address in the README.
 
 ---
 
-[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/open-nvr/open-nvr/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/open-nvr/open-nvr/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/open-nvr/open-nvr/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/open-nvr/open-nvr/compare/v0.1.9...v0.1.10
