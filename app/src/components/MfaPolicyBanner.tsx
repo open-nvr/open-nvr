@@ -59,7 +59,7 @@ export function MfaPolicyBanner() {
       <div className="flex-1 min-w-0">
         <span className="font-semibold">{t('mfaPolicy.bannerTitle')}</span>{' '}
         <span>{t('mfaPolicy.bannerBody', { count })}</span>{' '}
-        <Link to="/rbac/authentication" className="underline text-[var(--accent)]">{t('mfaPolicy.bannerLink')}</Link>
+        <Link to="/rbac/sign-in" className="underline text-[var(--accent)]">{t('mfaPolicy.bannerLink')}</Link>
       </div>
       <button
         type="button"
