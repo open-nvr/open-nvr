@@ -28,8 +28,8 @@ import { CameraMasks } from './settings/CameraMasks'
 import { CameraDetectionSettings } from './settings/CameraDetectionSettings'
 import { DeviceFirewall } from './settings/DeviceFirewall'
 import { TwoFactorSettings } from './settings/TwoFactorSettings'
+import { MyAccount } from './settings/MyAccount'
 import { ApiTokens } from './settings/ApiTokens'
-import { PasswordPolicy } from './settings/PasswordPolicy'
 import { WebRTCSettings } from './settings/WebRTCSettings'
 import { MediaSourceSettings } from './settings/MediaSourceSettings'
 import { MediaServerManager } from './settings/MediaServerManager'
@@ -90,6 +90,8 @@ const SETTINGS_REGISTRY: TabEntry[] = [
   },
   // Long-lived tokens for Home Assistant and other API clients.
   { key: 'api-tokens', label: 'API Tokens', panel: () => <ApiTokens />, submenu: [] },
+  // Your own name, e-mail address and password.
+  { key: 'account', label: 'My account', panel: () => <MyAccount />, submenu: [] },
   // Your own authenticator apps: add a new phone, retire an old one.
   { key: 'two-factor', label: 'Two-factor sign-in', panel: () => <TwoFactorSettings />, submenu: [] },
   // Updates to OpenNVR itself (not the host OS: that is Firmware).
@@ -119,7 +121,7 @@ const SETTINGS_REDIRECTS: Record<string, string> = {
 const SETTINGS_LABEL_KEYS: Record<string, string> = {
   'Camera-Config': 'settings.cameraConfig', 'Device Settings': 'settings.deviceSettings', 'Streaming & Recording': 'settings.streamingRecording', Zones: 'settings.zones',
   Recording: 'settings.recording', 'Deleted Cameras': 'settings.deletedCameras', 'Media-Source': 'settings.mediaSource',
-  Settings: 'settings.settings', 'Media Server Manager': 'settings.mediaServerManager', Firewall: 'settings.firewall', 'API Tokens': 'settings.apiTokens', 'Two-factor sign-in': 'settings.twoFactor', 'OpenNVR Updates': 'settings.updates', Plugins: 'settings.plugins',
+  Settings: 'settings.settings', 'Media Server Manager': 'settings.mediaServerManager', Firewall: 'settings.firewall', 'API Tokens': 'settings.apiTokens', 'My account': 'settings.myAccount', 'Two-factor sign-in': 'settings.twoFactor', 'OpenNVR Updates': 'settings.updates', Plugins: 'settings.plugins',
   'More Settings': 'settings.moreSettings', WebRTC: 'settings.webrtc', 'Window Settings': 'settings.windowSettings', 'Camera Tours': 'settings.cameraTours',
   Uplink: 'settings.uplink', 'System Health': 'settings.systemHealth', Configuration: 'settings.breadcrumb',
 }
@@ -156,17 +158,20 @@ export function Settings() {
 
   return (
     <section className="space-y-4">
-      {/* Top Tabs */}
-      <div className="bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4 overflow-x-auto">
-        {SETTINGS_REGISTRY.map((tab) => (
-          <NavLink
-            key={tab.key}
-            to={tab.submenu.length === 0 ? `/settings/${tab.key}` : `/settings/${tab.key}/${tab.submenu[0].slug}`}
-            className={() => `px-2 py-1  whitespace-nowrap ${location.pathname.startsWith(`/settings/${tab.key}`) ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
-          >
-            {t(SETTINGS_LABEL_KEYS[tab.label] ?? tab.label)}
-          </NavLink>
-        ))}
+      {/* Top Tabs: held under the top bar like PageHeader, so switching
+          section never means scrolling back up a long settings panel. */}
+      <div className="sticky top-12 z-30 -mx-4 border-b border-[var(--border)] bg-[var(--panel)] px-4 py-2">
+        <div className="bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4 overflow-x-auto">
+          {SETTINGS_REGISTRY.map((tab) => (
+            <NavLink
+              key={tab.key}
+              to={tab.submenu.length === 0 ? `/settings/${tab.key}` : `/settings/${tab.key}/${tab.submenu[0].slug}`}
+              className={() => `px-2 py-1  whitespace-nowrap ${location.pathname.startsWith(`/settings/${tab.key}`) ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
+            >
+              {t(SETTINGS_LABEL_KEYS[tab.label] ?? tab.label)}
+            </NavLink>
+          ))}
+        </div>
       </div>
 
       <div className="flex flex-col md:flex-row">
@@ -189,7 +194,7 @@ export function Settings() {
         )}
 
         {/* Content Area */}
-        <div className="p-4 bg-[var(--panel)] flex-1 min-w-0">
+        <div className="p-3 sm:p-4 bg-[var(--panel)] flex-1 min-w-0">
           <nav aria-label="Breadcrumb" className="text-xs text-[var(--text-dim)] mb-3">
             {t('settings.breadcrumb')} <span className="mx-1">/</span> {t(SETTINGS_LABEL_KEYS[tabDef.label] ?? tabDef.label)}
             {activeSubKey && (

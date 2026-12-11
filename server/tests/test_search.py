@@ -41,7 +41,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from core.database import Base  # noqa: E402
 from models import (  # noqa: E402
-    Camera, EventText, Role, TimelineEvent, User, VisitDescriptor,
+    Camera, CameraPermission, EventText, Role, TimelineEvent, User, VisitDescriptor,
 )
 from services.search_query import parse_query  # noqa: E402
 from services.search_service import (  # noqa: E402
@@ -197,6 +197,11 @@ def db():
     # stands in for the fleet's.
     session.add(Role(id=1, name="admin", description="test"))
     session.commit()
+    # Search needs search.view (RBAC P3).
+    from models import Permission, RolePermission
+    session.add(Permission(id=1, name="search.view", description="search.view"))
+    session.add(RolePermission(role_id=1, permission_id=1))
+    session.commit()
     session.add(User(id=1, username="owner", email="o@x.test",
                      hashed_password="x", is_active=True, role_id=1))
     session.commit()
@@ -209,6 +214,9 @@ def _camera(db, cam_id: int, name: str) -> Camera:
     cam = Camera(id=cam_id, name=name, ip_address=f"10.0.0.{cam_id}",
                  rtsp_url=f"rtsp://x/{cam_id}", owner_id=1)
     db.add(cam)
+    db.commit()
+    # Adding a camera grants its creator view+manage, as in production.
+    db.add(CameraPermission(user_id=1, camera_id=cam_id, can_view=True, can_manage=True))
     db.commit()
     return cam
 
@@ -1190,7 +1198,7 @@ class TestWhyEmpty:
 
         _camera(db, 1, "cam1")
         _visit(db, camera_id=1, label="car", minutes_ago=1)
-        monkeypatch.setattr(search_router, "count_search_events",
+        monkeypatch.setattr(search_router, "count_search_events_capped",
                             _counting_then(boom, first=0))
         resp = client.get("/api/v1/search",
                           params={"q": "car today", "text": "nope"})
@@ -1199,13 +1207,15 @@ class TestWhyEmpty:
 
 
 def _counting_then(after, *, first=0):
-    """count_search_events that answers `first` once, then raises."""
+    """count_search_events_capped that answers `first` once, then raises."""
+    from services.search_service import CountResult
+
     calls = {"n": 0}
 
     def wrapped(*a, **k):
         calls["n"] += 1
         if calls["n"] == 1:
-            return first
+            return CountResult(first)
         return after(*a, **k)
 
     return wrapped

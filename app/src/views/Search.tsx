@@ -46,6 +46,10 @@ import { VoiceCapture, blobToBase64, voiceCaptureAvailable } from '../lib/voiceC
 import { apiService } from '../lib/apiService'
 import { PageTitleBar, TITLE_PANEL_BODY_CLASS } from '../components/ui/layout'
 import SearchAnswer, { type SearchAnswerData } from '../components/SearchAnswer'
+import { ResultCount } from '../components/SearchCount'
+import {
+  estimateNote, formatCount, formatResults, type CountKind, type ExactStatus,
+} from '../lib/searchCount'
 import { AuthedImage } from '../components/AuthedImage'
 import { JourneyPanel } from '../components/JourneyPanel'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
@@ -124,6 +128,8 @@ type RelaxHint = {
   drop: 'text' | 'when' | 'camera_ids' | 'labels' | 'plate'
   value: string
   would_match: number
+  /** "exact", or past the server's count cap an "estimate"/"lower_bound". */
+  would_match_kind?: CountKind
 }
 
 type SearchResponse = {
@@ -134,6 +140,14 @@ type SearchResponse = {
   /** Counted facts about `results` — see components/SearchAnswer. */
   answer?: SearchAnswerData
   total: number
+  /** How far `total` can be trusted. Counting stops at `count_cap` so a
+   *  big site stays fast: past it `total` is the database's estimate
+   *  ("estimate") or the cap itself ("lower_bound" — more than this). */
+  total_kind?: CountKind
+  count_cap?: number
+  /** Present when exact_count=true was asked and could not be honoured:
+   *  "timeout" (too many to count in time), "busy" or "error". */
+  exact_count?: { status: 'timeout' | 'busy' | 'error' }
   /** Empty result: which ONE chip is responsible, and what dropping it
    *  would find. Empty when there were results, or when no single chip
    *  explains it. */
@@ -141,9 +155,11 @@ type SearchResponse = {
   /** Present when a leftover word was DROPPED to avoid an empty page.
    *  These results are not the search that was typed, so the page owes
    *  the operator a visible say-so and a way back. */
-  relaxed?: { dropped: string; without: number }
+  relaxed?: { dropped: string; without: number; without_kind?: CountKind }
   /** No time in the question: how far back the whole-index search went. */
-  scope?: { all_time: boolean; oldest: string; days: number; total: number } | null
+  scope?: {
+    all_time: boolean; oldest: string; days: number; total: number; total_kind?: CountKind
+  } | null
   /** The class word was never detected in this window; the rows are the
    *  visits whose frames or captions look most like it. */
   lookalike?: { classes: string[]; what: string } | null
@@ -206,6 +222,9 @@ type Person = { value: string; attr: string; visits: number; last_seen: string |
 const PERSON_KIND = 'face_id'
 
 const PAGE_SIZES = [24, 48, 96]
+/** The deepest offset /api/v1/search serves (its `skip` limit). Past the
+ *  count cap there is no last page to compute, so paging stops here. */
+const MAX_SKIP = 100_000
 
 /** Thumbnails or a table — a preference, so it is remembered per browser. */
 type View = 'grid' | 'table'
@@ -246,12 +265,16 @@ function rangeLabel(from: string | null, to: string | null, fmt: DateFormatters)
 export function Search() {
   const { t } = useTranslation()
   const fmt = useDateFormat()
+  const num = (v: number) => fmt.number(v)
   const [params, setParams] = useSearchParams()
   const [draft, setDraft] = useState(params.get('q') ?? '')
   // The query that has actually been run, and the filters it produced.
   const [sentence, setSentence] = useState(params.get('q') ?? '')
   const [filters, setFilters] = useState<Filters | null>(null)
   const [page, setPage] = useState(0)
+  const [exactCount, setExactCount] = useState<
+    { key: string; status: ExactStatus; value?: number } | null
+  >(null)
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0])
   const [view, setViewState] = useState<View>(storedView)
   const navigate = useNavigate()
@@ -594,8 +617,40 @@ export function Search() {
   const relaxed = data?.relaxed
   const pending = data?.pending
   const semantic = data?.semantic
-  const total = data?.total ?? 0
+  // An exact count the operator asked for, for THIS request only: any
+  // change to the search makes it stale, so it is keyed by the request.
+  const requestKey = request.toString()
+  const exactHere = exactCount?.key === requestKey ? exactCount : null
+  const counted = exactHere?.status === 'done' && exactHere.value !== undefined
+  const total = counted ? exactHere.value! : (data?.total ?? 0)
+  const totalKind: CountKind = counted ? 'exact' : (data?.total_kind ?? 'exact')
   const pages = Math.ceil(total / pageSize)
+  // Past the count cap there is no last page to compute: Next is offered
+  // while pages come back full, up to the deepest offset the API serves.
+  const hasNext = results.length === pageSize && (page + 1) * pageSize < MAX_SKIP
+
+  const countExactly = async () => {
+    if (exactHere?.status === 'counting') return
+    const key = requestKey
+    setExactCount({ key, status: 'counting' })
+    const qs = new URLSearchParams(request)
+    // The same search, asked only for its count: one row, nothing queued
+    // for description, no re-rank.
+    qs.set('exact_count', 'true')
+    qs.set('limit', '1')
+    qs.set('skip', '0')
+    qs.set('describe', 'false')
+    qs.set('rerank', '0')
+    try {
+      const { data: r } = await api.get(`/api/v1/search?${qs.toString()}`)
+      const res = r as SearchResponse
+      setExactCount(res.total_kind === 'exact' || !res.total_kind
+        ? { key, status: 'done', value: res.total }
+        : { key, status: res.exact_count?.status ?? 'error' })
+    } catch {
+      setExactCount({ key, status: 'error' })
+    }
+  }
   const nothingAsked = !sentence && !editing
 
   // A NAME TYPED INTO THE BOX IS A QUESTION THAT CANNOT BE ANSWERED.
@@ -789,7 +844,8 @@ export function Search() {
       text: (
         <>
           No time in the question, so this searched all {data.scope.days} days the box holds
-          ({data.scope.total} visits). Add a time to narrow it:
+          ({formatCount(num, counted ? total : data.scope.total, counted ? 'exact' : data.scope.total_kind)}{' '}
+          visits). Add a time to narrow it:
         </>
       ),
       action: (
@@ -868,7 +924,8 @@ export function Search() {
       text: (
         <>
           <b>These are not what you searched for.</b> Nothing matched “<b>{relaxed.dropped}</b>”, so
-          these are the {relaxed.without} visits that match the rest of your search.
+          these are the {formatCount(num, relaxed.without, relaxed.without_kind)} visits that match the
+          rest of your search.
         </>
       ),
       action: (
@@ -935,9 +992,18 @@ export function Search() {
   const toolbar = (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-xs">
       <span className="font-medium text-[var(--text)]">
-        {searchQuery.isPending ? 'Searching…' : `${total} ${total === 1 ? 'result' : 'results'}`}
+        {searchQuery.isPending ? 'Searching…' : (
+          <ResultCount
+            value={total}
+            kind={totalKind}
+            status={exactHere?.status}
+            onCountExactly={countExactly}
+          />
+        )}
       </span>
-      {results.length > 0 && <SearchAnswer answer={data?.answer} />}
+      {results.length > 0 && (
+        <SearchAnswer answer={data?.answer} totalText={formatCount(num, total, totalKind)} />
+      )}
       <span className="ml-auto flex items-center gap-2">
         {searchQuery.isFetching && !searchQuery.isPending && (
           <span className="text-[var(--text-dim)]">Updating…</span>
@@ -959,7 +1025,8 @@ export function Search() {
     <Pagination
       page={page + 1}
       pageSize={pageSize}
-      total={total}
+      total={totalKind === 'exact' ? total : undefined}
+      hasNext={hasNext}
       rowCount={results.length}
       pageSizeOptions={PAGE_SIZES}
       onPageChange={(p) => setPage(p - 1)}
@@ -999,9 +1066,14 @@ export function Search() {
             const spec = RELAXABLE[hint.drop]
             if (!spec) return null
             return (
-              <Button key={hint.drop} variant="outline" onClick={() => drop(spec.key)}>
-                Without {hint.value ? `“${hint.value}”` : spec.label} — {hint.would_match}{' '}
-                {hint.would_match === 1 ? 'result' : 'results'}
+              <Button
+                key={hint.drop}
+                variant="outline"
+                onClick={() => drop(spec.key)}
+                title={estimateNote(hint.would_match_kind)}
+              >
+                Without {hint.value ? `“${hint.value}”` : spec.label} —{' '}
+                {formatResults(num, hint.would_match, hint.would_match_kind)}
               </Button>
             )
           })}

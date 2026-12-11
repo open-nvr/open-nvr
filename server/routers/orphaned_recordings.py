@@ -42,12 +42,13 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_superuser
 from core.database import get_db
 from core.logging_config import camera_logger, recording_logger
+from core.permissions import RequirePermission
 from models import Camera
 from services.camera_identity import (
     CONFLICT,
@@ -163,7 +164,7 @@ def _summarize_tree(db: Session, tree: Path) -> dict:
 @router.get("")
 async def list_orphans(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """List quarantined recording trees (newest first)."""
     orphan_root = _root(db) / ORPHANED_DIR_NAME
@@ -184,7 +185,7 @@ async def list_orphans(
 @router.post("/rescan")
 async def rescan_orphans(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Run the identity/ownerless scan now instead of waiting for the next
     reconciler pass. Returns how many trees were quarantined."""
@@ -236,7 +237,7 @@ async def attach_orphan(
     orphan_id: str,
     payload: dict = Body(...),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("recordings.manage")),
 ):
     """Merge a quarantined tree into an existing camera's directory and
     reindex it. Never overwrites; a partial merge (name collisions) keeps
@@ -290,12 +291,21 @@ async def attach_orphan(
 @router.delete("/{orphan_id}")
 async def delete_orphan(
     orphan_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_superuser),
 ):
     """Permanently delete a quarantined tree (explicit admin action — one of
-    the only two sanctioned deletion paths for orphaned footage)."""
+    the only two sanctioned deletion paths for orphaned footage). Needs a
+    second person's approval when the two-person policy covers deletion."""
     tree = _orphan_dir(db, orphan_id)
+    from routers.footage_requests import raise_for
+    from services import footage_approval
+
+    try:
+        footage_approval.gate(db, current_user, "delete_orphan", None, {"orphan_id": orphan_id}, request=request)
+    except (footage_approval.ApprovalNeededError, footage_approval.ApprovalRefusedError) as e:
+        raise_for(e)
 
     def _delete() -> None:
         shutil.rmtree(tree)

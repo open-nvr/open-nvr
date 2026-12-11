@@ -116,7 +116,7 @@ is, and a flip from default surfaces in `/system/posture`.
 |---|---|---|
 | ONVIF profile detection | `OnvifService` discovers Profile S / Profile T support per camera; Profile capabilities stored against the camera. | `server/services/onvif_service.py`; `server/routers/onvif.py`. |
 | Digest-auth fallback for non-compliant cameras | `OnvifDigestService` provides a tested compatibility path; the credential vault never exposes plaintext passwords to the UI. | `server/services/onvif_digest_service.py`; `server/services/credential_vault_service.py`. |
-| Heterogeneous fleet policy | Centralized policy via RBAC + `PermissionChecker`; per-camera settings stored in `CameraConfig`. | `server/core/permissions.py`; `server/models.py`. |
+| Heterogeneous fleet policy | Centralized policy via RBAC (`RequirePermission`) + per-camera grants (`RequireCamera`); per-camera settings stored in `CameraConfig`. | `server/core/permissions.py`; `server/models.py`. |
 
 ### 2.4 Vendor-controlled cloud and AI pipelines (paper §3.4) — the offline-first thesis
 
@@ -175,7 +175,7 @@ AI, and is the only edge any operator or downstream system touches.
 |---|---|---|
 | TLS/SRTP re-streaming on the operator side | MediaMTX configured with `rtspEncryption: "strict"`, `hlsEncryption: yes`, `webrtcEncryption: yes`. V-019 closed; see §2.2. WebRTC media remains DTLS-SRTP at the wire (always). | Implemented. |
 | Customer-controlled, software-defined gateway | FastAPI server + MediaMTX, both running under `systemd` on Linux LTS. | Implemented. |
-| RBAC | `Role`, `Permission`, `PermissionChecker`. | Implemented. |
+| RBAC | `Role`, `Permission`, `RequirePermission`, `RequireCamera`. | Implemented. |
 | Certificate-based authentication | **V-018.** Internal mTLS between NVR ↔ kai-c ↔ ai-adapter; optional client certs for high-end cameras; in-house CA bootstrapped at install. | Planned. |
 | Trust-zone-only by default for MediaMTX ingress | **V-015.** Two-NIC model: the *ingress* MediaMTX URLs (camera LAN / Docker bridge / VPN overlay) speak plaintext RTSP and HTTP, so they must stay inside the OpenNVR trust zone — addresses an attacker on the public internet cannot directly route to. Startup validator accepts loopback (127/8, ::1), RFC1918 (10/8, 172.16/12, 192.168/16), IPv6 ULA (fc00::/7), and IPv4/IPv6 link-local (169.254/16, fe80::/10) for `MEDIAMTX_BASE_URL`, `MEDIAMTX_ADMIN_API`, `MEDIAMTX_HLS_URL`, `MEDIAMTX_RTSP_URL`, `MEDIAMTX_RTSPS_URL`, `MEDIAMTX_PLAYBACK_URL`. Rejects public IPs, public FQDNs, scheme-less URLs, and the `0.0.0.0` wildcard bind. Hostname resolution is bounded by a 2-second timeout so broken DNS at boot cannot hang startup. **There is no escape-hatch flag** — the previous `ALLOW_REMOTE_MEDIAMTX` field was retired in ISSUE-4 because letting plaintext MediaMTX cross the trust boundary is a CVE-by-default. **Scope note (egress):** the `MEDIAMTX_EXTERNAL_*` URLs are intentionally *not* in this check because they are the egress/uplink-side endpoints behind your TLS-terminating reverse proxy; their security comes from that proxy (TLS/WebRTC), not from the trust-zone check. | `server/core/config.py:_enforce_mediamtx_internal`, `_host_is_internal`. |
 | Hardened HTTP edge | CORS allowlist (no `*`). **V-006/V-007/V-008** still pending: CSP/HSTS/X-Frame headers; cookie-based JWT; CSRF. | Partial. |

@@ -24,6 +24,9 @@ import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation, useDateFormat, type DateFormatters } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { useAuth } from '../../auth/AuthContext'
+import { Pagination } from '../../components/ui/Pagination'
+import { useClientPager } from '../../hooks/useClientPager'
 
 type ApiToken = {
   id: number
@@ -38,6 +41,9 @@ type ApiToken = {
   last_used_at: string | null
   last_used_ip: string | null
   revoked_at: string | null
+  // An administrator reset the owner's password or two-factor sign-in.
+  suspended_at?: string | null
+  suspended_reason?: 'password_reset' | 'mfa_reset' | string | null
 }
 
 type Camera = { id: number; name: string }
@@ -57,13 +63,14 @@ const EXPIRY_OPTIONS = [0, 30, 90, 365]
 
 const inputCls = 'w-full bg-[var(--panel)] border border-[var(--border)] px-3 py-2  text-sm'
 
-function tokenStatus(tok: ApiToken): 'active' | 'revoked' | 'expired' {
+function tokenStatus(tok: ApiToken): 'active' | 'revoked' | 'expired' | 'suspended' {
   if (tok.revoked_at) return 'revoked'
+  if (tok.suspended_at) return 'suspended'
   if (tok.expires_at && new Date(tok.expires_at).getTime() <= Date.now()) return 'expired'
   return 'active'
 }
 
-const STATUS_BADGE = { active: 'success', revoked: 'neutral', expired: 'warning' } as const
+const STATUS_BADGE = { active: 'success', revoked: 'neutral', expired: 'warning', suspended: 'warning' } as const
 
 /**
  * Long-lived API tokens for Home Assistant and other clients.
@@ -79,6 +86,7 @@ export function ApiTokens() {
   const { showSuccess, showError } = useSnackbar()
   const { hasPermission, loading: permsLoading } = usePermissions()
   const canManage = hasPermission('api_tokens.manage')
+  const { user: me } = useAuth()
 
   const [tokens, setTokens] = useState<ApiToken[]>([])
   const [cameras, setCameras] = useState<Camera[]>([])
@@ -154,6 +162,19 @@ export function ApiTokens() {
     }
   }
 
+  const resume = async (tok: ApiToken) => {
+    setBusy(String(tok.id))
+    try {
+      await apiService.resumeApiToken(tok.id)
+      showSuccess(t('apiTokens.resumed', { name: tok.name }))
+      await load()
+    } catch (e: any) {
+      showError(extractApiError(e, t('apiTokens.failedResume')))
+    } finally {
+      setBusy('')
+    }
+  }
+
   const revoke = async (tok: ApiToken) => {
     if (!(await confirm({ title: t('apiTokens.confirmRevoke', { name: tok.name }), confirmLabel: 'Revoke', danger: true }))) return
     setBusy(String(tok.id))
@@ -191,6 +212,9 @@ export function ApiTokens() {
     }
   }
 
+  // Revoked tokens stay listed, so the table only grows; page it.
+  const pager = useClientPager(tokens, 25)
+
   if (loading || permsLoading) return <Skeleton className="h-40 w-full" />
   if (!canManage) {
     return <p className="text-sm text-[var(--text-dim)]">{t('apiTokens.noPermission')}</p>
@@ -203,7 +227,7 @@ export function ApiTokens() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <p className="text-xs text-[var(--text-dim)] max-w-2xl">{t('apiTokens.description')}</p>
         {!creating && (
           <Button variant="primary" data-testid="api-token-new" onClick={openForm}>
@@ -331,8 +355,8 @@ export function ApiTokens() {
         </div>
       )}
 
-      <div className="overflow-auto border border-[var(--border)]">
-        <table className="w-full text-sm">
+      <div className="overflow-x-auto border border-[var(--border)]">
+        <table className="w-full text-sm min-w-[760px]">
           <thead>
             <tr className="text-left text-[var(--text-dim)] border-b border-[var(--border)]">
               <th className="px-3 py-2 font-medium">{t('apiTokens.name')}</th>
@@ -352,7 +376,7 @@ export function ApiTokens() {
                 </td>
               </tr>
             )}
-            {tokens.map((tok) => {
+            {pager.slice.map((tok) => {
               const st = tokenStatus(tok)
               return (
                 <tr key={tok.id} data-testid="api-token-row" className="border-b border-[var(--border)]/60 align-top">
@@ -384,8 +408,18 @@ export function ApiTokens() {
                   </td>
                   <td className="px-3 py-2">
                     <Badge variant={STATUS_BADGE[st]}>{t(`apiTokens.status.${st}`)}</Badge>
+                    {st === 'suspended' && (
+                      <div className="text-xs text-[var(--text-dim)] mt-1 max-w-[16rem]">
+                        {t(tok.suspended_reason === 'mfa_reset' ? 'apiTokens.suspendedMfa' : 'apiTokens.suspendedPassword')}
+                      </div>
+                    )}
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-2 text-right space-x-2">
+                    {st === 'suspended' && tok.owner_user_id === me?.id && (
+                      <Button disabled={busy === String(tok.id)} onClick={() => resume(tok)}>
+                        {t('apiTokens.resume')}
+                      </Button>
+                    )}
                     {st !== 'revoked' && (
                       <Button variant="danger" disabled={busy === String(tok.id)} onClick={() => revoke(tok)}>
                         {t('apiTokens.revoke')}
@@ -398,6 +432,7 @@ export function ApiTokens() {
           </tbody>
         </table>
       </div>
+      {tokens.length > 25 && <Pagination {...pager.props} label={t('pager.tokens')} />}
     </div>
   )
 }

@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import SecuritySetting
 from schemas import WindowDivisionSettings
 
@@ -69,9 +70,11 @@ async def get_window_settings(
 async def update_window_settings(
     payload: WindowDivisionSettings,
     db: Session = Depends(get_db),
-    _user=Depends(get_current_active_user),
+    _user=Depends(RequirePermission("settings.manage")),
 ):
-    """Update the Live View window-layout preferences."""
+    """Update the Live View window-layout preferences. One layout for the
+    whole site, so it is a setting (settings.manage), not a preference any
+    signed-in user may change for everyone."""
     row = db.query(SecuritySetting).filter(SecuritySetting.key == _KEY).first()
     if not row:
         row = SecuritySetting(key=_KEY, json_value="{}")

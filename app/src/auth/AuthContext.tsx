@@ -42,6 +42,10 @@ type AuthState = {
   user: User | null
   token: string | null
   loading: boolean
+  // The start-up check (saved token, first-time setup) is still running.
+  // Separate from loading, which a sign-in also sets: a page that waits on
+  // it must not take the sign-in form away mid-attempt.
+  checking: boolean
   error: string | null
   setupRequired: boolean
   // The pending admin account's username (DEFAULT_ADMIN_USERNAME), from
@@ -53,7 +57,9 @@ type AuthContextType = AuthState & {
   login: (username: string, password: string, code?: string) => Promise<void>
   // A session issued elsewhere (single sign-on): store the pair and load the user.
   loginWithTokens: (data: { access_token: string; refresh_token: string; device_token?: string | null }) => Promise<void>
-  logout: () => void
+  // Ends this sign-in on the server too (its tokens stop working), or with
+  // everywhere every sign-in of the account; then clears this browser.
+  logout: (opts?: { everywhere?: boolean }) => Promise<void>
   register: (username: string, email: string, password: string) => Promise<void>
   refreshUser: () => Promise<void>
   checkSetupStatus: () => Promise<boolean>
@@ -86,7 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(() => {
     const saved = localStorage.getItem(TOKEN_KEY)
     if (saved) apiSetToken(saved)
-    return { user: null, token: saved, loading: true, error: null, setupRequired: false, setupUsername: null }
+    return { user: null, token: saved, loading: true, checking: true, error: null, setupRequired: false, setupUsername: null }
   })
 
   // Bootstrap: check-setup and /me used to run serially, blanking the app for
@@ -100,14 +106,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ])
 
       if (setupRes.status === 'fulfilled' && setupRes.value.data.setup_required) {
-        setState((s) => ({ ...s, setupRequired: true, setupUsername: setupRes.value.data.username ?? null, loading: false }))
+        setState((s) => ({ ...s, setupRequired: true, setupUsername: setupRes.value.data.username ?? null, loading: false, checking: false }))
         return
       }
 
       if (meRes.status === 'fulfilled') {
-        setState((s) => ({ ...s, user: meRes.value.data, loading: false }))
+        setState((s) => ({ ...s, user: meRes.value.data, loading: false, checking: false }))
       } else {
-        setState((s) => ({ ...s, loading: false }))
+        setState((s) => ({ ...s, loading: false, checking: false }))
       }
     }
     bootstrap()
@@ -130,7 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setDeviceToken(data.device_token)
       setToken(data.access_token, data.refresh_token)
       const me = await apiService.me()
-      setState({ user: me.data, token: data.access_token, loading: false, error: null, setupRequired: false, setupUsername: null })
+      setState({ user: me.data, token: data.access_token, loading: false, checking: false, error: null, setupRequired: false, setupUsername: null })
     } catch (e: any) {
       setToken(null, null)
       setState((s) => ({ ...s, loading: false, error: e?.data?.detail || e?.message || 'Sign-in failed' }))
@@ -150,7 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setDeviceToken(data.device_token)
       setToken(token, refreshToken)
       const me = await apiService.me()
-      setState({ user: me.data, token, loading: false, error: null, setupRequired: false, setupUsername: null })
+      setState({ user: me.data, token, loading: false, checking: false, error: null, setupRequired: false, setupUsername: null })
     } catch (e: any) {
       const payload = getErrorPayload(e)
       const detail = payload?.message || e?.data?.detail || ''
@@ -182,6 +188,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw mfaErr
       }
 
+      // The password is older than the policy allows (#1253): the server has
+      // checked the password and any code, and hands a reset token so the
+      // page can send the person to choose a new one.
+      if (e?.status === 403 && payload?.error === 'password_expired' && payload?.reset_token) {
+        setState((s) => ({ ...s, loading: false, error: null }))
+        const expiredErr: any = new Error(payload?.message || 'Password expired')
+        expiredErr.passwordExpired = true
+        expiredErr.resetToken = String(payload.reset_token)
+        throw expiredErr
+      }
+
+      // Single sign-in ("ask"): the page offers to sign the other session out.
+      if (e?.status === 409 && payload?.error === 'session_conflict') {
+        setState((s) => ({ ...s, loading: false, error: null }))
+        throw e
+      }
+
       const message = buildErrorMessage(payload, detail || e?.message || 'Login failed')
       setState((s) => ({ ...s, loading: false, error: message }))
       throw e
@@ -200,12 +223,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [login])
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async (opts?: { everywhere?: boolean }) => {
+    // Tell the server first, while this browser still holds the tokens, so
+    // the sign-in ends there and not just here. Never wait long: signing out
+    // must work with the server unreachable.
+    if (localStorage.getItem(TOKEN_KEY)) {
+      const told = apiService.logout(opts?.everywhere ? { everywhere: true } : undefined).catch(() => undefined)
+      await Promise.race([told, new Promise((resolve) => setTimeout(resolve, 2000))])
+    }
     // A webcam this tab is publishing stops with the session that started it.
     stopAllSessions()
     clearFrames()
     setToken(null, null)
-    setState({ user: null, token: null, loading: false, error: null, setupRequired: false, setupUsername: null })
+    setState({ user: null, token: null, loading: false, checking: false, error: null, setupRequired: false, setupUsername: null })
   }, [setToken])
 
   const refreshUser = useCallback(async () => {

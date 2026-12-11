@@ -16,20 +16,24 @@ import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useTranslation } from '../../i18n'
 import { pendingChanges, type OverrideWord, type PermissionRow } from '../../lib/permissionOverrides'
+import { isShownPermission } from '../../lib/hiddenFeatures'
 
 type Props = {
   user: { id: number; username: string }
   onClose: () => void
   onChanged: () => void
+  /** Open showing only the permissions set for this user (from the "+N own" badge). */
+  ownOnly?: boolean
 }
 
-export function UserPermissionsDialog({ user, onClose, onChanged }: Props) {
+export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = false }: Props) {
   const { t } = useTranslation()
   const [rows, setRows] = useState<PermissionRow[] | null>(null)
   const [superuser, setSuperuser] = useState(false)
   const [role, setRole] = useState<string | null>(null)
   const [edits, setEdits] = useState<Record<string, OverrideWord>>({})
   const [filter, setFilter] = useState('')
+  const [onlyOwn, setOnlyOwn] = useState(ownOnly)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -53,11 +57,15 @@ export function UserPermissionsDialog({ user, onClose, onChanged }: Props) {
 
   const changes = useMemo(() => pendingChanges(rows ?? [], edits), [rows, edits])
   const changed = Object.keys(changes).length
+  // "Own" = set for this user alone, or being changed now (so a row does
+  // not vanish while you switch it back to Role).
+  const isOwn = useCallback((r: PermissionRow) => r.override !== 'inherit' || r.name in edits, [edits])
+  const ownCount = useMemo(() => (rows ?? []).filter((r) => r.override !== 'inherit').length, [rows])
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase()
-    return (rows ?? []).filter((r) => !q || r.name.toLowerCase().includes(q)
-      || (r.description ?? '').toLowerCase().includes(q))
-  }, [rows, filter])
+    return (rows ?? []).filter((r) => isShownPermission(r) && (!onlyOwn || isOwn(r)) && (!q || r.name.toLowerCase().includes(q)
+      || (r.description ?? '').toLowerCase().includes(q)))
+  }, [rows, filter, onlyOwn, isOwn])
 
   const save = async () => {
     setBusy(true)
@@ -67,6 +75,8 @@ export function UserPermissionsDialog({ user, onClose, onChanged }: Props) {
       take(data)
       setEdits({})
       onChanged()
+      // Saved: done here, like the other user dialogs.
+      onClose()
     } catch (e) {
       setError(extractApiError(e, t('userPerms.saveFailed')))
     } finally {
@@ -90,6 +100,21 @@ export function UserPermissionsDialog({ user, onClose, onChanged }: Props) {
       widthClassName="w-[calc(100vw-2rem)] max-w-3xl"
       closeOnBackdrop={false}
       data-testid="user-permissions-dialog"
+      // Pinned below the scrolling list, so the buttons are always in view.
+      footer={(
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="text-xs text-[var(--text-dim)]">{changed ? t('userPerms.pending', { count: changed }) : ''}</span>
+          <div className="flex gap-2">
+            {changed > 0 && <Button variant="outline" onClick={() => setEdits({})} disabled={busy}>{t('userPerms.discard')}</Button>}
+            <Button variant="outline" onClick={onClose}>{t('userPerms.close')}</Button>
+            {!superuser && (
+              <Button variant="primary" onClick={save} disabled={busy || changed === 0} data-testid="user-permissions-save">
+                {busy ? t('userPerms.saving') : t('userPerms.save')}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     >
       <div className="space-y-3 p-1">
         {error && (
@@ -105,10 +130,16 @@ export function UserPermissionsDialog({ user, onClose, onChanged }: Props) {
           aria-label={t('userPerms.search')}
           className="w-full bg-[var(--bg-2)] border border-[var(--border)] px-3 py-1.5 text-sm"
         />
+        {!superuser && (
+          <label className="inline-flex items-center gap-2 text-sm" data-testid="user-perms-own-only">
+            <input type="checkbox" className="accent-[var(--accent)]" checked={onlyOwn} onChange={(e) => setOnlyOwn(e.target.checked)} />
+            {t('userPerms.ownOnly', { count: ownCount })}
+          </label>
+        )}
         {rows === null ? (
           <div className="text-sm text-[var(--text-dim)]">{t('userPerms.loading')}</div>
         ) : (
-          <div className="max-h-[55vh] overflow-y-auto border border-[var(--border)]">
+          <div className="border border-[var(--border)]">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-[var(--panel-2)] text-left">
                 <tr>
@@ -157,18 +188,6 @@ export function UserPermissionsDialog({ user, onClose, onChanged }: Props) {
             </table>
           </div>
         )}
-        <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
-          <span className="text-xs text-[var(--text-dim)]">{changed ? t('userPerms.pending', { count: changed }) : ''}</span>
-          <div className="flex gap-2">
-            {changed > 0 && <Button variant="outline" onClick={() => setEdits({})} disabled={busy}>{t('userPerms.discard')}</Button>}
-            <Button variant="outline" onClick={onClose}>{t('userPerms.close')}</Button>
-            {!superuser && (
-              <Button variant="primary" onClick={save} disabled={busy || changed === 0} data-testid="user-permissions-save">
-                {busy ? t('userPerms.saving') : t('userPerms.save')}
-              </Button>
-            )}
-          </div>
-        </div>
       </div>
     </Modal>
   )

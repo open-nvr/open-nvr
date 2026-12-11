@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_superuser
 from core.config import settings
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import SecuritySetting
 from schemas import MediaSourceSettings, MediaSourceSettingsUpdate
 from services.audit_service import write_audit_log
@@ -66,10 +67,27 @@ def _get_row(db: Session) -> SecuritySetting:
     return row
 
 
+#: Credentials for the media server and the TLS private key: read and set by
+#: superusers only. settings.view shows them masked; settings.manage changes
+#: everything else, and a masked value sent back means "unchanged".
+SECRET_FIELDS = ("mediamtx_token", "mediamtx_admin_token", "tls_key_pem")
+SECRET_MASK = "********"
+
+
+def _view(values: dict, user) -> dict:
+    if getattr(user, "is_superuser", False) is True:
+        return values
+    return {k: (SECRET_MASK if k in SECRET_FIELDS and v else v) for k, v in values.items()}
+
+
+def _audit_details(update: dict) -> dict:
+    return {k: (SECRET_MASK if k in SECRET_FIELDS and v else v) for k, v in update.items()}
+
+
 @router.get("/settings")
 async def get_media_source_settings(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("settings.view")),
 ):
     row = _get_row(db)
     try:
@@ -79,14 +97,14 @@ async def get_media_source_settings(
     merged = {**_defaults_dict(), **val}
     # validate
     obj = MediaSourceSettings(**merged)
-    return obj.model_dump()
+    return _view(obj.model_dump(), current_user)
 
 
 @router.put("/settings")
 async def update_media_source_settings(
     payload: MediaSourceSettingsUpdate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("settings.manage")),
     request: Request = None,
 ):
     row = _get_row(db)
@@ -97,6 +115,13 @@ async def update_media_source_settings(
 
     base = {**_defaults_dict(), **current_val}
     update = payload.model_dump(exclude_unset=True)
+    for key in SECRET_FIELDS:
+        if update.get(key) == SECRET_MASK:
+            update.pop(key)       # the masked value read back: unchanged
+        elif key in update and update[key] != base.get(key)                 and getattr(current_user, "is_superuser", False) is not True:
+            raise HTTPException(status_code=403,
+                                detail="Only a superuser can change the media server's "
+                                       "credentials or the TLS private key.")
 
     def deep_merge(a, b):
         if isinstance(a, dict) and isinstance(b, dict):
@@ -117,13 +142,13 @@ async def update_media_source_settings(
             user_id=current_user.id,
             entity_type="media_source",
             entity_id="media_source",
-            details=payload.model_dump(exclude_unset=True),
+            details=_audit_details(update),
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
         )
     except Exception:
         pass
-    return obj.model_dump()
+    return _view(obj.model_dump(), current_user)
 
 
 @router.post("/settings/upload")

@@ -1942,7 +1942,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         )}
 
         {/* Custom controls */}
-        {!bare && <div className={`transition-opacity duration-200 ${showControls || !isPlaying ? 'opacity-100' : 'opacity-0'}`}>
+        {!bare && <div className={`transition-opacity duration-200 focus-within:opacity-100 ${showControls || !isPlaying ? 'opacity-100' : 'opacity-0'}`}>
           <VideoControls
             videoRef={videoRef}
             isLive={isLive}

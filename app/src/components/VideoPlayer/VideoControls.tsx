@@ -88,6 +88,32 @@ export function VideoControls({
   const progressRef = useRef<HTMLDivElement>(null)
   const volumeTimeoutRef = useRef<number | null>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
+  // Volume: the slider stays open while it is being dragged, even when the
+  // pointer strays off it, and the wheel over the speaker steps the level.
+  const volumeRef = useRef<HTMLDivElement>(null)
+  const volumeDragging = useRef(false)
+  const volumeHover = useRef(false)
+  const level = isMuted ? 0 : volume
+  const levelRef = useRef(level)
+  levelRef.current = level
+  const onVolumeChangeRef = useRef(onVolumeChange)
+  onVolumeChangeRef.current = onVolumeChange
+
+  useEffect(() => {
+    const el = volumeRef.current
+    if (!el) return
+    // Native and non-passive: a React wheel handler cannot stop the page
+    // scrolling under the tile.
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const step = e.deltaY < 0 ? 0.05 : -0.05
+      const next = Math.round(Math.min(1, Math.max(0, levelRef.current + step)) * 20) / 20
+      onVolumeChangeRef.current(next)
+      setShowVolumeSlider(true)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [noAudio])
 
   // Format time as MM:SS or HH:MM:SS
   const formatTime = (seconds: number): string => {
@@ -155,7 +181,11 @@ export function VideoControls({
       : null
 
   return (
-    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent pt-8 pb-2 px-3 @max-[300px]:px-1.5 @max-[300px]:pb-1 transition-opacity group-hover:opacity-100 opacity-0">
+    // The bar sits on video, never on the page, so its ink is always light
+    // whatever the app theme: inheriting the page colour gave dark icons on
+    // this black gradient in the light theme (#1225). The drop shadow keeps
+    // them legible where a bright frame shows through the gradient's top.
+    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent pt-8 pb-2 px-3 @max-[300px]:px-1.5 @max-[300px]:pb-1 transition-opacity group-hover:opacity-100 focus-within:opacity-100 opacity-0 text-white [&_svg]:drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] [&_button]:outline-none [&_button:focus-visible]:ring-2 [&_button:focus-visible]:ring-white/80">
       {/* Progress bar (hidden for live) */}
       {!isLive && (
         <div
@@ -248,15 +278,22 @@ export function VideoControls({
           </button>
         )}
 
-        {/* Volume */}
+        {/* Volume. The slider is a thick track with a round handle and the
+            level as a number beside it, under a plain arrow: the old 4 px
+            line had no handle and the hand cursor sat right on top of it,
+            hiding the level being set. */}
         {!noAudio && <div
+          ref={volumeRef}
           className="relative flex items-center"
           onMouseEnter={() => {
+            volumeHover.current = true
             if (volumeTimeoutRef.current) clearTimeout(volumeTimeoutRef.current)
             setShowVolumeSlider(true)
           }}
           onMouseLeave={() => {
-            volumeTimeoutRef.current = window.setTimeout(() => setShowVolumeSlider(false), 300)
+            volumeHover.current = false
+            if (volumeDragging.current) return
+            volumeTimeoutRef.current = window.setTimeout(() => setShowVolumeSlider(false), 400)
           }}
         >
           <button
@@ -266,16 +303,32 @@ export function VideoControls({
           >
             {isMuted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>
-          <div className={`flex items-center overflow-hidden transition-all duration-200 @max-[420px]:hidden ${showVolumeSlider ? 'w-20 ml-1' : 'w-0'}`}>
+          <div className={`flex items-center gap-2 overflow-hidden transition-all duration-200 @max-[420px]:hidden ${showVolumeSlider ? 'w-[7.5rem] ml-1 pr-1' : 'w-0'}`}>
             <input
               type="range"
               min="0"
               max="1"
               step="0.05"
-              value={isMuted ? 0 : volume}
+              value={level}
+              aria-label={t('video.volume')}
               onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-              className="w-full h-1 bg-white/30 rounded-full appearance-none cursor-pointer accent-[var(--accent)]"
+              onPointerDown={() => {
+                volumeDragging.current = true
+                const up = () => {
+                  volumeDragging.current = false
+                  window.removeEventListener('pointerup', up)
+                  if (!volumeHover.current) {
+                    volumeTimeoutRef.current = window.setTimeout(() => setShowVolumeSlider(false), 400)
+                  }
+                }
+                window.addEventListener('pointerup', up)
+              }}
+              className="vc-volume flex-1 min-w-0"
+              style={{ '--vol': `${Math.round(level * 100)}%` } as React.CSSProperties}
             />
+            <span className="w-8 shrink-0 text-right font-mono tabular-nums text-[11px] text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
+              {Math.round(level * 100)}%
+            </span>
           </div>
         </div>}
 
@@ -301,13 +354,13 @@ export function VideoControls({
           nextStreamType && onStreamTypeChange ? (
             <button
               onClick={() => onStreamTypeChange(nextStreamType)}
-              className="text-[10px] uppercase tracking-wider bg-white/20 hover:bg-white/30 px-1.5 py-0.5 rounded transition-colors @max-[220px]:hidden"
+              className="text-[10px] font-semibold uppercase tracking-wider text-white bg-white/25 hover:bg-white/35 px-1.5 py-0.5 rounded transition-colors @max-[220px]:hidden"
               title={`Streaming over ${streamType.toUpperCase()} — switch to ${nextStreamType.toUpperCase()}`}
             >
               {streamType}
             </button>
           ) : (
-            <span className="text-[10px] uppercase tracking-wider text-white/50 px-1 @max-[360px]:hidden">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-white/85 px-1 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)] @max-[360px]:hidden">
               {streamType}
             </span>
           )
@@ -340,7 +393,7 @@ export function VideoControls({
               <Settings size={18} />
             </button>
             {showSettings && (
-              <div className="absolute bottom-full right-0 mb-2 bg-[var(--panel)] border border-neutral-700 rounded shadow-lg min-w-[140px] py-1 text-sm">
+              <div className="absolute bottom-full right-0 mb-2 bg-[var(--panel)] text-[var(--text)] border border-[var(--border)] rounded shadow-lg min-w-[140px] py-1 text-sm">
                 {/* Playback speed */}
                 {videoRef.current && (
                   <div className="px-3 py-1.5">
@@ -352,7 +405,7 @@ export function VideoControls({
                           if (videoRef.current) videoRef.current.playbackRate = speed
                           setShowSettings(false)
                         }}
-                        className={`menu-item block w-full text-left px-2 py-1 rounded text-xs ${videoRef.current?.playbackRate === speed ? 'bg-[var(--accent)]/30 text-[var(--accent)]' : 'hover:bg-white/10'}`}
+                        className={`menu-item block w-full text-left px-2 py-1 rounded text-xs ${videoRef.current?.playbackRate === speed ? 'bg-[var(--accent)]/30 text-[var(--accent)]' : 'hover:bg-[var(--panel-2)]'}`}
                       >
                         {speed}x
                       </button>

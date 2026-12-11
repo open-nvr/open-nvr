@@ -41,16 +41,16 @@ def test_route_exists_and_is_get_only():
 
 
 def test_route_is_user_jwt_only_like_actions():
-    # The dependency chain must run through get_current_active_user and
-    # NOT get_read_principal: the internal service key reads state, but
-    # a dashboard is operator surface (same governance as actions).
+    # The dependency chain must run through a user (apps.view, RBAC P3,
+    # which reads get_current_active_user) and NOT get_read_principal: the
+    # internal service key reads state, but a dashboard is operator surface.
     route = _route("/apps/{app_id}/ui")
     dep_names = {
         d.call.__name__
         for d in route.dependant.dependencies
         if getattr(d, "call", None)
     }
-    assert "get_current_active_user" in dep_names
+    assert "require_permission[apps.view]" in dep_names
     assert "get_read_principal" not in dep_names
 
 
@@ -64,4 +64,5 @@ def test_register_route_audits_scope_grants():
     # registration writes one app.scope_granted row per manifest scope.
     src = (_HERE / "routers" / "apps.py").read_text()
     assert 'action="app.scope_granted"' in src
-    assert '"policy": "grant-on-registration"' in src
+    assert '"policy": "approved-at-install"' in src
+    assert 'action="app.scope_pending"' in src
