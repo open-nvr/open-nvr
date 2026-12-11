@@ -6,7 +6,141 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.13] — 2026-12-11
+
+Access control, security fixes, and apps that pay their way. Every page and route now follows a permission: live view, playback, clip download, alarms, search, settings, apps and the rest each have their own, a user can hold several roles and per-user exceptions, and camera access can be given by a non-superuser, grouped, time-limited, or made to need a second person's approval for footage; an access report shows who can see what. Nine security advisories are fixed, among them the password-reset link, which is now built only on `PUBLIC_HOSTNAME` or the saved Site address (**on upgrade, a site with mail configured and no `PUBLIC_HOSTNAME` sends no reset mail until an administrator saves the Site address**). Workflows start on more than app alerts, can be tried on recent events, and gain Telegram, Home Assistant and the remaining actions. Paid apps have licences and 14-day trials and update without an OpenNVR release. Drones and ROVs report position over MAVLink, with tracks, geotagged detections and mission reports; a ROS 2 bridge joins them. The detector passes each frame on at once, Qualcomm boards can decode video in hardware (opt-in), playback shows detection boxes, and the NVR has its own Prometheus metrics. Adapter pins at `0.1.13` (adds the `sface` face adapter, which may be used commercially). App SDK 0.17.0 (`sdk-v0.17.0`).
+
 ### Added
+
+- **App SDK 0.17.0: an app's own key reaches further, and the user context carries permissions.**
+  - `client.track_frame(camera, track)` (sync and async) returns the
+    detector's picture of one tracked object as JPEG, or the camera's
+    newest decoded frame when no track is named.
+  - The clients take the app's own key for KAI-C inference when the
+    site's KAI-C accepts it (`credentials.kaic_key`), so an app no longer
+    needs the shared internal key to run a model.
+  - A catalog app registers with its own bootstrap token
+    (`credentials.bootstrap_token`).
+  - The user context an app receives is versioned and carries the
+    signed-in user's permissions: `UserContext.has_permission(name)`.
+  - `VehiclePose` is the typed payload of `vehicle.pose.v1`.
+  - `opennvr-app validate` checks edge apps.
+- **Watching recordings no longer means downloading them.** Downloading a
+  clip now needs its own permission, **Download recording clips**
+  (`recordings.export`), as well as playback (`recordings.view`). A role
+  can let people review footage without taking copies away; the Export and
+  Download buttons are hidden from them. On upgrade every role that plays
+  back recordings, and every user allowed playback by an override, gets it,
+  so nobody loses downloads until an administrator takes it off a role. On a
+  fresh install the viewer role only watches. API tokens keep the
+  `recordings.view` scope for exports; the token's owner must hold
+  `recordings.export`.
+- **Tours without camera rights.** Creating and editing Live View tours
+  now has its own permission, **Create and edit Live View tours**
+  (`tours.manage`), instead of needing `cameras.manage`. A view-only role
+  given it can build display-wall tours without being able to change
+  cameras. A tour may now hold any camera its editor can see (it used to
+  need cameras they could manage); everyone running it still sees only
+  their own cameras. On upgrade every role with `cameras.manage` gets
+  `tours.manage`, so whoever edited tours keeps doing so.
+
+- **Camera groups are just sets of cameras.** A built-in **All cameras**
+  group holds every camera, including ones added later, and cannot be
+  changed or deleted; it replaces the role "Every camera" ticks (the
+  upgrade gives each role the same levels on All cameras, so nobody gains
+  or loses a camera). The Camera groups page only makes and edits groups,
+  picking cameras from their stills with a search. On the Cameras page,
+  filter by group, or select cameras and add them to a group (or make a
+  new one). On the Roles page a role is given any number of groups and
+  single cameras (new: a role can hold one camera); on the Users page a
+  person is given groups beside their own camera grants, and sees what
+  their roles give them.
+
+- **One sign-in per person, if you want it.** Off by default. A
+  superuser can turn it on under Settings → Authentication → One sign-in
+  per person, for everyone or only for chosen roles. Two modes:
+  *newest sign-in wins* (signing in ends the person's other sessions;
+  the old screen returns to the login page with a note saying why), or
+  *ask first* (the second sign-in stops and shows the other session:
+  device, IP address, when it started and was last active, with a
+  "Sign out the other session and continue" button). A session idle for
+  more than 10 minutes, or signed out, does not count. API tokens are
+  not sessions and are not affected.
+
+- **Two-person approval for footage (RBAC P6-5).** Off by default. A
+  superuser can make exporting a clip, deleting recordings, or both, need
+  a second person (Governance → Footage approvals). The export or delete
+  is then sent for approval instead of happening. Someone else holding
+  the new `recordings.approve` permission, who can see that camera,
+  approves it, and the person who asked does it once within 30 minutes.
+  Unanswered requests expire after 24 hours; every step is audited. The
+  new permission goes to nobody but administrators on upgrade.
+- **Time-limited access (RBAC P6-4).** Users → End dates: give a
+  person's permission overrides, extra roles, camera grants and camera
+  groups an end date (a contractor for one week). The server removes each
+  item within half a minute of its date and records it in the audit log.
+  Ending access sooner needs only the right to change it; keeping it
+  longer needs the right to give it (a deny override that ends gives the
+  permission back, so it counts as giving). Nothing has an end date after
+  upgrade.
+- **Camera groups (RBAC P6-1).** Access Control → Camera groups: named
+  sets of cameras ("Floor 2", "Entrances"). Give a group to a role or to a
+  person with See, Manage and Hear, and they reach every camera in it,
+  including cameras added to the group later; what they may do there still
+  comes from their permissions. Superusers change groups, and every change
+  is audited. The access report names the group behind each right. A new
+  feature: nothing changes on upgrade.
+- **Access report (RBAC P6-2).** Access Control → Access report answers
+  the two questions an auditor asks: who can see, watch live, play back,
+  hear or manage a camera, and what a person can do. Each right names what
+  gave it: superuser, a role (by name), *Everything*, a per-person override,
+  ownership or a camera grant, read from the same rules the server
+  enforces. It needs `audit.view`, is linked from the audit log, exports CSV
+  (each export is audited) and prints to PDF.
+- **Signing out ends the session on the server (RBAC P5).** Signing out
+  used to only forget the tokens in the browser; a copied refresh token
+  kept working for 30 days. Each sign-in is now a session that its tokens
+  and refreshes share, and signing out ends it on the server: its access
+  and refresh tokens are refused and its live event connections close.
+  Settings → My account has *Sign out everywhere*, which ends every session
+  of the account (API tokens keep working). A signed-in person's event
+  connection is also re-checked every 30 seconds, as an API token's is: a
+  password or two-factor reset, a deactivation, or a change to the cameras
+  or alarms they may see closes it, and the dashboard reconnects with what
+  the account may see now. Routes that read the sign-in token themselves
+  (apps, recordings) now apply the same checks as every other route.
+- **My account page, grouped permissions and single sign-on markers (RBAC
+  P4b).** Settings → My account lets anyone change their own name, e-mail
+  address and password; a new e-mail address or password is confirmed with
+  the current password and, once the account has an authenticator, a code.
+  Single sign-on accounts change those at their identity provider, and
+  usernames stay an administrator's change. Settings → Permissions now lists
+  permissions by area with plain names, marks *Everything* and the
+  permissions that change things, and shows that the admin role always keeps
+  *Everything*. The users list marks a role that single sign-on can replace
+  at each sign-in; `GET /users` answers carry `sso_linked` per user and
+  `sso_role_map` for the site.
+- **Put a test site on any branch or commit.** `./start.sh update --ref
+  <branch|commit> --unsigned` (`.\start.ps1` on Windows) switches a site
+  to a build that has no signed release manifest, with the updater's
+  backup and automatic go-back. It pulls CI's `sha-<7>` images for that
+  commit and refuses unless each one's revision label is that commit. It
+  then checks that core reports the commit and that the database is at
+  that build's migration head. It runs only with `--unsigned`, only by
+  hand (never from the app or the update runner), and takes no release
+  options. `--dry-run` stops after the images are checked. `update
+  --restore <backup>` now also moves the folder back for a backup that
+  `--ref` took. Release updates refuse such a site until it is restored.
+
+- **Mission reports for drones and ROVs.** `GET /api/v1/vehicles/{camera_id}/report`
+  is the vehicle's last flight (or dive), found from arm to disarm within
+  the last 24 hours, or any window given: its numbers (time, distance,
+  highest, deepest), its track, and what its camera found where.
+  `?format=html` is one self-contained page: the track drawn as inline SVG
+  with each finding numbered where it was seen (depth over time for an ROV
+  with no position fix), and the findings' pictures embedded for users who
+  may see recordings. No map tiles and no scripts, so it opens offline and
+  can be saved or mailed.
 
 - **Vehicle tracks and geotagged detections.** Core consumes
   `vehicle.pose.v1` into a vehicle camera's track (`vehicle_poses`,
@@ -378,6 +512,117 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Settings follow permissions (RBAC P3, settings area).** WebRTC, media
+  source and uplink settings were for superusers only. Roles with *See
+  settings* (`settings.view`, which Operator has) now read them, and roles
+  with *Change settings* (`settings.manage`) change them. The media
+  server's credentials and the TLS private key stay superuser-only: masked
+  for everyone else, refused if changed, and the certificate upload stays
+  superuser-only. The Live View window layout, one for the whole site, now
+  needs `settings.manage` to change; any signed-in user could change it
+  before. On upgrade nothing is granted or taken: an Incidents notice names
+  the roles and users this reaches, and each can be undone under Settings →
+  Permissions.
+- **Network pages follow permissions (RBAC P3, network area).** The camera
+  LAN, firewall rules and the device firewall were for superusers only, and
+  any signed-in user could read the intrusion-detection logs. Roles with
+  *See network* (`network.view`) now see all four, and roles with *Manage
+  network* (`network.manage`) change the camera LAN, isolate cameras, edit
+  firewall rules and approve or block devices. The Alerts page shows its
+  intrusion-detection tab only to `network.view`. On upgrade
+  `network.view` stays where it was, and an Incidents notice names who
+  holds it; `network.manage`, which gated nothing before, is taken from
+  every role but the administrator's. Each change can be undone under
+  Settings → Permissions.
+- **Audit log and compliance reports follow permissions (RBAC P3, audit
+  area).** The audit log and the camera access log on Compliance &
+  Reports were for superusers only; the other compliance reports were open
+  to any signed-in user through the API. Roles with *See the audit log*
+  (`audit.view`) now read the audit log and the access log, and roles with
+  *See compliance reports* (`compliance.view`) read the reports and export
+  the CSV, which now covers only the cameras they can see. Compliance &
+  Reports shows the access log only to `audit.view`. On upgrade nothing is
+  granted or taken: an Incidents notice names who holds each, and each can
+  be undone under Settings → Permissions.
+- **Recording settings follow permissions (RBAC P3, recordings area).** The
+  recording schedule, storage and retention, and orphaned footage, were for
+  superusers only. Roles with *Recording schedule, storage and retention*
+  (`recordings.manage`) now read and change them, and list, rescan and
+  attach orphaned footage. Deleting orphaned footage and the switch that
+  allows pausing recording stay superuser-only. On upgrade
+  `recordings.manage`, which gated nothing before, is taken from every role
+  but the administrator's; each can be restored under Settings →
+  Permissions.
+- **AI pages follow permissions (RBAC P3, AI area).** AI engine and model
+  lists, health, metrics, tasks and inference were open to any signed-in
+  user through the API; they now need *See AI engines and models*
+  (`ai.view`), which the AI pages already needed in the dashboard. The AI
+  capabilities the App Catalog shows need `ai.view` or `apps.view`.
+  Turning the tier-0 detection gate on or off was for superusers only and
+  now needs *Configure AI engines and models* (`ai.manage`). On upgrade
+  nothing is granted or taken: an Incidents notice names who holds
+  `ai.manage`, and each can be undone under Settings → Permissions.
+- **Apps follow permissions (RBAC P3, apps area).** App pages, the App
+  Catalog index, the camera picker and the apps bus were open to any
+  signed-in user through the API; they now need *Browse the App Catalog*
+  (`apps.view`), which the dashboard already needed. App actions now need
+  *Trigger app actions* (`apps.actions`); an action aimed at a camera still
+  needs the right to manage that camera. Enabling and disabling an app,
+  its licence, network access, overlay and site-wide settings were for
+  superusers only and now need the new *Enable, disable and configure
+  apps* (`apps.manage`); app keys stay superuser-only. On upgrade every
+  role that manages cameras (Operator by default) gets `apps.actions`, so
+  people who could act on their cameras' apps still can; others lose app
+  actions with no camera, which were open to everyone. Only administrators
+  get `apps.manage`. Each grant can be undone under Settings → Permissions.
+- **Cloud settings follow permissions (RBAC P3, cloud area).** Cloud
+  streaming and recording settings, stream targets and cloud uploads were
+  for superusers only. Roles with *See cloud settings* (`cloud.view`) now
+  read them, and roles with *Configure cloud settings* (`cloud.manage`)
+  change them. Cloud AI providers and cloud inference, open to any
+  signed-in user through the API, now need `cloud.manage`; owners can
+  still delete their own provider credentials and models. Cloud
+  credentials (storage keys, the streaming token) are shown only to
+  superusers, and the audit log no longer records them. On upgrade an
+  Incidents notice names who holds `cloud.view`, and `cloud.manage`, which
+  gated nothing before, is taken from every role but the administrator's.
+  Each change can be undone under Settings → Permissions.
+- **Integrations follow permissions (RBAC P3, integrations area).**
+  Integrations (MQTT, webhooks and the rest) were for superusers only.
+  Roles with *See integrations* (`integrations.view`) now list them, with
+  secrets masked as before, and roles with *Configure integrations*
+  (`integrations.manage`) add, change, test and remove them. An MQTT
+  integration runs commands with the rights of the API token it names, so
+  anyone but a superuser may name only their own token, and may not change
+  an integration that acts as another user's. On upgrade an Incidents
+  notice names who holds `integrations.view`, and `integrations.manage`,
+  which gated nothing before, is taken from every role but the
+  administrator's. Each change can be undone under Settings → Permissions.
+- **Firmware follows permissions (RBAC P3, firmware area).** The host
+  system's details, pending OS updates and the auto-update policy were for
+  superusers only. Roles with *See firmware and update status*
+  (`firmware.view`) now see them and can check for updates, which changes
+  nothing; roles with *Apply firmware updates* (`firmware.manage`) apply
+  OS updates and set the auto-update policy. On upgrade an Incidents notice
+  names who holds `firmware.view`, and `firmware.manage`, which gated
+  nothing before, is taken from every role but the administrator's. Each
+  change can be undone under Settings → Permissions.
+- **Search has its own permission (RBAC P3, search area).** Search, people
+  and journeys were open to any signed-in user (within the cameras they
+  can see). They now need the new *Search visits, people and journeys*
+  (`search.view`), which the upgrade gives to every role that can see
+  cameras, so nobody loses search; a role without it no longer searches
+  through the API. Home Assistant tokens keep the scopes they have. The
+  Search page also needs `search.view`.
+- **Seeing cameras needs *See cameras* (RBAC P3).** Listing cameras and
+  reading their details, configuration, zones, masks, detection settings
+  and device settings took no permission (each person still saw only the
+  cameras granted to them); they now need `cameras.view`. On upgrade every
+  role that can watch live, play back recordings, see alarms or manage
+  cameras gets
+  `cameras.view`, so nobody who uses cameras loses them; each grant can be
+  undone under Settings → Permissions. API tokens keep the scopes they
+  have.
 - **The detector passes each frame on at once, and repeats none (#1168).**
   The stage that thins a camera to `DETECT_FPS` was ffmpeg's `fps` filter,
   which holds every frame until the next one arrives. Frames are stamped
@@ -401,6 +646,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **App pages share one header.** Loitering, Perimeter, Occupancy, Vehicles and the other app pages in the sidebar now open with the same header as an app's catalog page (Footage Search, Attendly): the app icon, name, category, version, whether it's running and for how long, the On/Off switch, and the page's own buttons. The description is shown in full instead of being cut off at the card's edge. The On/Off switch is shown to administrators only, here and on the catalog page: the server already refused everyone else, after the confirmation.
 
 ### Fixed
+
+- **Mission report drawing.** The start and end markers are drawn over the
+  findings (they were hidden when findings clustered at home), the start
+  is a ring so it shows when a vehicle lands where it took off, and the
+  scale bar is a round 1, 2 or 5 × 10ⁿ metres about a quarter of the
+  drawing (it was 10 m on a 130 m flight).
 
 - **Deleting a camera checks that its stream really stopped (part of #926).**
   A delete could leave the camera's MediaMTX path running and recording,
@@ -7534,7 +7785,8 @@ address in the README.
 
 ---
 
-[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/open-nvr/open-nvr/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/open-nvr/open-nvr/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/open-nvr/open-nvr/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/open-nvr/open-nvr/compare/v0.1.9...v0.1.10

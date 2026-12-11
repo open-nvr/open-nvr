@@ -18,16 +18,18 @@
 
 import { useEffect, useState } from 'react'
 import { apiService } from '../../../lib/apiService'
-import { useAuth } from '../../../auth/AuthContext'
+import { usePermissions } from '../../../hooks/usePermissions'
 import { Link } from 'react-router-dom'
 
 export function MoreUplink() {
-  const { user: me } = useAuth()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cfg, setCfg] = useState<any>({})
 
-  const canAdmin = !!me?.is_superuser
+  // settings.view reads, settings.manage saves (RBAC P3); the server checks both.
+  const { hasPermission } = usePermissions()
+  const canAdmin = hasPermission('settings.view')
+  const canSave = hasPermission('settings.manage')
 
   useEffect(() => {
     if (!canAdmin) return
@@ -46,7 +48,7 @@ export function MoreUplink() {
   }, [canAdmin])
 
   const save = async () => {
-    if (!canAdmin) return
+    if (!canSave) return
     try {
       setLoading(true)
       setError(null)
@@ -63,13 +65,13 @@ export function MoreUplink() {
     }
   }
 
-  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">Admin only.</div>
+  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">Needs the settings.view permission.</div>
 
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <h2 className="text-base font-semibold">Uplink Servers</h2>
-        <button className="ml-auto px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading}>Save</button>
+        <button className="ml-auto px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading || !canSave}>Save</button>
       </div>
       <p className="text-xs text-[var(--text-dim)]">
         Where the media server pushes and pulls streams. The NVR host's own network

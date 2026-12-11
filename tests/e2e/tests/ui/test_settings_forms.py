@@ -52,21 +52,22 @@ def test_system_health_thresholds_save_and_survive_a_reload(authed_page, client,
 def test_the_password_policy_saves_and_survives_a_reload(authed_page, client, sandbox):
     original = client.get(PASSWORD_POLICY).json()
     sandbox.track("restore password policy", lambda: client.put(PASSWORD_POLICY, json_body=original, expect=None))
-    # History length is the one knob that cannot lock another test out.
-    new_value = "7" if original.get("history_count") != 7 else "6"
+    # The lockout length only matters once an account is locked: it cannot
+    # lock another test out.
+    new_value = "7" if original.get("lockout_minutes") != 7 else "6"
 
     page = BasePage(authed_page)
-    page.path = "/rbac/password-policy"
+    page.path = "/rbac/sign-in"
     errors = page.console_errors()
     page.open()
 
-    field = authed_page.get_by_label(re.compile(r"Password history"))
+    panel = authed_page.get_by_test_id("password-policy")
+    field = panel.get_by_label(re.compile(r"Lock the account for"))
     expect(field).to_be_visible(timeout=20_000)
     field.fill(new_value)
-    authed_page.get_by_role("button", name=re.compile(r"^Save$")).first.click()
+    panel.get_by_role("button", name=re.compile(r"^Save$")).click()
+    expect(authed_page.get_by_text("Saved").first).to_be_visible(timeout=10_000)
 
-    # The page gives no success message today, so wait for the write itself.
-    authed_page.wait_for_timeout(1_500)
     authed_page.reload()
-    expect(authed_page.get_by_label(re.compile(r"Password history"))).to_have_value(new_value, timeout=20_000)
+    expect(authed_page.get_by_test_id("password-policy").get_by_label(re.compile(r"Lock the account for"))).to_have_value(new_value, timeout=20_000)
     assert not fatal_errors(errors), f"password policy page threw: {errors[:3]}"

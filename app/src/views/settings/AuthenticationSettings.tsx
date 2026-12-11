@@ -2,82 +2,137 @@
  * Copyright (c) 2026 OpenNVR
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Access Control → Authentication: the site's identity provider (OpenID
- * Connect — Dex, Authentik, Keycloak, Zitadel, Entra ID, Google) and the
- * mail server the self-service password reset sends through. Both are
- * superuser settings; both keep their secret write-only.
+ * Access Control → Sign-in & security: how people sign in (password
+ * rules, two-step sign-in, one sign-in per account, the site's identity
+ * provider over OpenID Connect), the mail server the self-service password
+ * reset sends through, and who may administer. Superuser settings; secrets
+ * stay write-only.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, Loader2, Mail, ShieldCheck } from 'lucide-react'
+import { Check, CheckCircle2, Copy, Loader2, Mail, ShieldCheck } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useSnackbar } from '../../components/Snackbar'
 import { useTranslation } from '../../i18n'
+import { Badge, Button } from '../../components/ui'
+import { Field, FormSection, Input, Select, Textarea } from '../../components/ui/form'
+import { Switch } from '../../components/ui/Switch'
 import type { MailSettings, OidcSettings } from '../../services/authSettingsService'
+import { useAuth } from '../../auth/AuthContext'
+import { PasswordPolicySection } from './PasswordPolicy'
 import { MfaPolicySection } from './MfaPolicySection'
-
-const input = 'bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm w-full'
-const label = 'text-xs text-[var(--text-dim)]'
-const primary = 'px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50 flex items-center gap-2'
-const secondary = 'px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)] disabled:opacity-50 flex items-center gap-2'
+import { SingleSessionSection } from './SingleSessionSection'
+import { DelegationSwitch } from './DelegationSwitch'
+import { SearchableSections } from '../../components/ui/SearchableSections'
+import { SettingsFooter, SettingsPanel, SwitchRow } from './SettingsPanel'
 
 export function AuthenticationSettings() {
+  const { t } = useTranslation()
+  const { user } = useAuth()
+  if (!user?.is_superuser) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
   return (
-    <div className="space-y-8">
+    // Six sections in one long page: the search narrows it to the ones that
+    // mention what is typed (a setting's name, its help, a field label).
+    <SearchableSections
+      className="max-w-5xl"
+      barClassName="sticky -top-3 z-10 -mx-3 -mt-3 mb-3 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2"
+      placeholder={t('authSettings.search')}
+      noMatch={t('authSettings.searchNoMatch')}
+      testId="sign-in-security"
+    >
+      <PasswordPolicySection />
       <MfaPolicySection />
+      <SingleSessionSection />
       <OidcSection />
       <MailSection />
+      <DelegationSwitch />
+    </SearchableSections>
+  )
+}
+
+/** The redirect URI, read-only, with a copy button. */
+function CopyField({ value }: { value: string }) {
+  const { t } = useTranslation()
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch { /* no clipboard (plain http): the text stays selectable */ }
+  }
+  return (
+    <div className="flex items-stretch gap-2">
+      <code className="flex-1 min-w-0 truncate text-xs bg-[var(--bg-2)] border border-[var(--border)] rounded-[var(--radius-input)] px-2.5 py-2 select-all">{value}</code>
+      <Button variant="outline" onClick={() => void copy()} aria-label={t('settingsUi.copy')}>
+        {copied ? <Check size={14} /> : <Copy size={14} />}
+        {copied ? t('settingsUi.copied') : t('settingsUi.copy')}
+      </Button>
     </div>
   )
+}
+
+type OidcDraft = OidcSettings & { roleMapText: string; superText: string }
+
+const oidcDraft = (data: OidcSettings): OidcDraft => ({
+  ...data,
+  roleMapText: Object.entries(data.role_map || {}).map(([k, v]) => `${k} = ${v}`).join('\n'),
+  superText: (data.superuser_values || []).join(', '),
+})
+
+// What Save sends; also what "changed" compares.
+const oidcPayload = (d: OidcDraft) => {
+  const role_map: Record<string, string> = {}
+  d.roleMapText.split('\n').forEach((line) => {
+    const [k, ...rest] = line.split('=')
+    if (k?.trim() && rest.length) role_map[k.trim()] = rest.join('=').trim()
+  })
+  return {
+    enabled: d.enabled, issuer: d.issuer, client_id: d.client_id, scopes: d.scopes,
+    button_label: d.button_label, auto_create: d.auto_create, default_role_id: d.default_role_id,
+    role_claim: d.role_claim, role_map,
+    superuser_values: d.superText.split(',').map((s) => s.trim()).filter(Boolean),
+    allow_local_login: d.allow_local_login,
+  }
 }
 
 function OidcSection() {
   const { t } = useTranslation()
   const { showError, showSuccess } = useSnackbar()
-  const [cfg, setCfg] = useState<OidcSettings | null>(null)
+  const [saved, setSaved] = useState<OidcDraft | null>(null)
+  const [cfg, setCfg] = useState<OidcDraft | null>(null)
   const [secret, setSecret] = useState('')
-  const [roleMapText, setRoleMapText] = useState('')
-  const [superText, setSuperText] = useState('')
   const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState(false)
   const [test, setTest] = useState<any>(null)
 
   const load = useCallback(async () => {
     try {
       const { data } = await apiService.getOidcSettings()
-      setCfg(data as OidcSettings)
-      setRoleMapText(Object.entries(data.role_map || {}).map(([k, v]) => `${k} = ${v}`).join('\n'))
-      setSuperText((data.superuser_values || []).join(', '))
+      const d = oidcDraft(data as OidcSettings)
+      setSaved(d)
+      setCfg(d)
     } catch (e: any) {
       showError(extractApiError(e, t('authSettings.loadFailed')))
     }
   }, [showError, t])
   useEffect(() => { load() }, [load])
 
-  if (!cfg) return <div className="text-sm text-[var(--text-dim)]">{t('common.loading')}</div>
+  if (!cfg || !saved) return null
 
-  const parseRoleMap = () => {
-    const map: Record<string, string> = {}
-    roleMapText.split('\n').forEach((line) => {
-      const [k, ...rest] = line.split('=')
-      if (k && rest.length) map[k.trim()] = rest.join('=').trim()
-    })
-    return map
-  }
+  const dirty = !!secret || JSON.stringify(oidcPayload(cfg)) !== JSON.stringify(oidcPayload(saved))
+  const set = (patch: Partial<OidcDraft>) => setCfg({ ...cfg, ...patch })
 
-  const save = async (patch: Record<string, unknown> = {}) => {
+  const save = async () => {
     setBusy(true)
     try {
-      const payload: any = {
-        enabled: cfg.enabled, issuer: cfg.issuer, client_id: cfg.client_id, scopes: cfg.scopes,
-        button_label: cfg.button_label, auto_create: cfg.auto_create, default_role_id: cfg.default_role_id,
-        role_claim: cfg.role_claim, role_map: parseRoleMap(),
-        superuser_values: superText.split(',').map((s) => s.trim()).filter(Boolean),
-        allow_local_login: cfg.allow_local_login, ...patch,
-      }
+      const payload: any = oidcPayload(cfg)
       if (secret) payload.client_secret = secret
       const { data } = await apiService.putOidcSettings(payload)
       // Keeps the role list if a server answers without it (older cores did).
-      setCfg((cur) => ({ ...cur, ...(data as OidcSettings), roles: data.roles ?? cur?.roles ?? [] }))
+      const d = oidcDraft({ ...cfg, ...(data as OidcSettings), roles: data.roles ?? cfg.roles ?? [] })
+      setSaved(d)
+      setCfg(d)
       setSecret('')
       showSuccess(t('authSettings.saved'))
     } catch (e: any) {
@@ -88,7 +143,7 @@ function OidcSection() {
   }
 
   const runTest = async () => {
-    setBusy(true)
+    setTesting(true)
     setTest(null)
     try {
       const { data } = await apiService.testOidc(cfg.issuer)
@@ -96,121 +151,144 @@ function OidcSection() {
     } catch (e: any) {
       showError(extractApiError(e, t('authSettings.oidcTestFailed')))
     } finally {
-      setBusy(false)
+      setTesting(false)
     }
   }
 
   const redirectUri = `${window.location.origin}/api/v1/auth/oidc/callback`
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center gap-2 text-base font-semibold"><ShieldCheck size={18} /> {t('authSettings.oidcTitle')}</div>
-      <p className="text-sm text-[var(--text-dim)]">{t('authSettings.oidcHelp')}</p>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" className="accent-[var(--accent)]" checked={cfg.enabled}
-          onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> {t('authSettings.oidcEnabled')}
-      </label>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <label className="flex flex-col gap-1 md:col-span-2">
-          <span className={label}>{t('authSettings.issuer')}</span>
-          <input className={input} placeholder="https://dex.example.com" value={cfg.issuer}
-            onChange={(e) => setCfg({ ...cfg, issuer: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.clientId')}</span>
-          <input className={input} value={cfg.client_id} onChange={(e) => setCfg({ ...cfg, client_id: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.clientSecret')} {cfg.has_client_secret ? `(${t('authSettings.secretStored')})` : ''}</span>
-          <input className={input} type="password" autoComplete="off" value={secret} placeholder={cfg.has_client_secret ? '••••••••' : ''}
-            onChange={(e) => setSecret(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.scopes')}</span>
-          <input className={input} value={cfg.scopes} onChange={(e) => setCfg({ ...cfg, scopes: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.buttonLabel')}</span>
-          <input className={input} value={cfg.button_label} onChange={(e) => setCfg({ ...cfg, button_label: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1 md:col-span-2">
-          <span className={label}>{t('authSettings.redirectUri')}</span>
-          <code className="text-xs bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 select-all">{redirectUri}</code>
-        </label>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="accent-[var(--accent)]" checked={cfg.auto_create}
-            onChange={(e) => setCfg({ ...cfg, auto_create: e.target.checked })} /> {t('authSettings.autoCreate')}
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.defaultRole')}</span>
-          <select className={input} value={cfg.default_role_id ?? ''} onChange={(e) => setCfg({ ...cfg, default_role_id: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">—</option>
-            {cfg.roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.roleClaim')}</span>
-          <input className={input} value={cfg.role_claim} onChange={(e) => setCfg({ ...cfg, role_claim: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.superuserValues')}</span>
-          <input className={input} placeholder="nvr-admins" value={superText} onChange={(e) => setSuperText(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 md:col-span-2">
-          <span className={label}>{t('authSettings.roleMap')}</span>
-          <textarea className={`${input} font-mono min-h-[88px]`} placeholder={'nvr-operators = operator\nnvr-viewers = viewer'}
-            value={roleMapText} onChange={(e) => setRoleMapText(e.target.value)} />
-        </label>
-        <label className="flex items-center gap-2 text-sm md:col-span-2" title={t('authSettings.allowLocalHint')}>
-          <input type="checkbox" className="accent-[var(--accent)]" checked={cfg.allow_local_login}
-            onChange={(e) => setCfg({ ...cfg, allow_local_login: e.target.checked })} /> {t('authSettings.allowLocal')}
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <button className={primary} disabled={busy} onClick={() => save()}>{busy && <Loader2 size={14} className="animate-spin" />}{t('common.save')}</button>
-        <button className={secondary} disabled={busy || !cfg.issuer} onClick={runTest}>{t('authSettings.testProvider')}</button>
-      </div>
-      {test && (
-        <div className="text-xs bg-[var(--bg-2)] border border-[var(--border)] p-3 space-y-1">
-          <div className="flex items-center gap-1 text-[var(--ok)]"><CheckCircle2 size={14} /> {test.issuer}</div>
-          <div>PKCE: {test.pkce ? 'S256' : '—'} · keys: {test.keys} · userinfo: {test.userinfo_endpoint ? 'yes' : 'no'}</div>
-          {Array.isArray(test.claims_supported) && <div>claims: {test.claims_supported.join(', ')}</div>}
-        </div>
+    <SettingsPanel
+      title={t('authSettings.oidcTitle')}
+      icon={<ShieldCheck size={14} />}
+      status={<Badge variant={saved.enabled ? 'success' : 'neutral'}>{saved.enabled ? t('settingsUi.on') : t('settingsUi.off')}</Badge>}
+      description={t('authSettings.oidcHelp')}
+      testId="oidc-settings"
+      footer={(
+        <SettingsFooter dirty={dirty} busy={busy} onSave={() => void save()} onDiscard={() => { setCfg(saved); setSecret('') }}>
+          <Button variant="outline" disabled={testing || !cfg.issuer} onClick={() => void runTest()}>
+            {testing && <Loader2 size={14} className="animate-spin" />}
+            {t('authSettings.testProvider')}
+          </Button>
+        </SettingsFooter>
       )}
-    </section>
+    >
+      <SwitchRow title={t('authSettings.oidcEnabled')}>
+        <Switch checked={cfg.enabled} onChange={(on) => set({ enabled: on })} label={t('authSettings.oidcEnabled')} />
+      </SwitchRow>
+
+      <FormSection title={t('authSettings.groupProvider')}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <Field label={t('authSettings.issuer')} className="md:col-span-2">
+            <Input placeholder="https://dex.example.com" value={cfg.issuer} onChange={(e) => set({ issuer: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.clientId')}>
+            <Input value={cfg.client_id} onChange={(e) => set({ client_id: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.clientSecret')} hint={cfg.has_client_secret ? t('authSettings.secretKeep') : undefined}>
+            <Input type="password" autoComplete="off" value={secret} placeholder={cfg.has_client_secret ? '••••••••' : ''}
+              onChange={(e) => setSecret(e.target.value)} />
+          </Field>
+          <Field label={t('authSettings.scopes')}>
+            <Input value={cfg.scopes} onChange={(e) => set({ scopes: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.redirectUri')} className="md:col-span-2">
+            <CopyField value={redirectUri} />
+          </Field>
+        </div>
+        {test && (
+          <div className="text-xs border border-[color-mix(in_oklab,var(--ok)_40%,var(--border))] bg-[color-mix(in_oklab,var(--ok)_8%,transparent)] rounded-[var(--radius-card)] p-3 space-y-2" data-testid="oidc-test-result">
+            <div className="flex items-center gap-1.5 font-medium text-[var(--ok)]"><CheckCircle2 size={14} /> {t('authSettings.testOk')}: {test.issuer}</div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              <dt className="text-[var(--text-dim)]">PKCE</dt><dd>{test.pkce ? 'S256' : '—'}</dd>
+              <dt className="text-[var(--text-dim)]">{t('authSettings.testKeys')}</dt><dd>{test.keys}</dd>
+              <dt className="text-[var(--text-dim)]">{t('authSettings.testUserinfo')}</dt><dd>{test.userinfo_endpoint ? t('common.yes') : t('common.no')}</dd>
+              {Array.isArray(test.claims_supported) && (
+                <><dt className="text-[var(--text-dim)]">{t('authSettings.testClaims')}</dt><dd className="break-words">{test.claims_supported.join(', ')}</dd></>
+              )}
+            </dl>
+          </div>
+        )}
+      </FormSection>
+
+      <FormSection title={t('authSettings.groupAccounts')}>
+        <SwitchRow title={t('authSettings.autoCreate')}>
+          <Switch checked={cfg.auto_create} onChange={(on) => set({ auto_create: on })} label={t('authSettings.autoCreate')} />
+        </SwitchRow>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <Field label={t('authSettings.defaultRole')}>
+            <Select value={cfg.default_role_id ?? ''} onChange={(e) => set({ default_role_id: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">—</option>
+              {cfg.roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </Select>
+          </Field>
+          <Field label={t('authSettings.roleClaim')}>
+            <Input value={cfg.role_claim} onChange={(e) => set({ role_claim: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.roleMap')} hint={t('authSettings.roleMapHint')} className="md:col-span-2">
+            <Textarea className="font-mono" placeholder={'nvr-operators = operator\nnvr-viewers = viewer'}
+              value={cfg.roleMapText} onChange={(e) => set({ roleMapText: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.superuserValues')} hint={t('authSettings.superuserHint')} className="md:col-span-2">
+            <Input placeholder="nvr-admins" value={cfg.superText} onChange={(e) => set({ superText: e.target.value })} />
+          </Field>
+        </div>
+      </FormSection>
+
+      <FormSection title={t('authSettings.groupLoginPage')}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <Field label={t('authSettings.buttonLabel')}>
+            <Input value={cfg.button_label} onChange={(e) => set({ button_label: e.target.value })} />
+          </Field>
+        </div>
+        <SwitchRow title={t('authSettings.allowLocal')} help={t('authSettings.allowLocalHint')}>
+          <Switch checked={cfg.allow_local_login} onChange={(on) => set({ allow_local_login: on })} label={t('authSettings.allowLocal')} />
+        </SwitchRow>
+      </FormSection>
+    </SettingsPanel>
   )
 }
+
+const mailPayload = (c: MailSettings) => ({
+  host: c.host, port: c.port, security: c.security, username: c.username,
+  from_address: c.from_address, from_name: c.from_name, site_url: c.site_url,
+})
 
 function MailSection() {
   const { t } = useTranslation()
   const { showError, showSuccess } = useSnackbar()
+  const [saved, setSaved] = useState<MailSettings | null>(null)
   const [cfg, setCfg] = useState<MailSettings | null>(null)
   const [password, setPassword] = useState('')
   const [testTo, setTestTo] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sending, setSending] = useState(false)
 
   const load = useCallback(async () => {
     try {
       const { data } = await apiService.getMailSettings()
+      const d = data as MailSettings
+      setSaved(d)
       // An address not saved yet starts as the one this administrator is using now.
-      setCfg({ ...(data as MailSettings), site_url: (data as MailSettings).site_url || window.location.origin })
+      setCfg({ ...d, site_url: d.site_url || window.location.origin })
     } catch (e: any) {
       showError(extractApiError(e, t('authSettings.loadFailed')))
     }
   }, [showError, t])
   useEffect(() => { load() }, [load])
 
-  if (!cfg) return null
+  if (!cfg || !saved) return null
+
+  const dirty = !!password || JSON.stringify(mailPayload(cfg)) !== JSON.stringify(mailPayload(saved))
+  const set = (patch: Partial<MailSettings>) => setCfg({ ...cfg, ...patch })
 
   const save = async () => {
     setBusy(true)
     try {
-      const payload: any = { host: cfg.host, port: cfg.port, security: cfg.security, username: cfg.username,
-        from_address: cfg.from_address, from_name: cfg.from_name, site_url: cfg.site_url }
+      const payload: any = mailPayload(cfg)
       if (password) payload.password = password
       const { data } = await apiService.putMailSettings(payload)
+      setSaved(data as MailSettings)
       setCfg(data as MailSettings)
       setPassword('')
       showSuccess(t('authSettings.saved'))
@@ -222,68 +300,83 @@ function MailSection() {
   }
 
   const sendTest = async () => {
-    setBusy(true)
+    setSending(true)
     try {
       await apiService.testMail(testTo)
       showSuccess(t('authSettings.mailTestSent'))
     } catch (e: any) {
       showError(extractApiError(e, t('authSettings.mailTestFailed')))
     } finally {
-      setBusy(false)
+      setSending(false)
     }
   }
 
+  const testBlocked = !saved.configured ? t('authSettings.testNeedsServer') : dirty ? t('authSettings.testSaveFirst') : null
+
   return (
-    <section className="space-y-4">
-      <div className="flex items-center gap-2 text-base font-semibold"><Mail size={18} /> {t('authSettings.mailTitle')}</div>
-      <p className="text-sm text-[var(--text-dim)]">{t('authSettings.mailHelp')}</p>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <label className="flex flex-col gap-1 md:col-span-2">
-          <span className={label}>{t('authSettings.smtpHost')}</span>
-          <input className={input} placeholder="smtp.example.com" value={cfg.host} onChange={(e) => setCfg({ ...cfg, host: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.smtpPort')}</span>
-          <input className={input} type="number" min={1} max={65535} value={cfg.port} onChange={(e) => setCfg({ ...cfg, port: Number(e.target.value) || 587 })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.smtpSecurity')}</span>
-          <select className={input} value={cfg.security} onChange={(e) => setCfg({ ...cfg, security: e.target.value as MailSettings['security'] })}>
-            <option value="starttls">STARTTLS (587)</option>
-            <option value="tls">TLS (465)</option>
-            <option value="none">{t('authSettings.smtpNone')}</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.smtpUser')}</span>
-          <input className={input} autoComplete="off" value={cfg.username} onChange={(e) => setCfg({ ...cfg, username: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.smtpPassword')} {cfg.has_password ? `(${t('authSettings.secretStored')})` : ''}</span>
-          <input className={input} type="password" autoComplete="new-password" value={password} placeholder={cfg.has_password ? '••••••••' : ''} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 md:col-span-2">
-          <span className={label}>{t('authSettings.fromAddress')}</span>
-          <input className={input} type="email" placeholder="nvr@example.com" value={cfg.from_address} onChange={(e) => setCfg({ ...cfg, from_address: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className={label}>{t('authSettings.fromName')}</span>
-          <input className={input} value={cfg.from_name} onChange={(e) => setCfg({ ...cfg, from_name: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1 md:col-span-3">
-          <span className={label}>{t('authSettings.siteUrl')}</span>
-          <input className={input} type="url" placeholder="https://nvr.example.com" value={cfg.site_url} onChange={(e) => setCfg({ ...cfg, site_url: e.target.value })} />
-          <span className="text-xs text-[var(--text-dim)]">{t('authSettings.siteUrlHelp')}</span>
-          {cfg.configured && !cfg.link_origin && (
-            <span className="text-xs text-[var(--warn)]">{t('authSettings.siteUrlNotSaved')}</span>
-          )}
-        </label>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button className={primary} disabled={busy} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{t('common.save')}</button>
-        <input className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm w-64" type="email" placeholder={t('authSettings.testTo')} value={testTo} onChange={(e) => setTestTo(e.target.value)} />
-        <button className={secondary} disabled={busy || !testTo || !cfg.configured} onClick={sendTest}>{t('authSettings.sendTest')}</button>
-      </div>
-    </section>
+    <SettingsPanel
+      title={t('authSettings.mailTitle')}
+      icon={<Mail size={14} />}
+      status={<Badge variant={saved.configured ? 'success' : 'neutral'}>{saved.configured ? t('settingsUi.configured') : t('settingsUi.notSetUp')}</Badge>}
+      description={t('authSettings.mailHelp')}
+      testId="mail-settings"
+      footer={<SettingsFooter dirty={dirty} busy={busy} onSave={() => void save()} onDiscard={() => { setCfg({ ...saved, site_url: saved.site_url || window.location.origin }); setPassword('') }} />}
+    >
+      <FormSection title={t('authSettings.groupServer')}>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <Field label={t('authSettings.smtpHost')} className="md:col-span-2">
+            <Input placeholder="smtp.example.com" value={cfg.host} onChange={(e) => set({ host: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.smtpPort')}>
+            <Input type="number" min={1} max={65535} value={cfg.port} onChange={(e) => set({ port: Number(e.target.value) || 587 })} />
+          </Field>
+          <Field label={t('authSettings.smtpSecurity')}>
+            <Select value={cfg.security} onChange={(e) => set({ security: e.target.value as MailSettings['security'] })}>
+              <option value="starttls">STARTTLS (587)</option>
+              <option value="tls">TLS (465)</option>
+              <option value="none">{t('authSettings.smtpNone')}</option>
+            </Select>
+          </Field>
+          <Field label={t('authSettings.smtpUser')} className="md:col-span-2">
+            <Input autoComplete="off" value={cfg.username} onChange={(e) => set({ username: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.smtpPassword')} hint={cfg.has_password ? t('authSettings.secretKeep') : undefined} className="md:col-span-2">
+            <Input type="password" autoComplete="new-password" value={password} placeholder={cfg.has_password ? '••••••••' : ''} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+        </div>
+      </FormSection>
+
+      <FormSection title={t('authSettings.groupSender')}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <Field label={t('authSettings.fromAddress')}>
+            <Input type="email" placeholder="nvr@example.com" value={cfg.from_address} onChange={(e) => set({ from_address: e.target.value })} />
+          </Field>
+          <Field label={t('authSettings.fromName')}>
+            <Input value={cfg.from_name} onChange={(e) => set({ from_name: e.target.value })} />
+          </Field>
+          <Field
+            label={t('authSettings.siteUrl')}
+            hint={t('authSettings.siteUrlHelp')}
+            error={saved.configured && !saved.link_origin ? t('authSettings.siteUrlNotSaved') : undefined}
+            className="md:col-span-2"
+          >
+            <Input type="url" placeholder="https://nvr.example.com" value={cfg.site_url} onChange={(e) => set({ site_url: e.target.value })} />
+          </Field>
+        </div>
+      </FormSection>
+
+      <FormSection title={t('authSettings.groupTest')}>
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="w-full sm:w-72">
+            <Input type="email" aria-label={t('authSettings.testTo')} placeholder={t('authSettings.testTo')} value={testTo} onChange={(e) => setTestTo(e.target.value)} />
+          </div>
+          <Button variant="outline" disabled={sending || !testTo || !!testBlocked} onClick={() => void sendTest()}>
+            {sending && <Loader2 size={14} className="animate-spin" />}
+            {t('authSettings.sendTest')}
+          </Button>
+          {testBlocked && <span className="self-center text-xs text-[var(--text-dim)]">{testBlocked}</span>}
+        </div>
+      </FormSection>
+    </SettingsPanel>
   )
 }

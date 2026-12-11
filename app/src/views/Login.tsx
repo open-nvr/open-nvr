@@ -25,6 +25,8 @@ import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import { useTranslation } from '../i18n'
+import { SessionConflict, sessionConflictOf, type SessionConflictInfo } from '../components/SessionConflict'
+import { SESSION_ENDED_KEY } from '../lib/api'
 import { AuthAlert, AuthLayout, authButton, authFieldIcon, authInput, authLabel, authLink } from '../components/AuthLayout'
 
 export function Login() {
@@ -43,6 +45,15 @@ export function Login() {
   const [showLocal, setShowLocal] = useState(false)
   const [ssoBusy, setSsoBusy] = useState(false)
   const [ssoError, setSsoError] = useState<string | null>(null)
+  const [conflict, setConflict] = useState<SessionConflictInfo | null>(null)
+  // Signed out because this account signed in somewhere else (single sign-in).
+  const [replaced] = useState(() => {
+    try {
+      const why = sessionStorage.getItem(SESSION_ENDED_KEY)
+      sessionStorage.removeItem(SESSION_ENDED_KEY)
+      return why === 'replaced'
+    } catch { return false }
+  })
 
   useEffect(() => {
     apiService.recoveryOptions().then((r) => setOptions(r.data)).catch(() => setOptions(null))
@@ -66,7 +77,11 @@ export function Login() {
     apiService.oidcExchange(code)
       .then(({ data }) => loginWithTokens(data))
       .then(() => navigate('/', { replace: true }))
-      .catch((e: any) => setSsoError(extractApiError(e, t('login.ssoFailed'))))
+      .catch((e: any) => {
+        const c = sessionConflictOf(e)
+        if (c) setConflict(c)
+        else setSsoError(extractApiError(e, t('login.ssoFailed')))
+      })
       .finally(() => setSsoBusy(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -112,8 +127,17 @@ export function Login() {
         setRetryAfterSeconds(Math.max(0, Number(e?.retryAfterSeconds || 0)))
         return
       }
+      if (e?.passwordExpired) {
+        navigate(`/reset-password?expired=1&token=${encodeURIComponent(e.resetToken)}`, { replace: true })
+        return
+      }
       if (e?.mfaRequired) {
         navigate('/mfa-verify', { state: { username, password } })
+        return
+      }
+      const c = sessionConflictOf(e)
+      if (c) {
+        setConflict(c)
         return
       }
       // other errors handled in context
@@ -124,9 +148,18 @@ export function Login() {
   const sso = options?.oidc?.enabled ? options.oidc : null
   const localAllowed = !sso || sso.allow_local_login || showLocal
 
+  if (conflict) {
+    return (
+      <AuthLayout>
+        <SessionConflict conflict={conflict} onCancel={() => setConflict(null)} />
+      </AuthLayout>
+    )
+  }
+
   return (
     <AuthLayout>
       <form onSubmit={onSubmit} className="space-y-5">
+          {replaced && <AuthAlert tone="info" icon={<AlertTriangle size={16} />}>{t('session.replacedNotice')}</AuthAlert>}
           {ssoError && <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{ssoError}</AuthAlert>}
           {sso && (
             <div className="space-y-3">

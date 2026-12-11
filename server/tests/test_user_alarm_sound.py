@@ -372,3 +372,23 @@ def test_sites_upgraded_in_the_wrong_order_are_repaired_once():
     run(db)
     assert "alerts.sound" not in _held(db, "viewer")
     db.close()
+
+def test_app_user_context_v2_carries_the_users_permissions(env):
+    """Contract version 2: the permissions the caller holds by name, so a
+    plugin asks "may they" instead of "is this a superuser"."""
+    row = type("Row", (), {"id": "demo-app", "api_key_hash": "k" * 64})()
+    plain = env.db.query(User).filter_by(username="plain").one()
+    claims = jwt.decode(mint_user_context(env.db, row, plain, purpose="ui"),
+                        "k" * 64, algorithms=["HS256"], audience="demo-app")
+    assert claims["v"] == 2
+    assert claims["permissions"] == ["alerts.sound"]       # from the role
+    env.client.put(f"/api/v1/users/{env.plain.id}",          # deny alerts.sound
+                   json={"alarm_sound_enabled": False}, headers=_auth("root"))
+    env.db.expire_all()
+    plain = env.db.query(User).filter_by(username="plain").one()
+    claims = jwt.decode(mint_user_context(env.db, row, plain, purpose="ui"),
+                        "k" * 64, algorithms=["HS256"], audience="demo-app")
+    assert claims["permissions"] == []
+    claims = jwt.decode(mint_user_context(env.db, row, env.root, purpose="ui"),
+                        "k" * 64, algorithms=["HS256"], audience="demo-app")
+    assert claims["permissions"] == ["alerts.sound"]       # a superuser holds every one

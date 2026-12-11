@@ -44,9 +44,9 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi import HTTPException  # noqa: E402
 
-from core.auth import get_password_hash  # noqa: E402
 from core.database import SessionLocal  # noqa: E402
 from models import PasswordPolicy, User  # noqa: E402
+from services import password_lifecycle  # noqa: E402
 from services.audit_service import write_audit_log  # noqa: E402
 from services.user_service import UserService  # noqa: E402
 
@@ -86,7 +86,8 @@ def reset_password(username: str, new_password: str | None) -> bool:
         except HTTPException as exc:
             print(f"❌ {exc.detail}")
             return False
-        user.hashed_password = get_password_hash(password)
+        # A recovery tool: an earlier password is allowed back here.
+        password_lifecycle.set_password(db, user, password, check_reuse=False)
         user.password_set = True
         user.token_version = int(user.token_version or 0) + 1   # every session ends
         user.failed_login_attempts = 0

@@ -19,11 +19,13 @@ Authentication router for login and token management.
 Handles user authentication and JWT token generation.
 """
 
+import contextlib
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import JWTError, jwt
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth import (
@@ -35,13 +37,13 @@ from core.auth import (
     get_lockout_policy,
     get_current_active_user,
     get_mfa_provisioning_uri,
-    get_password_hash,
+    lockout_reached,
     mfa_enrolment_pending,
 )
 from core.config import settings
 from core.database import get_db
 from core.logging_config import auth_logger
-from models import PasswordPolicy, Role, User
+from models import PasswordPolicy, User
 from schemas import (
     FirstTimeSetupCheckResponse,
     FirstTimeSetupRequest,
@@ -56,7 +58,7 @@ from schemas import (
     UserRegister,
     UserResponse,
 )
-from services import mfa_service
+from services import mfa_service, password_lifecycle
 from services.audit_service import write_audit_log
 from services.first_time_setup_service import (
     close_enrolment as _close_enrolment,
@@ -156,8 +158,8 @@ async def first_time_setup(
             db, user.username, user.email, payload.password
         )
 
-        # Set password
-        user.hashed_password = get_password_hash(payload.password)
+        # Set password (a first one: nothing earlier to compare with)
+        password_lifecycle.set_password(db, user, payload.password)
         user.password_set = True
 
         # The authenticator stays pending until step 2 sees a code from it;
@@ -261,11 +263,12 @@ async def first_time_setup_verify(
         user_agent=request.headers.get("user-agent") if request else None,
     )
 
+    claims = _begin_session(db, user, request, "setup")
     access_token = create_access_token(
-        data=_token_claims(user),
+        data=claims,
         expires_delta=timedelta(minutes=settings.access_token_expire_minutes),
     )
-    refresh_token = create_refresh_token(data=_token_claims(user))
+    refresh_token = create_refresh_token(data=claims)
     try:
         write_audit_log(
             db,
@@ -301,7 +304,9 @@ async def register_user(
             status_code=403,
             detail="Self-service registration is disabled on this server; "
                    "ask an administrator for an account")
-    viewer = db.query(Role).filter(Role.name == "viewer").first()
+    from core.roles import VIEWER, by_key
+
+    viewer = by_key(db, VIEWER)
     if not viewer:
         raise HTTPException(status_code=400, detail="Viewer role is not set up")
     user_create = UserCreate(
@@ -397,10 +402,35 @@ def _refuse_if_local_login_off(db: Session, user: User | None) -> None:
         )
 
 
-def _token_claims(user: User) -> dict:
-    """What every token carries: who, and the password generation it was
-    issued under (a reset bumps it and ends the old sessions)."""
-    return {"sub": user.username, "ver": int(user.token_version or 0)}
+def _token_claims(user: User, sid: str | None = None) -> dict:
+    """What every token carries: who, the password generation it was
+    issued under (a reset bumps it and ends the old sessions), and the
+    sign-in it belongs to (``sid``, which a logout ends; services.sessions).
+    A sign-in passes no ``sid`` and gets a new one; a refresh keeps its own."""
+    from services import sessions
+
+    return {"sub": user.username, "ver": int(user.token_version or 0),
+            "sid": sid or sessions.new_sid()}
+
+
+def _begin_session(db: Session, user: User, request: Request | None, method: str) -> dict:
+    """The claims for a new sign-in, after the single sign-in policy: other
+    sessions may be ended, or (``ask``) the sign-in stops here with 409 and
+    a takeover ticket (services.single_session). Call only once the person
+    has fully proved who they are."""
+    from services import sessions, single_session
+
+    try:
+        sid = single_session.begin(db, user, request, method)
+    except single_session.SessionConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "error": "session_conflict",
+            "message": "This account is signed in somewhere else. Sign out the other "
+                       "session to continue here.",
+            "sessions": [sessions.describe(o) for o in e.others],
+            "takeover_token": e.ticket,
+        }) from e
+    return _token_claims(user, sid=sid)
 
 
 def _mfa_login_required(db: Session, user: User) -> bool:
@@ -427,6 +457,31 @@ def _mfa_login_required(db: Session, user: User) -> bool:
         )
         return False
     return user.mfa_enabled
+
+
+def _refuse_if_password_expired(db: Session, user: User) -> None:
+    """The password is older than the policy allows (#1253): no session.
+    Called once the password and any MFA code have passed, so the answer
+    carries a short-lived reset token, and the sign-in page sends the person
+    to choose a new password with it (the same page an e-mailed link opens)."""
+    if not password_lifecycle.expired(db, user):
+        return
+    from routers.sso import reset_token_for
+
+    auth_logger.log_action(
+        "auth.password_expired",
+        user_id=user.id,
+        message=f"Password expired for user: {user.username}",
+        extra_data={"username": user.username},
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "error": "password_expired",
+            "message": "Your password has expired. Choose a new one to sign in.",
+            "reset_token": reset_token_for(user, password_lifecycle.reset_minutes(db)),
+        },
+    )
 
 
 @router.post("/login", response_model=Token)
@@ -571,11 +626,12 @@ async def login_for_access_token(
         db.add(user)
         db.commit()
 
+    _refuse_if_password_expired(db, user)
+
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data=_token_claims(user), expires_delta=access_token_expires
-    )
-    refresh_token = create_refresh_token(data=_token_claims(user))
+    claims = _begin_session(db, user, request, "password")
+    access_token = create_access_token(data=claims, expires_delta=access_token_expires)
+    refresh_token = create_refresh_token(data=claims)
 
     auth_logger.log_action(
         "auth.login_success",
@@ -685,7 +741,7 @@ async def login_with_json(
 
             max_attempts, lockout_mins = get_lockout_policy(db)
 
-            if user.failed_login_attempts >= max_attempts:
+            if lockout_reached(user.failed_login_attempts, max_attempts):
                 user.locked_until = datetime.now(UTC) + timedelta(minutes=lockout_mins)
                 user.failed_login_attempts = 0
 
@@ -711,7 +767,9 @@ async def login_with_json(
                     detail=build_account_locked_detail(user.locked_until),
                 )
 
-            remaining_attempts = max(0, max_attempts - user.failed_login_attempts)
+            # No count to show when lockout is off.
+            remaining_attempts = (max(0, max_attempts - user.failed_login_attempts)
+                                  if max_attempts > 0 else None)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=build_invalid_credentials_detail(
@@ -728,11 +786,12 @@ async def login_with_json(
         db.add(user)
         db.commit()
 
+    _refuse_if_password_expired(db, user)
+
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data=_token_claims(user), expires_delta=access_token_expires
-    )
-    refresh_token = create_refresh_token(data=_token_claims(user))
+    claims = _begin_session(db, user, request, "password")
+    access_token = create_access_token(data=claims, expires_delta=access_token_expires)
+    refresh_token = create_refresh_token(data=claims)
     try:
         write_audit_log(
             db,
@@ -866,9 +925,23 @@ async def refresh_access_token(
         raise credentials_exception
     if int(payload.get("ver") or 0) != int(user.token_version or 0):
         raise credentials_exception                   # password changed since (no ver = 0): sign in again
+    from services import sessions
 
-    new_access_token = create_access_token(data=_token_claims(user))
-    new_refresh_token = create_refresh_token(data=_token_claims(user))
+    ended = sessions.revoked_reason(db, payload.get("sid"))
+    if ended == sessions.REPLACED:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Signed out: this account signed in somewhere else.",
+            headers={"WWW-Authenticate": "Bearer", "X-Session-Ended": "replaced"},
+        )
+    if ended:
+        raise credentials_exception                   # signed out of this session
+    sessions.touch(db, payload.get("sid"))
+
+    # The same sign-in carries on: a logout of it ends the new pair too.
+    claims = _token_claims(user, sid=payload.get("sid"))
+    new_access_token = create_access_token(data=claims)
+    new_refresh_token = create_refresh_token(data=claims)
     return {
         "access_token": new_access_token,
         "refresh_token": new_refresh_token,
@@ -876,13 +949,69 @@ async def refresh_access_token(
     }
 
 
+class TakeoverRequest(BaseModel):
+    takeover_token: str
+
+
+@router.post("/session-takeover", response_model=Token)
+async def session_takeover(
+    body: TakeoverRequest,
+    db: Session = Depends(get_db),
+    request: Request = None,
+    response: Response = None,
+):
+    """Finish a sign-in that the single sign-in policy stopped (409
+    ``session_conflict``): sign the account's other sessions out and issue
+    this one's tokens. The ticket is single-use and lasts a few minutes;
+    the password and code were already checked when it was issued."""
+    from services import single_session
+
+    try:
+        user, method = single_session.redeem(db, body.takeover_token)
+    except single_session.TakeoverRefusedError as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
+    sid = single_session.begin(db, user, request, method, end_others=True)
+    claims = _token_claims(user, sid=sid)
+    access_token = create_access_token(
+        data=claims, expires_delta=timedelta(minutes=settings.access_token_expire_minutes))
+    refresh_token = create_refresh_token(data=claims)
+    with contextlib.suppress(Exception):
+        write_audit_log(
+            db, action="login", user_id=user.id, entity_type="user", entity_id=user.id,
+            details={"username": user.username, "method": method, "took_over": True},
+            ip=request.client.host if request and request.client else None,
+            user_agent=request.headers.get("user-agent") if request else None,
+        )
+    device_token = _enroll_device(db, request, response, user.id)
+    return {"access_token": access_token, "refresh_token": refresh_token,
+            "token_type": "bearer", "device_token": device_token}
+
+
+class LogoutRequest(BaseModel):
+    # End every session of the account (every browser and device), not
+    # just this one. API tokens are not sessions and keep working.
+    everywhere: bool = False
+
+
 @router.post("/logout")
 async def logout(
+    body: LogoutRequest | None = Body(None),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
     request: Request = None,
 ):
-    """Stateless logout endpoint. Frontend can call this to record a logout event."""
+    """End this sign-in: its access and refresh tokens are refused from now
+    on, and its event sockets close (services.sessions). With
+    ``everywhere`` every sign-in of the account ends (``token_version``)."""
+    from services import sessions
+
+    everywhere = bool(body and body.everywhere)
+    if everywhere:
+        current_user.token_version = int(current_user.token_version or 0) + 1
+        db.commit()
+    sid = getattr(current_user, "auth_session_id", None)
+    if sid:
+        sessions.revoke(db, sid, current_user.id)
     try:
         write_audit_log(
             db,
@@ -890,7 +1019,7 @@ async def logout(
             user_id=current_user.id,
             entity_type="user",
             entity_id=current_user.id,
-            details={"username": current_user.username},
+            details={"username": current_user.username, "everywhere": everywhere},
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
         )

@@ -49,11 +49,11 @@ import httpx
 import yaml
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser, verify_token
+from core.auth import get_current_active_user, get_current_superuser, session_user, verify_token
 from core.database import get_db
 from core.permissions import RequirePermission
 from models import AppInstallIntent, InstalledApp, User
@@ -672,9 +672,9 @@ def _internal_api_key() -> str:
 
 
 class PluginBootstrap:
-    """A plugin's first registration with its bootstrap token
-    (services/pro_features.py): it may register the one app id core's
-    feature table names for it, and is given its own key. Nothing else."""
+    """A registration with an app's bootstrap token
+    (services/pro_features.py): it may register the one app id the token
+    was written for, and is given that app's key. Nothing else."""
 
     def __init__(self, token: str) -> None:
         self.token = token
@@ -730,6 +730,9 @@ def _service_or_user_principal(
     if x_internal_api_key is not None:
         expected = _internal_api_key()
         if expected and secrets.compare_digest(x_internal_api_key, expected):
+            from services import site_key_usage
+
+            site_key_usage.note(request)
             return None  # service identity
         # The SDK sends its one token as BOTH headers (it can't know
         # which kind the operator provisioned) — a non-matching key
@@ -747,15 +750,9 @@ def _service_or_user_principal(
             # An API token (HA-101): same route table, permission and
             # camera checks as core.auth. Raises 401/403 itself.
             return api_tokens.authorize_request(request, db, credentials.credentials)
-        token_data = verify_token(credentials.credentials)
-        if token_data is not None:
-            user = (
-                db.query(User)
-                .filter(User.username == token_data.username)
-                .first()
-            )
-            if user is not None and user.is_active:
-                return user
+        user = session_user(db, verify_token(credentials.credentials))
+        if user is not None:
+            return user
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
@@ -845,6 +842,9 @@ def _serialize_app(row: InstalledApp) -> dict[str, Any]:
         "last_seen": row.last_seen,
         "manifest": row.manifest_json,
         "config": row.config_json or {},
+        # What the app may do on the apps bus beyond the base set, and what
+        # a newer manifest asks for that waits for approval.
+        "scopes": _scopes_view(row),
         # Credential state only — the key itself is returned once, at issue.
         "has_api_key": bool(row.api_key_hash),
         "api_key_issued_at": row.api_key_issued_at,
@@ -872,6 +872,16 @@ def _serialize_app(row: InstalledApp) -> dict[str, Any]:
         # removal is off or refused — the catalog shows it beside the
         # refusal instead of a bare "disabled" note.
         "remove_command": removal_command(row.id),
+    }
+
+
+def _scopes_view(row: InstalledApp) -> dict[str, Any]:
+    from services.nats_users import pending_grants, wanted_grants
+
+    approved = getattr(row, "approved_scopes", None)
+    return {
+        "approved": approved if approved is not None else wanted_grants(row.manifest_json),
+        "pending": pending_grants(row.manifest_json, approved),
     }
 
 
@@ -994,7 +1004,7 @@ async def list_apps(
 
 @router.get("/bus")
 async def get_apps_bus(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
 ):
     """The apps bus and its leaf link to the platform bus, as core last
     saw it (``services/apps_bus_watch.py``). ``linked: false`` for more
@@ -1014,7 +1024,7 @@ async def get_apps_bus(
 
 @router.get("/index")
 async def get_apps_index(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1152,13 +1162,18 @@ async def register_app(
 
     feature_app = any(f.app_id == str(manifest["id"]) for f in FEATURES.values())
     existing = db.query(InstalledApp).filter(InstalledApp.id == str(manifest["id"])).first()
-    # A plugin's bootstrap token registers only the app id core's feature
-    # table names for it, only while that app holds no key (its first start,
-    # or after an administrator revoked its key), and is no identity after.
-    if isinstance(principal, PluginBootstrap):
+    # A bootstrap token registers only the app id it was written for.
+    # A feature plugin's does so only while that app holds no key (its
+    # first start, or after an administrator revoked its key), and is no
+    # identity after. A catalog app's may also ask for a fresh key: most
+    # app containers keep no key across a recreate, and before the token
+    # they asked for one with the site key, which any app could present
+    # for any other.
+    via_bootstrap = isinstance(principal, PluginBootstrap)
+    if via_bootstrap:
         if not bootstrap_token_ok(str(manifest["id"]), principal.token):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid plugin token")
-        if existing is not None and existing.api_key_hash:
+        if feature_app and existing is not None and existing.api_key_hash:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                 detail="This plugin already has its key; an administrator can revoke it")
         principal = None
@@ -1186,9 +1201,15 @@ async def register_app(
     # What this app may do on the apps bus is derived from its manifest
     # (requires_scopes, provides). Remembered before the manifest is
     # replaced, so a registration that changes it is seen as one.
-    from services.nats_users import app_permissions
+    from services.nats_users import app_permissions, pending_grants, wanted_grants
 
-    bus_before = None if created else app_permissions(app_id, row.manifest_json)
+    if not created and row.approved_scopes is None:
+        # A row from before approvals: what its manifest asked for until
+        # now is what it was granted. Anything this registration adds
+        # waits for approval like any other widening.
+        row.approved_scopes = wanted_grants(row.manifest_json)
+    bus_before = None if created else app_permissions(app_id, row.manifest_json, row.approved_scopes)
+    pending_before = None if created else pending_grants(row.manifest_json, row.approved_scopes)
 
     row.name = str(manifest["name"])
     row.version = str(manifest["version"])
@@ -1197,6 +1218,11 @@ async def register_app(
     row.category = manifest.get("category")
     row.url = request.url.rstrip("/")
     row.manifest_json = manifest
+    if created:
+        # Approved at install: whoever deployed the app (the one-click
+        # installer needs apps.install) deployed what its manifest asks.
+        row.approved_scopes = wanted_grants(manifest)
+    pending_now = pending_grants(manifest, row.approved_scopes)
     row.status = "registered"
     row.last_seen = datetime.now(UTC)
     # An app the operator deployed is ON. ``enabled`` is now enforced —
@@ -1251,13 +1277,14 @@ async def register_app(
     # credential. It used to be rewritten only when a key was issued, so
     # an upgrade whose manifest asked for a new event scope was granted
     # and audited here and still refused on the bus until core restarted.
-    if issued_key is not None or created or app_permissions(app_id, manifest) != bus_before:
+    if issued_key is not None or created or             app_permissions(app_id, manifest, row.approved_scopes) != bus_before:
         _sync_bus_users(db)
 
     actor_user = principal if isinstance(principal, User) else None
     registered_by = (
         f"user:{principal.username}" if isinstance(principal, User)
         else f"app:{principal.app_id}" if isinstance(principal, AppPrincipal)
+        else f"bootstrap:{app_id}" if via_bootstrap
         else "service:internal-api-key"
     )
     write_audit_log(
@@ -1282,19 +1309,28 @@ async def register_app(
     # "every grant audited"), the manifest snapshot makes grants
     # catalog-visible, and the audit trail is what a future deny policy
     # or bus-side enforcement (per-app NATS users) will reconcile from.
-    scopes = manifest.get("requires_scopes") or []
-    if isinstance(scopes, list):
-        for scope in scopes:
-            if not isinstance(scope, str) or not scope.strip():
-                continue
+    # Scopes are granted at install; a later manifest that asks for more
+    # is held until a superuser approves it (POST /apps/{id}/scopes/approve)
+    # and is audited once each time what is pending changes.
+    if created:
+        for scope in (row.approved_scopes or {}).get("scopes") or []:
             write_audit_log(
                 db,
                 action="app.scope_granted",
                 user_id=actor_user.id if actor_user is not None else None,
                 entity_type="app",
                 entity_id=app_id,
-                details={"scope": scope.strip(), "policy": "grant-on-registration"},
+                details={"scope": scope, "policy": "approved-at-install"},
             )
+    elif pending_now != pending_before and (pending_now["scopes"] or pending_now["families"]):
+        write_audit_log(
+            db,
+            action="app.scope_pending",
+            user_id=actor_user.id if actor_user is not None else None,
+            entity_type="app",
+            entity_id=app_id,
+            details={"pending": pending_now, "version": row.version},
+        )
     if trial_started:
         write_audit_log(
             db,
@@ -1344,7 +1380,48 @@ def _registry_info() -> dict[str, Any]:
     # yet; the SDK then falls back to the configured nats_url + token.
     if settings.nats_apps_url:
         info["bus"] = {"url": settings.nats_apps_url, "auth": "app_key"}
+    # KAI-C ships in core's image and checks an app key with
+    # POST /apps/keys/introspect: an app may run inference with its own
+    # key rather than the site key. An older core says nothing, and the
+    # SDK keeps sending the site key there.
+    info["kaic"] = {"auth": "app_key"}
     return info
+
+
+class AppKeyIntrospect(BaseModel):
+    key: str = Field(..., max_length=256)
+
+
+def _require_site_key(
+    x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
+) -> None:
+    """The site key (``INTERNAL_API_KEY``) and nothing else: no app key,
+    no user. 401 otherwise."""
+    expected = _internal_api_key()
+    if not (expected and x_internal_api_key
+            and secrets.compare_digest(x_internal_api_key.encode("utf-8"), expected.encode("utf-8"))):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Only the site key may introspect app keys")
+
+
+@router.post("/keys/introspect", dependencies=[Depends(_require_site_key)])
+async def introspect_app_key(
+    body: AppKeyIntrospect,
+    db: Session = Depends(get_db),
+):
+    """Whose app key is this? For KAI-C, which accepts an app's own key on
+    its inference routes and asks core whether the key is live.
+
+    Only the site key may ask: the answer says whether a guessed key is
+    real. Answers ``{"active": false}`` for anything that is not a live
+    app key, so KAI-C caches a refusal the same way as an acceptance.
+    """
+    if not looks_like_app_key(body.key):
+        return {"active": False, "app_id": None}
+    row = resolve_app_key(db, body.key)
+    if row is None:
+        return {"active": False, "app_id": None}
+    return {"active": True, "app_id": row.id, "enabled": bool(row.enabled)}
 
 
 class OverlayToggle(BaseModel):
@@ -1355,7 +1432,7 @@ class OverlayToggle(BaseModel):
 async def set_app_overlay(
     app_id: str,
     payload: OverlayToggle,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Allow (or stop allowing) this app's ``overlay.boxes.v1`` events to
@@ -1374,7 +1451,7 @@ async def set_app_overlay(
 @router.post("/{app_id}/enable")
 async def enable_app(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1411,10 +1488,40 @@ async def enable_app(
     return _serialize_app(row)
 
 
+@router.post("/{app_id}/scopes/approve")
+async def approve_app_scopes(
+    app_id: str,
+    current_user: User = Depends(get_current_superuser),
+    db: Session = Depends(get_db),
+):
+    """Approve what the app's current manifest asks for on the apps bus
+    (event scopes to read, event families to publish). Superuser, like
+    enabling an app: a new event family can act on the site (a gate
+    relay acts on ``access.decided``)."""
+    from services.nats_users import pending_grants, wanted_grants
+
+    row = _get_app_or_404(db, app_id)
+    pending = pending_grants(row.manifest_json, row.approved_scopes)
+    row.approved_scopes = wanted_grants(row.manifest_json)
+    db.commit()
+    db.refresh(row)
+    _sync_bus_users(db)
+    write_audit_log(
+        db,
+        action="app.scope_approved",
+        user_id=current_user.id,
+        entity_type="app",
+        entity_id=app_id,
+        details={"approved": row.approved_scopes, "was_pending": pending,
+                 "version": row.version},
+    )
+    return _serialize_app(row)
+
+
 @router.post("/{app_id}/disable")
 async def disable_app(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1547,7 +1654,7 @@ async def get_app_config(
 @router.get("/{app_id}/cameras")
 async def get_app_cameras(
     app_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """The camera picker for one app: every camera the caller can see,
@@ -1645,7 +1752,7 @@ async def update_app_config(
     overwritten), so ``config_json`` is the effective config and the
     registry stays the single source of truth (spec §05).
 
-    Authorization: a superuser may change anything. Any other user may
+    Authorization: a holder of ``apps.manage`` may change anything. Any other user may
     change ONLY the ``per_camera`` entries (zones, tripwires, per-camera
     limits) of cameras they can manage; a site-wide key or another
     camera's entry arriving CHANGED is a 403, and entries for cameras
@@ -1655,7 +1762,11 @@ async def update_app_config(
     """
     row = _get_app_or_404(db, app_id)
     manifest = row.manifest_json or {}
-    if not current_user.is_superuser:
+    from core.permissions import user_has_permission
+
+    # Site-wide settings need apps.manage (RBAC P3); per-camera entries need
+    # only the right to manage that camera.
+    if not user_has_permission(current_user, "apps.manage"):
         from services.camera_scope import manageable_camera_ids
 
         config, denied = _merge_scoped_config(
@@ -1664,7 +1775,7 @@ async def update_app_config(
         if denied:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=("Only a superuser can change "
+                detail=("Changing these needs the apps.manage permission: "
                         + ", ".join(denied)),
             )
     errors = validate_app_config(manifest, config)
@@ -1712,7 +1823,7 @@ async def invoke_app_action(
     app_id: str,
     action_name: str,
     params: dict[str, Any] = Body(default_factory=dict),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.actions")),
     db: Session = Depends(get_db),
 ):
     """
@@ -1876,7 +1987,7 @@ class LicenseIn(BaseModel):
 async def put_app_license(
     app_id: str,
     payload: LicenseIn,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Store a licence key (encrypted, never returned) and ask the app
@@ -1900,7 +2011,7 @@ async def put_app_license(
 @router.post("/{app_id}/license/verify")
 async def verify_app_license(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Re-ask the app about the stored key (after a renewal, or when the
@@ -1914,7 +2025,7 @@ async def verify_app_license(
 @router.delete("/{app_id}/license")
 async def delete_app_license(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Forget the key. A licensed app that is enabled stays enabled
@@ -2337,7 +2448,7 @@ async def uninstall_app(
 @router.get("/index/{app_id}/install-status")
 async def get_install_status(
     app_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """
@@ -2422,7 +2533,7 @@ async def get_app_egress(
 async def put_app_egress(
     app_id: str,
     payload: EgressAllowIn,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("apps.manage")),
     db: Session = Depends(get_db),
 ):
     """Replace the operator's allow list for this install (superuser).
@@ -2449,7 +2560,7 @@ async def put_app_egress(
 @router.get("/{app_id}/ui")
 async def get_app_ui(
     app_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("apps.view")),
     db: Session = Depends(get_db),
 ):
     """Proxy the app's ``GET /ui`` dashboard (RFC-0002 Phase 4).

@@ -68,7 +68,7 @@ import { MultiCamTimeline, type TimelineRow } from '../components/MultiCamTimeli
 import { HourlyArchiveGrid, type ArchiveCamera } from '../components/HourlyArchiveGrid'
 import { useCameraInks } from '../hooks/useCameraInks'
 import { SyncPlaybackTile } from '../components/SyncPlaybackTile'
-import { useRecordingsViewDenied } from '../hooks/usePermissions'
+import { useRecordingsExportDenied, useRecordingsViewDenied } from '../hooks/usePermissions'
 import type { TimelineSegment } from '../components/PlaybackTimeline'
 
 interface DailyRecording {
@@ -187,6 +187,8 @@ export function SyncPlayback() {
 }
 
 function SyncPlaybackPage() {
+  // Watching without taking a copy: no Export button (recordings.export).
+  const exportDenied = useRecordingsExportDenied()
   const fmt = useDateFormat()
   const { t } = useTranslation()
   const { showError, showSuccess } = useSnackbar()
@@ -1102,7 +1104,7 @@ function SyncPlaybackPage() {
           </div>
           )}
 
-          <button
+          {!exportDenied && <button
             onClick={toggleExport}
             disabled={selectedCams.length === 0}
             title={exportMode ? t('common.cancel') : t('playback.exportTitle')}
@@ -1114,7 +1116,7 @@ function SyncPlaybackPage() {
           >
             <Scissors size={12} />
             {t('playback.export')}
-          </button>
+          </button>}
 
           <IconBtn title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFullscreen}>
             {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}

@@ -45,7 +45,7 @@ def ctx(env):  # noqa: F811 - the shared fixture
     # Manages camera 1 without cameras.assign.
     _add_user(env, "otto", ["cameras.view", "cameras.manage"], cameras=())
     _grant(env, "otto", 1, manage=True)
-    # Owns camera 3, nothing else.
+    # Added camera 3 (so holds its creator grant), nothing else.
     _add_user(env, "olga", ["cameras.view"], cameras=())
     # The user access is given to.
     _add_user(env, "tess", ["cameras.view", "live.audio"], cameras=())
@@ -53,6 +53,8 @@ def ctx(env):  # noqa: F811 - the shared fixture
     try:
         env.uid = {u.username: u.id for u in s.query(env.models.User).all()}
         s.query(env.models.Camera).filter_by(id=3).update({"owner_id": env.uid["olga"]})
+        s.add(env.models.CameraPermission(user_id=env.uid["olga"], camera_id=3,
+                                          can_view=True, can_manage=True))
         s.commit()
     finally:
         s.close()
@@ -92,7 +94,7 @@ def test_managing_without_cameras_assign_is_not_enough(ctx):
     assert _revoke(ctx, "otto", 1, "tess").status_code == 403
 
 
-def test_the_owner_still_assigns_without_cameras_assign(ctx):
+def test_the_creator_still_assigns_without_cameras_assign(ctx):
     r = _assign(ctx, "olga", 3, "tess", can_hear=False)
     assert r.status_code == 200, r.text
     assert _assign(ctx, "olga", 1, "tess").status_code == 403

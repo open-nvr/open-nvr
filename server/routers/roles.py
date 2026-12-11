@@ -19,15 +19,24 @@ Roles router for listing and retrieving roles.
 Primarily used by admin UI to populate role selectors.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.database import get_db
 from models import Role, User
 from schemas import RoleCreate, RoleList, RoleResponse, RoleUpdate
+from services import delegation
+from services.audit_service import audit_request
+from services.delegation import RequireDelegated
 
 router = APIRouter(prefix="/roles", tags=["roles"])
+
+# A superuser, or (delegated administration on, services/delegation.py) a
+# holder of the permission. Reading roles is also open to users.manage, who
+# picks a role for a person.
+_VIEW = RequireDelegated("roles.view", "roles.manage", "users.manage")
+_MANAGE = RequireDelegated("roles.manage")
 
 
 @router.get("/", response_model=RoleList)
@@ -35,9 +44,9 @@ async def list_roles(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_VIEW),
 ):
-    """Return a paginated list of roles (superuser only)."""
+    """Return a paginated list of roles (superuser, or delegated)."""
     roles: list[Role] = db.query(Role).offset(skip).limit(limit).all()
     total: int = db.query(Role).count()
     # Pydantic will convert ORM objects via from_attributes
@@ -48,9 +57,9 @@ async def list_roles(
 async def get_role(
     role_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_VIEW),
 ):
-    """Return a single role by ID (superuser only)."""
+    """Return a single role by ID (superuser, or delegated)."""
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
         raise HTTPException(
@@ -59,13 +68,41 @@ async def get_role(
     return role
 
 
+class RoleOverlapRequest(BaseModel):
+    role_ids: list[int] = Field(default_factory=list, max_length=50)
+
+
+class RoleOverlapItem(BaseModel):
+    role_id: int
+    covered_by: list[str]
+
+
+class RoleOverlapResponse(BaseModel):
+    redundant: list[RoleOverlapItem]
+
+
+@router.post("/overlap", response_model=RoleOverlapResponse)
+async def role_overlap(
+    payload: RoleOverlapRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_VIEW),
+):
+    """Which of these roles, held together by one person, add nothing over
+    the others (no permission or camera access they lack). The user dialog
+    uses it to say so next to a role."""
+    from services.user_roles import redundant_roles
+
+    return RoleOverlapResponse(redundant=redundant_roles(db, payload.role_ids))
+
+
 @router.post("/", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
 async def create_role(
     payload: RoleCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
 ):
-    """Create a new role (superuser only)."""
+    """Create a new role (superuser, or delegated)."""
     existing = db.query(Role).filter(Role.name == payload.name).first()
     if existing:
         raise HTTPException(
@@ -75,6 +112,8 @@ async def create_role(
     db.add(role)
     db.commit()
     db.refresh(role)
+    audit_request(db, request, action="role.create", user_id=current_user.id,
+                  entity_type="role", entity_id=role.id, details={"name": role.name})
     return role
 
 
@@ -82,15 +121,19 @@ async def create_role(
 async def update_role(
     role_id: int,
     payload: RoleUpdate,
+    request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
 ):
-    """Update an existing role (superuser only)."""
+    """Update an existing role (superuser, or delegated)."""
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
+    old_name = role.name
+    delegation.check_role_editable(
+        db, current_user, role, renaming=bool(payload.name and payload.name != role.name))
     # If renaming, ensure unique
     if payload.name and payload.name != role.name:
         exists = db.query(Role).filter(Role.name == payload.name).first()
@@ -104,21 +147,34 @@ async def update_role(
         role.description = payload.description
     db.commit()
     db.refresh(role)
+    if role.name != old_name:
+        # A built-in role keeps its key, so code and single sign-on maps
+        # that use the key or the id still find it.
+        audit_request(db, request, action="role.rename", user_id=current_user.id,
+                      entity_type="role", entity_id=role.id,
+                      details={"from": old_name, "to": role.name, "key": role.key})
     return role
 
 
 @router.delete("/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_role(
     role_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
 ):
-    """Delete a role (superuser only). Prevent deletion if assigned to any user."""
+    """Delete a role (superuser, or delegated). Prevent deletion if assigned to any user."""
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
+    if role.key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Built-in roles cannot be deleted; rename the role instead.",
+        )
+    delegation.check_role_editable(db, current_user, role, renaming=True)
     # Prevent deleting if any users hold it, as their primary role or an
     # extra one (#1154 step 6): deleting it would silently take permissions.
     from services.user_roles import users_holding
@@ -129,6 +185,15 @@ async def delete_role(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot delete role assigned to users",
         )
+    name = role.name
+    # Its camera groups and cameras: explicit, as SQLite enforces ON
+    # DELETE CASCADE only when asked to.
+    from models import CameraGroupAccess, RoleCameraAccess
+
+    db.query(CameraGroupAccess).filter(CameraGroupAccess.role_id == role_id).delete()
+    db.query(RoleCameraAccess).filter(RoleCameraAccess.role_id == role_id).delete()
     db.delete(role)
     db.commit()
+    audit_request(db, request, action="role.delete", user_id=current_user.id,
+                  entity_type="role", entity_id=role_id, details={"name": name})
     return None

@@ -32,9 +32,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.client_ip import get_client_ip
 from core.database import get_db
+from core.permissions import RequirePermission
 from services import device_firewall_service as dfw
 from services.audit_service import audit_request
 
@@ -81,7 +81,7 @@ async def my_status(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/devices")
 async def list_devices(
-    _user=Depends(get_current_superuser), db: Session = Depends(get_db)
+    _user=Depends(RequirePermission("network.view")), db: Session = Depends(get_db)
 ):
     return {
         "enforcement_active": dfw.enforcement_active(db),
@@ -93,7 +93,7 @@ async def list_devices(
 async def set_enforcement(
     payload: EnforcementUpdate,
     request: Request,
-    user=Depends(get_current_superuser),
+    user=Depends(RequirePermission("network.manage")),
     db: Session = Depends(get_db),
 ):
     """Turn enforcement on/off. Returns the *effective* state — the env
@@ -112,7 +112,7 @@ async def approve_device(
     device_id: int,
     request: Request,
     payload: DeviceLabel | None = None,
-    user=Depends(get_current_superuser),
+    user=Depends(RequirePermission("network.manage")),
     db: Session = Depends(get_db),
 ):
     dev = dfw.approve(
@@ -132,7 +132,7 @@ async def approve_device(
 async def block_device(
     device_id: int,
     request: Request,
-    user=Depends(get_current_superuser),
+    user=Depends(RequirePermission("network.manage")),
     db: Session = Depends(get_db),
 ):
     dev = dfw.block(db, device_id)
@@ -149,7 +149,7 @@ async def block_device(
 async def delete_device(
     device_id: int,
     request: Request,
-    user=Depends(get_current_superuser),
+    user=Depends(RequirePermission("network.manage")),
     db: Session = Depends(get_db),
 ):
     deleted = dfw.delete(db, device_id)

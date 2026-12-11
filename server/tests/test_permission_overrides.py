@@ -194,3 +194,24 @@ def test_a_deny_narrows_the_owners_token(ctx):
     assert ctx.client.get("/api/v1/system/info", headers=_as(tok)).status_code == 403
     _set(ctx, "vera", "settings.view", None)
     assert ctx.client.get("/api/v1/system/info", headers=_as(tok)).status_code == 200
+
+
+def test_me_permissions_names_the_cameras_the_user_manages(ctx):
+    """The dashboard shows per-camera actions (delete a detection result)
+    by the server's per-camera manage rule, not by superuser."""
+    def _managed(who):
+        r = ctx.client.get("/api/v1/users/me/permissions", headers=ctx.jwt(who))
+        assert r.status_code == 200, r.text
+        return r.json()["manageable_camera_ids"]
+
+    assert _managed("admin") is None          # a superuser: every camera
+    assert _managed("plain") == []
+    s = ctx.Session()
+    try:
+        plain = _user(s, ctx, "plain")
+        s.add(ctx.models.CameraPermission(user_id=plain.id, camera_id=3, can_view=True, can_manage=True))
+        s.add(ctx.models.CameraPermission(user_id=plain.id, camera_id=2, can_view=True, can_manage=False))
+        s.commit()
+    finally:
+        s.close()
+    assert _managed("plain") == [3]
