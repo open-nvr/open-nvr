@@ -7,15 +7,17 @@
 // so moving between those screens never jumps, and so they cannot drift
 // apart the way three hand-copied layouts did.
 //
-// The card is always dark (it sits on dark artwork in either theme), so
-// its colours are fixed rather than theme tokens.
+// The card is always dark (it sits on dark artwork in either theme): its
+// surfaces are fixed colours, and the wrapper's `theme-dark` class pins the
+// theme tokens its text uses to the dark set, even after a sign-out from
+// the light theme left data-theme="light" on <html>.
 import type { ReactNode } from 'react'
 import { Logo } from './Logo'
 
 export function AuthLayout({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div
-      className="grid min-h-screen place-items-center bg-[var(--bg)] p-4 text-[var(--text)]"
+      className="theme-dark grid min-h-screen place-items-center bg-[var(--bg)] p-4 text-[var(--text)]"
       style={{
         backgroundImage: 'linear-gradient(rgba(0,0,0,0.45), rgba(0,0,0,0.45)), url(/opennvr_bg.svg)',
         backgroundSize: 'cover',

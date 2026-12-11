@@ -1,7 +1,11 @@
 @import "tailwindcss";
 
-/* App theme tokens - modern dark slate + blue accent */
-:root {
+/* App theme tokens - modern dark slate + blue accent. `.theme-dark` gives
+   a subtree these tokens whatever <html> says: the signed-out screens are
+   dark artwork in either theme, and signing out leaves data-theme="light"
+   on <html> behind (the shell sets it), which turned their text dark on
+   dark. */
+:root, .theme-dark {
   /* Tells the browser the page is dark, so the controls it draws itself —
      checkboxes, scrollbars, date pickers — are dark too; without it they
      stayed light on a dark page. It does NOT fix an open <select> list:
