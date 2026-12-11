@@ -26,6 +26,13 @@ from tests.test_live_view_enforced import _add_user, _mount
 _T0 = "2026-12-01T10:00:00Z"
 
 
+@pytest.fixture(autouse=True)
+def _feature_on(monkeypatch):
+    # Hidden by default (footage_approval.available); these tests are about
+    # how it behaves when a site turns it on.
+    monkeypatch.setenv("OPENNVR_FOOTAGE_APPROVAL", "1")
+
+
 @pytest.fixture
 def ctx(env):  # noqa: F811 - the shared fixture
     _mount(env, "routers.footage_requests", "routers.recordings", "routers.mediamtx_admin")
@@ -141,3 +148,16 @@ def test_deleting_a_segment_waits_when_deletion_is_covered(ctx):
     assert r.status_code == 409, r.text
     assert _listing(ctx, "admin")["mine"][0]["kind"] == "delete_segment"
     assert _export(ctx).status_code == 200                       # export no longer covered
+
+
+
+def test_hidden_feature_never_holds_footage(ctx, monkeypatch):
+    """Without OPENNVR_FOOTAGE_APPROVAL the stored switches are ignored: with
+    the policy on, an export still goes straight through and leaves no
+    request behind."""
+    assert _policy(ctx, export=True, delete=True).status_code == 200
+    monkeypatch.delenv("OPENNVR_FOOTAGE_APPROVAL")
+    assert _export(ctx).status_code == 200
+    assert _export(ctx, who="ama").status_code == 200
+    monkeypatch.setenv("OPENNVR_FOOTAGE_APPROVAL", "1")
+    assert _export(ctx).status_code == 409                       # back on: held again

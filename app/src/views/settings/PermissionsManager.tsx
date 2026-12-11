@@ -25,6 +25,7 @@ import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
 import { EnforcementChanges } from './EnforcementChanges'
+import { isShownPermission } from '../../lib/hiddenFeatures'
 
 type Role = { id: number; name: string; description?: string }
 // group, label and kind come from the server's permission catalogue
@@ -84,7 +85,7 @@ export function PermissionsManager() {
   const canEdit = hasPermission('permissions.manage')
 
   const selectedRole = useMemo(() => roles.find(r => r.id === selectedRoleId) || null, [roles, selectedRoleId])
-  const grouped = useMemo(() => groupPermissions(permissions), [permissions])
+  const grouped = useMemo(() => groupPermissions(permissions.filter(isShownPermission)), [permissions])
   const wildcardId = permissions.find(p => p.name === WILDCARD)?.id
   const holdsEverything = wildcardId !== undefined && assignedIds.includes(wildcardId)
   const isAdminRole = selectedRole?.name === ADMIN_ROLE

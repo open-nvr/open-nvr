@@ -23,6 +23,7 @@ cannot ask: there is no person to ask on behalf of. Every step is audited
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
@@ -35,6 +36,15 @@ APPROVE_PERMISSION = "recordings.approve"
 KINDS = ("export", "delete_segment", "delete_orphan")
 PENDING_TTL = timedelta(hours=24)
 USE_WINDOW = timedelta(minutes=30)
+
+
+def available() -> bool:
+    """Two-person approval is hidden for now: its page is out of the menu, so
+    a site whose switches were turned on would have exports and deletions
+    held for an approval nobody can give. Until it comes back, the gate acts
+    only with OPENNVR_FOOTAGE_APPROVAL=1; the stored switches and requests
+    are kept, so bringing it back loses nothing."""
+    return os.environ.get("OPENNVR_FOOTAGE_APPROVAL", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 class ApprovalNeededError(Exception):
@@ -90,6 +100,8 @@ def set_policy(db: Session, *, export: bool, delete: bool) -> dict[str, bool]:
 
 
 def required(db: Session, kind: str) -> bool:
+    if not available():
+        return False
     p = policy(db)
     return p["export"] if kind == "export" else p["delete"]
 

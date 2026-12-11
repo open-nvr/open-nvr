@@ -26,6 +26,7 @@ import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
+import { isShownPermission } from '../../lib/hiddenFeatures'
 
 type Right = {
   allowed: boolean
@@ -218,7 +219,7 @@ export function AccessReport() {
                 </tr>
               </thead>
               <tbody>
-                {userReport.permissions.map((p) => (
+                {userReport.permissions.filter(isShownPermission).map((p) => (
                   <tr key={p.name}>
                     <td className={cell}>
                       <div>{p.label}</div>

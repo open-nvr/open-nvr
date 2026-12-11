@@ -107,7 +107,6 @@ const AlertsIncidents = lazy(reloadOnStale(() => import('./views/AlertsIncidents
 const Sites = lazy(reloadOnStale(() => import('./views/Sites').then((m) => ({ default: m.Sites }))))
 const Integrations = lazy(reloadOnStale(() => import('./views/Integrations').then((m) => ({ default: m.Integrations }))))
 const Support = lazy(reloadOnStale(() => import('./views/Support').then((m) => ({ default: m.Support }))))
-const FootageApprovals = lazy(reloadOnStale(() => import('./views/FootageApprovals').then((m) => ({ default: m.FootageApprovals }))))
 const AccessControl = lazy(reloadOnStale(() => import('./views/AccessControl').then((m) => ({ default: m.AccessControl }))))
 const BYOK = lazy(reloadOnStale(() => import('./views/BYOK').then((m) => ({ default: m.BYOK }))))
 const NetworkView = lazy(reloadOnStale(() => import('./views/NetworkView').then((m) => ({ default: m.NetworkView }))))
@@ -210,7 +209,8 @@ const router = createBrowserRouter([
           { path: 'notifications', element: gated('/notifications', <Notifications />) },
           { path: 'guard-compliance', element: gated('/guard-compliance', <GuardCompliance />) },
           { path: 'rbac/*', element: <AccessControl /> },
-          { path: 'footage-approvals', element: gated('/footage-approvals', <FootageApprovals />) },
+          // Hidden for now (lib/hiddenFeatures.ts): old links land on the dashboard.
+          { path: 'footage-approvals', element: <Navigate to="/" replace /> },
           { path: 'byok', element: gated('/byok', <BYOK />) },
           { path: 'network/*', element: gated('/network', <NetworkView />) },
           { path: 'firmware', element: gated('/firmware', <FirmwareView />) },
