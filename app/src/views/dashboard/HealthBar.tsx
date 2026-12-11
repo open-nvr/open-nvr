@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useDateFormat, useTranslation } from '../../i18n'
 import { useCameraStatusConnected } from '../../hooks/useCameraStatus'
+import { useCan } from '../../hooks/usePermissions'
 import {
   useCameras,
   useCoreHealth,
@@ -149,22 +150,34 @@ function formatUptime(s: number): string {
  * them. Shared by the strip and by the compact alert that stands in for it
  * when an operator has hidden the strip, so both always agree.
  */
+/** The server refused the read: the account lacks the permission. */
+function isForbidden(error: unknown): boolean {
+  return (error as { response?: { status?: number } } | null)?.response?.status === 403
+}
+
 function useServiceHealth() {
   const { t } = useTranslation()
   const fmt = useDateFormat()
   const core = useCoreHealth()
   const mtx = useMediaMtxHealth()
-  const kaic = useKaiCHealth()
+  // The AI engine and the detect-pipeline are read with ai.view. An account
+  // without it (a Viewer) got 403 on both, which read as "AI Unavailable"
+  // and a Degraded site on a healthy one. Such an account is not asked and
+  // gets no chips for them: what it cannot see is not a fault. A 403 counts
+  // the same way, for when the permissions are not known yet.
+  const canAi = useCan('ai.view')
+  const kaic = useKaiCHealth(canAi !== false)
   const cams = useCameras()
   const res = useSystemResources()
-  const tier0 = useTier0Health()
+  const tier0 = useTier0Health(canAi !== false)
+  const aiHidden = canAi === false || isForbidden(kaic.error) || isForbidden(tier0.error)
   const socketUp = useCameraStatusConnected()
 
   const coreLevel: Level = core.isError ? 'crit' : core.data ? 'ok' : 'unknown'
   const mtxLevel: Level = mtx.isError || (mtx.data && mtx.data.status !== 'ok') ? 'crit' : mtx.data ? 'ok' : 'unknown'
   // The AI engine is optional to recording and live view, so its outage is
   // a warning, and it does not pull the overall verdict down on its own.
-  const aiLevel: Level = kaic.isError || kaic.data?.kai_c_status === 'error' ? 'warn' : kaic.data ? 'ok' : 'unknown'
+  const aiLevel: Level = aiHidden ? 'unknown' : kaic.isError || kaic.data?.kai_c_status === 'error' ? 'warn' : kaic.data ? 'ok' : 'unknown'
   const eventsLevel: Level = socketUp ? 'ok' : 'warn'
 
   const list = cams.data?.cameras ?? []
@@ -208,7 +221,7 @@ function useServiceHealth() {
   // pipeline is an outage: every alarm, app and search rides on it.
   const t0 = tier0.data
   const t0Backend = t0?.backend ?? null
-  const detLevel: Level = tier0.isError
+  const detLevel: Level = aiHidden ? 'unknown' : tier0.isError
     ? 'warn'
     : !t0 ? 'unknown'
       : !t0.available ? (t0.reason === 'disabled' ? 'unknown' : 'crit')
@@ -343,11 +356,12 @@ function useServiceHealth() {
       title: rotation?.description ?? (disk ? `${disk.path} · ${Math.round(disk.percent)}% ${t('dashboard.used')}` : res.data?.disk_error ?? undefined),
     },
   ]
+  const shown = aiHidden ? chips.filter((c) => c.key !== 'ai' && c.key !== 'detection') : chips
   if (showClock) {
-    chips.push({ key: 'clock', level: clockLevel, icon: Clock, short: t('dashboard.health.short.clock'), label: t('dashboard.health.clock'), value: clockValue, title: clockTitle })
+    shown.push({ key: 'clock', level: clockLevel, icon: Clock, short: t('dashboard.health.short.clock'), label: t('dashboard.health.clock'), value: clockValue, title: clockTitle })
   }
 
-  return { overall, verdict, detail, chips }
+  return { overall, verdict, detail, chips: shown }
 }
 
 /** Below this height the widget draws flat, one-line chips. */

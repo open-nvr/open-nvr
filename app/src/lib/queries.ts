@@ -440,9 +440,11 @@ export type Tier0HealthResp = {
  * pipeline's /metrics; `available: false` with a reason is a normal
  * answer (gate off, not deployed, or — the one that matters — down).
  */
-export function useTier0Health() {
+/** ``enabled: false`` for an account that may not read it (ai.view). */
+export function useTier0Health(enabled = true) {
   return useQuery({
     queryKey: ['tier0-health'],
+    enabled,
     queryFn: async () => {
       const { data } = await apiService.getTier0Metrics()
       return data as Tier0HealthResp
@@ -453,9 +455,10 @@ export function useTier0Health() {
   })
 }
 
-export function useKaiCHealth() {
+export function useKaiCHealth(enabled = true) {
   return useQuery({
     queryKey: ['kaic-health'],
+    enabled,
     queryFn: async () => {
       const { data } = await apiService.checkKaiCHealth()
       return data as { kai_c_status?: string; adapters?: Record<string, unknown>; message?: string | null }
