@@ -31,6 +31,8 @@ import { UserMfaDialog } from './UserMfaDialog'
 import { UserPermissionsDialog } from './UserPermissionsDialog'
 import { UserCamerasDialog } from './UserCamerasDialog'
 import { UserAccessExpiryDialog } from './UserAccessExpiryDialog'
+import { Pagination } from '../../components/ui/Pagination'
+import { SearchBox } from '../../components/ui/SearchBox'
 import { StepUpCode, stepUpReady, usePasswordStepUp, useSsoStepUp } from '../../components/StepUpCode'
 
 type User = {
@@ -102,6 +104,13 @@ export function UsersManager() {
   const [limit, setLimit] = useState(20)
   const [page, setPage] = useState(1)
   const skip = useMemo(() => (page - 1) * limit, [page, limit])
+  // The box updates at once; the server is asked a moment after typing stops.
+  const [search, setSearch] = useState('')
+  const [q, setQ] = useState('')
+  useEffect(() => {
+    const id = window.setTimeout(() => { setQ(search.trim()); setPage(1) }, 300)
+    return () => window.clearTimeout(id)
+  }, [search])
 
   const [editing, setEditing] = useState<User | null>(null)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
@@ -140,7 +149,7 @@ export function UsersManager() {
       try {
         setLoading(true)
         setError(null)
-  const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
+  const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView, q: q || undefined })
   setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
   // Load roles for dropdown
@@ -152,7 +161,7 @@ export function UsersManager() {
         setLoading(false)
       }
     })()
-  }, [canAdmin, skip, limit, isActiveView])
+  }, [canAdmin, skip, limit, isActiveView, q])
 
   const resetForm = () => { setForm({ username: '', email: '', password: '', role_id: 1, first_name: '', last_name: '', is_superuser: false }); setFormMfaCode('') }
 
@@ -178,7 +187,7 @@ export function UsersManager() {
       setShowCreateDialog(false)
       resetForm()
       // refresh
-  const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
+  const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView, q: q || undefined })
   setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
     } catch (e: any) {
@@ -219,7 +228,7 @@ export function UsersManager() {
       setShowEditDialog(false)
       setEditing(null)
       resetForm()
-  const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
+  const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView, q: q || undefined })
   setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
     } catch (e: any) {
@@ -246,7 +255,7 @@ export function UsersManager() {
       }
       setConfirmAction(null)
       setMfaCode('')
-      const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
+      const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView, q: q || undefined })
       setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
       setTotal(data.total ?? 0)
     } catch (e: any) {
@@ -300,9 +309,6 @@ export function UsersManager() {
     return <div className="text-sm text-[var(--warn)]">{isSuper ? t('admin.only') : t('admin.needsPermission', { perm: 'users.view' })}</div>
   }
 
-  const totalPages = Math.max(1, Math.ceil(total / limit))
-  const hasNext = page < totalPages
-
   // One action in the users table: an icon button with its name as tooltip
   // and accessible name, or an empty slot of the same size when it does not apply.
   const act = (
@@ -344,14 +350,10 @@ export function UsersManager() {
             </button>
           ))}
         </div>
-        <div className="ml-auto flex items-center gap-2 pb-1 text-sm">
-          <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t('admin.previous')}</button>
-          <span className="whitespace-nowrap">{t('admin.page')} {page} / {totalPages}</span>
-          <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50" disabled={!hasNext} onClick={() => setPage((p) => p + 1)}>{t('admin.next')}</button>
-          <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }} aria-label={t('admin.page')}>
-            {[10, 20, 50].map(n => <option key={n} value={n}>{n}/page</option>)}
-          </select>
-          {canManage && <button className="px-2 py-1 bg-[var(--accent)] text-white whitespace-nowrap" onClick={() => { setShowCreateDialog(true); setEditing(null); resetForm(); setError(null) }}>{t('admin.addUser')}</button>}
+        <div className="ml-auto flex flex-wrap items-center gap-2 pb-1 text-sm">
+          <SearchBox className="w-56 max-sm:w-full" value={search} onChange={setSearch}
+            placeholder={t('admin.searchUsers')} testId="users-search" />
+          {canManage && <button className="h-8 px-3 bg-[var(--accent)] text-white whitespace-nowrap" onClick={() => { setShowCreateDialog(true); setEditing(null); resetForm(); setError(null) }}>{t('admin.addUser')}</button>}
         </div>
       </div>
 
@@ -546,7 +548,7 @@ export function UsersManager() {
           ownOnly={permsOwnOnly}
           onClose={() => setPermsUser(null)}
           onChanged={async () => {
-            const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
+            const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView, q: q || undefined })
             setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
             setTotal(data.total ?? 0)
           }}
@@ -558,7 +560,7 @@ export function UsersManager() {
           onClose={() => setMfaUser(null)}
           onReset={() => { const u = mfaUser; setMfaUser(null); setConfirmAction({ kind: 'reset-mfa', user: u }); setMfaCode(''); setError(null) }}
           onChanged={async () => {
-            const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView })
+            const { data } = await apiService.getUsers({ skip, limit, active_only: false, is_active: isActiveView, q: q || undefined })
             setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
             setTotal(data.total ?? 0)
           }}
@@ -679,7 +681,13 @@ export function UsersManager() {
           </tbody>
         </table>
       </div>
-
+      <Pagination
+        className="shrink-0 border border-[var(--border)] bg-[var(--panel-2)]"
+        page={page} pageSize={limit} total={total} rowCount={users.length}
+        pageSizeOptions={[10, 20, 50, 100]} isFetching={loading}
+        onPageChange={setPage} onPageSizeChange={(n) => { setLimit(n); setPage(1) }}
+        label={t('admin.usersNoun')}
+      />
     </div>
   )
 }

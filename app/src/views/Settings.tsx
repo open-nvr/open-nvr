@@ -158,17 +158,20 @@ export function Settings() {
 
   return (
     <section className="space-y-4">
-      {/* Top Tabs */}
-      <div className="bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4 overflow-x-auto">
-        {SETTINGS_REGISTRY.map((tab) => (
-          <NavLink
-            key={tab.key}
-            to={tab.submenu.length === 0 ? `/settings/${tab.key}` : `/settings/${tab.key}/${tab.submenu[0].slug}`}
-            className={() => `px-2 py-1  whitespace-nowrap ${location.pathname.startsWith(`/settings/${tab.key}`) ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
-          >
-            {t(SETTINGS_LABEL_KEYS[tab.label] ?? tab.label)}
-          </NavLink>
-        ))}
+      {/* Top Tabs: held under the top bar like PageHeader, so switching
+          section never means scrolling back up a long settings panel. */}
+      <div className="sticky top-12 z-30 -mx-4 border-b border-[var(--border)] bg-[var(--panel)] px-4 py-2">
+        <div className="bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4 overflow-x-auto">
+          {SETTINGS_REGISTRY.map((tab) => (
+            <NavLink
+              key={tab.key}
+              to={tab.submenu.length === 0 ? `/settings/${tab.key}` : `/settings/${tab.key}/${tab.submenu[0].slug}`}
+              className={() => `px-2 py-1  whitespace-nowrap ${location.pathname.startsWith(`/settings/${tab.key}`) ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
+            >
+              {t(SETTINGS_LABEL_KEYS[tab.label] ?? tab.label)}
+            </NavLink>
+          ))}
+        </div>
       </div>
 
       <div className="flex flex-col md:flex-row">
@@ -191,7 +194,7 @@ export function Settings() {
         )}
 
         {/* Content Area */}
-        <div className="p-4 bg-[var(--panel)] flex-1 min-w-0">
+        <div className="p-3 sm:p-4 bg-[var(--panel)] flex-1 min-w-0">
           <nav aria-label="Breadcrumb" className="text-xs text-[var(--text-dim)] mb-3">
             {t('settings.breadcrumb')} <span className="mx-1">/</span> {t(SETTINGS_LABEL_KEYS[tabDef.label] ?? tabDef.label)}
             {activeSubKey && (

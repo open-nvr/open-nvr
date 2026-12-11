@@ -14,6 +14,8 @@ import { useAuth } from '../auth/AuthContext'
 import { useSnackbar } from '../components/Snackbar'
 import { Switch } from '../components/ui/Switch'
 import { EmptyState, PageHeader, Table, THead, TBody, TR, TH, TD } from '../components/ui'
+import { Pagination } from '../components/ui/Pagination'
+import { useClientPager } from '../hooks/useClientPager'
 import { useDateFormat, useTranslation } from '../i18n'
 
 type Req = {
@@ -45,6 +47,9 @@ export function FootageApprovals() {
   const [data, setData] = useState<Listing | null>(null)
   const [notes, setNotes] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
+  // "Mine" keeps every past request; page both lists so neither grows unbounded.
+  const decidePager = useClientPager(data?.to_decide ?? [], 25)
+  const minePager = useClientPager(data?.mine ?? [], 25)
 
   const load = useCallback(async () => {
     try {
@@ -154,7 +159,7 @@ export function FootageApprovals() {
             <Table>
               <THead><TR><TH>{t('footage.request')}</TH><TH>{t('footage.who')}</TH><TH>{t('footage.when')}</TH><TH>{t('footage.decide')}</TH></TR></THead>
               <TBody>
-                {data.to_decide.map((r) => (
+                {decidePager.slice.map((r) => (
                   <TR key={r.id} data-testid={`decide-${r.id}`}>
                     <TD>{what(r)}</TD>
                     <TD>{r.requested_by}</TD>
@@ -184,6 +189,9 @@ export function FootageApprovals() {
               </TBody>
             </Table>
           )}
+          {data.to_decide.length > 25 && (
+            <Pagination {...decidePager.props} announce={false} label={t('pager.requests')} />
+          )}
         </section>
       )}
 
@@ -196,7 +204,7 @@ export function FootageApprovals() {
             <Table>
               <THead><TR><TH>{t('footage.request')}</TH><TH>{t('footage.when')}</TH><TH>{t('footage.status')}</TH><TH /></TR></THead>
               <TBody>
-                {data.mine.map((r) => (
+                {minePager.slice.map((r) => (
                   <TR key={r.id} data-testid={`mine-${r.id}`}>
                     <TD>{what(r)}{r.note ? <div className="text-xs text-[var(--text-dim)]">{r.note}</div> : null}</TD>
                     <TD>{fmt.dateTime(r.created_at)}</TD>
@@ -213,6 +221,9 @@ export function FootageApprovals() {
                 ))}
               </TBody>
             </Table>
+          )}
+          {data.mine.length > 25 && (
+            <Pagination {...minePager.props} label={t('pager.requests')} />
           )}
         </section>
       )}

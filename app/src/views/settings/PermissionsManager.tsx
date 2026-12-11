@@ -24,6 +24,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
+import { SearchBox } from '../../components/ui/SearchBox'
 import { EnforcementChanges } from './EnforcementChanges'
 
 type Role = { id: number; name: string; description?: string }
@@ -85,6 +86,20 @@ export function PermissionsManager() {
 
   const selectedRole = useMemo(() => roles.find(r => r.id === selectedRoleId) || null, [roles, selectedRoleId])
   const grouped = useMemo(() => groupPermissions(permissions), [permissions])
+  // Search narrows the catalogue to the rows that match by label, name,
+  // description or group; "held only" shows what the role has now.
+  const [query, setQuery] = useState('')
+  const [heldOnly, setHeldOnly] = useState(false)
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return grouped
+      .map(([group, perms]) => [group, perms.filter((p) =>
+        (!heldOnly || assignedIds.includes(p.id))
+        && (!q || [p.label, p.name, p.description, group].some((v) => (v ?? '').toLowerCase().includes(q))),
+      )] as [string, Permission[]])
+      .filter(([, perms]) => perms.length > 0)
+  }, [grouped, query, heldOnly, assignedIds])
+  const visibleCount = visible.reduce((n, [, perms]) => n + perms.length, 0)
   const wildcardId = permissions.find(p => p.name === WILDCARD)?.id
   const holdsEverything = wildcardId !== undefined && assignedIds.includes(wildcardId)
   const isAdminRole = selectedRole?.name === ADMIN_ROLE
@@ -156,15 +171,24 @@ export function PermissionsManager() {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2">
+      {/* Stays at the top of the Access Control panel while the list scrolls:
+          which role, the search, and Save are always in reach. */}
+      <div className="sticky -top-3 z-10 -mx-3 -mt-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
         <h2 className="text-base font-semibold">{t('admin.permissions')}</h2>
-        <div className="ml-auto text-sm flex items-center gap-2">
+        <label className="flex items-center gap-2 text-sm">
           <span className="text-[var(--text-dim)]">{t('admin.role')}</span>
-          <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={selectedRoleId ?? ''} onChange={(e) => setSelectedRoleId(Number(e.target.value))}>
+          <select className="h-8 max-w-[14rem] bg-[var(--panel-2)] border border-[var(--border)] px-2" value={selectedRoleId ?? ''} onChange={(e) => setSelectedRoleId(Number(e.target.value))}>
             {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
-          {canEdit && <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
-        </div>
+        </label>
+        <SearchBox className="flex-1 sm:max-w-xs" value={query} onChange={setQuery}
+          placeholder={t('admin.perm.search')} testId="permission-search" />
+        <label className="flex items-center gap-1.5 text-sm text-[var(--text-dim)]">
+          <input type="checkbox" className="accent-[var(--accent)]" checked={heldOnly} onChange={(e) => setHeldOnly(e.target.checked)} />
+          {t('admin.perm.heldOnly')}
+        </label>
+        <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: visibleCount, total: permissions.length })}</span>
+        {canEdit && <button className="ml-auto h-8 px-3 bg-[var(--accent)] text-white text-sm disabled:opacity-50" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
       </div>
 
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
@@ -175,13 +199,15 @@ export function PermissionsManager() {
       {isAdminRole && <div className="text-sm text-[var(--text-dim)]">{t('admin.perm.adminRoleNote')}</div>}
       {holdsEverything && !isAdminRole && <div className="text-sm text-[var(--warn)]">{t('admin.perm.holdsEverything')}</div>}
 
-      {grouped.map(([group, perms]) => {
-        const held = perms.filter(p => assignedIds.includes(p.id)).length
+      {visible.map(([group, perms]) => {
+        // The count is of the whole group, not of the rows the search left.
+        const all = grouped.find(([g]) => g === group)?.[1] ?? perms
+        const held = all.filter(p => assignedIds.includes(p.id)).length
         return (
           <fieldset key={group} className="border border-[var(--border)] p-2">
             <legend className="px-1 text-sm font-semibold">
               {group === 'Custom' ? t('admin.perm.customGroup') : group}
-              <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{t('admin.perm.heldCount', { held, total: perms.length })}</span>
+              <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{t('admin.perm.heldCount', { held, total: all.length })}</span>
             </legend>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
               {perms.map(p => {
@@ -210,6 +236,9 @@ export function PermissionsManager() {
       })}
       {permissions.length === 0 && (
         <div className="text-sm text-[var(--text-dim)]">{t('admin.noPermissions')}</div>
+      )}
+      {permissions.length > 0 && visibleCount === 0 && (
+        <div className="text-sm text-[var(--text-dim)]">{t('admin.perm.noMatch')}</div>
       )}
     </div>
   )

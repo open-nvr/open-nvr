@@ -34,6 +34,9 @@ import { Modal } from '../../components/Modal'
 import { Button } from '../../components/ui'
 import { CameraThumb } from '../../components/live/CameraThumb'
 import { useTranslation } from '../../i18n'
+import { Pagination } from '../../components/ui/Pagination'
+import { SearchBox } from '../../components/ui/SearchBox'
+import { useClientPager } from '../../hooks/useClientPager'
 
 type Group = {
   id: number
@@ -64,6 +67,15 @@ export function CameraGroupsManager() {
   const [cams, setCams] = useState<Cam[]>([])
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
+  // Search matches a group by its name, description or any camera in it.
+  const [search, setSearch] = useState('')
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const all = groups ?? []
+    return q ? all.filter((g) => [g.name, g.description ?? '', ...g.cameras.map((c) => c.name)]
+      .some((v) => v.toLowerCase().includes(q))) : all
+  }, [groups, search])
+  const pager = useClientPager(filtered, 20)
 
   const load = async () => {
     try {
@@ -100,17 +112,19 @@ export function CameraGroupsManager() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-sm" data-testid="camera-groups">
-      <div className="flex shrink-0 items-center gap-2">
-        <p className="text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</p>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 basis-64 text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</p>
+        <SearchBox className="w-56 max-sm:w-full" value={search} onChange={(v) => { setSearch(v); pager.reset() }}
+          placeholder={t('cameraGroups.searchGroups')} testId="camera-group-list-search" />
         {canEdit && (
-          <Button variant="primary" className="ml-auto shrink-0" onClick={() => setDraft({ name: '', description: '', cameraIds: new Set() })} data-testid="camera-group-add">
+          <Button variant="primary" className="shrink-0" onClick={() => setDraft({ name: '', description: '', cameraIds: new Set() })} data-testid="camera-group-add">
             <Plus size={16} /> {t('cameraGroups.add')}
           </Button>
         )}
       </div>
       {error && <div className="shrink-0 p-2 border border-[var(--danger)] text-[var(--danger)]">{error}</div>}
       <div className="min-h-[200px] flex-1 overflow-auto border border-[var(--border)]">
-        <table className="w-full">
+        <table className="w-full min-w-[36rem]">
           <thead className="sticky top-0 z-10 bg-[var(--panel-2)] text-left">
             <tr>
               <th className="p-2">{t('cameraGroups.name')}</th>
@@ -123,7 +137,7 @@ export function CameraGroupsManager() {
           <tbody>
             {groups === null ? (
               <tr><td colSpan={5} className="p-3 text-[var(--text-dim)]">{t('userPerms.loading')}</td></tr>
-            ) : groups.map((g) => (
+            ) : pager.slice.map((g) => (
               <tr key={g.id} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]" data-testid={`camera-group-${g.id}`}>
                 <td className="p-2">
                   <span className="inline-flex items-center gap-2 font-medium">
@@ -154,9 +168,17 @@ export function CameraGroupsManager() {
                 </td>
               </tr>
             ))}
+            {groups !== null && filtered.length === 0 && (
+              <tr><td colSpan={5} className="p-3 text-center text-[var(--text-dim)]">{t('access.noMatch')}</td></tr>
+            )}
           </tbody>
         </table>
       </div>
+      <Pagination
+        className="shrink-0 border border-[var(--border)] bg-[var(--panel-2)]"
+        {...pager.props} pageSizeOptions={[10, 20, 50]}
+        label={t('cameraGroups.groupsNoun')}
+      />
       {draft && (
         <GroupEditor
           draft={draft}
