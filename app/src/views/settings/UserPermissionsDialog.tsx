@@ -16,6 +16,7 @@ import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useTranslation } from '../../i18n'
 import { pendingChanges, type OverrideWord, type PermissionRow } from '../../lib/permissionOverrides'
+import { isShownPermission } from '../../lib/hiddenFeatures'
 
 type Props = {
   user: { id: number; username: string }
@@ -62,7 +63,7 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
   const ownCount = useMemo(() => (rows ?? []).filter((r) => r.override !== 'inherit').length, [rows])
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase()
-    return (rows ?? []).filter((r) => (!onlyOwn || isOwn(r)) && (!q || r.name.toLowerCase().includes(q)
+    return (rows ?? []).filter((r) => isShownPermission(r) && (!onlyOwn || isOwn(r)) && (!q || r.name.toLowerCase().includes(q)
       || (r.description ?? '').toLowerCase().includes(q)))
   }, [rows, filter, onlyOwn, isOwn])
 

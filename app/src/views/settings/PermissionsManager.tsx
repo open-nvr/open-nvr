@@ -26,6 +26,7 @@ import { useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
 import { SearchBox } from '../../components/ui/SearchBox'
 import { EnforcementChanges } from './EnforcementChanges'
+import { isShownPermission } from '../../lib/hiddenFeatures'
 
 type Role = { id: number; name: string; description?: string }
 // group, label and kind come from the server's permission catalogue
@@ -85,7 +86,7 @@ export function PermissionsManager() {
   const canEdit = hasPermission('permissions.manage')
 
   const selectedRole = useMemo(() => roles.find(r => r.id === selectedRoleId) || null, [roles, selectedRoleId])
-  const grouped = useMemo(() => groupPermissions(permissions), [permissions])
+  const grouped = useMemo(() => groupPermissions(permissions.filter(isShownPermission)), [permissions])
   // Search narrows the catalogue to the rows that match by label, name,
   // description or group; "held only" shows what the role has now.
   const [query, setQuery] = useState('')
@@ -100,6 +101,8 @@ export function PermissionsManager() {
       .filter(([, perms]) => perms.length > 0)
   }, [grouped, query, heldOnly, assignedIds])
   const visibleCount = visible.reduce((n, [, perms]) => n + perms.length, 0)
+  // Out of the permissions this page offers (hidden features left out).
+  const shownTotal = grouped.reduce((n, [, perms]) => n + perms.length, 0)
   const wildcardId = permissions.find(p => p.name === WILDCARD)?.id
   const holdsEverything = wildcardId !== undefined && assignedIds.includes(wildcardId)
   const isAdminRole = selectedRole?.name === ADMIN_ROLE
@@ -187,7 +190,7 @@ export function PermissionsManager() {
           <input type="checkbox" className="accent-[var(--accent)]" checked={heldOnly} onChange={(e) => setHeldOnly(e.target.checked)} />
           {t('admin.perm.heldOnly')}
         </label>
-        <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: visibleCount, total: permissions.length })}</span>
+        <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: visibleCount, total: shownTotal })}</span>
         {canEdit && <button className="ml-auto h-8 px-3 bg-[var(--accent)] text-white text-sm disabled:opacity-50" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
       </div>
 
