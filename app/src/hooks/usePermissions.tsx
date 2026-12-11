@@ -219,6 +219,12 @@ export function useRecordingsViewDenied(): boolean {
   return useKnownMissing('recordings.view')
 }
 
+/** Downloading a clip also needs recordings.export: a role can be allowed
+ *  to watch footage but not to take a copy away. */
+export function useRecordingsExportDenied(): boolean {
+  return useKnownMissing('recordings.export')
+}
+
 /** True when the account lacks alerts.sound (#1154 step 5): an
  *  administrator silenced it, or its role does not give alarm sounds. The
  *  alerts still show. Unknown (loading, error) reads as allowed. */
