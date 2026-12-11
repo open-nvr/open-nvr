@@ -195,7 +195,9 @@ select:not([multiple], [size]) {
   color: #fff;
   border-color: transparent;
 }
-.btn-primary:hover { filter: brightness(0.95); }
+/* Same specificity as .btn:hover and later, so it wins: a button with both
+   classes kept white text on the grey .btn hover background and vanished. */
+.btn-primary:hover { background: var(--accent); filter: brightness(0.92); }
 .btn-primary:disabled { opacity: 0.6; }
 
 .btn-outline {
