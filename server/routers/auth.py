@@ -38,6 +38,7 @@ from core.auth import (
     get_current_active_user,
     get_mfa_provisioning_uri,
     get_password_hash,
+    lockout_reached,
     mfa_enrolment_pending,
 )
 from core.config import settings
@@ -714,7 +715,7 @@ async def login_with_json(
 
             max_attempts, lockout_mins = get_lockout_policy(db)
 
-            if user.failed_login_attempts >= max_attempts:
+            if lockout_reached(user.failed_login_attempts, max_attempts):
                 user.locked_until = datetime.now(UTC) + timedelta(minutes=lockout_mins)
                 user.failed_login_attempts = 0
 
@@ -740,7 +741,9 @@ async def login_with_json(
                     detail=build_account_locked_detail(user.locked_until),
                 )
 
-            remaining_attempts = max(0, max_attempts - user.failed_login_attempts)
+            # No count to show when lockout is off.
+            remaining_attempts = (max(0, max_attempts - user.failed_login_attempts)
+                                  if max_attempts > 0 else None)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=build_invalid_credentials_detail(
