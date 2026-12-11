@@ -247,7 +247,18 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$DIGEST"
-          cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
+          # Sigstore's transparency log has spells of refusing entries, and
+          # cosign gives up within seconds: an already pushed image then
+          # turned the whole run red (2026-12-11). Wait it out instead.
+          for attempt in 1 2 3 4 5; do
+            cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}" && break
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::cosign sign failed 5 times; the image is pushed but unsigned"
+              exit 1
+            fi
+            echo "::warning::cosign sign failed (attempt $attempt of 5); retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
           echo "signed ghcr.io/open-nvr/detect-pipeline@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
 
       # A branch push built with ``push: true`` and no ``load``: fetch the
@@ -359,7 +370,18 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$DIGEST"
-          cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
+          # Sigstore's transparency log has spells of refusing entries, and
+          # cosign gives up within seconds: an already pushed image then
+          # turned the whole run red (2026-12-11). Wait it out instead.
+          for attempt in 1 2 3 4 5; do
+            cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}" && break
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::cosign sign failed 5 times; the image is pushed but unsigned"
+              exit 1
+            fi
+            echo "::warning::cosign sign failed (attempt $attempt of 5); retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
           echo "signed ghcr.io/open-nvr/detect-pipeline@${DIGEST} (intel)" >> "$GITHUB_STEP_SUMMARY"
       # A branch push built with ``push: true`` and no ``load``: fetch the
       # image it just pushed (by digest) for the smoke test below.
@@ -483,7 +505,18 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$DIGEST"
-          cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}"
+          # Sigstore's transparency log has spells of refusing entries, and
+          # cosign gives up within seconds: an already pushed image then
+          # turned the whole run red (2026-12-11). Wait it out instead.
+          for attempt in 1 2 3 4 5; do
+            cosign sign --yes "ghcr.io/open-nvr/detect-pipeline@${DIGEST}" && break
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::cosign sign failed 5 times; the image is pushed but unsigned"
+              exit 1
+            fi
+            echo "::warning::cosign sign failed (attempt $attempt of 5); retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
           echo "signed ghcr.io/open-nvr/detect-pipeline@${DIGEST} (qualcomm)" >> "$GITHUB_STEP_SUMMARY"
       # The runner has no Hexagon DSP, and the image is arm64 (run under QEMU
       # via buildx's binfmt), so this proves the flavour is *wired*: the QNN
