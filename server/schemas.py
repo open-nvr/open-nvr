@@ -47,26 +47,12 @@ class RoleBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=50)
     description: str | None = None
 
-    @field_validator("name", "description")
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
-
 
 class PermissionBase(BaseModel):
     """Base permission schema with common fields."""
 
     name: str = Field(..., min_length=1, max_length=100)
     description: str | None = None
-
-    @field_validator("name", "description")
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
 
 
 class UserBase(BaseModel):
@@ -77,13 +63,6 @@ class UserBase(BaseModel):
     first_name: str | None = Field(None, max_length=50)
     last_name: str | None = Field(None, max_length=50)
     is_active: bool = True
-
-    @field_validator("username", "first_name", "last_name")
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
 
 
 class CameraBase(BaseModel):
@@ -121,21 +100,6 @@ class CameraBase(BaseModel):
     @classmethod
     def _null_source_means_rtsp(cls, v: str | None) -> str:
         return v or "rtsp"
-
-    @field_validator(
-        "name",
-        "description",
-        "location",
-        "vlan",
-        "manufacturer",
-        "model",
-        "firmware_version",
-    )
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
 
     @field_validator("display_aspect_ratio")
     @classmethod
@@ -194,17 +158,39 @@ class RecordingBase(BaseModel):
 class RoleCreate(RoleBase):
     """Schema for creating a new role."""
 
-    pass
+    # Escaped on the way IN only. The response models share the base class,
+    # and escaping there too sent "person's" out as "person&#x27;s" (and
+    # "&" as "&amp;"): the dashboard renders text, it does not parse HTML.
+    @field_validator("name", "description")
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
 
 class PermissionCreate(PermissionBase):
     """Schema for creating a new permission."""
 
-    pass
+    # Input only, as RoleCreate.
+    @field_validator("name", "description")
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
 
 class UserCreate(UserBase):
     """Schema for creating a new user."""
+
+    # Input only, as RoleCreate.
+    @field_validator("username", "first_name", "last_name")
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
     password: str = Field(..., min_length=8)
     role_id: int
@@ -258,6 +244,22 @@ class UserRegister(BaseModel):
 
 class CameraCreate(CameraBase):
     """Schema for creating a new camera."""
+
+    # Input only, as RoleCreate.
+    @field_validator(
+        "name",
+        "description",
+        "location",
+        "vlan",
+        "manufacturer",
+        "model",
+        "firmware_version",
+    )
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
     password: str | None = Field(None, max_length=255)
 
@@ -668,8 +670,9 @@ class RolePermissionsSet(BaseModel):
 
 
 class CameraPermissionEntry(BaseModel):
-    """One row of ``GET /cameras/{id}/permissions``: a grant, or the
-    owner (who holds every right implicitly)."""
+    """One row of ``GET /cameras/{id}/permissions``: a grant.
+    ``is_owner`` marks the person who added the camera; their access is
+    this grant like anyone else's."""
 
     user_id: int
     username: str | None = None
@@ -806,6 +809,9 @@ class MfaAdminFactorPatch(BaseModel):
 # Response schemas
 class RoleResponse(RoleBase):
     id: int
+    #: Set for the built-in roles (admin, operator, viewer): stable across
+    #: renames, and such a role cannot be deleted.
+    key: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
 
@@ -817,9 +823,24 @@ class PermissionResponse(PermissionBase):
     id: int
     created_at: datetime
     updated_at: datetime | None = None
+    # From core.permission_catalogue: where the dashboard lists it, what it
+    # is called, view/admin/wildcard (or "custom" for a row OpenNVR does
+    # not use), and whether OpenNVR defines it.
+    group: str = ""
+    label: str = ""
+    kind: str = ""
+    builtin: bool = False
 
     class Config:
         from_attributes = True
+
+    @model_validator(mode="after")
+    def _from_catalogue(self):
+        from core.permission_catalogue import describe
+
+        for key, value in describe(self.name).items():
+            setattr(self, key, value)
+        return self
 
 
 # Password policy schemas
@@ -874,6 +895,8 @@ class UserResponse(UserBase):
     # second factor (services.mfa_policy).
     mfa_required: bool = True
     auth_provider: str | None = None
+    # Linked to the site's identity provider (models.User.sso_linked).
+    sso_linked: bool = False
     # Whether this account's dashboard plays alarm sounds (visual alerts
     # always show): the account holds alerts.sound.
     alarm_sound_enabled: bool = True
@@ -1065,6 +1088,9 @@ class Token(BaseModel):
 class TokenData(BaseModel):
     username: str | None = None
     ver: int | None = None
+    # The sign-in this token belongs to (services.sessions); None on tokens
+    # from before sessions existed.
+    sid: str | None = None
 
 
 class UserLogin(BaseModel):
@@ -1145,6 +1171,10 @@ class SecuritySettingResponse(BaseModel):
 class UserList(BaseModel):
     users: list[UserResponse]
     total: int
+    # Single sign-on is on and maps provider groups to roles (or to
+    # superuser): a linked account's role then follows the provider at
+    # each sign-in, so the dashboard marks it as set by single sign-on.
+    sso_role_map: bool = False
 
 
 class CameraList(BaseModel):

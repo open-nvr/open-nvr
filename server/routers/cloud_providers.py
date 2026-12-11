@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_user
 from core.config import get_settings
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import CloudProviderCredential, CloudProviderModel, User
 from schemas import (
     CloudProviderCredentialCreate,
@@ -61,7 +62,7 @@ def get_quota_service():
 async def create_credential(
     credential_data: CloudProviderCredentialCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
     credential_service: CredentialVaultService = Depends(get_credential_service),
 ):
     """
@@ -93,7 +94,7 @@ async def create_credential(
 
 @router.get("/credentials", response_model=list[CloudProviderCredentialResponse])
 async def list_credentials(
-    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db), current_user: User = Depends(RequirePermission("cloud.manage"))
 ):
     """List all cloud provider credentials for the current user (tokens not returned)."""
     stmt = (
@@ -136,7 +137,7 @@ async def delete_credential(
 async def create_model_config(
     model_data: CloudProviderModelCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
 ):
     """
     Configure a cloud provider model for use.
@@ -190,7 +191,7 @@ async def create_model_config(
 
 @router.get("/models", response_model=list[CloudProviderModelResponse])
 async def list_model_configs(
-    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db), current_user: User = Depends(RequirePermission("cloud.manage"))
 ):
     """List all configured cloud provider models for the current user."""
     stmt = (
@@ -207,7 +208,7 @@ async def list_model_configs(
 async def get_model_config(
     model_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
 ):
     """Get details of a specific model configuration."""
     stmt = select(CloudProviderModel).where(
@@ -251,7 +252,7 @@ async def delete_model_config(
 async def get_quota_usage(
     provider: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
     quota_service: TenantQuotaService = Depends(get_quota_service),
 ):
     """Get current quota usage and limits for a provider."""
@@ -273,7 +274,7 @@ async def update_quota(
     provider: str,
     quota_update: TenantQuotaUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
     quota_service: TenantQuotaService = Depends(get_quota_service),
 ):
     """

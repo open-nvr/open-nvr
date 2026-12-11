@@ -60,6 +60,13 @@ export const authService = {
   forgotPassword: (email: string) => api.post('/api/v1/auth/forgot', { email }),
   resetPassword: (token: string, password: string) => api.post('/api/v1/auth/reset', { token, password }),
   oidcExchange: (code: string) => api.post('/api/v1/auth/oidc/exchange', { code }),
+  // Single sign-in: finish a sign-in that stopped because the account is
+  // signed in elsewhere, signing that session out; and the site policy.
+  sessionTakeover: (takeoverToken: string) =>
+    api.post('/api/v1/auth/session-takeover', { takeover_token: takeoverToken }),
+  getSingleSessionPolicy: () => api.get('/api/v1/auth-settings/single-session'),
+  setSingleSessionPolicy: (policy: { mode: 'off' | 'newest_wins' | 'ask'; role_ids: number[] }) =>
+    api.put('/api/v1/auth-settings/single-session', policy),
   myPermissions: () => api.get('/api/v1/users/me/permissions'),
   mfaSetup: (responseType: 'json' | 'text' | 'blob' = 'json') =>
     api.post('/api/v1/auth/mfa/setup', '', { responseType }),
@@ -84,6 +91,7 @@ export const authService = {
   // An account without MFA confirms sensitive actions with its password:
   // the answer's token goes in X-MFA-Code as "pw:<token>".
   passwordStepUp: (password: string) => api.post('/api/v1/auth/mfa/step-up', { password }),
-  logout: () => api.post('/api/v1/auth/logout', ''),
+  // Ends this sign-in server-side; everywhere ends all of the account's.
+  logout: (body?: { everywhere: boolean }) => api.post('/api/v1/auth/logout', body ?? {}),
   refreshToken: (refresh_token: string) => api.post('/api/v1/auth/refresh', { refresh_token }),
 }

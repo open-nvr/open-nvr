@@ -58,6 +58,8 @@ def _view(row: ApiToken) -> dict:
         "last_used_at": row.last_used_at,
         "last_used_ip": row.last_used_ip,
         "revoked_at": row.revoked_at,
+        "suspended_at": row.suspended_at,
+        "suspended_reason": row.suspended_reason,
     }
 
 
@@ -153,6 +155,37 @@ async def revoke_token(
             db, request, action="api_token.revoke", user_id=current_user.id,
             entity_type="api_token", entity_id=row.id,
             details={"name": row.name, "prefix": row.prefix},
+        )
+    return _view(row)
+
+
+@router.post("/{token_id}/resume")
+async def resume_token(
+    token_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user=Depends(_manage),
+):
+    """Turn a suspended token back on (RBAC plan D17). Only its owner,
+    signed in (not with a token), and only after an administrator's reset
+    suspended it: the person holding the new credentials vouches for it."""
+    if api_tokens.is_token_principal(current_user):
+        raise HTTPException(status_code=401, detail="Sign in to resume a token")
+    row = db.query(ApiToken).filter(ApiToken.id == token_id).first()
+    if row is None or row.owner_user_id != current_user.id or row.parent_id is not None:
+        raise HTTPException(status_code=404, detail="Token not found")
+    if row.revoked_at is not None:
+        raise HTTPException(status_code=409, detail="A revoked token cannot be resumed")
+    if row.suspended_at is not None:
+        reason = row.suspended_reason
+        row.suspended_at = None
+        row.suspended_reason = None
+        db.commit()
+        api_tokens.invalidate_caches()
+        audit_request(
+            db, request, action="api_token.resume", user_id=current_user.id,
+            entity_type="api_token", entity_id=row.id,
+            details={"name": row.name, "prefix": row.prefix, "reason": reason},
         )
     return _view(row)
 

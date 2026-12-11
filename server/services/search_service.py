@@ -92,8 +92,19 @@ from sqlalchemy.orm import aliased
 from models import EventText, TimelineEvent, VisitDescriptor
 from services.timeline_service import _events_query
 
-__all__ = ["SearchHit", "SearchPage", "search_events", "search_page",
-           "count_search_events", "FTS_EXPR", "RRF_K"]
+__all__ = [
+    "COUNT_CAP",
+    "FTS_EXPR",
+    "RRF_K",
+    "CountResult",
+    "SearchHit",
+    "SearchPage",
+    "count_search_events",
+    "count_search_events_capped",
+    "count_search_events_exact",
+    "search_events",
+    "search_page",
+]
 
 #: MUST match migration c1d2e3f4a5b6's index expression exactly.
 FTS_EXPR = (
@@ -455,6 +466,119 @@ def count_search_events(
     return _base(
         db, filters=filters, labels=labels, camera_ids=camera_ids, text=text, attrs=attrs
     ).count()
+
+
+# ── counting that does not grow with the site (#1220) ─────────────────
+#
+# An exact count reads every matching row, so its cost grows with the
+# store: on a live site with 758k visits a count of "person" took 240 ms
+# warm, and an empty search runs up to six of them. Counting stops at
+# COUNT_CAP instead (28 ms for 100k there). Past the cap the planner's
+# own row estimate is reported where it can be trusted (it was 0.03% off
+# on that query) and "more than COUNT_CAP" where it cannot. The caller
+# can still ask for the exact figure: see count_search_events_exact.
+
+#: Exact up to here; an estimate or a lower bound past it.
+COUNT_CAP = 100_000
+
+KIND_EXACT = "exact"
+KIND_ESTIMATE = "estimate"
+KIND_LOWER_BOUND = "lower_bound"
+
+#: Filters whose selectivity the planner estimates from column statistics
+#: alone: class, camera, time window, source. Words (full-text), claims
+#: (EXISTS subqueries), plates (pattern match), zones and people counts
+#: are not, and an estimate built on them can be off by orders of
+#: magnitude. Those report a lower bound rather than a wrong number.
+_UNESTIMABLE_FILTERS = ("plate", "has_plate", "zone_id", "min_people", "has_descriptor",
+                        "attrs")
+
+
+@dataclass(frozen=True)
+class CountResult:
+    """How many visits matched, and how much that number can be trusted.
+
+    ``kind`` is :data:`KIND_EXACT`, :data:`KIND_ESTIMATE` (``value`` is
+    the planner's estimate, above the cap) or :data:`KIND_LOWER_BOUND`
+    (``value`` is the cap: there are more than that many)."""
+
+    value: int
+    kind: str = KIND_EXACT
+
+    @property
+    def exact(self) -> bool:
+        return self.kind == KIND_EXACT
+
+
+def _estimable(*, text: str, attrs, filters: dict[str, Any]) -> bool:
+    if text or attrs:
+        return False
+    return not any(filters.get(k) for k in _UNESTIMABLE_FILTERS)
+
+
+def _planner_estimate(db, query) -> int | None:
+    """The planner's row estimate for ``query``, read from EXPLAIN. Costs
+    a plan, not a scan. ``None`` when it cannot be had."""
+    try:
+        stmt = query.with_entities(TimelineEvent.id).statement
+        compiled = stmt.compile(dialect=db.get_bind().dialect,
+                                compile_kwargs={"render_postcompile": True})
+        plan = db.connection().exec_driver_sql(
+            "EXPLAIN (FORMAT JSON) " + str(compiled), compiled.params).scalar()
+        if isinstance(plan, str):
+            import json
+            plan = json.loads(plan)
+        return int(plan[0]["Plan"]["Plan Rows"])
+    except Exception:  # noqa: BLE001 — an estimate is a nicety, never an error
+        return None
+
+
+def count_search_events_capped(
+    db,
+    *,
+    labels: list[str] | None = None,
+    camera_ids: list[int] | None = None,
+    text: str = "",
+    attrs: list[tuple[str, str]] | None = None,
+    cap: int | None = None,
+    **filters: Any,
+) -> CountResult:
+    """:func:`count_search_events`, but the scan stops after ``cap`` rows
+    (default :data:`COUNT_CAP`), so its cost does not grow with the store.
+
+    At or below the cap the count is exact. Above it: the planner's
+    estimate when every filter is one it estimates well (and the estimate
+    is above the cap, i.e. consistent with what was just counted),
+    otherwise a lower bound of ``cap``."""
+    cap = COUNT_CAP if cap is None else max(1, int(cap))
+    base = _base(db, filters=filters, labels=labels, camera_ids=camera_ids, text=text,
+                 attrs=attrs)
+    limited = base.with_entities(TimelineEvent.id).limit(cap + 1).subquery()
+    seen = int(db.query(func.count()).select_from(limited).scalar() or 0)
+    if seen <= cap:
+        return CountResult(seen, KIND_EXACT)
+    if _is_postgres(db) and _estimable(text=text, attrs=attrs, filters=filters):
+        estimate = _planner_estimate(db, base)
+        if estimate is not None and estimate > cap:
+            return CountResult(estimate, KIND_ESTIMATE)
+    return CountResult(cap, KIND_LOWER_BOUND)
+
+
+#: How long an asked-for exact count may run before it gives up.
+EXACT_COUNT_TIMEOUT_S = 30
+
+
+def count_search_events_exact(db, *, timeout_s: float = EXACT_COUNT_TIMEOUT_S,
+                              **kwargs: Any) -> int:
+    """The full exact count, bounded by a statement timeout on Postgres.
+
+    Raises when the timeout fires; the caller decides what to show. The
+    timeout is SET LOCAL, so it ends with this transaction and never
+    leaks onto the pooled connection. Parallel workers are left to the
+    planner: this is the one count that should use them."""
+    if _is_postgres(db):
+        db.execute(sql_text(f"SET LOCAL statement_timeout = {int(timeout_s * 1000)}"))
+    return count_search_events(db, **kwargs)
 
 
 # ── two arms, fused ──────────────────────────────────────────────────

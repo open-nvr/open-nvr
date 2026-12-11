@@ -32,10 +32,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import Date, cast, func
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db
 from core.logging_config import main_logger
+from core.permissions import RequirePermission
 from models import AuditLog, Camera, Recording, User
+from services.audit_redact import redact_text
 from services.camera_scope import in_scope, scope_query, visible_camera_ids
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
@@ -44,7 +45,7 @@ router = APIRouter(prefix="/compliance", tags=["compliance"])
 @router.get("/security-check")
 async def get_security_check(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(RequirePermission("compliance.view")),
 ):
     """Lite, local §889 / security posture check computed from the camera
     inventory OpenNVR already has (no scanning, nothing leaves the box). Flags
@@ -70,7 +71,7 @@ async def get_security_check(
 @router.get("/summary")
 async def get_compliance_summary(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(RequirePermission("compliance.view")),
 ):
     """
     Get overall compliance summary including:
@@ -251,7 +252,7 @@ async def get_recording_coverage(
     days: int = Query(30, ge=1, le=90, description="Number of days to analyze"),
     camera_id: int | None = Query(None, description="Filter by specific camera ID"),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(RequirePermission("compliance.view")),
 ):
     """
     Get per-camera recording coverage for the last N days.
@@ -333,9 +334,9 @@ async def get_access_audit(
     ),
     days: int = Query(7, ge=1, le=90, description="Number of days to look back"),
     db: Session = Depends(get_db),
-    # Who did what, from where, across every user: the audit log's own
-    # router is superuser-only, and this view of it is too.
-    current_user=Depends(get_current_superuser),
+    # Who did what, from where, across every user: a slice of the audit
+    # log, so it needs what the audit log needs (RBAC P3).
+    current_user=Depends(RequirePermission("audit.view")),
 ):
     """
     Get recent camera access audit logs.
@@ -398,7 +399,9 @@ async def get_access_audit(
                     "action": row.action,
                     "entity_type": row.entity_type,
                     "entity_id": row.entity_id,
-                    "details": row.details,
+                    # Credentials some rows hold are masked (RBAC P3).
+                    "details": row.details if current_user.is_superuser
+                    else redact_text(row.details),
                     "ip": row.ip,
                     "user_id": row.user_id,
                     "username": row.username,
@@ -419,7 +422,7 @@ async def get_access_audit(
 async def export_compliance_csv(
     days: int = Query(30, ge=1, le=90, description="Days of coverage to export"),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),  # Only admins can export
+    current_user=Depends(RequirePermission("compliance.view")),
 ):
     """
     Export compliance data as CSV file.
@@ -453,6 +456,10 @@ async def export_compliance_csv(
                 cast(Recording.start_time, Date),
             )
             .order_by(Camera.id, cast(Recording.start_time, Date))
+        )
+        # The export covers the cameras the caller may see, as the page does.
+        coverage_query = scope_query(
+            coverage_query, Camera.id, visible_camera_ids(db, current_user)
         )
 
         results = coverage_query.all()

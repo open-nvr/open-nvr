@@ -22,6 +22,7 @@ import { Badge, Button, ErrorCard, Skeleton } from '../../components/ui'
 import { apiService } from '../../lib/apiService'
 import { useDateFormat, useTranslation, type DateFormatters } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { usePermissions } from '../../hooks/usePermissions'
 
 type Device = {
   id: number
@@ -73,6 +74,9 @@ const STATUS_BADGE: Record<string, 'success' | 'warning' | 'destructive'> = {
  * only serves an OpenNVR-signed token, which a blocked device cannot obtain.
  */
 export function DeviceFirewall() {
+  // Seeing devices needs network.view; changing them network.manage (RBAC P3).
+  const { hasPermission } = usePermissions()
+  const canManage = hasPermission('network.manage')
   const fmt = useDateFormat()
   const { showSuccess, showError } = useSnackbar()
   const { t } = useTranslation()
@@ -158,7 +162,7 @@ export function DeviceFirewall() {
         </div>
         <Button
           variant={active ? 'outline' : 'primary'}
-          disabled={busy === 'toggle'}
+          disabled={!canManage || busy === 'toggle'}
           onClick={() => toggle(!active)}
         >
           {busy === 'toggle' ? 'Working…' : active ? 'Disable' : 'Enable'}
@@ -227,7 +231,7 @@ export function DeviceFirewall() {
                     {d.status !== 'approved' && (
                       <Button
                         variant="primary"
-                        disabled={busy === String(d.id)}
+                        disabled={!canManage || busy === String(d.id)}
                         onClick={() => act(() => apiService.approveDevice(d.id), String(d.id))}
                       >
                         Approve
@@ -235,7 +239,7 @@ export function DeviceFirewall() {
                     )}
                     {d.status !== 'blocked' && (
                       <Button
-                        disabled={busy === String(d.id)}
+                        disabled={!canManage || busy === String(d.id)}
                         onClick={async () => {
                           // Blocking the browser you are using locks you out,
                           // so this one asks first and says so.
@@ -252,7 +256,7 @@ export function DeviceFirewall() {
                       </Button>
                     )}
                     <Button
-                      disabled={busy === String(d.id)}
+                      disabled={!canManage || busy === String(d.id)}
                       onClick={async () => {
                         const ok = await confirm({
                           title: t('firewall.confirmForgetTitle'),

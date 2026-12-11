@@ -62,7 +62,7 @@ def fetch(base: str | None = None, *, timeout: float = 30.0) -> dict[str, str]:
     """The current list from GitHub or a mirror; a 404 means none withdrawn."""
     import httpx
 
-    from updater.source import GITHUB_RELEASES
+    from updater.source import ATTEMPTS, GITHUB_RELEASES, get
 
     if base is None or base.rstrip("/") == GITHUB_RELEASES:
         root = f"{GITHUB_RELEASES}/latest/download"
@@ -71,9 +71,9 @@ def fetch(base: str | None = None, *, timeout: float = 30.0) -> dict[str, str]:
     got = []
     for name in (NAME, SIGNATURE_NAME):
         try:
-            r = httpx.get(f"{root}/{name}", follow_redirects=True, timeout=timeout)
+            r = get(f"{root}/{name}", timeout=timeout)
         except httpx.HTTPError as exc:
-            raise ManifestError(f"could not fetch the revocation list: {exc}") from exc
+            raise ManifestError(f"could not fetch the revocation list after {ATTEMPTS} tries: {exc}") from exc
         if r.status_code == 404:
             if name == NAME:
                 return {}
