@@ -26,7 +26,7 @@ import { useTranslation } from '../../i18n'
 import { Modal } from '../../components/Modal'
 import { Switch } from '../../components/ui/Switch'
 import { InfoTip } from '../../components/ui/InfoTip'
-import { ChipPicker } from '../../components/ui/ChipPicker'
+import { UserRolesField } from './UserRolesField'
 import { UserMfaDialog } from './UserMfaDialog'
 import { UserPermissionsDialog } from './UserPermissionsDialog'
 import { UserCamerasDialog } from './UserCamerasDialog'
@@ -64,6 +64,10 @@ const isSsoOnly = (u: User) => u.auth_provider === 'oidc' && !u.mfa_enabled
 // identity provider and the site maps provider groups to roles, which
 // replaces the role at each sign-in (services/oidc.resolve_user).
 const roleFromSso = (u: User, siteMapsRoles: boolean) => siteMapsRoles && (!!u.sso_linked || u.auth_provider === 'oidc')
+// The form keeps the main role and the others apart, as the API does; the
+// dialogs show them as one list, the main role first.
+const formRoleIds = (f: UserForm) => (f.role_id ? [Number(f.role_id), ...(f.extra_role_ids ?? []).filter((id) => id !== Number(f.role_id))] : [])
+const withRoleIds = (f: UserForm, ids: number[]): UserForm => ({ ...f, role_id: ids[0] ?? 0, extra_role_ids: ids.slice(1) })
 
 type UserForm = {
   username: string
@@ -167,7 +171,10 @@ export function UsersManager() {
         is_active: true,
         is_superuser: !!form.is_superuser,
       }
-      await apiService.createUser(payload, form.is_superuser ? formMfaCode.trim() : undefined)
+      const { data: created } = await apiService.createUser(payload, form.is_superuser ? formMfaCode.trim() : undefined)
+      // Roles besides the main one have their own call.
+      const extra = (form.extra_role_ids ?? []).filter((id) => id !== Number(form.role_id))
+      if (extra.length && created?.id) await apiService.setUserExtraRoles(created.id, extra)
       setShowCreateDialog(false)
       resetForm()
       // refresh
@@ -388,12 +395,7 @@ export function UsersManager() {
                 <input type="password" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={8} />
                 <span className="text-[10px] text-[var(--text-dim)]">At least 8 characters, with an uppercase letter, a lowercase letter, and a number.</span>
               </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Role *</span>
-                <select className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.role_id} onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })} required>
-                  {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
-              </label>
+              <UserRolesField roles={roles} value={formRoleIds(form)} onChange={(ids) => setForm(withRoleIds(form, ids))} checkOverlap={!form.is_superuser} />
               {isSuper && <label className="flex items-center gap-2 mt-5 text-sm" title="A superuser holds every permission and sees every camera, regardless of role">
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_superuser} onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })} /> Superuser
               </label>}
@@ -407,7 +409,7 @@ export function UsersManager() {
           </div>
           <div className="flex items-center justify-end gap-2 p-4 border-t border-[var(--border)]">
             <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setShowCreateDialog(false); resetForm(); setError(null) }}>{t('admin.cancel')}</button>
-            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || (!!form.is_superuser && !stepUpReady(formMfaCode))}>{loading ? t('common.loading') : t('admin.createUser')}</button>
+            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || !form.role_id || (!!form.is_superuser && !stepUpReady(formMfaCode))}>{loading ? t('common.loading') : t('admin.createUser')}</button>
           </div>
         </form>
         </Modal>
@@ -445,31 +447,13 @@ export function UsersManager() {
                 <span className="text-xs text-[var(--text-dim)]">Last Name</span>
                 <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.last_name || ''} onChange={(e) => setForm({ ...form, last_name: e.target.value })} />
               </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Role *</span>
-                <select className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.role_id} onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })} required>
-                  {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
-                {editing && roleFromSso(editing, ssoRoleMap) && (
-                  <span className="text-xs text-[var(--warn)]" data-testid="user-role-sso-note">{t('admin.sso.roleNote')}</span>
-                )}
-              </label>
-              {!form.is_superuser && roles.length > 1 && (
-                <fieldset className="col-span-full flex flex-col gap-1" data-testid="user-extra-roles">
-                  <legend className="text-xs text-[var(--text-dim)]">{t('userRoles.extra')}</legend>
-                  <span className="text-[11px] text-[var(--text-dim)]">{t('userRoles.extraHelp')}</span>
-                  <ChipPicker
-                    options={roles.filter(r => r.id !== Number(form.role_id)).map(r => ({ id: r.id, label: r.name, hint: r.description || undefined }))}
-                    value={(form.extra_role_ids ?? []).filter(id => id !== Number(form.role_id))}
-                    onChange={(ids) => setForm({ ...form, extra_role_ids: ids })}
-                    placeholder={t('userRoles.addPlaceholder')}
-                    noMatch={t('userRoles.noMatch')}
-                    emptyText={t('userRoles.none')}
-                    removeLabel={(role) => t('userRoles.remove', { role })}
-                    testId="user-extra-roles-picker"
-                  />
-                </fieldset>
-              )}
+              <UserRolesField
+                roles={roles}
+                value={formRoleIds(form)}
+                onChange={(ids) => setForm(withRoleIds(form, ids))}
+                ssoSetsMain={roleFromSso(editing, ssoRoleMap)}
+                checkOverlap={!form.is_superuser}
+              />
               <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot deactivate your own account' : !editing.is_active ? 'Use the Activate button to reactivate (requires MFA code)' : undefined}>
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} disabled={me?.id === editing.id || !editing.is_active} /> Active
               </label>
@@ -490,7 +474,7 @@ export function UsersManager() {
           </div>
           <div className="flex items-center justify-end gap-2 p-4 border-t border-[var(--border)]">
             <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setShowEditDialog(false); setEditing(null); resetForm(); setError(null) }}>{t('admin.cancel')}</button>
-            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || ((!!form.is_superuser !== !!editing.is_superuser || !!form.password) && !stepUpReady(formMfaCode))}>{loading ? t('common.loading') : t('admin.updateUser')}</button>
+            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || !form.role_id || ((!!form.is_superuser !== !!editing.is_superuser || !!form.password) && !stepUpReady(formMfaCode))}>{loading ? t('common.loading') : t('admin.updateUser')}</button>
           </div>
         </form>
         </Modal>
@@ -606,22 +590,30 @@ export function UsersManager() {
                 <td className="p-2 whitespace-nowrap">{u.username}</td>
                 <td className="p-2 whitespace-nowrap">{u.email}</td>
                 <td className="p-2">
-                  {roles.find(r => r.id === u.role_id)?.name ?? u.role_id}
-                  {(u.extra_role_ids?.length ?? 0) > 0 && (
-                    <span className="inline-flex flex-wrap gap-1 ml-1.5 align-middle" data-testid={`user-extra-roles-${u.id}`}>
-                      {(u.extra_role_ids ?? []).map((id, i) => {
-                        const name = roles.find(r => r.id === id)?.name ?? u.extra_role_names?.[i] ?? String(id)
-                        const chip = 'inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--panel-2)] text-[var(--text)] border border-[var(--border)]'
-                        return canTouch(u) ? (
-                          <button key={id} type="button" className={`${chip} hover:border-[var(--accent)] cursor-pointer`} title={t('userRoles.chipHelp')} onClick={() => startEdit(u)}>
-                            + {name}
-                          </button>
-                        ) : (
-                          <span key={id} className={chip} title={t('userRoles.extra')}>+ {name}</span>
-                        )
-                      })}
+                  {/* Every role the user holds reads the same: plain names, comma-separated,
+                      each one opening the user's roles editor when this admin may edit them. */}
+                  {[
+                    { id: u.role_id, name: roles.find(r => r.id === u.role_id)?.name ?? String(u.role_id), extra: false },
+                    ...(u.extra_role_ids ?? []).map((id, i) => ({
+                      id,
+                      name: roles.find(r => r.id === id)?.name ?? u.extra_role_names?.[i] ?? String(id),
+                      extra: true,
+                    })),
+                  ].map((role, i) => (
+                    <span key={role.id} data-testid={role.extra ? `user-extra-role-${u.id}-${role.id}` : undefined}>
+                      {i > 0 && ', '}
+                      {canTouch(u) ? (
+                        <button
+                          type="button"
+                          className="hover:underline hover:text-[var(--accent)] cursor-pointer"
+                          title={t('userRoles.roleHelp')}
+                          onClick={() => startEdit(u)}
+                        >
+                          {role.name}
+                        </button>
+                      ) : role.name}
                     </span>
-                  )}
+                  ))}
                   {roleFromSso(u, ssoRoleMap) && (
                     <span
                       className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 border border-[var(--border)] text-[var(--text-dim)]"
@@ -634,7 +626,7 @@ export function UsersManager() {
                   {(u.permission_override_count ?? 0) > 0 && (
                     <button
                       type="button"
-                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--accent)]/15 text-[var(--text)] border border-transparent hover:border-[var(--accent)] cursor-pointer underline decoration-dotted underline-offset-2"
+                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--accent)]/15 text-[var(--text)] border border-transparent hover:border-[var(--accent)] cursor-pointer"
                       title={t('userPerms.badgeHelp')}
                       onClick={() => { setPermsOwnOnly(true); setPermsUser(u); setError(null) }}
                       data-testid={`user-overrides-${u.id}`}
