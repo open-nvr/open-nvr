@@ -16,16 +16,18 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useVirtualizer } from '@tanstack/react-virtual'
 import { apiService } from '../lib/apiService'
 import { useSystemAlerts, type SystemAlertEvent } from '../hooks/useCameraStatus'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { Alarms } from './Alarms'
 import { PageHeader } from '../components/ui'
 import { Tabs } from '../components/ui/Tabs'
+import { Pagination } from '../components/ui/Pagination'
+import { useClientPager } from '../hooks/useClientPager'
 import { extractApiError } from '../lib/apiError'
+import { usePermissions } from '../hooks/usePermissions'
 
 type EveAlert = any
 
@@ -38,6 +40,9 @@ export function AlertsIncidents() {
   const query = useQuery()
   const navigate = useNavigate()
   const { t } = useTranslation()
+  // The intrusion-detection tab needs network.view (RBAC P3).
+  const { hasPermission } = usePermissions()
+  const canSeeNetwork = hasPermission('network.view')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [items, setItems] = useState<EveAlert[]>([])
@@ -49,7 +54,7 @@ export function AlertsIncidents() {
   // operators mean by "alerts"; the IDS and system streams keep their
   // tabs.
   const source: 'alarms' | 'network' | 'system' =
-    raw === 'system' ? 'system' : raw === 'network' ? 'network' : 'alarms'
+    raw === 'system' ? 'system' : raw === 'network' && canSeeNetwork ? 'network' : 'alarms'
   const onlyAlerts = query.get('only_alerts') === '1' || query.get('only_alerts') === 'true'
   const severity = query.get('severity') // Suricata: 1=high, 2=med, 3=low
   const category = query.get('category')
@@ -138,7 +143,7 @@ export function AlertsIncidents() {
           <Tabs
             tabs={[
               { key: 'alarms', label: t('alerts.alarms') },
-              { key: 'network', label: t('alerts.network') },
+              ...(canSeeNetwork ? [{ key: 'network', label: t('alerts.network') }] : []),
               { key: 'system', label: t('alerts.system') },
             ]}
             active={source}
@@ -189,12 +194,18 @@ export function AlertsIncidents() {
         )}
       </div>
 
-      <div className="flex items-center justify-between text-xs text-[var(--text-dim)]">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-[var(--text-dim)]">
         <span>{t('alerts.showing', { count: items.length, suffix: items.length === 1 ? '' : 's' })}</span>
         {(severity || category) && <span>Active filters: {severity ? `severity=${severity}` : ''} {category ? `category=${category}` : ''}</span>}
       </div>
 
-      <VirtualAlertTable items={items} loading={loading} onCategoryClick={(c) => setParam('category', c)} />
+      {/* Keyed on the filters so a new filter starts back on page 1. */}
+      <AlertTable
+        key={`${onlyAlerts}|${severity ?? ''}|${category ?? ''}`}
+        items={items}
+        loading={loading}
+        onCategoryClick={(c) => setParam('category', c)}
+      />
       </>
       )}
     </div>
@@ -271,16 +282,18 @@ function SystemAlertsView() {
     [recentAlerts])
 
   const all = useMemo(() => [...liveRows, ...rows], [liveRows, rows])
+  // Up to 500 rows of history: page them so the page stays short.
+  const pager = useClientPager(all, 50)
 
   return (
     <div className="space-y-2">
       <div className="text-xs text-[var(--text-dim)]">
         {loading ? t('alerts.loading') : error ? <span className="text-[var(--danger)]">{error}</span> : t('alerts.showingSystem', { count: all.length, suffix: all.length === 1 ? '' : 's' })}
       </div>
-      <div className="overflow-auto border border-[var(--border)] bg-[var(--panel-2)] max-h-[calc(100vh-19rem)] min-h-48">
+      <div className="overflow-x-auto border border-[var(--border)] bg-[var(--panel-2)]">
         <table className="w-full text-xs min-w-[760px]">
           <thead>
-            <tr className="text-left text-[var(--text-dim)] bg-[var(--bg-2)] border-b border-[var(--border)] sticky top-0 z-10">
+            <tr className="text-left text-[var(--text-dim)] bg-[var(--bg-2)] border-b border-[var(--border)]">
               <th className="p-2 font-medium">{t('alerts.time')}</th>
               <th className="p-2 font-medium">{t('alerts.severity')}</th>
               <th className="p-2 font-medium">{t('alerts.type')}</th>
@@ -291,7 +304,7 @@ function SystemAlertsView() {
           <tbody>
             {all.length === 0 && !loading ? (
               <tr><td colSpan={5} className="text-center text-[var(--text-dim)] py-6">{t('alerts.noSystemAlerts')}</td></tr>
-            ) : all.map((r, i) => {
+            ) : pager.slice.map((r, i) => {
               const sev = SEVERITY_LABEL[r.severity] || SEVERITY_LABEL.info
               return (
                 <tr key={r.id} className={i % 2 === 0 ? 'bg-[var(--bg-2)]' : 'bg-[var(--panel)]'}>
@@ -309,29 +322,26 @@ function SystemAlertsView() {
           </tbody>
         </table>
       </div>
+      {all.length > 0 && (
+        <Pagination {...pager.props} pageSizeOptions={[25, 50, 100]} label={t('pager.events')} />
+      )}
     </div>
   )
 }
 
-// Suricata can return thousands of rows; render only the visible window.
+// Up to 5000 Suricata rows: render one page at a time rather than all.
 const GRID_COLS = 'grid grid-cols-[170px_90px_200px_minmax(240px,1fr)_160px_160px]'
-const ROW_HEIGHT = 33
 
-function VirtualAlertTable({ items, loading, onCategoryClick }: { items: EveAlert[]; loading: boolean; onCategoryClick: (category: string) => void }) {
+function AlertTable({ items, loading, onCategoryClick }: { items: EveAlert[]; loading: boolean; onCategoryClick: (category: string) => void }) {
   const fmt = useDateFormat()
   const { t } = useTranslation()
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const rowVirtualizer = useVirtualizer({
-    count: items.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 12,
-  })
+  const pager = useClientPager(items, 50)
 
   return (
-    <div ref={scrollRef} className="overflow-auto border border-[var(--border)] bg-[var(--panel-2)] max-h-[calc(100vh-19rem)] min-h-48">
+    <div className="space-y-2">
+    <div className="overflow-x-auto border border-[var(--border)] bg-[var(--panel-2)]">
       <div className="min-w-[1020px] text-xs">
-        <div className={`${GRID_COLS} sticky top-0 z-10 bg-[var(--bg-2)] text-[var(--text-dim)] border-b border-[var(--border)]`}>
+        <div className={`${GRID_COLS} bg-[var(--bg-2)] text-[var(--text-dim)] border-b border-[var(--border)]`}>
           <div className="p-2 font-medium">{t('alerts.time')}</div>
           <div className="p-2 font-medium">{t('alerts.severity')}</div>
           <div className="p-2 font-medium">{t('alerts.category')}</div>
@@ -342,14 +352,10 @@ function VirtualAlertTable({ items, loading, onCategoryClick }: { items: EveAler
         {items.length === 0 && !loading ? (
           <div className="text-center text-[var(--text-dim)] py-6">{t('alerts.noFilteredAlerts')}</div>
         ) : (
-          <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
-            {rowVirtualizer.getVirtualItems().map((vRow) => {
-              const e: any = items[vRow.index]
-              return (
+          pager.slice.map((e: any, i: number) => (
                 <div
-                  key={vRow.key}
-                  className={`${GRID_COLS} ${vRow.index % 2 === 0 ? 'bg-[var(--bg-2)]' : 'bg-[var(--panel)]'}`}
-                  style={{ position: 'absolute', top: 0, left: 0, right: 0, height: vRow.size, transform: `translateY(${vRow.start}px)` }}
+                  key={`${pager.props.page}-${i}`}
+                  className={`${GRID_COLS} ${i % 2 === 0 ? 'bg-[var(--bg-2)]' : 'bg-[var(--panel)]'}`}
                 >
                   <div className="p-2 whitespace-nowrap truncate">{e?.timestamp ? fmt.dateTime(String(e.timestamp).replace('+0000', '+00:00')) : '-'}</div>
                   <div className="p-2">
@@ -369,11 +375,13 @@ function VirtualAlertTable({ items, loading, onCategoryClick }: { items: EveAler
                   <div className="p-2 truncate" title={`${e?.src_ip || ''}${e?.src_port ? ':' + e.src_port : ''}`}>{e?.src_ip}{e?.src_port ? `:${e.src_port}` : ''}</div>
                   <div className="p-2 truncate" title={`${e?.dest_ip || e?.dst_ip || ''}${e?.dest_port ? ':' + e.dest_port : (e?.dst_port ? ':' + e.dst_port : '')}`}>{e?.dest_ip || e?.dst_ip}{e?.dest_port ? `:${e.dest_port}` : (e?.dst_port ? `:${e.dst_port}` : '')}</div>
                 </div>
-              )
-            })}
-          </div>
+          ))
         )}
       </div>
+    </div>
+    {items.length > 0 && (
+      <Pagination {...pager.props} pageSizeOptions={[25, 50, 100]} label={t('pager.alerts')} />
+    )}
     </div>
   )
 }

@@ -23,6 +23,7 @@
 import { Component, type ReactNode } from 'react'
 import { CircleAlert, RefreshCw } from 'lucide-react'
 import { useTranslation } from '../i18n'
+import { isChunkLoadError } from '../lib/staleChunk'
 
 type Props = { children: ReactNode; title?: string }
 type State = { error: Error | null }
@@ -43,8 +44,16 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('ErrorBoundary caught:', error, info.componentStack)
   }
 
+  // React.lazy caches a rejected import, so clearing the error re-throws the
+  // same stale-chunk failure: only a full reload picks up the new build.
+  private retry = () => {
+    if (isChunkLoadError(this.state.error)) window.location.reload()
+    else this.setState({ error: null })
+  }
+
   render() {
     if (!this.state.error) return this.props.children
+    const stale = isChunkLoadError(this.state.error)
     return (
       <div className="p-6">
         <div className="max-w-lg mx-auto border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] bg-[var(--panel-2)]">
@@ -54,14 +63,16 @@ export class ErrorBoundary extends Component<Props, State> {
           </div>
           <div className="p-4 space-y-3">
             <p className="text-sm text-[var(--text-dim)]">
-              This view crashed, but the rest of the app is still running. You can retry, or use the sidebar to go somewhere else.
+              {stale
+                ? 'OpenNVR was updated while this page was open. Reload to load the new version.'
+                : 'This view crashed, but the rest of the app is still running. You can retry, or use the sidebar to go somewhere else.'}
             </p>
             <pre className="text-xs text-[var(--danger)] bg-[var(--bg-2)] border border-[var(--border)] p-2 overflow-auto max-h-32">
               {this.state.error.message}
             </pre>
             <button
               className="inline-flex items-center gap-2 px-3 py-1.5 text-sm border border-[var(--border)] bg-[var(--panel)] hover:bg-[var(--panel-2)] text-[var(--text)]"
-              onClick={() => this.setState({ error: null })}
+              onClick={this.retry}
             >
               <RefreshCw size={14} /> <TryAgainLabel />
             </button>

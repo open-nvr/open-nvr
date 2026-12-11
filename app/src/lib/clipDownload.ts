@@ -23,10 +23,14 @@
 // comes from the media itself: every fragment's moof/traf/tfdt carries its
 // decode time from the clip start, so time / clip length is the share done.
 //
-// Where the bytes go: a file the user picked (File System Access API,
-// Chromium) is written as it arrives, so even a 4 h clip never sits in
-// memory. Elsewhere, short clips are collected and saved as a Blob; long
-// ones go to the browser's own download, without in-app progress.
+// Where the bytes go: one clip goes to a file the user picked (File System
+// Access API, Chromium), written as it arrives, so even a 4 h clip never
+// sits in memory. Several clips, and every clip in other browsers, go to
+// the browser's downloads: short ones are collected and saved as a Blob,
+// long ones are the browser's own download, without in-app progress.
+// Several clips used to ask for a folder instead, which made Chrome ask
+// "Allow this site to edit files in <folder>?": too alarming for a
+// download.
 
 /** Clips up to this long may be buffered in memory where no file can be picked. */
 export const MAX_BUFFERED_CLIP_SECONDS = 10 * 60
@@ -212,34 +216,28 @@ export function nativeDownload(url: string): void {
 
 type PickerWindow = Window & {
   showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<ClipSink>; name: string }>
-  showDirectoryPicker?: (o?: unknown) => Promise<{
-    getFileHandle(name: string, o: { create: boolean }): Promise<{ createWritable(): Promise<ClipSink> }>
-  }>
 }
 
 export const canPickFiles = () => typeof (window as PickerWindow).showSaveFilePicker === 'function'
 
 /**
  * Ask where to save, synchronously inside the click (pickers need the user
- * gesture): one file for one clip, a folder for several. Returns a factory
- * that opens a sink per file name, or null when the user cancelled or the
- * browser has no pickers.
+ * gesture). Only a single clip gets a Save dialog; several clips return
+ * 'unsupported' and go to the browser's downloads (see the top of this
+ * file). Returns a factory that opens a sink per file name, null when the
+ * user closed the dialog, or 'unsupported'.
  */
 export async function pickDestination(
   filenames: string[],
 ): Promise<((name: string) => Promise<ClipSink>) | null | 'unsupported'> {
   const w = window as PickerWindow
-  if (!w.showSaveFilePicker || !w.showDirectoryPicker) return 'unsupported'
+  if (!w.showSaveFilePicker || filenames.length !== 1) return 'unsupported'
   try {
-    if (filenames.length === 1) {
-      const handle = await w.showSaveFilePicker({
-        suggestedName: filenames[0],
-        types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }],
-      })
-      return () => handle.createWritable()
-    }
-    const dir = await w.showDirectoryPicker({ mode: 'readwrite' })
-    return async (name: string) => (await dir.getFileHandle(name, { create: true })).createWritable()
+    const handle = await w.showSaveFilePicker({
+      suggestedName: filenames[0],
+      types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }],
+    })
+    return () => handle.createWritable()
   } catch (e: any) {
     if (e?.name === 'AbortError') return null // the user closed the dialog
     return 'unsupported'

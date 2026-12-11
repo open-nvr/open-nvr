@@ -28,8 +28,8 @@ import json
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import SecuritySetting
 from schemas import CloudSettings
 from services.audit_service import write_audit_log
@@ -49,29 +49,54 @@ def _get_row(db: Session) -> SecuritySetting:
     return row
 
 
-@router.get("/settings")
-async def get_cloud_settings(
-    db: Session = Depends(get_db), current_user=Depends(get_current_superuser)
-):
+# The credentials in these settings (RBAC P3). Reads show them only to a
+# superuser; everyone else, and the audit log, sees a mask. A masked value
+# sent back means "unchanged".
+SECRET_FIELDS = (("streaming", "auth_token"), ("recording", "access_key"),
+                 ("recording", "secret_key"))
+SECRET_MASK = "********"
+
+
+def _masked(values: dict) -> dict:
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in values.items()}
+    for section, field in SECRET_FIELDS:
+        if (out.get(section) or {}).get(field):
+            out[section][field] = SECRET_MASK
+    return out
+
+
+def _stored(db: Session) -> CloudSettings:
     row = _get_row(db)
     try:
         val = json.loads(row.json_value or "{}")
     except Exception:
         val = {}
-    merged = {**CloudSettings().model_dump(), **val}
-    obj = CloudSettings(**merged)
-    return obj.model_dump()
+    return CloudSettings(**{**CloudSettings().model_dump(), **val})
+
+
+@router.get("/settings")
+async def get_cloud_settings(
+    db: Session = Depends(get_db),
+    current_user=Depends(RequirePermission("cloud.view")),
+):
+    values = _stored(db).model_dump()
+    return values if current_user.is_superuser else _masked(values)
 
 
 @router.put("/settings")
 async def put_cloud_settings(
     payload: CloudSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("cloud.manage")),
     request: Request = None,
 ):
+    stored = _stored(db).model_dump()
+    incoming = payload.model_dump()
+    for section, field in SECRET_FIELDS:
+        if incoming[section].get(field) == SECRET_MASK:
+            incoming[section][field] = stored[section].get(field)
     row = _get_row(db)
-    obj = CloudSettings(**payload.model_dump())
+    obj = CloudSettings(**incoming)
     row.json_value = json.dumps(obj.model_dump())
     db.commit()
     try:
@@ -81,18 +106,20 @@ async def put_cloud_settings(
             user_id=current_user.id,
             entity_type="cloud",
             entity_id="cloud",
-            details=obj.model_dump(),
+            details=_masked(obj.model_dump()),
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
         )
     except Exception:
         pass
-    return obj.model_dump()
+    values = obj.model_dump()
+    return values if current_user.is_superuser else _masked(values)
 
 
 @router.post("/test")
 async def test_cloud_connectivity(
-    db: Session = Depends(get_db), current_user=Depends(get_current_superuser)
+    db: Session = Depends(get_db),
+    current_user=Depends(RequirePermission("cloud.manage")),
 ):
     """Lightweight connectivity test to the configured endpoints (optional).
     For now, just returns stored URLs; future versions may attempt real network calls.

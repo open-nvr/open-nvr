@@ -90,6 +90,14 @@ def env(monkeypatch):
     role = Role(name="admin")
     s.add(role)
     s.flush()
+    # App pages and actions need apps.view / apps.actions (RBAC P3); the
+    # guard below shares this role.
+    from models import Permission, RolePermission
+    for name in ("apps.view", "apps.actions"):
+        perm = Permission(name=name, description=name)
+        s.add(perm)
+        s.flush()
+        s.add(RolePermission(role_id=role.id, permission_id=perm.id))
     admin = User(username="admin", email="a@x", hashed_password="x",
                  role_id=role.id, is_superuser=True, is_active=True)
     s.add(admin)
@@ -132,6 +140,8 @@ def env(monkeypatch):
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[auth_mod.get_current_superuser] = lambda: admin
+    # Permission-gated routes (RBAC P3) read the active user.
+    app.dependency_overrides[auth_mod.get_current_active_user] = lambda: admin
     with TestClient(app) as tc:
         yield tc, ids, SessionLocal
 
@@ -536,6 +546,40 @@ def platform(env, monkeypatch):
     monkeypatch.setattr(settings, "mediamtx_playback_url", "http://mediamtx:9996", raising=False)
     key = _register(tc, _site()).json()["api_key"]
     return tc, ids, SessionLocal, key
+
+
+def test_track_frame_reads_the_detector_for_the_apps_own_cameras(platform, monkeypatch):
+    """The detector's picture of a track, read for the app: apps are not on
+    the network the detect-pipeline serves (it takes no credential and
+    serves every camera)."""
+    import httpx
+
+    tc, ids, _, key = platform
+    asked = []
+
+    def _pipeline(request: httpx.Request) -> httpx.Response:
+        asked.append((request.url.path, dict(request.url.params)))
+        if request.url.path == "/best_frame" and request.url.params.get("track") == "7":
+            return httpx.Response(200, content=b"\xff\xd8best")
+        if request.url.path == "/latest_frame":
+            return httpx.Response(200, content=b"\xff\xd8latest")
+        return httpx.Response(404)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(_pipeline), **{k: v for k, v in kw.items() if k != "transport"}))
+    monkeypatch.setattr(settings, "detect_pipeline_metrics_url", "http://detect-pipeline:9109", raising=False)
+    gate = ids["gate"]
+    r = tc.get(f"/internal/app/cameras/{gate}/track-frame", params={"track": "7"}, headers=_app(key))
+    assert r.status_code == 200 and r.content == b"\xff\xd8best"
+    assert asked[0] == ("/best_frame", {"camera": f"cam{gate}", "track": "7"})
+    # An unknown track: the camera's newest frame instead.
+    r = tc.get(f"/internal/app/cameras/{gate}/track-frame", params={"track": "8"}, headers=_app(key))
+    assert r.content == b"\xff\xd8latest"
+    # A camera outside the roster is never read.
+    before = len(asked)
+    assert tc.get(f"/internal/app/cameras/{ids['yard']}/track-frame", headers=_app(key)).status_code == 404
+    assert len(asked) == before
 
 
 def test_snapshot_and_recordings_follow_the_roster(platform):
@@ -1094,11 +1138,11 @@ def test_bus_users_file_renders_every_keyed_app_with_scoped_permissions(env, mon
     s.close()
 
 
-def test_a_manifest_that_gains_a_scope_reaches_the_bus_without_a_new_key(env, monkeypatch, tmp_path):
+def test_a_manifest_that_gains_a_scope_reaches_the_bus_once_approved(env, monkeypatch, tmp_path):
     """An app upgrade that asks for another event family registers with
-    the key it already holds, so no key is issued. The users file must
-    still be rewritten: the bus enforces what is in it, and an app that
-    was granted the scope here was refused there until core restarted."""
+    the key it already holds, so no key is issued. The wider ask waits
+    for a superuser's approval; once approved, the users file is rewritten
+    at once (the bus enforces what is in it) with no core restart."""
     from services import nats_users
 
     tc, _, _ = env
@@ -1119,12 +1163,82 @@ def test_a_manifest_that_gains_a_scope_reaches_the_bus_without_a_new_key(env, mo
     wider = {**_manifest(), "requires_scopes": ["events:access.decided"]}
     r = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": wider}, headers=_app(key))
     assert r.status_code == 200 and "api_key" not in r.json()
+    assert r.json()["scopes"]["pending"]["scopes"] == ["events:access.decided"]
+    assert "opennvr.events.access.decided.>" not in target.read_text()
+
+    # A superuser approves it: on the bus at once.
+    a = tc.post("/apps/loitering-detection/scopes/approve")
+    assert a.status_code == 200, a.text
+    assert a.json()["scopes"]["pending"] == {"scopes": [], "families": []}
     assert written == [1]
     assert "opennvr.events.access.decided.>" in target.read_text()
 
     # Dropping the scope takes it off the bus again.
     assert _register(tc, _app(key), sdk_version="0.7.0").status_code == 200
     assert "opennvr.events.access.decided.>" not in target.read_text()
+
+
+def test_a_manifest_that_starts_publishing_a_family_waits_for_approval(env, monkeypatch, tmp_path):
+    """Publishing is the sharper edge: a gate relay acts on access.decided.
+    An app whose upgrade starts to provide ``vehicles`` publishes nothing
+    new until a superuser approves; the pending ask is audited once."""
+    from models import AuditLog
+
+    tc, _, SessionLocal = env
+    target = tmp_path / "nats" / "users.conf"
+    monkeypatch.setattr(settings, "nats_users_conf", str(target), raising=False)
+    key = _register(tc, _site()).json()["api_key"]
+    wider = {**_manifest(), "provides": ["vehicles"]}
+    for _ in range(2):
+        r = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": wider}, headers=_app(key))
+        assert r.status_code == 200
+    assert r.json()["scopes"]["pending"]["families"] == ["access.decided"]
+    assert "opennvr.events.access.decided.>" not in target.read_text()
+    with SessionLocal() as s:
+        pending = s.query(AuditLog).filter(AuditLog.action == "app.scope_pending").all()
+        assert len(pending) == 1
+    assert tc.post("/apps/loitering-detection/scopes/approve").status_code == 200
+    assert "opennvr.events.access.decided.>" in target.read_text()
+    with SessionLocal() as s:
+        assert s.query(AuditLog).filter(AuditLog.action == "app.scope_approved").count() == 1
+
+
+def test_an_app_from_before_approvals_keeps_what_it_had(env, monkeypatch, tmp_path):
+    """Rows from before the column are NULL: their manifest's asks stand,
+    the next registration records them as approved, and only what that
+    registration adds is held back."""
+    tc, _, SessionLocal = env
+    target = tmp_path / "nats" / "users.conf"
+    monkeypatch.setattr(settings, "nats_users_conf", str(target), raising=False)
+    old = {**_manifest(), "requires_scopes": ["events:plate.recognized"]}
+    key = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": old},
+                  headers=_site()).json()["api_key"]
+    with SessionLocal() as s:
+        s.get(InstalledApp, "loitering-detection").approved_scopes = None
+        s.commit()
+    wider = {**old, "requires_scopes": ["events:plate.recognized", "events:access.decided"]}
+    r = tc.post("/apps/register", json={"url": "http://loitering:9200", "manifest": wider}, headers=_app(key))
+    assert r.json()["scopes"]["approved"]["scopes"] == ["events:plate.recognized"]
+    assert r.json()["scopes"]["pending"]["scopes"] == ["events:access.decided"]
+    text = target.read_text()
+    assert "opennvr.events.plate.recognized.>" in text
+    assert "opennvr.events.access.decided.>" not in text
+
+
+def test_narrowing_needs_no_approval_and_approving_needs_a_superuser(env, monkeypatch):
+    from fastapi import HTTPException
+
+    tc, _, _ = env
+    key = _register(tc, _site()).json()["api_key"]
+    r = tc.post("/apps/register", json={"url": "http://loitering:9200",
+                                        "manifest": {**_manifest(), "requires_scopes": []}}, headers=_app(key))
+    assert r.json()["scopes"]["pending"] == {"scopes": [], "families": []}
+
+    def _no():
+        raise HTTPException(status_code=403, detail="Not enough permissions")
+
+    tc.app.dependency_overrides[auth_mod.get_current_superuser] = _no
+    assert tc.post("/apps/loitering-detection/scopes/approve").status_code == 403
 
 
 def test_bus_users_file_is_valid_with_no_apps_and_off_when_unset(monkeypatch, tmp_path):

@@ -25,6 +25,9 @@ on:
   push:
     branches: [main, arch-rev]
   pull_request:
+    # ready_for_review: a draft PR runs nothing (see ``changes``), so the
+    # suite runs when it is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # A new PR commit cancels the old run; main / arch-rev runs each get
 # their own concurrency slot so a follow-up push doesn't cancel an
@@ -37,12 +40,54 @@ permissions:
   contents: read
 
 jobs:
+  # ── What to run ──────────────────────────────────────────────────
+  # Every other job needs this one, so skipping it skips them all:
+  #   - draft PR      → nothing runs; marking it ready runs the lot.
+  #   - docs-only PR  → only the tests that read the docs (links resolve,
+  #     README app list, event contracts, APP_PLATFORM surface table,
+  #     Attendly docs entry), in the server job; every other job skips.
+  #     "Docs-only" = every changed file is *.md, or an image under docs/.
+  #   - anything else, and every push to main / arch-rev → everything.
+  # No required status checks are configured on main, so a skipped job
+  # cannot leave a PR waiting.
+  changes:
+    name: what to run
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "Push: running everything." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" -q '.[].filename')
+          other=$(printf '%s\n' "$files" | grep -vEi '\.md$|^docs/.*\.(png|jpe?g|gif|svg|webp)$' || true)
+          if [ -n "$files" ] && [ -z "$other" ]; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "Docs-only PR: running the docs tests only." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "Code changes: running everything." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   # ── Backend server ───────────────────────────────────────────────
   # server/ uses [dependency-groups] dev = [...] for test deps which
   # uv installs automatically on plain `uv sync`. uv.lock is committed
   # so --frozen is safe and reproducible.
   server:
     name: server (pytest)
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,11 +100,26 @@ jobs:
         run: uv sync --frozen
       - name: Run pytest
         working-directory: server
-        run: uv run pytest tests/ -q
+        env:
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+        run: |
+          if [ "$DOCS_ONLY" = true ]; then
+            # The tests that read *.md (see the ``changes`` job).
+            uv run pytest -q tests/test_docs_links_resolve.py \
+              tests/test_readme_lists_the_apps.py tests/test_event_contracts.py \
+              tests/test_sdk_sync_async_parity.py tests/test_attendly_wiring.py
+          else
+            # In parallel, one worker per runner core (pytest-xdist).
+            # --dist loadfile keeps each test file on one worker, in its
+            # usual order: some suites purge and re-import ``core`` and
+            # expect their own later tests to see that (tests/conftest.py).
+            uv run pytest tests/ -q -n auto --dist loadfile
+          fi
       # The two stdlib-only sidecars next to core: the privileged
       # installer's reconciler and the apps' egress proxy. Same venv —
       # they need nothing but pytest (and PyYAML for the index).
       - name: Sidecars (app-installer, egress-proxy, mdns-announcer)
+        if: needs.changes.outputs.docs_only != 'true'
         run: server/.venv/bin/python -m pytest -q -p no:cacheprovider scripts/app-installer/tests scripts/egress-proxy/tests scripts/mdns-announcer/test_announcer.py tools/tests
       # The Home Assistant contract (HA-115): a change to
       # server/contract/contract.json needs the matching version bump
@@ -83,6 +143,8 @@ jobs:
   # 3.11–3.13 plus the build on sdk/** changes.
   sdk:
     name: sdk (pytest)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +163,8 @@ jobs:
   # requirement. hassfest validates the manifest, translations, services.
   home-assistant:
     name: home-assistant (pytest, hassfest)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +192,8 @@ jobs:
   # locally (`uv lock` from kai-c/) and commit, then add --frozen.
   kai-c:
     name: kai-c (pytest)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -148,6 +214,8 @@ jobs:
   # decode/probe integration tests run (they skipif ffmpeg is absent).
   detect-pipeline:
     name: detect-pipeline (pytest)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -176,6 +244,8 @@ jobs:
   # examples' locks are stale today; re-lock them before widening this.
   examples:
     name: example/${{ matrix.example }} (pytest)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -230,6 +300,8 @@ jobs:
   # a deliberately broken one.
   nginx-layout:
     name: nginx layout (nginx -t, fallback)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -244,6 +316,8 @@ jobs:
   # ── React frontend build ─────────────────────────────────────────
   frontend:
     name: frontend (build)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

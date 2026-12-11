@@ -18,6 +18,7 @@
 
 import { useEffect, useState } from 'react'
 import { apiService } from '../../../lib/apiService'
+import { usePermissions } from '../../../hooks/usePermissions'
 import { Plus, Trash2, Grid, LayoutGrid, Eye, EyeOff } from 'lucide-react'
 import { Modal } from '../../../components/Modal'
 import { firstAvailableLayoutId, PREDEFINED_LAYOUTS } from '../../../lib/liveLayouts'
@@ -54,6 +55,8 @@ const defaultSettings: WindowDivisionSettings = {
 }
 
 export function WindowSettings() {
+  // One layout for the whole site: changing it needs settings.manage (RBAC P3).
+  const canSave = usePermissions().hasPermission('settings.manage')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [settings, setSettings] = useState<WindowDivisionSettings>(defaultSettings)
@@ -331,7 +334,8 @@ export function WindowSettings() {
       {/* Save Button */}
       <div className="flex justify-end pt-4 border-t border-[var(--border)]">
         <button
-          disabled={saving}
+          disabled={saving || !canSave}
+          title={canSave ? undefined : 'Needs the settings.manage permission'}
           onClick={onSave}
           className="px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-50"
         >
@@ -351,23 +355,90 @@ export function WindowSettings() {
   )
 }
 
+
+type CustomLayout = WindowDivisionSettings['custom_layouts'][0]
+type Tile = CustomLayout['tiles'][0]
+
+const MAX_GRID = 8
+
+/** A whole number from a number input, kept within [min, max]; `fallback` when the box is empty. */
+function clampInt(raw: string, min: number, max: number, fallback: number): number {
+  const n = parseInt(raw, 10)
+  if (Number.isNaN(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
+/** The (row, col) cells a tile covers. */
+function cellsOf(t: Tile): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (let r = t.row; r < t.row + t.rowSpan; r++) for (let c = t.col; c < t.col + t.colSpan; c++) out.push([r, c])
+  return out
+}
+
+/**
+ * What is wrong with each tile ('' when nothing): Live View drops a tile that
+ * goes past its grid, and two tiles on the same cell draw one camera over
+ * another, so both block saving.
+ */
+function tileProblems(tiles: Tile[], cols: number, rows: number): string[] {
+  const covers = tiles.map(t => new Set(cellsOf(t).map(([r, c]) => `${r},${c}`)))
+  return tiles.map((t, i) => {
+    if (t.row + t.rowSpan > rows || t.col + t.colSpan > cols) return 'Goes past the edge of the grid'
+    const clash = tiles
+      .map((_, j) => j)
+      .filter(j => j !== i && [...covers[i]].some(k => covers[j].has(k)))
+    return clash.length ? `Overlaps tile ${clash.map(n => n + 1).join(', ')}` : ''
+  })
+}
+
+/** Cells of the grid no tile covers, row by row. */
+function freeCells(tiles: Tile[], cols: number, rows: number): Array<[number, number]> {
+  const taken = new Set(tiles.flatMap(t => cellsOf(t).map(([r, c]) => `${r},${c}`)))
+  const out: Array<[number, number]> = []
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!taken.has(`${r},${c}`)) out.push([r, c])
+  return out
+}
+
 // Custom Layout Editor Component
 function CustomLayoutEditor({
   layout,
   onSave,
   onCancel,
 }: {
-  layout: WindowDivisionSettings['custom_layouts'][0]
-  onSave: (layout: WindowDivisionSettings['custom_layouts'][0]) => void
+  layout: CustomLayout
+  onSave: (layout: CustomLayout) => void
   onCancel: () => void
 }) {
   const [form, setForm] = useState(layout)
   const [selectedTile, setSelectedTile] = useState<number | null>(null)
 
+  const cols = form.grid_columns
+  const rows = form.grid_rows
+  const problems = tileProblems(form.tiles, cols, rows)
+  const free = freeCells(form.tiles, cols, rows)
+  const problemCount = problems.filter(Boolean).length
+  const saveBlocker = form.tiles.length === 0
+    ? 'Add at least one tile.'
+    : problemCount
+      ? `Fix ${problemCount === 1 ? 'the tile' : `the ${problemCount} tiles`} marked in red before saving.`
+      : !form.name.trim()
+        ? 'Give the layout a name.'
+        : null
+
+  const addTileAt = (row: number, col: number) => {
+    setForm(prev => ({ ...prev, tiles: [...prev.tiles, { row, col, rowSpan: 1, colSpan: 1 }] }))
+    setSelectedTile(form.tiles.length)
+  }
+
+  // A new tile goes in the first empty cell, never on top of another tile.
   const addTile = () => {
+    if (free.length) addTileAt(free[0][0], free[0][1])
+  }
+
+  const fillEmpty = () => {
     setForm(prev => ({
       ...prev,
-      tiles: [...prev.tiles, { row: 0, col: 0, rowSpan: 1, colSpan: 1 }],
+      tiles: [...prev.tiles, ...free.map(([row, col]) => ({ row, col, rowSpan: 1, colSpan: 1 }))],
     }))
   }
 
@@ -379,7 +450,7 @@ function CustomLayoutEditor({
     setSelectedTile(null)
   }
 
-  const updateTile = (index: number, field: string, value: number) => {
+  const updateTile = (index: number, field: keyof Tile, value: number) => {
     setForm(prev => ({
       ...prev,
       tiles: prev.tiles.map((t, i) =>
@@ -428,10 +499,10 @@ function CustomLayoutEditor({
                 <input
                   type="number"
                   min={1}
-                  max={8}
+                  max={MAX_GRID}
                   className="bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1 text-sm"
-                  value={form.grid_columns}
-                  onChange={(e) => setForm(prev => ({ ...prev, grid_columns: parseInt(e.target.value) || 4 }))}
+                  value={cols}
+                  onChange={(e) => setForm(prev => ({ ...prev, grid_columns: clampInt(e.target.value, 1, MAX_GRID, prev.grid_columns) }))}
                 />
               </label>
               <label className="flex flex-col gap-1">
@@ -439,10 +510,10 @@ function CustomLayoutEditor({
                 <input
                   type="number"
                   min={1}
-                  max={8}
+                  max={MAX_GRID}
                   className="bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1 text-sm"
-                  value={form.grid_rows}
-                  onChange={(e) => setForm(prev => ({ ...prev, grid_rows: parseInt(e.target.value) || 4 }))}
+                  value={rows}
+                  onChange={(e) => setForm(prev => ({ ...prev, grid_rows: clampInt(e.target.value, 1, MAX_GRID, prev.grid_rows) }))}
                 />
               </label>
             </div>
@@ -458,28 +529,48 @@ function CustomLayoutEditor({
 
             {/* Tiles List */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-medium">Tiles ({form.tiles.length})</span>
-                <button
-                  className="px-2 py-1 text-xs border border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)] inline-flex items-center gap-1"
-                  onClick={addTile}
-                >
-                  <Plus size={12} /> Add Tile
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    className="px-2 py-1 text-xs border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50"
+                    onClick={fillEmpty}
+                    disabled={!free.length}
+                    title="Put a 1×1 tile in every empty cell"
+                  >
+                    Fill empty cells
+                  </button>
+                  <button
+                    className="px-2 py-1 text-xs border border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)] inline-flex items-center gap-1 disabled:opacity-50"
+                    onClick={addTile}
+                    disabled={!free.length}
+                    title={free.length ? 'Add a tile in the first empty cell' : 'Every cell is taken: add a row or column first'}
+                  >
+                    <Plus size={12} /> Add Tile
+                  </button>
+                </div>
               </div>
 
               <div className="max-h-60 overflow-auto space-y-1">
                 {form.tiles.map((tile, i) => (
                   <div
                     key={i}
-                    className={`p-2 border text-xs cursor-pointer ${selectedTile === i ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--border)] bg-[var(--bg-2)]'}`}
+                    className={`p-2 border text-xs cursor-pointer ${
+                      problems[i]
+                        ? 'border-[var(--danger)] bg-[color-mix(in_oklab,var(--danger)_10%,transparent)]'
+                        : selectedTile === i ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--border)] bg-[var(--bg-2)]'
+                    }`}
                     onClick={() => setSelectedTile(i)}
                   >
                     <div className="flex items-center justify-between">
-                      <span>Tile {i + 1}</span>
+                      <span>
+                        Tile {i + 1}
+                        {problems[i] && <span className="ml-2 text-[var(--danger)]">{problems[i]}</span>}
+                      </span>
                       <button
                         className="text-[var(--danger)] hover:text-[var(--danger)]"
                         onClick={(e) => { e.stopPropagation(); removeTile(i) }}
+                        title="Remove tile"
                       >
                         <Trash2 size={12} />
                       </button>
@@ -490,10 +581,10 @@ function CustomLayoutEditor({
                         <input
                           type="number"
                           min={0}
-                          max={form.grid_rows - 1}
+                          max={rows - 1}
                           className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 w-full"
                           value={tile.row}
-                          onChange={(e) => updateTile(i, 'row', parseInt(e.target.value) || 0)}
+                          onChange={(e) => updateTile(i, 'row', clampInt(e.target.value, 0, rows - 1, tile.row))}
                           onClick={(e) => e.stopPropagation()}
                         />
                       </label>
@@ -502,10 +593,10 @@ function CustomLayoutEditor({
                         <input
                           type="number"
                           min={0}
-                          max={form.grid_columns - 1}
+                          max={cols - 1}
                           className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 w-full"
                           value={tile.col}
-                          onChange={(e) => updateTile(i, 'col', parseInt(e.target.value) || 0)}
+                          onChange={(e) => updateTile(i, 'col', clampInt(e.target.value, 0, cols - 1, tile.col))}
                           onClick={(e) => e.stopPropagation()}
                         />
                       </label>
@@ -514,10 +605,10 @@ function CustomLayoutEditor({
                         <input
                           type="number"
                           min={1}
-                          max={form.grid_rows}
+                          max={Math.max(1, rows - tile.row)}
                           className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 w-full"
                           value={tile.rowSpan}
-                          onChange={(e) => updateTile(i, 'rowSpan', parseInt(e.target.value) || 1)}
+                          onChange={(e) => updateTile(i, 'rowSpan', clampInt(e.target.value, 1, Math.max(1, rows - tile.row), tile.rowSpan))}
                           onClick={(e) => e.stopPropagation()}
                         />
                       </label>
@@ -526,10 +617,10 @@ function CustomLayoutEditor({
                         <input
                           type="number"
                           min={1}
-                          max={form.grid_columns}
+                          max={Math.max(1, cols - tile.col)}
                           className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 w-full"
                           value={tile.colSpan}
-                          onChange={(e) => updateTile(i, 'colSpan', parseInt(e.target.value) || 1)}
+                          onChange={(e) => updateTile(i, 'colSpan', clampInt(e.target.value, 1, Math.max(1, cols - tile.col), tile.colSpan))}
                           onClick={(e) => e.stopPropagation()}
                         />
                       </label>
@@ -547,33 +638,56 @@ function CustomLayoutEditor({
               className="aspect-video bg-[var(--bg)] border border-[var(--border)]"
               style={{
                 display: 'grid',
-                gridTemplateColumns: `repeat(${form.grid_columns}, 1fr)`,
-                gridTemplateRows: `repeat(${form.grid_rows}, 1fr)`,
+                gridTemplateColumns: `repeat(${cols}, 1fr)`,
+                gridTemplateRows: `repeat(${rows}, 1fr)`,
                 gap: '2px',
                 padding: '4px',
               }}
             >
-              {form.tiles.map((tile, i) => (
-                <div
-                  key={i}
-                  className={`flex items-center justify-center text-xs ${selectedTile === i ? 'bg-[var(--accent)]/50 border-2 border-[var(--accent)]' : 'bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] border border-[color-mix(in_oklab,var(--accent)_45%,var(--border))]'}`}
-                  style={{
-                    gridRow: `${tile.row + 1} / span ${tile.rowSpan}`,
-                    gridColumn: `${tile.col + 1} / span ${tile.colSpan}`,
-                  }}
-                  onClick={() => setSelectedTile(i)}
+              {/* Empty cells: click one to put a tile there. */}
+              {free.map(([r, c]) => (
+                <button
+                  key={`free-${r}-${c}`}
+                  type="button"
+                  className="border border-dashed border-[var(--border)] text-[var(--text-dim)] opacity-60 hover:opacity-100 hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center"
+                  style={{ gridRow: `${r + 1}`, gridColumn: `${c + 1}` }}
+                  onClick={() => addTileAt(r, c)}
+                  title={`Add a tile at row ${r}, column ${c}`}
                 >
-                  {i + 1}
-                </div>
+                  <Plus size={14} />
+                </button>
               ))}
+              {form.tiles.map((tile, i) => {
+                // A tile past the edge would make the grid grow; draw only the part inside it.
+                const rowSpan = Math.max(1, Math.min(tile.rowSpan, rows - tile.row))
+                const colSpan = Math.max(1, Math.min(tile.colSpan, cols - tile.col))
+                return (
+                  <div
+                    key={i}
+                    className={`flex items-center justify-center text-xs cursor-pointer ${
+                      problems[i]
+                        ? 'bg-[color-mix(in_oklab,var(--danger)_25%,transparent)] border-2 border-[var(--danger)] text-[var(--danger)]'
+                        : selectedTile === i ? 'bg-[var(--accent)]/50 border-2 border-[var(--accent)]' : 'bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] border border-[color-mix(in_oklab,var(--accent)_45%,var(--border))]'
+                    }`}
+                    style={{
+                      gridRow: `${Math.min(tile.row, rows - 1) + 1} / span ${rowSpan}`,
+                      gridColumn: `${Math.min(tile.col, cols - 1) + 1} / span ${colSpan}`,
+                    }}
+                    onClick={() => setSelectedTile(i)}
+                  >
+                    {i + 1}
+                  </div>
+                )
+              })}
             </div>
             <div className="text-xs text-[var(--text-dim)]">
-              Click on tiles in the preview or list to select. Use the inputs to adjust position and size.
+              Click an empty cell to add a tile there, or a tile to select it. Use the inputs to set its position and size; Height and Width are in grid cells.
             </div>
           </div>
         </div>
 
-        <div className="p-4 border-t border-[var(--border)] flex justify-end gap-2">
+        <div className="p-4 border-t border-[var(--border)] flex items-center justify-end gap-2">
+          {saveBlocker && <span className="mr-auto text-xs text-[var(--danger)]">{saveBlocker}</span>}
           <button
             className="px-4 py-2 border border-[var(--border)] bg-[var(--panel-2)]"
             onClick={onCancel}
@@ -581,8 +695,9 @@ function CustomLayoutEditor({
             Cancel
           </button>
           <button
-            className="px-4 py-2 bg-[var(--accent)] text-white"
-            onClick={() => onSave(form)}
+            className="px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-50"
+            onClick={() => onSave({ ...form, name: form.name.trim() })}
+            disabled={!!saveBlocker}
           >
             Save Layout
           </button>

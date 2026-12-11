@@ -54,6 +54,7 @@ import services.mediamtx_startup_service  # noqa: E402, F401
 from core.database import Base, get_db  # noqa: E402
 from models import (  # noqa: E402
     Camera,
+    CameraPermission,
     InstalledApp,
     Permission,
     Role,
@@ -356,11 +357,10 @@ def test_a_plugin_cannot_make_up_a_user_to_act_for(env):
 
 
 def test_a_scoped_manager_acts_only_on_their_own_cameras(env):
-    cam = _add(env).json()  # created as operator: theirs
+    cam = _add(env).json()  # created as operator: their creator grant
     with env.SessionLocal() as s:
-        row = s.get(Camera, cam["id"])
-        other = s.query(User).filter(User.username == "viewer").first()
-        row.owner_id = other.id  # now someone else's camera
+        # An administrator takes the grant away: owning it gives nothing.
+        s.query(CameraPermission).filter(CameraPermission.camera_id == cam["id"]).delete()
         s.commit()
     url = f"/api/v1/internal/provider/cameras/{cam['id']}"
     assert env.tc.patch(url, json={"external_label": "x"}, headers=_h(env.sites_key, env.ctx())).status_code == 403

@@ -59,6 +59,9 @@ def db():
     for name, owner in (("gate", "alice"), ("yard", "alice"), ("lot", "bob")):
         c = models.Camera(name=name, ip_address="10.0.0.9", owner_id=users[owner].id)
         s.add(c); s.commit(); cams[name] = c
+        # Adding a camera grants its creator view+manage, as in production.
+        s.add(models.CameraPermission(user_id=users[owner].id, camera_id=c.id,
+                                      can_view=True, can_manage=True)); s.commit()
 
     def visit(cam, label, *, age_minutes=30.0, vtype=None, colour=None, event_type="track"):
         ev = models.TimelineEvent(camera_id=cams[cam].id, source="tier0", event_type=event_type,

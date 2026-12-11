@@ -193,10 +193,38 @@ def resolve_token(db: Session, plain: str | None):
 
 
 def _row_live(row) -> bool:
-    if row.revoked_at is not None:
+    if row.revoked_at is not None or getattr(row, "suspended_at", None) is not None:
         return False
     expires = _as_aware(row.expires_at)
     return expires is None or expires > datetime.now(UTC)
+
+
+def suspend_user_tokens(db: Session, user_id: int, reason: str) -> list[int]:
+    """Suspend every live token of ``user_id`` (RBAC plan D17): an
+    administrator reset the owner's password or two-factor sign-in, so the
+    account may have been in the wrong hands. Card session tokens (children)
+    are revoked outright; they are short-lived anyway. Returns the ids of
+    the tokens suspended. Commits."""
+    from models import ApiToken
+
+    now = datetime.now(UTC)
+    rows = (db.query(ApiToken)
+            .filter(ApiToken.owner_user_id == user_id,
+                    ApiToken.revoked_at.is_(None),
+                    ApiToken.suspended_at.is_(None))
+            .all())
+    suspended = []
+    for row in rows:
+        if row.parent_id is not None:
+            row.revoked_at = now
+        elif _row_live(row):
+            row.suspended_at = now
+            row.suspended_reason = reason
+            suspended.append(row.id)
+    if rows:
+        db.commit()
+        invalidate_caches()
+    return suspended
 
 
 # ── the principal ─────────────────────────────────────────────────────────

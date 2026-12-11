@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_active_user, get_current_superuser
 from core.config import settings
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import SecuritySetting
 from schemas import (
     WebRTCClientConfig,
@@ -55,7 +56,7 @@ def _get_webrtc_row(db: Session) -> SecuritySetting:
 @router.get("/settings")
 async def get_webrtc_settings(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("settings.view")),
 ):
     row = _get_webrtc_row(db)
     try:
@@ -75,7 +76,7 @@ async def get_webrtc_settings(
 async def update_webrtc_settings(
     payload: WebRTCSettingsUpdate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("settings.manage")),
     request: Request = None,
 ):
     row = _get_webrtc_row(db)
@@ -270,7 +271,7 @@ async def get_client_rtc_config(
 @router.get("/advertised")
 async def get_advertised_hosts(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("settings.view")),
 ):
     """The addresses MediaMTX advertises to viewers and where each came from
     (the Settings → WebRTC page), with the ICE ports to forward."""

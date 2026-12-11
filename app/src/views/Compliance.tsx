@@ -25,7 +25,10 @@ const ASSESSMENT_URL = 'https://opennvr.org/contact?ref=nvr-889'
 import { apiService } from '../lib/apiService'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { extractApiError } from '../lib/apiError'
-import { Card, CardHeader, CardTitle, CardContent, Skeleton } from '../components/ui'
+import { usePermissions } from '../hooks/usePermissions'
+import { Card, CardHeader, CardTitle, CardContent, PageHeader, Skeleton } from '../components/ui'
+import { Pagination } from '../components/ui/Pagination'
+import { useClientPager } from '../hooks/useClientPager'
 
 interface ComplianceSummary {
   total_cameras: number
@@ -300,6 +303,10 @@ function SecuritySection({ data }: { data: SecurityCheck | null }) {
 export function Compliance() {
   const fmt = useDateFormat()
   const { t } = useTranslation()
+  // The page needs compliance.view; the access log is a slice of the audit
+  // log, so it shows only with audit.view (RBAC P3).
+  const { hasPermission } = usePermissions()
+  const canSeeAudit = hasPermission('audit.view')
   const [summary, setSummary] = useState<ComplianceSummary | null>(null)
   const [coverage, setCoverage] = useState<RecordingCoverage | null>(null)
   const [accessAudit, setAccessAudit] = useState<AccessAudit | null>(null)
@@ -310,6 +317,10 @@ export function Compliance() {
   const [auditDays, setAuditDays] = useState(7)
   const [exportLoading, setExportLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Coverage is one row per camera-day (100 cameras x 90 days is 9,000) and
+  // the access log up to 100 rows: page both rather than one long scroll.
+  const coveragePager = useClientPager(coverage?.coverage ?? [])
+  const auditPager = useClientPager(accessAudit?.logs ?? [])
 
   const fetchData = useCallback(async () => {
     try {
@@ -318,7 +329,9 @@ export function Compliance() {
       const [summaryRes, coverageRes, auditRes] = await Promise.all([
         apiService.getComplianceSummary(),
         apiService.getRecordingCoverage({ days: coverageDays }),
-        apiService.getAccessAudit({ limit: 100, days: auditDays }),
+        canSeeAudit
+          ? apiService.getAccessAudit({ limit: 100, days: auditDays })
+          : Promise.resolve({ data: null }),
       ])
       setSummary(summaryRes.data)
       setCoverage(coverageRes.data)
@@ -338,7 +351,7 @@ export function Compliance() {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [coverageDays, auditDays])
+  }, [coverageDays, auditDays, canSeeAudit])
 
   useEffect(() => {
     fetchData()
@@ -369,9 +382,7 @@ export function Compliance() {
   if (loading) {
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-semibold text-[var(--text)]">{t('compliance.title')}</h1>
-        </div>
+        <PageHeader title={t('compliance.title')} description={t('compliance.description')} />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {[...Array(8)].map((_, i) => (
             <Skeleton key={i} className="h-24" />
@@ -382,26 +393,23 @@ export function Compliance() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-[var(--text)]">{t('compliance.title')}</h1>
-          <p className="text-sm text-[var(--text-dim)] mt-1">
-            {t('compliance.description')}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button onClick={fetchData} disabled={refreshing}>
-            <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
-            {t('compliance.refresh')}
-          </Button>
-          <Button onClick={handleExport} disabled={exportLoading}>
-            <Download size={16} />
-            {exportLoading ? 'Exporting...' : t('compliance.export')}
-          </Button>
-        </div>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title={t('compliance.title')}
+        description={t('compliance.description')}
+        actions={
+          <>
+            <Button onClick={fetchData} disabled={refreshing}>
+              <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+              {t('compliance.refresh')}
+            </Button>
+            <Button onClick={handleExport} disabled={exportLoading}>
+              <Download size={16} />
+              {exportLoading ? 'Exporting...' : t('compliance.export')}
+            </Button>
+          </>
+        }
+      />
 
       {/* Error Message */}
       {error && (
@@ -469,14 +477,14 @@ export function Compliance() {
 
       {/* Recording Coverage */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex-wrap">
           <FileText size={18} />
           <CardTitle>{t('compliance.recordingCoverage')}</CardTitle>
           <div className="ml-auto flex items-center gap-2">
             <label className="text-xs text-[var(--text-dim)]">{t('compliance.days')}</label>
             <select 
               value={coverageDays}
-              onChange={(e) => setCoverageDays(Number(e.target.value))}
+              onChange={(e) => { setCoverageDays(Number(e.target.value)); coveragePager.reset() }}
               className="border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-sm"
             >
               <option value={7}>7</option>
@@ -489,39 +497,37 @@ export function Compliance() {
         </CardHeader>
         <CardContent>
           {coverage && coverage.coverage.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="border-b border-[var(--border)]">
-                  <tr className="text-left text-xs uppercase text-[var(--text-dim)]">
-                    <th className="pb-2">{t('compliance.camera')}</th>
-                    <th className="pb-2">{t('compliance.date')}</th>
-                    <th className="pb-2 text-right">{t('compliance.recordings')}</th>
-                    <th className="pb-2 text-right">{t('compliance.duration')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {coverage.coverage.slice(0, 50).map((item, idx) => (
-                    <tr key={idx} className="hover:bg-[var(--bg-2)]">
-                      <td className="py-2">
-                        <div className="font-medium">{item.camera_name}</div>
-                        <div className="text-xs text-[var(--text-dim)]">ID: {item.camera_id}</div>
-                      </td>
-                      <td className="py-2">{item.date}</td>
-                      <td className="py-2 text-right">{item.recording_count}</td>
-                      <td className="py-2 text-right">
-                        <Badge variant={item.total_duration_hours >= 20 ? 'success' : item.total_duration_hours >= 10 ? 'warning' : 'destructive'}>
-                          {item.total_duration_hours.toFixed(1)}
-                        </Badge>
-                      </td>
+            <div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="border-b border-[var(--border)]">
+                    <tr className="text-left text-xs uppercase text-[var(--text-dim)]">
+                      <th className="pb-2">{t('compliance.camera')}</th>
+                      <th className="pb-2">{t('compliance.date')}</th>
+                      <th className="pb-2 text-right">{t('compliance.recordings')}</th>
+                      <th className="pb-2 text-right">{t('compliance.duration')}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              {coverage.coverage.length > 50 && (
-                <div className="mt-4 text-center text-xs text-[var(--text-dim)]">
-                  Showing first 50 of {coverage.coverage.length} entries
-                </div>
-              )}
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {coveragePager.slice.map((item) => (
+                      <tr key={`${item.camera_id}-${item.date}`} className="hover:bg-[var(--bg-2)]">
+                        <td className="py-2">
+                          <div className="font-medium">{item.camera_name}</div>
+                          <div className="text-xs text-[var(--text-dim)]">ID: {item.camera_id}</div>
+                        </td>
+                        <td className="py-2">{item.date}</td>
+                        <td className="py-2 text-right">{item.recording_count}</td>
+                        <td className="py-2 text-right">
+                          <Badge variant={item.total_duration_hours >= 20 ? 'success' : item.total_duration_hours >= 10 ? 'warning' : 'destructive'}>
+                            {item.total_duration_hours.toFixed(1)}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination {...coveragePager.props} announce={false} className="mt-3" />
             </div>
           ) : (
             <div className="text-center py-8 text-[var(--text-dim)]">
@@ -532,15 +538,16 @@ export function Compliance() {
       </Card>
 
       {/* Access Audit Log */}
+      {canSeeAudit && (
       <Card>
-        <CardHeader>
+        <CardHeader className="flex-wrap">
           <Activity size={18} />
           <CardTitle>{t('compliance.auditLog')}</CardTitle>
           <div className="ml-auto flex items-center gap-2">
             <label className="text-xs text-[var(--text-dim)]">{t('compliance.days')}</label>
             <select 
               value={auditDays}
-              onChange={(e) => setAuditDays(Number(e.target.value))}
+              onChange={(e) => { setAuditDays(Number(e.target.value)); auditPager.reset() }}
               className="border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-sm"
             >
               <option value={1}>1</option>
@@ -552,53 +559,56 @@ export function Compliance() {
         </CardHeader>
         <CardContent>
           {accessAudit && accessAudit.logs.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="border-b border-[var(--border)]">
-                  <tr className="text-left text-xs uppercase text-[var(--text-dim)]">
-                    <th className="pb-2">{t('compliance.timestamp')}</th>
-                    <th className="pb-2">{t('compliance.user')}</th>
-                    <th className="pb-2">{t('compliance.action')}</th>
-                    <th className="pb-2">{t('compliance.entity')}</th>
-                    <th className="pb-2">{t('compliance.ip')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {accessAudit.logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-[var(--bg-2)]">
-                      <td className="py-2 text-xs">
-                        {fmt.dateTime(log.timestamp)}
-                      </td>
-                      <td className="py-2">
-                        <Badge variant="info">
-                          {log.username || `User ${log.user_id || 'N/A'}`}
-                        </Badge>
-                      </td>
-                      <td className="py-2">
-                        <Badge 
-                          variant={
-                            log.action.includes('delete') ? 'destructive' :
-                            log.action.includes('create') ? 'success' :
-                            log.action.includes('update') ? 'warning' :
-                            'neutral'
-                          }
-                        >
-                          {log.action}
-                        </Badge>
-                      </td>
-                      <td className="py-2 text-xs">
-                        {log.entity_type && log.entity_id 
-                          ? `${log.entity_type}:${log.entity_id}`
-                          : '-'
-                        }
-                      </td>
-                      <td className="py-2 text-xs text-[var(--text-dim)]">
-                        {log.ip || '-'}
-                      </td>
+            <div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="border-b border-[var(--border)]">
+                    <tr className="text-left text-xs uppercase text-[var(--text-dim)]">
+                      <th className="pb-2">{t('compliance.timestamp')}</th>
+                      <th className="pb-2">{t('compliance.user')}</th>
+                      <th className="pb-2">{t('compliance.action')}</th>
+                      <th className="pb-2">{t('compliance.entity')}</th>
+                      <th className="pb-2">{t('compliance.ip')}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {auditPager.slice.map((log) => (
+                      <tr key={log.id} className="hover:bg-[var(--bg-2)]">
+                        <td className="py-2 text-xs">
+                          {fmt.dateTime(log.timestamp)}
+                        </td>
+                        <td className="py-2">
+                          <Badge variant="info">
+                            {log.username || `User ${log.user_id || 'N/A'}`}
+                          </Badge>
+                        </td>
+                        <td className="py-2">
+                          <Badge 
+                            variant={
+                              log.action.includes('delete') ? 'destructive' :
+                              log.action.includes('create') ? 'success' :
+                              log.action.includes('update') ? 'warning' :
+                              'neutral'
+                            }
+                          >
+                            {log.action}
+                          </Badge>
+                        </td>
+                        <td className="py-2 text-xs">
+                          {log.entity_type && log.entity_id 
+                            ? `${log.entity_type}:${log.entity_id}`
+                            : '-'
+                          }
+                        </td>
+                        <td className="py-2 text-xs text-[var(--text-dim)]">
+                          {log.ip || '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination {...auditPager.props} className="mt-3" />
             </div>
           ) : (
             <div className="text-center py-8 text-[var(--text-dim)]">
@@ -607,6 +617,7 @@ export function Compliance() {
           )}
         </CardContent>
       </Card>
+      )}
     </div>
   )
 }

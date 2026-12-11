@@ -24,9 +24,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_user
 from core.config import get_settings
 from core.database import get_db
+from core.permissions import RequirePermission
 from core.policy import require_ai_sovereignty_allowed, require_outbound_allowed
 from models import AIInferenceJob, CloudInferenceResult, User
 from schemas import (
@@ -66,7 +66,7 @@ def get_inference_service():
 async def run_inference(
     request: CloudInferenceRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
     inference_service: CloudInferenceService = Depends(get_inference_service),
 ):
     """
@@ -130,7 +130,7 @@ async def create_async_job(
     request: AIInferenceJobCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
     inference_service: CloudInferenceService = Depends(get_inference_service),
 ):
     """
@@ -171,7 +171,7 @@ async def create_async_job(
 async def get_job_status(
     job_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
 ):
     """Get the status of an async inference job."""
     stmt = select(AIInferenceJob).where(
@@ -192,7 +192,7 @@ async def list_jobs(
     status_filter: str = None,
     limit: int = 50,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
 ):
     """
     List async inference jobs for the current user.
@@ -215,7 +215,7 @@ async def list_jobs(
 async def get_inference_result(
     result_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
 ):
     """Get a specific inference result by ID."""
     stmt = select(CloudInferenceResult).where(
@@ -237,7 +237,7 @@ async def get_inference_result(
 async def list_inference_results(
     limit: int = 50,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RequirePermission("cloud.manage")),
 ):
     """
     List inference results for the current user.

@@ -24,6 +24,7 @@ valid and not expired (services/app_entitlements.py).
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -302,15 +303,46 @@ def _keys_dir() -> str:
     return os.environ.get("OPENNVR_PLUGIN_KEYS_DIR") or PLUGIN_KEYS_DIR_DEFAULT
 
 
+#: An app id that may name a token folder: the catalog is curated, but the
+#: id still becomes a path on the host, so nothing that could leave it.
+_SAFE_APP_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def _catalog_app_ids() -> set[str]:
+    """The ids in the curated app catalog (server/config/apps_index.yml).
+
+    Read here rather than through routers/apps.py so core startup does not
+    import the router. An unreadable catalog yields no ids: the apps then
+    register with the site key, as before."""
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).resolve().parent.parent / "config" / "apps_index.yml"
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    except Exception:  # noqa: BLE001 - a broken catalog is reported by its own loader
+        return set()
+    return {str(item["id"]) for item in raw if isinstance(item, dict) and item.get("id")}
+
+
+def bootstrap_app_ids() -> set[str]:
+    """Every app that is given a bootstrap token: each feature plugin in
+    the table and each app in the curated catalog."""
+    ids = {f.app_id for f in FEATURES.values()} | _catalog_app_ids()
+    return {i for i in ids if _SAFE_APP_ID.match(i)}
+
+
 def ensure_bootstrap_tokens() -> None:
-    """A random token per feature in the table, written once: a plugin
-    registers with it the first time (or after losing its own key) and is
-    given its own app key, so it never needs the site key. Core startup."""
+    """A random token per app (feature plugins and catalog apps), written
+    once: the app registers with it the first time (or after losing its own
+    key) and is given its own app key, so it never needs the site key. Its
+    compose service mounts only its own folder, read-only. Core startup."""
     import os
     import secrets
 
-    for f in FEATURES.values():
-        d = os.path.join(_keys_dir(), f.app_id)
+    for app_id in sorted(bootstrap_app_ids()):
+        d = os.path.join(_keys_dir(), app_id)
         path = os.path.join(d, TOKEN_FILE)
         try:
             os.makedirs(d, exist_ok=True)
@@ -329,17 +361,17 @@ def ensure_bootstrap_tokens() -> None:
 
             logging.getLogger(__name__).warning(
                 "plugin %s: cannot write its bootstrap token %s (%s); it cannot "
-                "register until core can write to %s", f.app_id, path, e, _keys_dir())
+                "register until core can write to %s", app_id, path, e, _keys_dir())
             continue
 
 
 def bootstrap_token_ok(app_id: str, supplied: str | None) -> bool:
-    """Is ``supplied`` the bootstrap token of the feature ``app_id``
-    provides? Only an app id in core's table has one."""
+    """Is ``supplied`` the bootstrap token of ``app_id``? Only a feature
+    plugin or a catalog app has one."""
     import os
     import secrets
 
-    if not supplied or not any(f.app_id == app_id for f in FEATURES.values()):
+    if not supplied or app_id not in bootstrap_app_ids():
         return False
     try:
         with open(os.path.join(_keys_dir(), app_id, TOKEN_FILE), encoding="ascii") as fh:

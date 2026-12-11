@@ -254,6 +254,18 @@ def test_status_reads_the_apps_the_host_checked(env, host):  # noqa: F811
     assert a["pending_request"] is None
 
 
+def test_status_marks_a_plugin_apart_from_an_app(env, host):  # noqa: F811
+    """Plugins share the update runner with apps (#1242): the card tags them."""
+    state, _ = host
+    _app_found(state)
+    doc = json.loads((state / "apps.json").read_text())
+    doc["apps"].append({**doc["apps"][0], "id": "sites", "installed_version": "0.1.4", "offers": [],
+                        "state": "up_to_date"})
+    (state / "apps.json").write_text(json.dumps(doc))
+    apps = env.client.get(URL, headers=env.jwt("admin")).json()["apps"]["apps"]
+    assert {a["id"]: a["plugin"] for a in apps} == {"attendly": False, "sites": True}
+
+
 def test_an_app_update_request_lands_for_the_host_and_is_audited(env, host):  # noqa: F811
     state, req = host
     _app_found(state)

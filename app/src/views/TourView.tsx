@@ -288,7 +288,7 @@ export function TourView({ display = false }: { display?: boolean }) {
   // to that page.
   const location = useLocation()
   const { hasPermission } = usePermissions()
-  const canEdit = !!tour.data?.editable && hasPermission('cameras.manage')
+  const canEdit = !!tour.data?.editable && hasPermission('tours.manage')
   const editPage = () => {
     if (!page) { navigate(`/tours/${id}/edit?return=${encodeURIComponent(location.pathname)}`); return }
     navigate(`/tours/${id}/edit?page=${page.index}&return=${encodeURIComponent(`${location.pathname}?page=${page.index}`)}`)

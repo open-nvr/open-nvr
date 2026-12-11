@@ -1,0 +1,56 @@
+# Daily snapshot of the repository's GitHub traffic (clones, views, referrers,
+# popular pages) plus stars and forks. GitHub keeps only 14 days of traffic,
+# so the history is kept in the private repository open-nvr/repo-stats,
+# under a folder named after this repository.
+#
+# Needs a repository secret TRAFFIC_STATS_TOKEN: a fine-grained personal
+# access token, resource owner open-nvr, with access to open-nvr/open-nvr
+# and open-nvr/repo-stats and these permissions:
+#   Administration: Read-only   (traffic; the built-in GITHUB_TOKEN can't read it)
+#   Contents: Read and write    (to push to repo-stats)
+name: Traffic stats
+
+on:
+  schedule:
+    - cron: "37 23 * * *"   # late in the UTC day, so that day is nearly complete
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: traffic-stats
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.repository == 'open-nvr/open-nvr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the stats repository
+        uses: actions/checkout@v4
+        with:
+          repository: open-nvr/repo-stats
+          token: ${{ secrets.TRAFFIC_STATS_TOKEN }}
+          path: stats
+
+      - name: Collect traffic
+        env:
+          TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_STATS_TOKEN }}
+        run: python3 scripts/traffic_stats.py --repo "$GITHUB_REPOSITORY" --out "stats/${GITHUB_REPOSITORY#*/}"
+
+      - name: Commit the history
+        working-directory: stats
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No change."
+            exit 0
+          fi
+          git commit -m "${GITHUB_REPOSITORY#*/} traffic $(date -u +%F)"
+          git push

@@ -48,7 +48,7 @@ ROUTES: list[str] = [
     "/rbac/users",
     "/rbac/roles",
     "/rbac/permissions",
-    "/rbac/password-policy",
+    "/rbac/sign-in",
     "/byok",
     # Administration
     "/updates",
