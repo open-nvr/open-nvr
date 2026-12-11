@@ -57,4 +57,5 @@ def test_expected_answers(ctx):
     assert perms("plain") == {"cameras.view"}
     assert perms("nobody") == set()
     assert perms("vera") == {"cameras.view", "live.view", "recordings.view",
-                             "settings.view", "api_tokens.manage"}
+                             "recordings.export", "search.view", "settings.view",
+                             "api_tokens.manage"}

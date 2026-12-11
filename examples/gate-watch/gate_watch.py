@@ -54,6 +54,7 @@ from opennvr_app_sdk import (
     build_frame_source,
     load_app_config,
 )
+from opennvr_app_sdk.credentials import kaic_key
 from opennvr_app_sdk.alerts import AlertSource
 from opennvr_app_sdk.geometry import scale_vertices
 
@@ -284,6 +285,7 @@ class GateWatch(FrameApp):
         self._clock = time.monotonic
         self._nvr = None
         self._kaic: KaiCClient | None = None
+        self._kaic_key: str | None = None
         self._adapter: str | None = (self.cfg.vqa_adapter or "").strip() or None
         self._asker: Asker | None = None
         self._app_alerts_fired = 0
@@ -322,12 +324,16 @@ class GateWatch(FrameApp):
         if adapter is None:
             logger.warning("no adapter advertises visual_qa; the gate cannot be judged")
             return None
-        if self._kaic is None:
+        # Asked every time: the app's own key replaces the site key once core
+        # says its KAI-C takes it (opennvr_app_sdk.credentials.kaic_key).
+        key = kaic_key(self.credentials, self.cfg.kaic_api_key)
+        if self._kaic is None or self._kaic_key != key:
             base = self.cfg.kaic_url or (self._platform().ai._base if self._platform() else None)
             if not base:
                 return None
-            self._kaic = KaiCClient(base, adapter, api_key=self.cfg.kaic_api_key,
+            self._kaic = KaiCClient(base, adapter, api_key=key,
                                     timeout_seconds=float(self.cfg.look_timeout_seconds))
+            self._kaic_key = key
         q = self.cfg.question
         try:
             body = self._kaic.infer(jpeg, task="visual_qa", camera_id=camera_id,

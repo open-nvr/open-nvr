@@ -20,13 +20,14 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Component
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import { GridLayout, type EventCallback, type Layout } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
-import { Check, ChevronDown, LayoutGrid, Plus, RefreshCw, RotateCcw } from 'lucide-react'
+import { Check, ChevronDown, Info, LayoutGrid, Plus, RefreshCw, RotateCcw } from 'lucide-react'
+import { clsx } from 'clsx'
 import { Button } from '../components/ui'
 import { useAuth } from '../auth/AuthContext'
 import { useClickOutside } from '../hooks/useClickOutside'
 import { useTranslation } from '../i18n'
 import { CommunityStrip } from '../components/Community'
-import { HealthBar } from './dashboard/HealthBar'
+import { HealthAlert, HealthBar } from './dashboard/HealthBar'
 import { DRAG_HANDLE_CLASS, NO_DRAG_CLASS } from './dashboard/WidgetFrame'
 import {
   ALL_WIDGETS,
@@ -49,6 +50,7 @@ import { NetworkIdsWidget } from './dashboard/widgets/NetworkIdsWidget'
 type WidgetProps = { editing?: boolean; onRemove?: () => void }
 
 const WIDGETS: Record<WidgetId, ComponentType<WidgetProps>> = {
+  health: HealthBar,
   vitals: VitalsWidget,
   live: LiveWallWidget,
   alarms: AlarmsWidget,
@@ -75,7 +77,9 @@ const MAIN_PAD_BOTTOM = 16
  * the bottom of the viewport. The row height is derived from the latter so
  * that GRID_ROWS rows — the default layout — exactly fill the screen.
  */
-function useGridMetrics() {
+/** remeasureOn: something above the grid that changes its top edge without
+ *  resizing the grid or the page (the Customise bar appearing). */
+function useGridMetrics(remeasureOn?: unknown) {
   const ref = useRef<HTMLDivElement>(null)
   const [m, setM] = useState({ width: 0, avail: 0 })
   useLayoutEffect(() => {
@@ -100,7 +104,7 @@ function useGridMetrics() {
       ro.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [])
+  }, [remeasureOn])
   return { ref, ...m }
 }
 
@@ -116,11 +120,11 @@ function AddWidgetMenu({ hidden, onAdd }: { hidden: WidgetId[]; onAdd: (id: Widg
   useClickOutside(ref, open, () => setOpen(false))
   return (
     <div ref={ref} className="relative">
-      <Button size="sm" variant="outline" onClick={() => setOpen((o) => !o)} disabled={!hidden.length} aria-expanded={open}>
-        <Plus size={13} /> {t('dashboard.addWidget')} <ChevronDown size={12} />
+      <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)} disabled={!hidden.length} aria-expanded={open} title={t('dashboard.addWidget')} className="rounded-full">
+        <Plus size={14} /> <span>{t('dashboard.add')}</span> <ChevronDown size={12} />
       </Button>
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-50 w-56 border border-[var(--border)] bg-[var(--panel)] shadow-xl py-1">
+        <div className="absolute right-0 top-full mt-2 z-50 w-60 border border-[var(--border)] bg-[var(--panel)] shadow-xl py-1">
           {hidden.map((id) => (
             <button
               key={id}
@@ -145,7 +149,7 @@ export function Dashboard() {
   const fetching = useIsFetching() > 0
   const { layout, setLayout, add, remove, reset, customised } = useDashboardLayout(user?.id)
   const [editing, setEditing] = useState(false)
-  const { ref, width, avail } = useGridMetrics()
+  const { ref, width, avail } = useGridMetrics(editing)
 
   const stacked = width > 0 && width < STACK_BELOW
   const gap = avail > 0 && avail < TIGHT_BELOW ? GAP_TIGHT : GAP
@@ -158,6 +162,7 @@ export function Dashboard() {
     [layout],
   )
   const hidden = ALL_WIDGETS.filter((id) => !layout.some((p) => p.i === id))
+  const healthShown = layout.some((p) => p.i === 'health')
 
   // When a drop becomes a swap, the grid still reports its own push-down
   // result for that drop — twice (once from the drop handler, once from an
@@ -192,43 +197,82 @@ export function Dashboard() {
 
   const refresh = () => qc.invalidateQueries()
 
-  const actions = editing ? (
-    <>
-      <AddWidgetMenu hidden={hidden} onAdd={add} />
-      <Button size="sm" variant="ghost" onClick={reset} disabled={!customised} title={t('dashboard.resetLayoutHint')}>
-        <RotateCcw size={13} /> {t('dashboard.resetLayout')}
-      </Button>
-      <Button size="sm" variant="primary" onClick={() => setEditing(false)}>
-        <Check size={13} /> {t('dashboard.done')}
-      </Button>
-    </>
-  ) : (
-    <>
-      {!stacked && (
-        <Button size="sm" variant="ghost" onClick={() => setEditing(true)} title={t('dashboard.customiseHint')}>
-          <LayoutGrid size={13} /> <span className="hidden xl:inline">{t('dashboard.customise')}</span>
+  // The dashboard's own controls. At rest: a small round mark pinned on the
+  // top-right corner of the dashboard, half in the page margin, that grows
+  // into a pill with Customise and Refresh when pointed at or focused, so it
+  // takes no row and covers next to nothing. The mark stays put and the pill
+  // opens to its left: hiding the mark on hover left a box a few pixels wide
+  // for the first frames of the opening, the pointer fell off it, and the
+  // control flickered between its two states. While customising: a slim bar
+  // of its own above the grid (a floating one would sit on the top widget's
+  // remove cross), in the accent colour.
+  const pillBtn = 'h-8 w-8 inline-flex items-center justify-center rounded-full text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--panel-2)] disabled:opacity-40 disabled:pointer-events-none'
+  const cornerControls = !editing && (
+    <div
+      className="group absolute -top-4 -right-3 z-40 flex flex-row-reverse items-center rounded-full border border-[var(--border)] bg-[var(--panel)] shadow-sm transition-all duration-200 hover:shadow-lg focus-within:shadow-lg"
+      role="toolbar"
+      aria-label={t('dashboard.customise')}
+    >
+      {/* The mark: pulses while data loads; the pill opens beside it. */}
+      <span
+        className="h-[22px] w-[22px] inline-flex items-center justify-center text-[var(--text-dim)]"
+        aria-hidden="true"
+      >
+        <LayoutGrid size={13} className={fetching ? 'animate-pulse' : ''} />
+      </span>
+      <div className="flex items-center gap-0.5 max-w-0 opacity-0 overflow-hidden transition-all duration-200 group-hover:max-w-80 group-hover:opacity-100 group-hover:p-0.5 group-focus-within:max-w-80 group-focus-within:opacity-100 group-focus-within:p-0.5">
+        {!stacked && (
+          <button
+            type="button"
+            className="h-8 px-3 inline-flex items-center gap-1.5 rounded-full text-[12px] font-medium text-[var(--text)] hover:bg-[var(--panel-2)] whitespace-nowrap"
+            onClick={() => setEditing(true)}
+            title={t('dashboard.customiseHint')}
+          >
+            {t('dashboard.customise')}
+          </button>
+        )}
+        <button type="button" className={pillBtn} onClick={refresh} title={t('common.refresh')} aria-label={t('common.refresh')}>
+          <RefreshCw size={15} className={fetching ? 'animate-spin' : ''} />
+        </button>
+      </div>
+    </div>
+  )
+  const editBar = editing && (
+    <div className="relative z-30 flex justify-end">
+      <div
+        className="flex items-center gap-0.5 p-0.5 rounded-full border border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_10%,var(--panel))] shadow-sm"
+        role="toolbar"
+        aria-label={t('dashboard.editingLayout')}
+      >
+        <span className="pl-3 pr-1 text-[12px] font-medium text-[var(--text)] whitespace-nowrap">{t('dashboard.editingLayout')}</span>
+        {/* The how-to (#1227): a tooltip on an info mark instead of a box
+            floating over the widgets it explains. */}
+        <span className={clsx(pillBtn, 'cursor-help')} title={t('dashboard.editHint')}>
+          <Info size={16} aria-hidden="true" />
+          <span className="sr-only">{t('dashboard.editHint')}</span>
+        </span>
+        <span className="w-px h-5 bg-[var(--border)] mx-0.5" aria-hidden="true" />
+        <AddWidgetMenu hidden={hidden} onAdd={add} />
+        <button type="button" className={pillBtn} onClick={reset} disabled={!customised} title={t('dashboard.resetLayoutHint')} aria-label={t('dashboard.resetLayout')}>
+          <RotateCcw size={16} />
+        </button>
+        <Button size="sm" variant="primary" onClick={() => setEditing(false)} className="ml-0.5 rounded-full px-4">
+          <Check size={14} /> {t('dashboard.done')}
         </Button>
-      )}
-      <Button size="sm" variant="ghost" onClick={refresh} title={t('common.refresh')} aria-label={t('common.refresh')}>
-        <RefreshCw size={13} className={fetching ? 'animate-spin' : ''} />
-      </Button>
-    </>
+      </div>
+    </div>
   )
 
   const ordered = [...layout].sort((a, b) => a.y - b.y || a.x - b.x)
 
   return (
-    <section className="flex flex-col gap-2">
+    <section className="relative flex flex-col gap-2">
       <h1 className="sr-only">{t('dashboard.title')}</h1>
-      <HealthBar actions={actions} />
+      {cornerControls}
+      {editBar}
+      {/* Health widget taken off: an outage still gets a line up here. */}
+      {!healthShown && <HealthAlert />}
       <CommunityStrip />
-
-      {/* Floating, so entering edit mode does not shift the grid it explains. */}
-      {editing && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 text-[11px] text-[var(--text)] bg-[var(--panel)] border border-[var(--accent)] shadow-xl pointer-events-none">
-          {t('dashboard.editHint')}
-        </div>
-      )}
 
       <div
         ref={ref}
@@ -242,9 +286,13 @@ export function Dashboard() {
             {ordered.map((p) => {
               const W = WIDGETS[p.i]
               return (
-                <div key={p.i} style={{ height: Math.max(p.i === 'live' ? 260 : 180, p.h * rowHeight) }}>
-                  <W />
-                </div>
+                p.i === 'health' ? (
+                  <HealthBar key={p.i} autoHeight />
+                ) : (
+                  <div key={p.i} style={{ height: Math.max(p.i === 'live' ? 260 : 180, p.h * rowHeight) }}>
+                    <W />
+                  </div>
+                )
               )
             })}
           </div>

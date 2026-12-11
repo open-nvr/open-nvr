@@ -21,6 +21,7 @@ import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { CommunityCard } from '../components/Community'
+import { PageHeader } from '../components/ui'
 
 type DiagItem = {
   key: string
@@ -219,13 +220,11 @@ export function Support() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">{t('support.title')}</h1>
-          <p className="text-[var(--text-dim)]">{t('support.description')}</p>
-        </div>
-        <div className="text-xs text-[var(--text-dim)]">{health?.version ? <>API v{health.version}</> : '—'}</div>
-      </div>
+      <PageHeader
+        title={t('support.title')}
+        description={t('support.description')}
+        actions={<div className="text-xs text-[var(--text-dim)]">{health?.version ? <>API v{health.version}</> : '—'}</div>}
+      />
 
       {!canAdmin && (
         <div className="p-2 bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] text-[var(--warn)] text-sm">
@@ -244,27 +243,27 @@ export function Support() {
   <div className="card">
         <h2 className="font-medium mb-2">{t('support.systemInfo')}</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
-          <div className="flex items-center justify-between p-2 bg-[var(--bg)] border border-[var(--border)]">
+          <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.apiBase')}</span>
-            <span className="font-mono text-xs">{envApiBase || appOrigin}</span>
+            <span className="min-w-0 break-all text-right font-mono text-xs">{envApiBase || appOrigin}</span>
           </div>
-          <div className="flex items-center justify-between p-2 bg-[var(--bg)] border border-[var(--border)]">
+          <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.service')}</span>
             <span className="font-mono text-xs">{health?.service || '-'}</span>
           </div>
-          <div className="flex items-center justify-between p-2 bg-[var(--bg)] border border-[var(--border)]">
+          <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.version')}</span>
             <span className="font-mono text-xs">{health?.version || '-'}</span>
           </div>
-          <div className="flex items-center justify-between p-2 bg-[var(--bg)] border border-[var(--border)]">
+          <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.user')}</span>
             <span className="font-mono text-xs">{user ? `${user.username} (${user.is_superuser ? 'admin' : 'user'})` : '-'}</span>
           </div>
-          <div className="flex items-center justify-between p-2 bg-[var(--bg)] border border-[var(--border)]">
+          <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.browser')}</span>
             <span className="font-mono text-xs truncate max-w-[60%]" title={browserUa}>{browserUa}</span>
           </div>
-          <div className="flex items-center justify-between p-2 bg-[var(--bg)] border border-[var(--border)]">
+          <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.time')}</span>
             <span className="font-mono text-xs">{fmt.dateTime(new Date())}</span>
           </div>
@@ -273,7 +272,7 @@ export function Support() {
 
       {/* Diagnostics */}
   <div className="card">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <h2 className="font-medium">{t('support.quickDiagnostics')}</h2>
           <div className="flex items-center gap-2">
             <button className="btn" onClick={() => { setHealth(null); resetDiag() }}>Reset</button>
@@ -285,7 +284,7 @@ export function Support() {
             <div className="text-[var(--text-dim)]">{t('support.noTests')}</div>
           )}
           {Object.values(diag).map((d) => (
-            <div key={d.key} className="flex items-center justify-between p-2 bg-[var(--bg)] border border-[var(--border)]">
+            <div key={d.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 p-2 bg-[var(--bg)] border border-[var(--border)]">
               <div className="flex items-center gap-2">
                 {statusBadge(d.status)}
                 <span>{d.label}</span>
@@ -299,7 +298,7 @@ export function Support() {
       {/* Media Server snapshot (admin) */}
       {canAdmin && (
         <div className="card">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <h2 className="font-medium">{t('support.snapshot')}</h2>
             <button className="btn" onClick={refreshMediaSnapshot} disabled={snapshotRefreshing}>{t('support.refresh')}</button>
           </div>
@@ -322,7 +321,7 @@ export function Support() {
 
       {/* Tools */}
   <div className="card">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <h2 className="font-medium">Tools</h2>
           <button className="btn btn-primary" onClick={downloadBundle}>Export Support Bundle</button>
         </div>

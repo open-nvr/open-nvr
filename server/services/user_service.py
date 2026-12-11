@@ -19,6 +19,8 @@ User service for business logic operations.
 Handles user creation, updates, authentication, and management.
 """
 
+from datetime import UTC, datetime
+
 from fastapi import HTTPException, status
 from sqlalchemy import and_, delete, select, update
 from sqlalchemy.orm import Session
@@ -26,6 +28,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_password_hash, verify_password
 from models import PasswordPolicy, Role, User
 from schemas import UserCreate, UserUpdate
+from services import password_lifecycle
 
 
 # Rows that belong to the account itself (its second factors): removed with
@@ -67,6 +70,7 @@ class UserService:
                     username=user_create.username,
                     email=user_create.email,
                     hashed_password=hashed_password,
+                    password_changed_at=datetime.now(UTC),  # password expiry counts from here
                     first_name=user_create.first_name,
                     last_name=user_create.last_name,
                     is_active=user_create.is_active,
@@ -174,7 +178,7 @@ class UserService:
                     UserService._enforce_password_policy(
                         db, db_user.username, db_user.email, new_password
                     )
-                    db_user.hashed_password = get_password_hash(new_password)
+                    password_lifecycle.set_password(db, db_user, new_password)
                     db_user.token_version = int(db_user.token_version or 0) + 1   # old sessions end
                 for field, value in update_data.items():
                     setattr(db_user, field, value)
@@ -282,7 +286,7 @@ class UserService:
                 UserService._enforce_password_policy(
                     db, db_user.username, db_user.email, new_password
                 )
-                db_user.hashed_password = get_password_hash(new_password)
+                password_lifecycle.set_password(db, db_user, new_password)
                 db.flush()
 
             db.commit()

@@ -47,6 +47,8 @@ import {
 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { useTranslation } from '../i18n'
+import { Pagination } from '../components/ui/Pagination'
+import { useClientPager } from '../hooks/useClientPager'
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, PageHeader, Skeleton, type BadgeVariant,
@@ -287,6 +289,8 @@ export function Notifications() {
     [state.rules]
   )
   const recent = state.recent ?? []
+  // The notifier keeps up to 200 log lines; show them a page at a time.
+  const recentPager = useClientPager(recent, 25)
 
   if (appsQuery.isError) {
     return (
@@ -342,7 +346,7 @@ export function Notifications() {
 
       {/* ── Channels ── */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex-wrap">
           <Send size={16} className="text-[var(--text-dim)]" />
           <CardTitle>{t('notifications.channels.title')}</CardTitle>
           <span className="text-xs text-[var(--text-dim)]">{t('notifications.channels.sub')}</span>
@@ -396,7 +400,7 @@ export function Notifications() {
 
       {/* ── Rules ── Read top to bottom, first match wins. */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex-wrap">
           <ListOrdered size={16} className="text-[var(--text-dim)]" />
           <CardTitle>{t('notifications.rules.title')}</CardTitle>
           <span className="text-xs text-[var(--text-dim)]">{t('notifications.rules.sub')}</span>
@@ -445,7 +449,7 @@ export function Notifications() {
 
       {/* ── Activity ── "Why didn't I get that alert" is answered here. */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex-wrap">
           <Clock size={16} className="text-[var(--text-dim)]" />
           <CardTitle>{t('notifications.recent.title')}</CardTitle>
           <span className="text-xs text-[var(--text-dim)]">{t('notifications.recent.sub')}</span>
@@ -457,8 +461,11 @@ export function Notifications() {
             <div className="text-sm text-[var(--text-dim)] py-4 text-center">{t('notifications.recent.empty')}</div>
           ) : (
             <ol className="divide-y divide-[var(--border)] list-none p-0 m-0">
-              {recent.map((e, i) => <RecentRowItem key={`${e.time}-${i}`} entry={e} />)}
+              {recentPager.slice.map((e, i) => <RecentRowItem key={`${e.time}-${i}`} entry={e} />)}
             </ol>
+          )}
+          {recent.length > 25 && (
+            <Pagination {...recentPager.props} label={t('pager.entries')} className="mt-2 px-0" />
           )}
         </CardContent>
       </Card>
@@ -716,8 +723,8 @@ function ChannelCard({ channel: c, busy, justTested, onTest, onConfirm }: {
 
   return (
     <Card className={broken ? 'border-[var(--danger)]/60' : undefined}>
-      <CardHeader>
-        <CardTitle className="truncate">{c.name}</CardTitle>
+      <CardHeader className="flex-wrap">
+        <CardTitle className="truncate min-w-0">{c.name}</CardTitle>
         <Badge variant={ui.variant} title={t(ui.hint)}>{t(ui.key)}</Badge>
         {c.confirmed && (
           <Badge variant="neutral" title={t('notifications.channels.confirmedHint')}>

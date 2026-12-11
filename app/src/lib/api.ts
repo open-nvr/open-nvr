@@ -53,6 +53,9 @@ export function getDeviceToken(): string | null {
 
 let authToken: string | null = null
 let enrolmentRedirected = false
+/** Why the last session ended, for the login page (sessionStorage). */
+export const SESSION_ENDED_KEY = 'opennvr.sessionEnded'
+
 let isRefreshing = false
 let pendingRequests: Array<(token: string | null) => void> = []
 
@@ -78,6 +81,10 @@ async function tryRefreshToken(): Promise<string | null> {
   })
 
   if (!resp.ok) {
+    // Single sign-in ended this session: the login page says why.
+    if (resp.headers.get('x-session-ended') === 'replaced') {
+      try { sessionStorage.setItem(SESSION_ENDED_KEY, 'replaced') } catch { /* storage off */ }
+    }
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(REFRESH_KEY)
     authToken = null
@@ -258,6 +265,15 @@ async function request(method: string, url: string, data?: any, options: Request
       enrolmentRedirected = true
       window.location.assign('/')
     }
+  }
+
+  // Any other 403: the account's rights may have changed under the
+  // dashboard. The permissions provider re-reads them (throttled), so menus
+  // and screens catch up without a reload (RBAC plan P4a).
+  if (resp.status === 403 && typeof window !== 'undefined'
+      && (payload as any)?.code !== 'device_not_approved'
+      && (payload as any)?.detail?.error !== 'mfa_enrollment_required') {
+    window.dispatchEvent(new CustomEvent('permissions-stale'))
   }
 
   if (!resp.ok) {

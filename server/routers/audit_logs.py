@@ -27,10 +27,11 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import AuditLog, User
 from schemas import AuditLogList, AuditLogResponse
+from services.audit_redact import redact
 
 router = APIRouter(prefix="/audit-logs", tags=["audit-logs"])
 
@@ -52,7 +53,7 @@ async def list_audit_logs(
     end: datetime | None = None,
     correlation_id: str | None = Query(None, max_length=64),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("audit.view")),
 ):
     filters = []
     if action and action.strip():
@@ -95,6 +96,9 @@ async def list_audit_logs(
                 details_obj = json.loads(al.details)
             except Exception:
                 details_obj = al.details
+        # audit.view is not superuser: credentials some rows hold are masked.
+        if not current_user.is_superuser:
+            details_obj = redact(details_obj)
         return AuditLogResponse(
             id=al.id,
             timestamp=al.timestamp,

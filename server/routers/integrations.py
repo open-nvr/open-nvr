@@ -19,18 +19,18 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.database import get_db
+from core.permissions import RequirePermission
 from models import Integration
 from schemas import IntegrationCreate, IntegrationRead, IntegrationUpdate
 from core.sealed_json import merge_masked, redact
 from services.integration_service import IntegrationService
 
-router = APIRouter(
-    prefix="/integrations",
-    tags=["integrations"],
-    dependencies=[Depends(get_current_superuser)],
-)
+# Seeing integrations needs integrations.view; changing them
+# integrations.manage (RBAC P3). Secrets are masked for everyone.
+router = APIRouter(prefix="/integrations", tags=["integrations"])
+VIEW = RequirePermission("integrations.view")
+MANAGE = RequirePermission("integrations.manage")
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,33 @@ def _public(row: Integration) -> IntegrationRead:
     update keeps what is stored (merge_masked)."""
     return IntegrationRead.model_validate(row).model_copy(
         update={"config": redact(row.config)})
+
+
+def _token_owner(db: Session, config: dict | None) -> int | None:
+    """Whose API token an MQTT config acts as, or None if it names none."""
+    from models import ApiToken
+
+    token_id = (config or {}).get("api_token_id")
+    if token_id is None:
+        return None
+    row = db.query(ApiToken).filter(ApiToken.id == token_id).first()
+    return row.owner_user_id if row is not None else None
+
+
+def _guard_token(db: Session, config: dict | None, user) -> None:
+    """MQTT commands run with the rights of the API token the integration
+    names. Someone who is not a superuser may name only their own token,
+    and may not change an integration that acts as another user's token:
+    pointing its broker elsewhere would hand that user's rights to whoever
+    runs the broker (RBAC P3)."""
+    if user.is_superuser:
+        return
+    owner = _token_owner(db, config)
+    if owner is not None and owner != user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="This MQTT integration acts as another user's API token: only a "
+                   "superuser or that user can set or change it.")
 
 
 def _check_mqtt(db: Session, config: dict | None) -> None:
@@ -81,7 +108,8 @@ def _reload_mqtt() -> None:
 
 @router.get("", response_model=list[IntegrationRead])
 async def get_integrations(
-    skip: int = 0, limit: int = 100, db: Session = Depends(get_db)
+    skip: int = 0, limit: int = 100, db: Session = Depends(get_db),
+    current_user=Depends(VIEW),
 ):
     """List all configured integrations."""
     return [_public(r) for r in db.query(Integration).offset(skip).limit(limit).all()]
@@ -89,11 +117,13 @@ async def get_integrations(
 
 @router.post("", response_model=IntegrationRead)
 async def create_integration(
-    integration: IntegrationCreate, db: Session = Depends(get_db)
+    integration: IntegrationCreate, db: Session = Depends(get_db),
+    current_user=Depends(MANAGE),
 ):
     """Create a new integration."""
     if _is_mqtt(integration.type):
         _check_mqtt(db, integration.config)
+        _guard_token(db, integration.config, current_user)
     db_integration = Integration(
         name=integration.name,
         type=integration.type,
@@ -109,7 +139,8 @@ async def create_integration(
 
 
 @router.get("/{integration_id}", response_model=IntegrationRead)
-async def get_integration(integration_id: int, db: Session = Depends(get_db)):
+async def get_integration(integration_id: int, db: Session = Depends(get_db),
+                          current_user=Depends(VIEW)):
     """Get specific integration details."""
     db_integration = (
         db.query(Integration).filter(Integration.id == integration_id).first()
@@ -121,7 +152,8 @@ async def get_integration(integration_id: int, db: Session = Depends(get_db)):
 
 @router.put("/{integration_id}", response_model=IntegrationRead)
 async def update_integration(
-    integration_id: int, integration: IntegrationUpdate, db: Session = Depends(get_db)
+    integration_id: int, integration: IntegrationUpdate, db: Session = Depends(get_db),
+    current_user=Depends(MANAGE),
 ):
     """Update an integration."""
     db_integration = (
@@ -129,6 +161,8 @@ async def update_integration(
     )
     if not db_integration:
         raise HTTPException(status_code=404, detail="Integration not found")
+    if _is_mqtt(db_integration.type):
+        _guard_token(db, db_integration.config, current_user)
 
     if integration.name is not None:
         db_integration.name = integration.name
@@ -140,6 +174,7 @@ async def update_integration(
         new_config = merge_masked(db_integration.config, integration.config)
         if _is_mqtt(db_integration.type):
             _check_mqtt(db, new_config)
+            _guard_token(db, new_config, current_user)
         db_integration.config = new_config
     db.commit()
     db.refresh(db_integration)
@@ -149,7 +184,8 @@ async def update_integration(
 
 
 @router.delete("/{integration_id}")
-async def delete_integration(integration_id: int, db: Session = Depends(get_db)):
+async def delete_integration(integration_id: int, db: Session = Depends(get_db),
+                             current_user=Depends(MANAGE)):
     """Delete an integration."""
     db_integration = (
         db.query(Integration).filter(Integration.id == integration_id).first()
@@ -166,7 +202,8 @@ async def delete_integration(integration_id: int, db: Session = Depends(get_db))
 
 
 @router.post("/{integration_id}/test")
-async def test_integration(integration_id: int, db: Session = Depends(get_db)):
+async def test_integration(integration_id: int, db: Session = Depends(get_db),
+                           current_user=Depends(MANAGE)):
     """Test an integration by sending a dummy event."""
     integration = db.query(Integration).filter(Integration.id == integration_id).first()
     if not integration:

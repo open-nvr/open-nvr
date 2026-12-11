@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from core.auth import get_current_superuser
 from core.database import get_db
 from core.logging_config import main_logger
+from core.permissions import RequirePermission
 from models import FirewallRule, SecuritySetting
 from schemas import (
     FirewallRuleCreate,
@@ -45,7 +46,7 @@ router = APIRouter(prefix="/security", tags=["security"])
 @router.get("/firewall/rules", response_model=FirewallRuleList)
 def list_firewall_rules(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("network.view")),
 ):
     rules = db.query(FirewallRule).order_by(FirewallRule.priority.asc()).all()
     total = db.query(FirewallRule).count()
@@ -60,7 +61,7 @@ def list_firewall_rules(
 def create_firewall_rule(
     payload: FirewallRuleCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("network.manage")),
     request: Request = None,
 ):
     rule = FirewallRule(**payload.dict())
@@ -88,7 +89,7 @@ def update_firewall_rule(
     rule_id: int,
     payload: FirewallRuleUpdate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("network.manage")),
     request: Request = None,
 ):
     rule = db.query(FirewallRule).filter(FirewallRule.id == rule_id).first()
@@ -120,7 +121,7 @@ def update_firewall_rule(
 def delete_firewall_rule(
     rule_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(RequirePermission("network.manage")),
     request: Request = None,
 ):
     rule = db.query(FirewallRule).filter(FirewallRule.id == rule_id).first()

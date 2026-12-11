@@ -182,7 +182,8 @@ def _client(user: _User):
 @pytest.fixture
 def admin_client():
     """A caller holding apps.install."""
-    tc = _client(_User(perms=["apps.install"]))
+    # The catalog and install status are reads (apps.view, RBAC P3).
+    tc = _client(_User(perms=["apps.install", "apps.view"]))
     with tc:
         yield tc
     tc._engine.dispose()
@@ -380,11 +381,11 @@ def test_status_reflects_intent(admin_client):
 
 
 def test_status_readable_without_install_permission(unprivileged_client):
-    """install-status is a read; any authenticated user may poll it."""
-    resp = unprivileged_client.get(
-        f"/apps/index/{REAL_APP_ID}/install-status"
-    )
-    assert resp.status_code == 200
+    """install-status is a read: apps.view polls it, apps.install is not
+    needed (RBAC P3); a user without apps.view is refused."""
+    path = f"/apps/index/{REAL_APP_ID}/install-status"
+    assert _client(_User(perms=["apps.view"])).get(path).status_code == 200
+    assert unprivileged_client.get(path).status_code == 403
 
 
 # ── review fixes: service-key boundary + zombie-card cleanup ───────────

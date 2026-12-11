@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useTranslation } from '../../i18n'
@@ -54,7 +54,6 @@ type Advertised = {
  */
 export function WebRTCSettings() {
   const { t } = useTranslation()
-  const { user: me } = useAuth()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cfg, setCfg] = useState<Settings>({
@@ -66,7 +65,10 @@ export function WebRTCSettings() {
   })
   const [advertised, setAdvertised] = useState<Advertised | null>(null)
 
-  const canAdmin = !!me?.is_superuser
+  // settings.view reads, settings.manage saves (RBAC P3); the server checks both.
+  const { hasPermission } = usePermissions()
+  const canAdmin = hasPermission('settings.view')
+  const canSave = hasPermission('settings.manage')
 
   const load = async () => {
     try {
@@ -118,7 +120,7 @@ export function WebRTCSettings() {
     }
   }
 
-  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
+  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">{t('admin.needsPermission', { perm: 'settings.view' })}</div>
 
   const inputCls =
     'flex-1 bg-[var(--panel)] border border-[var(--border)] px-3 py-2  text-sm'
@@ -134,7 +136,7 @@ export function WebRTCSettings() {
         <button
           className="ml-auto px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-60"
           onClick={save}
-          disabled={loading}
+          disabled={loading || !canSave}
         >
           {loading ? t('common.saving') : t('common.save')}
         </button>

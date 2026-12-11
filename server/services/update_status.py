@@ -190,7 +190,10 @@ def app_offer(report: dict) -> dict | None:
 def apps_status() -> dict:
     """App releases from the registry, as the host runner left them
     (scripts/update-host.*, "apps from the registry")."""
+    from services.pro_features import plugin_app_ids
+
     doc = _json(STATE_DIR / "apps.json")
+    plugins = plugin_app_ids()
     apps = []
     for report in app_reports().values():
         apps.append({
@@ -201,6 +204,8 @@ def apps_status() -> dict:
             "installed_revoked": report.get("installed_revoked") or None,
             "available": app_offer(report),
             "skipped": [s for s in report.get("skipped") or [] if isinstance(s, str)],
+            # A plugin shares the update runner with apps; the card says which.
+            "plugin": report["id"] in plugins,
         })
 
     check = _kv_last(STATE_DIR / "apps-check.env")

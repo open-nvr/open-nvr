@@ -18,9 +18,11 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { FileSearch } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { apiService } from '../lib/apiService'
 import { Modal } from '../components/Modal'
 import { Button, EmptyState, PageHeader, Table, THead, TBody, TR, TH, TD, Skeleton } from '../components/ui'
+import { Pagination } from '../components/ui/Pagination'
 import { extractApiError } from '../lib/apiError'
 import { useTranslation, useDateFormat } from '../i18n'
 
@@ -84,9 +86,6 @@ export function Events() {
     }
   }, [skip, pageSize, action, entityType, userId])
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize))
-  const goto = (p: number) => setPage(Math.min(Math.max(1, p), totalPages))
-
   // Mapping noisy action identifiers to friendlier labels
   const friendlyAction = (raw?: string) => {
     if (!raw) return '-'
@@ -110,10 +109,11 @@ export function Events() {
 
   return (
     <section className="space-y-4">
-      <PageHeader title={t('admin.auditLogs')} description={t('admin.auditDescription')} />
+      <PageHeader title={t('admin.auditLogs')} description={t('admin.auditDescription')}
+        actions={<Link to="/rbac/access-report" className="text-sm underline">{t('accessReport.tab')}</Link>} />
 
       {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-sm">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
         <input
           className="border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1"
           placeholder={t('admin.actionPlaceholder')}
@@ -132,15 +132,6 @@ export function Events() {
           value={userId}
           onChange={(e) => { setPage(1); setUserId(e.target.value) }}
         />
-        <select
-          className="border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1"
-          value={pageSize}
-          onChange={(e) => { setPage(1); setPageSize(Number(e.target.value)) }}
-        >
-          {[10, 25, 50, 100].map((n) => (
-            <option key={n} value={n}>{n} / page</option>
-          ))}
-        </select>
       </div>
 
       {loading ? (
@@ -156,7 +147,8 @@ export function Events() {
           description={action || entityType || userId ? t('admin.tryClear') : t('admin.eventsWillAppear')}
         />
       ) : (
-        <Table className="table-fixed">
+        // Six fixed-width columns: Table's wrapper scrolls them sideways on a phone.
+        <Table className="table-fixed min-w-[1020px]">
           <THead>
             <TR>
               <TH className="w-[180px]">{t('admin.time')}</TH>
@@ -184,25 +176,30 @@ export function Events() {
         </Table>
       )}
 
-      {/* Pagination */}
-      <div className="flex items-center gap-2 text-sm mt-2">
-        <Button disabled={page <= 1} onClick={() => goto(page - 1)}>{t('admin.previous')}</Button>
-        <span>Page {page} / {totalPages} • {total} {t('admin.total')}</span>
-        <Button disabled={page >= totalPages} onClick={() => goto(page + 1)}>{t('admin.next')}</Button>
-      </div>
+      <Pagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        rowCount={logs.length}
+        pageSizeOptions={[10, 25, 50, 100]}
+        onPageChange={setPage}
+        onPageSizeChange={(n) => { setPage(1); setPageSize(n) }}
+        isFetching={loading}
+        label={t('pager.entries')}
+      />
 
       {error && <div className="text-[var(--danger)] text-sm">{error}</div>}
 
       {/* Details modal */}
-  <Modal open={!!selected} onClose={() => setSelected(null)} title="Audit log details" widthClassName="w-[800px]">
+  <Modal open={!!selected} onClose={() => setSelected(null)} title="Audit log details" widthClassName="w-[800px] max-w-full">
         {selected && (
           <div className="space-y-2 text-sm">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div><span className="text-[var(--text-dim)]">Time: </span>{fmt.dateTime(selected.timestamp)}</div>
               <div><span className="text-[var(--text-dim)]">User: </span>{selected.username || selected.user_id || '-'}</div>
               <div><span className="text-[var(--text-dim)]">Action: </span>{friendlyAction(selected.action)}</div>
               <div><span className="text-[var(--text-dim)]">IP: </span>{selected.ip || '-'}</div>
-              <div className="col-span-2"><span className="text-[var(--text-dim)]">Entity: </span>{selected.entity_type || '-'}{selected.entity_id ? `:${selected.entity_id}` : ''}</div>
+              <div className="sm:col-span-2"><span className="text-[var(--text-dim)]">Entity: </span>{selected.entity_type || '-'}{selected.entity_id ? `:${selected.entity_id}` : ''}</div>
             </div>
             <div className="border border-[var(--border)] overflow-hidden">
               <div className="flex items-center justify-between bg-[var(--panel-2)] px-3 py-2 text-[var(--text-dim)]">

@@ -30,7 +30,9 @@ import { useSnackbar } from '../../components/Snackbar'
 import { Modal } from '../../components/Modal'
 import { StepUpCode, stepUpReady, useSsoStepUp } from '../../components/StepUpCode'
 import { PlaybackConsole } from '../../components/PlaybackConsole'
-import { useDateFormat, type DateFormatters } from '../../i18n'
+import { useDateFormat, useTranslation, type DateFormatters } from '../../i18n'
+import { Pagination } from '../../components/ui/Pagination'
+import { useClientPager } from '../../hooks/useClientPager'
 
 type DeletedCamera = {
   id: number
@@ -52,6 +54,9 @@ export function DeletedCameras() {
 
   const [loading, setLoading] = useState(true)
   const [cameras, setCameras] = useState<DeletedCamera[]>([])
+  const { t } = useTranslation()
+  // The bin keeps every deleted camera until it is purged; page it.
+  const pager = useClientPager(cameras, 25)
 
   // Per-camera recorded-day listings, loaded on expand.
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
@@ -151,8 +156,9 @@ export function DeletedCameras() {
       ) : cameras.length === 0 ? (
         <div className="text-[var(--text-dim)]">The bin is empty.</div>
       ) : (
-        <div className="border border-[var(--border)]">
-          <table className="w-full">
+        <div className="space-y-2">
+        <div className="overflow-x-auto border border-[var(--border)]">
+          <table className="w-full min-w-[720px]">
             <thead className="bg-[var(--panel-2)] text-left">
               <tr>
                 <th className="p-2 w-8"></th>
@@ -164,7 +170,7 @@ export function DeletedCameras() {
               </tr>
             </thead>
             <tbody>
-              {cameras.map((c) => (
+              {pager.slice.map((c) => (
                 <>
                   <tr key={c.id} className="border-t border-[var(--border)]">
                     <td className="p-2 align-top">
@@ -230,6 +236,8 @@ export function DeletedCameras() {
             </tbody>
           </table>
         </div>
+        {cameras.length > 25 && <Pagination {...pager.props} label={t('pager.cameras')} />}
+        </div>
       )}
 
       {/* DVR playback console for a binned camera's day */}
@@ -270,7 +278,7 @@ export function DeletedCameras() {
             <div>
               <div className="mb-1 text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you:' : 'Current MFA code:'}</div>
               <StepUpCode
-                className="w-40 bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1"
+                className="w-40 max-w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1"
                 value={mfaCode}
                 onChange={setMfaCode}
               />

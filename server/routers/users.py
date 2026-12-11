@@ -19,12 +19,15 @@ Users router for user management operations.
 Handles CRUD operations for users with proper authentication and authorization.
 """
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db
+from core.permissions import RequireAnyPermission
 from core.logging_config import main_logger
 from models import Camera, CameraPermission, Permission, User
 from routers.mfa import factor_out
@@ -37,12 +40,29 @@ from schemas import (
     UserResponse,
     UserUpdate,
 )
-from services import mailer, mfa_policy, mfa_service
+from services import delegation, mailer, mfa_policy, mfa_service
+from services.delegation import RequireDelegated
 from services.audit_service import write_audit_log
 from services.user_service import UserService
 from utils.mfa_guard import require_mfa_code, require_reauth
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+# Who may run each route: a superuser, or, once a superuser has switched
+# delegated administration on (routers/delegation.py), a holder of the
+# permission acting on someone below them (services/delegation.py).
+_VIEW = RequireDelegated("users.view")
+_MANAGE = RequireDelegated("users.manage")
+
+
+def _target(db: Session, user_id: int, current_user: User) -> User:
+    """The user ``user_id`` refers to, 404 when missing, and refused when the
+    caller is a delegated administrator who may not act on them."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    delegation.check_target(db, current_user, target)
+    return target
 
 
 _SUPERUSER_SOUND = ("A superuser holds every permission and always hears alarm sounds. "
@@ -61,16 +81,22 @@ def _active_superusers(db: Session, *, excluding: int | None = None) -> int:
 def create_user(
     user_create: UserCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
-    """Create a new user (superuser only).
+    """Create a new user (superuser, or a delegated ``users.manage`` holder
+    giving a role whose permissions they hold).
 
     ``is_superuser: true`` creates another superuser — the API's most
     privileged write (every permission, every camera), so it takes the
     caller's current TOTP code in ``X-MFA-Code`` like permanent deletion does.
     """
+    if not current_user.is_superuser:
+        if user_create.is_superuser:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Only a superuser can create a superuser.")
+        _check_role(db, current_user, user_create.role_id)
     if user_create.is_superuser:
         _require_mfa_code(current_user, mfa_code)
     user = UserService.create_user(db=db, user_create=user_create)
@@ -103,9 +129,9 @@ def get_users(
     is_active: bool | None = None,
     q: str = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_VIEW),
 ):
-    """Get list of users (superuser only). Optionally filter by username/email with q parameter."""
+    """Get list of users (``users.view``). Optionally filter by username/email with q parameter."""
     users = UserService.get_users(
         db=db,
         skip=skip,
@@ -117,7 +143,17 @@ def get_users(
     total = UserService.count_users(
         db=db, active_only=active_only, is_active=is_active, q=q
     )
-    return UserList(users=users, total=total)
+    return UserList(users=users, total=total, sso_role_map=_sso_maps_roles(db))
+
+
+def _sso_maps_roles(db: Session) -> bool:
+    from services import oidc
+
+    try:
+        cfg = oidc.load(db)
+    except Exception:
+        return False
+    return bool(cfg.get("enabled")) and bool(cfg.get("role_map") or cfg.get("superuser_values"))
 
 
 @router.get("/me", response_model=UserResponse)
@@ -134,11 +170,20 @@ def get_current_user_permissions(
     catalogue the user holds by the one rule (core.permission_rule), so the
     dashboard never has to interpret a wildcard itself."""
     from core.permission_rule import effective_permissions
+    from services.camera_scope import manageable_camera_ids
 
     catalogue = [p.name for p in db.query(Permission).all()]
+    managed = manageable_camera_ids(db, current_user)
     return {
         "permissions": effective_permissions(current_user, catalogue),
         "is_superuser": bool(current_user.is_superuser),
+        # users.*, roles.* and permissions.manage only act for a
+        # non-superuser while delegated administration is on.
+        "delegated_admin": delegation.enabled(db),
+        # The cameras the user may configure (camera_scope, the rule the
+        # per-camera routes apply); null = every camera. The dashboard
+        # shows per-camera actions by it rather than by superuser.
+        "manageable_camera_ids": None if managed is None else sorted(managed),
     }
 
 
@@ -155,7 +200,7 @@ def get_assignable_users(
     current_user: User = Depends(get_current_active_user),
 ):
     """Active users someone may give camera access to: id and name only.
-    For superusers, camera owners and holders of cameras.assign, who could
+    For superusers, camera creators and holders of cameras.assign, who could
     not search the full user list (superuser-only) to pick a user (#1154)."""
     from services.camera_grants import may_assign_anywhere
 
@@ -260,9 +305,9 @@ def update_current_user(
 def get_user(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_VIEW),
 ):
-    """Get user by ID (superuser only)."""
+    """Get user by ID (``users.view``)."""
     user = UserService.get_user_by_id(db=db, user_id=user_id)
     if not user:
         raise HTTPException(
@@ -276,16 +321,30 @@ def update_user(
     user_id: int,
     user_update: UserUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
-    """Update user information (superuser only).
+    """Update user information (superuser, or a delegated ``users.manage``
+    holder on someone below them: not superuser status, not the username,
+    and only a role whose permissions they hold).
 
     Changing ``is_superuser`` (promote or demote) requires the caller's
     current TOTP code in ``X-MFA-Code``; you cannot demote yourself, and
     the last active superuser cannot be demoted or deactivated.
     """
+    delegated = not current_user.is_superuser
+    if delegated:
+        _target(db, user_id, current_user)
+        sent = user_update.model_fields_set
+        if "is_superuser" in sent and user_update.is_superuser is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Only a superuser can change superuser status.")
+        if "username" in sent and user_update.username is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Only a superuser can rename an account.")
+        if user_update.role_id is not None:
+            _check_role(db, current_user, user_update.role_id)
     # Deactivating yourself is the same lockout as self-deletion (issue #176).
     if user_id == current_user.id and user_update.is_active is False:
         raise HTTPException(
@@ -354,6 +413,8 @@ def update_user(
         except OverrideRefusedError as e:
             raise HTTPException(status_code=e.status_code, detail=str(e)) from e
         db.refresh(user)
+    if user_update.password and user.id != current_user.id:
+        _suspend_tokens(db, request, current_user, user.id, "password_reset")
     try:
         write_audit_log(
             db,
@@ -372,7 +433,40 @@ def update_user(
         )
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (user.update): {e}")
+    if delegated:
+        changed = user_update.model_dump(exclude_unset=True)
+        if "password" in changed or "email" in changed or changed.get("is_active") is False:
+            delegation.notify(db, current_user, "user.update", user)
     return user
+
+
+def _check_role(db: Session, current_user: User, role_id: int) -> None:
+    from models import Role
+
+    role = db.query(Role).filter(Role.id == role_id).first()
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    delegation.check_role_assignable(db, current_user, role)
+
+
+def _suspend_tokens(db: Session, request: Request | None, actor: User, target_id: int,
+                    reason: str) -> None:
+    """An administrator reset someone's password or two-factor sign-in:
+    suspend that user's API tokens until they resume them (D17)."""
+    from services.api_tokens import suspend_user_tokens
+
+    ids = suspend_user_tokens(db, target_id, reason)
+    if ids:
+        try:
+            write_audit_log(
+                db, action="api_token.suspend", user_id=actor.id,
+                entity_type="user", entity_id=target_id,
+                details={"reason": reason, "token_ids": ids},
+                ip=request.client.host if request and request.client else None,
+                user_agent=request.headers.get("user-agent") if request else None,
+            )
+        except Exception as e:
+            main_logger.warning(f"Failed to write audit log (api_token.suspend): {e}")
 
 
 def _require_mfa_code(current_user: User, mfa_code: str | None) -> None:
@@ -384,10 +478,11 @@ def _require_mfa_code(current_user: User, mfa_code: str | None) -> None:
 def delete_user(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     request: Request = None,
 ):
-    """Delete a user (soft delete, superuser only).
+    """Delete a user (soft delete; superuser, or a delegated ``users.manage``
+    holder on someone below them).
 
     This is reversible deactivation. Permanent deletion is a separate,
     MFA-gated operation. A user can never deactivate their own account.
@@ -399,6 +494,8 @@ def delete_user(
         )
 
     target = db.query(User).filter(User.id == user_id).first()
+    if target is not None:
+        delegation.check_target(db, current_user, target)
     if target is not None and target.is_superuser and target.is_active \
             and _active_superusers(db, excluding=user_id) == 0:
         raise HTTPException(
@@ -424,6 +521,7 @@ def delete_user(
         )
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (user.delete): {e}")
+    delegation.notify(db, current_user, "user.deactivate", target)
     return {"message": "User deleted successfully"}
 
 
@@ -487,22 +585,18 @@ def permanently_delete_user(
 def activate_user(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
-    """Reactivate a soft-deleted user (superuser only).
+    """Reactivate a soft-deleted user (superuser, or a delegated
+    ``users.manage`` holder on someone below them).
 
     Undoes a deactivation: the account can log in again. Requires the
     caller's current TOTP code in the X-MFA-Code header.
     """
+    user = _target(db, user_id, current_user)
     _require_mfa_code(current_user, mfa_code)
-
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
-        )
     user.is_active = True
     db.commit()
     db.refresh(user)
@@ -519,6 +613,7 @@ def activate_user(
         )
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (user.activate): {e}")
+    delegation.notify(db, current_user, "user.activate", user)
     return user
 
 
@@ -526,11 +621,12 @@ def activate_user(
 async def reset_user_mfa(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
-    """Reset another user's two-factor sign-in (superuser only).
+    """Reset another user's two-factor sign-in (superuser, or a delegated
+    ``users.manage`` holder on someone below them).
 
     For a user who lost, or is moving away from, their authenticator app:
     their second factor is removed and every browser session of theirs ends;
@@ -546,11 +642,8 @@ async def reset_user_mfa(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You cannot reset your own two-factor sign-in. Ask another administrator.",
         )
+    target = _target(db, user_id, current_user)
     _require_mfa_code(current_user, mfa_code)
-
-    target = db.query(User).filter(User.id == user_id).first()
-    if not target:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     try:
         details = mfa_service.reset_mfa(db, target)
     except mfa_service.MfaResetRefused as exc:
@@ -568,6 +661,8 @@ async def reset_user_mfa(
         )
     except Exception as e:
         main_logger.warning(f"Failed to write audit log (mfa.admin_reset): {e}")
+    delegation.notify(db, current_user, "mfa.admin_reset", target)
+    _suspend_tokens(db, request, current_user, target.id, "mfa_reset")
 
     notified = False
     if target.email:
@@ -598,10 +693,7 @@ def _mfa_target(db: Session, user_id: int, current_user: User) -> User:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Manage your own authenticators under Settings > Two-factor sign-in.",
         )
-    target = db.query(User).filter(User.id == user_id).first()
-    if not target:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return target
+    return _target(db, user_id, current_user)
 
 
 def _audit_mfa(db, request, current_user: User, target: User, action: str, details: dict) -> None:
@@ -614,13 +706,14 @@ def _audit_mfa(db, request, current_user: User, target: User, action: str, detai
         )
     except Exception as e:
         main_logger.warning(f"Failed to write audit log ({action}): {e}")
+    delegation.notify(db, current_user, action, target)
 
 
 @router.get("/{user_id}/mfa/factors", response_model=MfaFactorList)
 def list_user_mfa_factors(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_VIEW),
 ):
     """Another user's authenticators: names, state, last use. Never secrets."""
     target = db.query(User).filter(User.id == user_id).first()
@@ -638,7 +731,7 @@ def set_user_mfa_factor(
     body: MfaAdminFactorPatch,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
     """Turn one of another user's authenticators off (a phone that went
@@ -662,7 +755,7 @@ def remove_user_mfa_factor(
     factor_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
     """Remove one of another user's authenticators. Removing their last
@@ -685,43 +778,29 @@ def _permissions_view(db: Session, target: User) -> dict:
     """Every catalogue permission for ``target``: whether they hold it and
     why (``superuser``, ``override:allow``, ``override:deny``, ``role:<name>``
     or ``none``), with the override in force, if any."""
-    from core.permission_rule import (
-        WILDCARD,
-        holds,
-        overrides,
-        role_permission_names,
-        roles_of,
-    )
-
-    def _giving_role(name: str) -> str:
-        """The first role (primary first) that gives ``name``."""
-        for r in roles:
-            names = {p.name for p in r.permissions or []}
-            if name in names:
-                return r.name
-        for r in roles:
-            if WILDCARD in {p.name for p in r.permissions or []}:
-                return r.name
-        return target.role_name or ""
+    from core.permission_rule import explain, overrides, roles_of
 
     own = overrides(target)
     roles = roles_of(target)
-    from_role = role_permission_names(target)
     out = []
     for perm in db.query(Permission).order_by(Permission.name).all():
         name = perm.name
-        if target.is_superuser:
+        # One rule (core.permission_rule.explain), in the words the dashboard
+        # reads. A full_access deny cancelling a role's wildcard reads as
+        # "none": no role or override gives the permission itself.
+        decision = explain(target, name)
+        if decision.source == "superuser":
             source = "superuser"
-        elif name in own and not (name == WILDCARD and own[name]):
-            source = "override:allow" if own[name] else "override:deny"
-        elif name in from_role or (WILDCARD in from_role and own.get(WILDCARD) is not False):
-            source = f"role:{_giving_role(name)}"
+        elif decision.source == "override":
+            source = "override:allow" if decision.allowed else "override:deny"
+        elif decision.source in ("role", "wildcard"):
+            source = f"role:{decision.roles[0]}"
         else:
             source = "none"
         out.append({
             "name": name,
             "description": perm.description,
-            "effective": holds(target, name),
+            "effective": decision.allowed,
             "source": source,
             "override": ({True: "allow", False: "deny"}[own[name]] if name in own else "inherit"),
         })
@@ -741,10 +820,10 @@ def _override_target(db: Session, user_id: int) -> User:
 def get_user_permissions(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_VIEW),
 ):
     """Every permission for one user: the result after their role and their
-    overrides, and where it comes from (superuser only)."""
+    overrides, and where it comes from (``users.view``)."""
     return _permissions_view(db, _override_target(db, user_id))
 
 
@@ -757,16 +836,18 @@ def set_user_permission_overrides(
     changes: dict[str, str],
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
 ):
-    """Set one user's permissions over their role (superuser only): a map of
+    """Set one user's permissions over their role (superuser, or a delegated
+    ``users.manage`` holder on someone below them, giving only what they
+    hold): a map of
     permission name to ``allow``, ``deny`` or ``inherit`` (clear). Every entry
     is checked before any is applied, so a refused entry changes nothing.
     Each change is audited. Returns the user's permissions as GET does."""
     from core.permission_rule import WILDCARD
     from services.permission_overrides import OverrideRefusedError, set_override
 
-    target = _override_target(db, user_id)
+    target = _target(db, user_id, current_user)
     if not changes:
         raise HTTPException(status_code=400, detail="No changes given.")
     bad = {k: v for k, v in changes.items() if v not in _OVERRIDE_WORDS}
@@ -803,8 +884,8 @@ def get_user_cameras(
     """One user's access to each camera (#1154, step 4): their grant and
     what they can actually do once their permissions are counted too.
 
-    Superusers see every camera; a camera owner or a holder of
-    cameras.assign sees the cameras they may give access to. ``may_give``
+    Superusers see every camera; a holder of cameras.assign, or the
+    person who added a camera (while they manage it), sees the cameras they may give access to. ``may_give``
     is the most the caller may turn on there."""
     from core.permissions import user_has_permission
     from services.camera_audio import audible_camera_ids
@@ -855,7 +936,7 @@ def get_user_cameras(
                 "manage": may_manage and (manageable is None or c.id in manageable),
                 "hear": c.id in audible,
             },
-            "editable": not own and not target.is_superuser and c.owner_id != target.id,
+            "editable": not own and not target.is_superuser,
             "may_give": {"view": top.view, "manage": top.manage, "hear": top.hear},
         })
     return {
@@ -864,6 +945,55 @@ def get_user_cameras(
         "is_superuser": bool(target.is_superuser),
         "cameras": rows,
     }
+
+
+# ── time-limited access (RBAC P6-4) ──────────────────────────────────────
+
+
+class _Expiry(BaseModel):
+    kind: str
+    key: str
+    expires_at: datetime | None = None
+
+
+@router.get("/{user_id}/access-expiry")
+def get_user_access_expiry(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_VIEW),
+):
+    """What ``user_id`` was given that can carry an end date (overrides,
+    extra roles, camera grants, camera-group access), with the end dates."""
+    from services.access_expiry import list_for
+
+    target = _override_target(db, user_id)
+    return {"user_id": target.id, "items": [e.as_dict() for e in list_for(db, target)]}
+
+
+@router.put("/{user_id}/access-expiry")
+def set_user_access_expiry(
+    user_id: int,
+    body: _Expiry,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireAnyPermission("users.manage", "cameras.assign")),
+):
+    """Set or clear (``expires_at: null``) when one item of the user's access
+    ends. Ending it sooner needs the right to change that item; ending it
+    later or never needs the right to give it. Audited; the server removes
+    the item, and audits that too, once the end date passes."""
+    from services.access_expiry import ExpiryRefusedError, set_expiry
+    from services.api_tokens import is_token_principal
+
+    if is_token_principal(current_user):
+        raise HTTPException(status_code=403, detail="API tokens cannot change access.")
+    target = _override_target(db, user_id)
+    try:
+        entry = set_expiry(db, current_user, target, body.kind, body.key, body.expires_at,
+                           request=request)
+    except ExpiryRefusedError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
+    return entry.as_dict()
 
 
 # ── several roles per user (#1154 step 6) ───────────────────────────────
@@ -878,7 +1008,7 @@ def set_user_extra_roles(
     user_id: int,
     body: _ExtraRoles,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_MANAGE),
     request: Request = None,
 ):
     """Set the roles ``user_id`` holds besides their primary one, exactly.

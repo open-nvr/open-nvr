@@ -19,12 +19,14 @@
 import { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation, useDateFormat } from '../i18n'
 import { extractApiError } from '../lib/apiError'
 import { RecordingBrowser } from '../components/RecordingBrowser'
 import { Cloud } from 'lucide-react'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Modal } from '../components/Modal'
+import { PageHeader } from '../components/ui'
 
 type AIModel = {
   id: number
@@ -91,9 +93,11 @@ const AVAILABLE_TASKS = [
 export function AIModelsBYOM() {
   const fmt = useDateFormat()
   const { user } = useAuth()
+  const { hasPermission } = usePermissions()
   const { t } = useTranslation()
   const confirm = useConfirm()
-  const canAdmin = !!user?.is_superuser
+  // The model routes need byom.manage (superusers hold every permission).
+  const canAdmin = hasPermission('byom.manage')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -593,16 +597,18 @@ export function AIModelsBYOM() {
 
   return (
     <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">{t('models.title')}</h1>
-        <button
-          onClick={openCloudDialog}
-          className="flex items-center gap-2 px-3 py-2 bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] border border-[color-mix(in_oklab,var(--accent)_45%,var(--border))] hover:bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-sm"
-        >
-          <Cloud size={16} />
-          Cloud AI
-        </button>
-      </div>
+      <PageHeader
+        title={t('models.title')}
+        actions={
+          <button
+            onClick={openCloudDialog}
+            className="flex items-center gap-2 px-3 py-2 bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] border border-[color-mix(in_oklab,var(--accent)_45%,var(--border))] hover:bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-sm"
+          >
+            <Cloud size={16} />
+            Cloud AI
+          </button>
+        }
+      />
 
       {notice && (
         <div className="p-2 bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] border border-[color-mix(in_oklab,var(--ok)_45%,var(--border))] text-[var(--ok)] text-sm">
@@ -1179,7 +1185,7 @@ export function AIModelsBYOM() {
                   {showAddCloudModel && (
                     <div className="border border-[var(--border)] bg-[var(--panel-2)] p-4 space-y-3">
                       <h4 className="font-medium text-sm">Configure Cloud Model</h4>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block text-xs text-[var(--text-dim)] mb-1">Credential</label>
                           <select

@@ -110,6 +110,11 @@ class WsTicketBinding:
     #: Minted with an API token (HA-103): the socket runs as that token,
     #: re-checked at the handshake, never as its owner.
     api_token_id: int | None = None
+    #: A user ticket: the sign-in it was minted under and the account's
+    #: password generation then, so a logout or reset in the ticket's life
+    #: refuses the handshake, and the open socket is re-checked against them.
+    session_id: str | None = None
+    token_version: int | None = None
 
 
 # ticket -> binding. Kept beside _ws_tickets (same keys, same lifetime).
@@ -236,6 +241,10 @@ async def create_ws_ticket(request: Request, principal=Depends(get_read_principa
         internal_key=principal is None,
         api_token_id=(principal.token_id
                       if api_tokens.is_token_principal(principal) else None),
+        session_id=(getattr(principal, "auth_session_id", None)
+                    if isinstance(principal, User) else None),
+        token_version=(int(principal.token_version or 0)
+                       if isinstance(principal, User) else None),
     )
     if principal is None:
         ticket, ttl = _mint_ws_ticket(None, binding)
@@ -316,7 +325,21 @@ def _authenticate_ws(
     user = db.query(User).filter(User.username == subject).first()
     if user is None or not user.is_active:
         return None
+    if binding is not None and not _user_session_ok(db, user, binding.session_id,
+                                                    binding.token_version):
+        return None
     return user
+
+
+def _user_session_ok(db: Session, user, session_id: str | None,
+                     token_version: int | None) -> bool:
+    """The sign-in a user socket was opened under still stands: not logged
+    out (services.sessions) and no password or MFA reset since."""
+    from services import sessions
+
+    if token_version is not None and int(user.token_version or 0) != token_version:
+        return False
+    return not sessions.is_revoked(db, session_id)
 
 
 def _ws_scope_for(principal, db: Session) -> set[int] | None:
@@ -428,9 +451,19 @@ async def events_stream(
         # What the socket was opened with, for the periodic re-check of a
         # token socket (a revoke or a scope change must not wait for HA to
         # reconnect, which can be days).
-        recheck = (TokenRecheck(user.token_id, user.username, get_client_ip(websocket),
-                                allowed, event_types, held)
-                   if api_tokens.is_token_principal(user) else None)
+        if api_tokens.is_token_principal(user):
+            recheck = TokenRecheck(user.token_id, user.username, get_client_ip(websocket),
+                                   allowed, event_types, held)
+        elif isinstance(user, User):
+            # A person's socket is re-checked the same way: a logout, a
+            # reset, a deactivation or a change to what they may see must
+            # not wait for the browser to reconnect.
+            recheck = UserRecheck(user.id, user.username,
+                                  binding.session_id if binding else None,
+                                  binding.token_version if binding else None,
+                                  allowed, denied, held)
+        else:
+            recheck = None
     finally:
         # Mirror FastAPI's get_db teardown without relying on Depends here
         # (WebSocket routes can't use Depends() for request-scoped DB sessions
@@ -583,6 +616,47 @@ class TokenRecheck:
                          self.token_id)
         try:
             await websocket.close(code=4401, reason="token revoked or changed")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class UserRecheck(TokenRecheck):
+    """Re-validate a signed-in user's socket at most every WS_RECHECK_S.
+
+    Closes (4401) when the user logged out of the session the socket was
+    opened under, their password or MFA was reset, the account was
+    deactivated, or the cameras, held-back event types or entity scopes
+    changed. The dashboard reconnects with a fresh ticket and gets exactly
+    what the account may now have; an ended session gets no ticket.
+    """
+
+    def __init__(self, user_id, username, session_id, token_version, allowed, denied, held):
+        self.user_id, self.username = user_id, username
+        self.session_id, self.token_version = session_id, token_version
+        self.token_id = None
+        self.opened_with = (allowed, denied, held)
+        self.checked_at = time.monotonic()
+        self.ok = True
+
+    def _check(self) -> bool:
+        from core.database import SessionLocal
+        from services.entity_descriptors import held_scopes
+        from services.media_permissions import denied_event_types
+
+        with SessionLocal() as db:
+            u = db.get(User, self.user_id)
+            if u is None or not u.is_active or u.username != self.username:
+                return False
+            if not _user_session_ok(db, u, self.session_id, self.token_version):
+                return False
+            now = (_ws_scope_for(u, db), denied_event_types(u), held_scopes(u))
+        return now == self.opened_with
+
+    async def close(self, websocket) -> None:
+        main_logger.info("events_stream: closing %s's socket (session ended or access changed)",
+                         self.username)
+        try:
+            await websocket.close(code=4401, reason="session ended or access changed")
         except Exception:  # noqa: BLE001
             pass
 

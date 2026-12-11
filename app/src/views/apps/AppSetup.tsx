@@ -190,7 +190,8 @@ export function AppPageHeader({ app, title, description, actions, icon, children
   // reads alike: icon tile, name, category, version, health, summary,
   // the page's own actions, and the no-camera notice under it.
   return (
-    <div className="mb-3">
+    // The card's own parent: it sticks under the top bar while the app page scrolls.
+    <div className="sticky top-12 z-30 mb-3">
       <AppHeader
         icon={icon}
         name={title}

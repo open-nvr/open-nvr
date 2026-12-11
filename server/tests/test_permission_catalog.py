@@ -119,13 +119,21 @@ def test_upgrade_grants_ptz_to_exactly_the_live_view_roles(db):
     # the workflow permissions have their own test below.
     assert {name for name, _g, _s in created} == (
         HA_NAMES | {"system.update"} | WORKFLOW_NAMES | {"live.audio"}
-        | {"cameras.assign", "alerts.sound"})
+        | {"cameras.assign", "alerts.sound", "apps.manage", "search.view",
+           "recordings.approve", "recordings.export", "tours.manage"})
     assert dict((n, g) for n, g, _s in created)["ptz.control"] == 2
     # Camera audio (#1149) follows live.view the same way: nobody loses sound.
     assert dict((n, g) for n, g, _s in created)["live.audio"] == 2
     assert "live.audio" in _perms_of(db, roles["operator"])
     assert "live.audio" in _perms_of(db, roles["viewer"])
     assert "live.audio" not in _perms_of(db, roles["archivist"])
+    # Downloading clips follows playback: nobody loses it on upgrade.
+    assert "recordings.export" in _perms_of(db, roles["viewer"])
+    assert "recordings.export" in _perms_of(db, roles["archivist"])
+    assert "recordings.export" not in _perms_of(db, roles["operator"])
+    # Tours follow cameras.manage: whoever edited tours yesterday still does.
+    assert "tours.manage" in _perms_of(db, roles["operator"])
+    assert "tours.manage" not in _perms_of(db, roles["viewer"])
 
     assert "ptz.control" in _perms_of(db, roles["operator"])
     assert "ptz.control" in _perms_of(db, roles["viewer"])
@@ -220,7 +228,9 @@ def test_fresh_install_seeds_and_sets_role_defaults(monkeypatch):
         viewer = _perms_of(s, by_name["viewer"])
         assert HA_NAMES <= admin
         assert "ptz.control" in operator and "ptz.control" in viewer
-        assert not (operator & (HA_NAMES - {"ptz.control"}))
+        # App actions follow cameras.manage since RBAC P3 (apps area).
+        assert not (operator & (HA_NAMES - {"ptz.control", "apps.actions"}))
+        assert "apps.actions" in operator
         assert not (viewer & (HA_NAMES - {"ptz.control"}))
         # A second startup on this database creates nothing new.
         assert seed_new_permissions(s) == []

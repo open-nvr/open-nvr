@@ -24,7 +24,7 @@ import { extractApiError } from '../../lib/apiError'
 import { statusVariant, type RegisteredApp } from '../AppCatalog'
 
 export function AppHeader({
-  name, category, version, badges, summary, meta, actions, children, icon,
+  name, category, version, badges, summary, meta, actions, children, icon, sticky = true,
 }: {
   /** Text, or a node when the page dresses its title. */
   name: ReactNode
@@ -42,9 +42,13 @@ export function AppHeader({
   /** The tile's icon. Defaults to the generic app glyph; an app's own
    *  page passes its sidebar icon. */
   icon?: ReactNode
+  /** Held under the top bar (3rem) while the page scrolls, as PageHeader
+   *  is, so the app's name, switch and tabs stay one glance away. Off for
+   *  a header whose children are tall (a screenshot strip). */
+  sticky?: boolean
 }) {
   return (
-    <Card className="px-4 py-3">
+    <Card className={sticky ? 'sticky top-12 z-30 px-4 py-3' : 'px-4 py-3'}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <Link
           to="/app-catalog"

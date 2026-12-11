@@ -18,6 +18,10 @@
 
 import { api } from '../lib/api'
 
+type Tiers = { view: boolean; manage: boolean; hear: boolean }
+export type GroupTiers = Tiers & { group_id: number }
+export type CameraTiers = Tiers & { camera_id: number }
+
 export const userService = {
   // Users
   getUsers: (params: Record<string, any> = {}) => api.get('/api/v1/users/', { params }),
@@ -44,7 +48,14 @@ export const userService = {
   // Roles held besides the primary one (#1154 step 6): set exactly.
   setUserExtraRoles: (userId: number, roleIds: number[]) =>
     api.put(`/api/v1/users/${userId}/roles`, { extra_role_ids: roleIds }),
+  // Which of these roles, held together, add nothing over the others.
+  roleOverlap: (roleIds: number[]) =>
+    api.post('/api/v1/roles/overlap', { role_ids: roleIds }),
   userCameras: (userId: number) => api.get(`/api/v1/users/${userId}/cameras`),
+  // Time-limited access (RBAC P6-4): end dates on what one person was given.
+  getUserAccessExpiry: (userId: number) => api.get(`/api/v1/users/${userId}/access-expiry`),
+  setUserAccessExpiry: (userId: number, kind: string, key: string, expiresAt: string | null) =>
+    api.put(`/api/v1/users/${userId}/access-expiry`, { kind, key, expires_at: expiresAt }),
   assignableUsers: (params: { q?: string; limit?: number }) => api.get('/api/v1/users/assignable', { params }),
   setUserMfaFactor: (userId: number, factorId: number, enabled: boolean, mfaCode: string) =>
     api.patch(`/api/v1/users/${userId}/mfa/factors/${factorId}`, { enabled }, { headers: { 'X-MFA-Code': mfaCode } }),
@@ -53,9 +64,36 @@ export const userService = {
   
   // Roles
   getRoles: () => api.get('/api/v1/roles/'),
+  // Delegated administration (superuser only): whether users.*, roles.* and
+  // permissions.manage act for non-superusers, and who holds full access.
+  getDelegation: () => api.get('/api/v1/admin/delegation'),
+  setDelegation: (enabled: boolean) => api.put('/api/v1/admin/delegation', { enabled }),
   createRole: (payload: { name: string; description?: string }) => api.post('/api/v1/roles/', payload),
   updateRole: (roleId: number, payload: { name?: string; description?: string }) => api.put(`/api/v1/roles/${roleId}`, payload),
   deleteRole: (roleId: number) => api.delete(`/api/v1/roles/${roleId}`),
+  // Camera groups: named sets of cameras ("All cameras" is built in and
+  // holds every camera). Roles and people are given groups, and roles
+  // single cameras, per tier. Changing them is superuser-only.
+  getCameraGroups: () => api.get('/api/v1/camera-groups/'),
+  // Group names for the Cameras page filter (anyone who sees cameras).
+  getCameraGroupNames: () => api.get('/api/v1/camera-groups/names'),
+  addCamerasToGroup: (groupId: number, cameraIds: number[]) =>
+    api.post(`/api/v1/camera-groups/${groupId}/cameras`, { camera_ids: cameraIds }),
+  getRoleCameraAccess: (roleId: number) => api.get(`/api/v1/camera-groups/access/roles/${roleId}`),
+  setRoleCameraAccess: (roleId: number, body: { groups: GroupTiers[]; cameras: CameraTiers[] }) =>
+    api.put(`/api/v1/camera-groups/access/roles/${roleId}`, body),
+  getUserCameraGroups: (userId: number) => api.get(`/api/v1/camera-groups/access/users/${userId}`),
+  setUserCameraGroups: (userId: number, groups: GroupTiers[]) =>
+    api.put(`/api/v1/camera-groups/access/users/${userId}`, { groups }),
+  createCameraGroup: (body: { name: string; description?: string; camera_ids: number[] }) =>
+    api.post('/api/v1/camera-groups/', body),
+  updateCameraGroup: (groupId: number, body: { name?: string; description?: string; camera_ids?: number[] }) =>
+    api.put(`/api/v1/camera-groups/${groupId}`, body),
+  deleteCameraGroup: (groupId: number) => api.delete(`/api/v1/camera-groups/${groupId}`),
+  setCameraGroupRole: (groupId: number, roleId: number, tiers: { view: boolean; manage: boolean; hear: boolean }) =>
+    api.put(`/api/v1/camera-groups/${groupId}/roles/${roleId}`, tiers),
+  setCameraGroupUser: (groupId: number, userId: number, tiers: { view: boolean; manage: boolean; hear: boolean }) =>
+    api.put(`/api/v1/camera-groups/${groupId}/users/${userId}`, tiers),
 
   // Permissions
   getPermissions: () => api.get('/api/v1/permissions/'),
@@ -64,10 +102,17 @@ export const userService = {
   deletePermission: (permissionId: number) => api.delete(`/api/v1/permissions/${permissionId}`),
   getRolePermissions: (roleId: number) => api.get(`/api/v1/permissions/roles/${roleId}`),
   setRolePermissions: (roleId: number, permissionIds: number[]) => api.put(`/api/v1/permissions/roles/${roleId}`, { permission_ids: permissionIds }),
+  getEnforcementMigrations: () => api.get('/api/v1/permissions/enforcement-migrations'),
+  revertEnforcementMigration: (id: string, change?: number) =>
+    api.post(`/api/v1/permissions/enforcement-migrations/${encodeURIComponent(id)}/revert`, null,
+      { params: change === undefined ? {} : { change } }),
 
   // Self
   usersMe: () => api.get('/api/v1/users/me'),
-  updateUsersMe: (payload: any) => api.put('/api/v1/users/me', payload),
+  // A new password or e-mail address carries current_password in the body
+  // and, once the account has an authenticator, a code in X-MFA-Code.
+  updateUsersMe: (payload: any, mfaCode?: string) =>
+    api.put('/api/v1/users/me', payload, mfaCode ? { headers: { 'X-MFA-Code': mfaCode } } : undefined),
 
   // Password Policy
   getPasswordPolicy: () => api.get('/api/v1/password-policy/'),
