@@ -13,6 +13,11 @@ type Props = {
   emptyText?: string
   disabled?: boolean
   testId?: string
+  /** Extra content inside a chip, after its label (a tag such as "main"). */
+  chipTag?: (id: number, index: number) => React.ReactNode
+  /** Makes a chip's label a button; ``chipClickLabel`` names what it does. */
+  onChipClick?: (id: number, index: number) => void
+  chipClickLabel?: (label: string, index: number) => string | undefined
 }
 
 /**
@@ -20,7 +25,7 @@ type Props = {
  * Keyboard: type to filter, arrows to move, Enter to add, Escape to close,
  * Backspace in an empty box removes the last chip.
  */
-export function ChipPicker({ options, value, onChange, placeholder, noMatch, removeLabel, emptyText, disabled, testId }: Props) {
+export function ChipPicker({ options, value, onChange, placeholder, noMatch, removeLabel, emptyText, disabled, testId, chipTag, onChipClick, chipClickLabel }: Props) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
@@ -75,9 +80,22 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
         className={`flex flex-wrap items-center gap-1.5 min-h-[40px] px-2 py-1.5 bg-[var(--bg-2)] border border-[var(--border)] ${disabled ? 'opacity-60' : 'cursor-text'}`}
         onClick={() => { if (!disabled) { inputRef.current?.focus(); setOpen(true) } }}
       >
-        {chosen.map((o) => (
+        {chosen.map((o, i) => {
+          const clickLabel = onChipClick && !disabled ? chipClickLabel?.(o.label, i) : undefined
+          return (
           <span key={o.id} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 text-sm bg-[var(--accent)]/15 text-[var(--text)] border border-[var(--accent)]/30" title={o.hint}>
-            {o.label}
+            {clickLabel ? (
+              <button
+                type="button"
+                className="hover:underline cursor-pointer"
+                title={clickLabel}
+                aria-label={clickLabel}
+                onClick={(e) => { e.stopPropagation(); onChipClick?.(o.id, i) }}
+              >
+                {o.label}
+              </button>
+            ) : o.label}
+            {chipTag?.(o.id, i)}
             {!disabled && (
               <button
                 type="button"
@@ -90,7 +108,8 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
               </button>
             )}
           </span>
-        ))}
+          )
+        })}
         {!chosen.length && emptyText && !open && !query && (
           <span className="text-sm text-[var(--text-dim)] pointer-events-none">{emptyText}</span>
         )}

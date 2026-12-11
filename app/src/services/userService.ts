@@ -48,6 +48,9 @@ export const userService = {
   // Roles held besides the primary one (#1154 step 6): set exactly.
   setUserExtraRoles: (userId: number, roleIds: number[]) =>
     api.put(`/api/v1/users/${userId}/roles`, { extra_role_ids: roleIds }),
+  // Which of these roles, held together, add nothing over the others.
+  roleOverlap: (roleIds: number[]) =>
+    api.post('/api/v1/roles/overlap', { role_ids: roleIds }),
   userCameras: (userId: number) => api.get(`/api/v1/users/${userId}/cameras`),
   // Time-limited access (RBAC P6-4): end dates on what one person was given.
   getUserAccessExpiry: (userId: number) => api.get(`/api/v1/users/${userId}/access-expiry`),

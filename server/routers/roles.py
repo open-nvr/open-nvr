@@ -20,6 +20,7 @@ Primarily used by admin UI to populate role selectors.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -65,6 +66,33 @@ async def get_role(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
     return role
+
+
+class RoleOverlapRequest(BaseModel):
+    role_ids: list[int] = Field(default_factory=list, max_length=50)
+
+
+class RoleOverlapItem(BaseModel):
+    role_id: int
+    covered_by: list[str]
+
+
+class RoleOverlapResponse(BaseModel):
+    redundant: list[RoleOverlapItem]
+
+
+@router.post("/overlap", response_model=RoleOverlapResponse)
+async def role_overlap(
+    payload: RoleOverlapRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_VIEW),
+):
+    """Which of these roles, held together by one person, add nothing over
+    the others (no permission or camera access they lack). The user dialog
+    uses it to say so next to a role."""
+    from services.user_roles import redundant_roles
+
+    return RoleOverlapResponse(redundant=redundant_roles(db, payload.role_ids))
 
 
 @router.post("/", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
