@@ -24,6 +24,7 @@ the fresh objects.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -43,6 +44,23 @@ def _restore_core_modules():
         if k not in before:
             del sys.modules[k]
     sys.modules.update(before)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _restore_environ():
+    """The same confinement for ``os.environ``. A few suites write it
+    directly (``test_m1b_mediamtx_hardening._apply_env`` sets the Docker
+    ``MEDIAMTX_*=http://mediamtx:…`` URLs and never takes them back), so
+    whichever file ran next in the process built ``Settings()`` against
+    a host that does not resolve outside Docker and failed V-015. Serial
+    runs hid it by alphabetical luck; under pytest-xdist a worker's file
+    order differs (``test_device_firewall`` failed after ``test_m1b`` on
+    the same worker). Per-module, like ``_restore_core_modules``.
+    """
+    before = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(before)
 
 
 @pytest.fixture(autouse=True)
