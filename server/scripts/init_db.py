@@ -262,6 +262,13 @@ def create_initial_data():
             ],
         )
 
+        # The roles hold today's defaults, so every enforcement migration is
+        # already as good as run: record them, or the first start announces
+        # the seeded permissions as upgrade changes (services.enforcement_migrations).
+        from services.enforcement_migrations import mark_current
+
+        mark_current(db)
+
         # Create admin user if not exists.
         #
         # V-001 (Zenodo 17261761 §3.1 / ETSI EN 303 645 unique-credential):
