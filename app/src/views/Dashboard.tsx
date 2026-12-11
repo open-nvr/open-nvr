@@ -200,7 +200,10 @@ export function Dashboard() {
   // The dashboard's own controls. At rest: a small round mark pinned on the
   // top-right corner of the dashboard, half in the page margin, that grows
   // into a pill with Customise and Refresh when pointed at or focused, so it
-  // takes no row and covers next to nothing. While customising: a slim bar
+  // takes no row and covers next to nothing. The mark stays put and the pill
+  // opens to its left: hiding the mark on hover left a box a few pixels wide
+  // for the first frames of the opening, the pointer fell off it, and the
+  // control flickered between its two states. While customising: a slim bar
   // of its own above the grid (a floating one would sit on the top widget's
   // remove cross), in the accent colour.
   const pillBtn = 'h-8 w-8 inline-flex items-center justify-center rounded-full text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--panel-2)] disabled:opacity-40 disabled:pointer-events-none'
@@ -210,9 +213,9 @@ export function Dashboard() {
       role="toolbar"
       aria-label={t('dashboard.customise')}
     >
-      {/* The mark: pulses while data loads; gives way to the pill on hover. */}
+      {/* The mark: pulses while data loads; the pill opens beside it. */}
       <span
-        className="h-[22px] w-[22px] inline-flex items-center justify-center text-[var(--text-dim)] group-hover:hidden group-focus-within:hidden"
+        className="h-[22px] w-[22px] inline-flex items-center justify-center text-[var(--text-dim)]"
         aria-hidden="true"
       >
         <LayoutGrid size={13} className={fetching ? 'animate-pulse' : ''} />
@@ -225,7 +228,7 @@ export function Dashboard() {
             onClick={() => setEditing(true)}
             title={t('dashboard.customiseHint')}
           >
-            <LayoutGrid size={14} /> {t('dashboard.customise')}
+            {t('dashboard.customise')}
           </button>
         )}
         <button type="button" className={pillBtn} onClick={refresh} title={t('common.refresh')} aria-label={t('common.refresh')}>
