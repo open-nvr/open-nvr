@@ -16,11 +16,10 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { NavLink, useLocation } from 'react-router-dom'
+import { Navigate, NavLink, useLocation } from 'react-router-dom'
 import { UsersManager } from './settings/UsersManager'
 import { RolesManager } from './settings/RolesManager'
 import { PermissionsManager } from './settings/PermissionsManager'
-import { PasswordPolicy } from './settings/PasswordPolicy'
 import { AuthenticationSettings } from './settings/AuthenticationSettings'
 import { AccessReport } from './settings/AccessReport'
 import { CameraGroupsManager } from './settings/CameraGroupsManager'
@@ -36,8 +35,8 @@ export function AccessControl() {
     { key: 'roles', label: t('admin.roles') },
     { key: 'permissions', label: t('admin.permissions') },
     { key: 'camera-groups', label: t('cameraGroups.tab') },
-    { key: 'password-policy', label: t('admin.passwordPolicy') },
-    { key: 'authentication', label: t('admin.authentication') },
+    // Password rules, two-step sign-in, sessions, single sign-on, reset mail.
+    { key: 'sign-in', label: t('admin.signInSecurity') },
     // Who can do what, and why: for auditors (audit.view).
     ...(hasPermission('audit.view') ? [{ key: 'access-report', label: t('accessReport.tab') }] : []),
   ]
@@ -72,10 +71,11 @@ export function AccessControl() {
           <RolesManager />
         ) : active === 'permissions' ? (
           <PermissionsManager />
-        ) : active === 'password-policy' ? (
-          <PasswordPolicy />
-        ) : active === 'authentication' ? (
+        ) : active === 'sign-in' ? (
           <AuthenticationSettings />
+        ) : active === 'password-policy' || active === 'authentication' ? (
+          // The two tabs this one replaced: old links and bookmarks land here.
+          <Navigate to="/rbac/sign-in" replace />
         ) : active === 'camera-groups' ? (
           <CameraGroupsManager />
         ) : active === 'access-report' ? (

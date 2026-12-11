@@ -11,6 +11,10 @@ import { useTranslation } from '../../i18n'
 import { Switch } from '../../components/ui/Switch'
 import { useAuth } from '../../auth/AuthContext'
 import { UsersRound } from 'lucide-react'
+import { Badge } from '../../components/ui'
+import { Chip } from '../../components/ui/layout'
+import { FormSection } from '../../components/ui/form'
+import { SettingsPanel, SwitchRow } from './SettingsPanel'
 
 type Delegation = {
   enabled: boolean
@@ -59,31 +63,45 @@ export function DelegationSwitch() {
   if (!isSuper) return null
   if (!state) return error ? <div className="text-xs text-[var(--danger)]">{error}</div> : null
   const people = state.all_access_people
+  const admins = state.administering_people ?? []
   return (
-    <section className="space-y-3" data-testid="delegation-switch">
-      <div className="flex items-center gap-2 text-base font-semibold"><UsersRound size={18} /> {t('delegation.title')}</div>
-      <p className="text-sm text-[var(--text-dim)]">{t('delegation.help')}</p>
-      <label className="inline-flex items-center gap-3 text-sm">
+    <SettingsPanel
+      title={t('delegation.title')}
+      icon={<UsersRound size={14} />}
+      status={<Badge variant={state.enabled ? 'success' : 'neutral'}>{state.enabled ? t('settingsUi.on') : t('settingsUi.off')}</Badge>}
+      description={t('delegation.help')}
+      testId="delegation-switch"
+    >
+      <SwitchRow title={state.enabled ? t('delegation.on') : t('delegation.off')} help={t('delegation.appliesNow')}>
         <Switch checked={state.enabled} onChange={(on) => void toggle(on)} label={t('delegation.title')} disabled={busy} />
-        <span>{state.enabled ? t('delegation.on') : t('delegation.off')}</span>
-      </label>
-      {people.length > 0 ? (
-        <div className="text-sm">
-          <span className="text-[var(--warn)]">{t('delegation.allAccess')}</span>{' '}
-          {people.map((p) => `${p.username}${p.role ? ` (${p.role})` : ''}`).join(', ')}
-        </div>
-      ) : (
-        <div className="text-sm text-[var(--text-dim)]">{t('delegation.noAllAccess')}</div>
+      </SwitchRow>
+      <FormSection title={t('delegation.allAccessTitle')} description={people.length ? t('delegation.allAccess') : undefined}>
+        {people.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {people.map((p) => (
+              <Chip key={p.id} tone="warn" dot>{p.username}{p.role ? ` · ${p.role}` : ''}</Chip>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-[var(--text-dim)]">{t('delegation.noAllAccess')}</p>
+        )}
+      </FormSection>
+      {admins.length > 0 && (
+        <FormSection title={t('delegation.administeringTitle')} description={t('delegation.administering')}>
+          <ul className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-[var(--radius-card)]">
+            {admins.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+                <span className="font-medium">{p.username}</span>
+                {p.role && <span className="text-xs text-[var(--text-dim)]">{p.role}</span>}
+                <span className="flex flex-wrap gap-1 ml-auto">
+                  {p.permissions.map((perm) => <code key={perm} className="text-[11px] px-1.5 py-0.5 bg-[var(--bg-2)] border border-[var(--border)] rounded-[var(--radius)]">{perm}</code>)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </FormSection>
       )}
-      {(state.administering_people ?? []).length > 0 && (
-        <div className="text-sm">
-          <span className="text-[var(--warn)]">{t('delegation.administering')}</span>{' '}
-          {(state.administering_people ?? [])
-            .map((p) => `${p.username}${p.role ? ` (${p.role})` : ''}: ${p.permissions.join(', ')}`)
-            .join('; ')}
-        </div>
-      )}
-      {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
-    </section>
+      {error && <div role="alert" className="text-sm text-[var(--danger)]">{error}</div>}
+    </SettingsPanel>
   )
 }

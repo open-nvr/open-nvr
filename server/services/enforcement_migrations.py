@@ -343,6 +343,25 @@ def run_pending(db: Session, migrations: Iterable[EnforcementMigration] | None =
     return done
 
 
+def mark_current(db: Session) -> list[str]:
+    """Record every migration as run, with no changes, on a database seeded
+    fresh (scripts/init_db.create_initial_data). Its roles already hold
+    today's defaults, so there was no yesterday to keep working: run there,
+    an announce step listed every seeded permission of the operator role as
+    a change, and a new site opened on "Permission changes from the
+    upgrade". Returns the ids recorded; ones already recorded are kept."""
+    store = _load(db)
+    added = [m.id for m in MIGRATIONS if m.id not in store]
+    for mid in added:
+        m = next(x for x in MIGRATIONS if x.id == mid)
+        store[mid] = {"permission": m.permission, "what": m.what, "ran_at": _now(),
+                      "changes": [], "fresh_install": True}
+    if added:
+        _save(db, store)
+        db.commit()
+    return added
+
+
 # ── listing and undo ───────────────────────────────────────────────────
 
 
