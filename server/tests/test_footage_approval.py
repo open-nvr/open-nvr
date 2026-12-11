@@ -29,7 +29,8 @@ _T0 = "2026-12-01T10:00:00Z"
 @pytest.fixture
 def ctx(env):  # noqa: F811 - the shared fixture
     _mount(env, "routers.footage_requests", "routers.recordings", "routers.mediamtx_admin")
-    _add_user(env, "ama", ["recordings.view", "recordings.approve", "cameras.view"], cameras=(3,))
+    _add_user(env, "ama", ["recordings.view", "recordings.export", "recordings.approve", "cameras.view"],
+              cameras=(3,))
     _add_user(env, "amy", ["recordings.approve"], cameras=())
     return env
 

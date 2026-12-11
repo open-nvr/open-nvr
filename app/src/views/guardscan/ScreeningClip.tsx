@@ -29,7 +29,7 @@ import { Button, Skeleton } from '../../components/ui'
 import { VideoPlayer } from '../../components/VideoPlayer'
 import type { Screening } from '../../services/guardScanService'
 import { useCameraAudio } from '../../lib/queries'
-import { useRecordingsViewDenied } from '../../hooks/usePermissions'
+import { useRecordingsExportDenied, useRecordingsViewDenied } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 
 /** Seconds of run-up and run-out around the screening itself, so the
@@ -67,6 +67,7 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
   const { t } = useTranslation()
   // Without recordings.view the server refuses the footage (#1155).
   const noFootage = useRecordingsViewDenied()
+  const noDownload = useRecordingsExportDenied()
   const [exporting, setExporting] = useState(false)
   const range = windowFor(screening)
   const cameraId = screening.camera_id
@@ -130,7 +131,7 @@ export function ScreeningClip({ screening }: { screening: Screening }) {
       <div className="mb-2 flex items-center gap-2">
         <Film size={13} className="text-[var(--text-dim)]" />
         <span className="text-[11px] font-medium">Footage of this screening</span>
-        {playable && !noFootage && !gone && !session.isError && (
+        {playable && !noFootage && !noDownload && !gone && !session.isError && (
           <Button variant="outline" size="sm" className="ml-auto"
                   onClick={download} disabled={exporting}>
             <Download size={13} /> {exporting ? 'Preparing…' : 'Download'}
