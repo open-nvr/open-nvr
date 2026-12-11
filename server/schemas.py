@@ -47,26 +47,12 @@ class RoleBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=50)
     description: str | None = None
 
-    @field_validator("name", "description")
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
-
 
 class PermissionBase(BaseModel):
     """Base permission schema with common fields."""
 
     name: str = Field(..., min_length=1, max_length=100)
     description: str | None = None
-
-    @field_validator("name", "description")
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
 
 
 class UserBase(BaseModel):
@@ -77,13 +63,6 @@ class UserBase(BaseModel):
     first_name: str | None = Field(None, max_length=50)
     last_name: str | None = Field(None, max_length=50)
     is_active: bool = True
-
-    @field_validator("username", "first_name", "last_name")
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
 
 
 class CameraBase(BaseModel):
@@ -121,21 +100,6 @@ class CameraBase(BaseModel):
     @classmethod
     def _null_source_means_rtsp(cls, v: str | None) -> str:
         return v or "rtsp"
-
-    @field_validator(
-        "name",
-        "description",
-        "location",
-        "vlan",
-        "manufacturer",
-        "model",
-        "firmware_version",
-    )
-    @classmethod
-    def sanitize_html(cls, v: str | None) -> str | None:
-        if v:
-            return html.escape(v)
-        return v
 
     @field_validator("display_aspect_ratio")
     @classmethod
@@ -194,17 +158,39 @@ class RecordingBase(BaseModel):
 class RoleCreate(RoleBase):
     """Schema for creating a new role."""
 
-    pass
+    # Escaped on the way IN only. The response models share the base class,
+    # and escaping there too sent "person's" out as "person&#x27;s" (and
+    # "&" as "&amp;"): the dashboard renders text, it does not parse HTML.
+    @field_validator("name", "description")
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
 
 class PermissionCreate(PermissionBase):
     """Schema for creating a new permission."""
 
-    pass
+    # Input only, as RoleCreate.
+    @field_validator("name", "description")
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
 
 class UserCreate(UserBase):
     """Schema for creating a new user."""
+
+    # Input only, as RoleCreate.
+    @field_validator("username", "first_name", "last_name")
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
     password: str = Field(..., min_length=8)
     role_id: int
@@ -258,6 +244,22 @@ class UserRegister(BaseModel):
 
 class CameraCreate(CameraBase):
     """Schema for creating a new camera."""
+
+    # Input only, as RoleCreate.
+    @field_validator(
+        "name",
+        "description",
+        "location",
+        "vlan",
+        "manufacturer",
+        "model",
+        "firmware_version",
+    )
+    @classmethod
+    def sanitize_html(cls, v: str | None) -> str | None:
+        if v:
+            return html.escape(v)
+        return v
 
     password: str | None = Field(None, max_length=255)
 
