@@ -86,6 +86,8 @@ type UserForm = {
 type Role = {
   id: number
   name: string
+  // Set for the built-in roles; a rename keeps it.
+  key?: string | null
   description?: string
 }
 
@@ -126,10 +128,11 @@ export function UsersManager() {
   const [expiryUser, setExpiryUser] = useState<User | null>(null)
 
   // A new account starts on the built-in read-only role. Role ids are not
-  // fixed (id 1 is the admin role on every install), so look it up by name.
-  const blankForm = (list: { id: number; name: string }[]): UserForm => ({
+  // fixed (id 1 is the admin role on every install), so look it up by its
+  // built-in key (a rename keeps the key), by name on a site without keys.
+  const blankForm = (list: Role[]): UserForm => ({
     username: '', email: '', password: '',
-    role_id: list.find((r) => r.name === 'viewer')?.id ?? 0,
+    role_id: (list.find((r) => r.key === 'viewer') ?? list.find((r) => r.name === 'viewer'))?.id ?? 0,
     first_name: '', last_name: '', is_superuser: false,
   })
   const [form, setForm] = useState<UserForm>(() => blankForm([]))

@@ -539,6 +539,20 @@ def test_oidc_new_user_matching_no_mapping_gets_the_viewer_role_not_the_first_ro
     assert me["role_id"] == env.viewer_role.id and me["is_superuser"] is False
 
 
+def test_oidc_finds_the_viewer_role_by_its_key_after_a_rename(env, idp):
+    env.client.put("/api/v1/auth-settings/oidc", json={"default_role_id": None}, headers=_auth("root"))
+    env.viewer_role.key = "viewer"
+    env.viewer_role.name = "Read only"
+    env.db.commit()
+    idp.claims = {"sub": "u-11", "email": "nomap3@example.com", "email_verified": True,
+                  "preferred_username": "nomap3", "groups": []}
+    q = _finish(env, idp, _start(env, idp))
+    assert "sso" in q, q
+    r = env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]})
+    me = env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
+    assert me["role_id"] == env.viewer_role.id and me["is_superuser"] is False
+
+
 def test_oidc_with_no_viewer_role_and_no_default_refuses_rather_than_guess(env, idp):
     env.client.put("/api/v1/auth-settings/oidc", json={"default_role_id": None}, headers=_auth("root"))
     env.viewer_role.name = "renamed"

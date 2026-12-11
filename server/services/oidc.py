@@ -340,7 +340,10 @@ def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
             # No mapping matched and no default role is set: the least
             # privileged built-in role, never "whichever role came first"
             # (on every install that is the admin role).
-            fallback = db.query(Role).filter(Role.name == NO_MATCH_ROLE).first()
+            # By its built-in key, which a rename keeps; by name only on a
+            # site whose roles carry no key yet.
+            fallback = (db.query(Role).filter(Role.key == NO_MATCH_ROLE).first()
+                        or db.query(Role).filter(Role.name == NO_MATCH_ROLE).first())
             role_id = fallback.id if fallback else None
         if not role_id:
             raise ValueError("no role to give new single sign-on users; set a default role")
