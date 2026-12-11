@@ -127,6 +127,14 @@ NEW_PERMISSIONS_FOOTAGE_APPROVAL: tuple[NewPermission, ...] = (
                   "Approve another person's footage export or deletion"),
 )
 
+#: Live View tours: creating and editing one needed cameras.manage, so a
+#: role could not build tours for a display wall without also being able to
+#: change cameras. Everyone who could edit tours yesterday keeps it.
+NEW_PERMISSIONS_TOURS: tuple[NewPermission, ...] = (
+    NewPermission("tours.manage", "Create and edit Live View tours",
+                  backfill_from="cameras.manage"),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
@@ -138,6 +146,7 @@ UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *NEW_PERMISSIONS_APPS,
     *NEW_PERMISSIONS_SEARCH,
     *NEW_PERMISSIONS_FOOTAGE_APPROVAL,
+    *NEW_PERMISSIONS_TOURS,
 )
 
 

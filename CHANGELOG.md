@@ -8,6 +8,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Tours without camera rights.** Creating and editing Live View tours
+  now has its own permission, **Create and edit Live View tours**
+  (`tours.manage`), instead of needing `cameras.manage`. A view-only role
+  given it can build display-wall tours without being able to change
+  cameras. A tour may now hold any camera its editor can see (it used to
+  need cameras they could manage); everyone running it still sees only
+  their own cameras. On upgrade every role with `cameras.manage` gets
+  `tours.manage`, so whoever edited tours keeps doing so.
+
 - **Camera groups are just sets of cameras.** A built-in **All cameras**
   group holds every camera, including ones added later, and cannot be
   changed or deleted; it replaces the role "Every camera" ticks (the

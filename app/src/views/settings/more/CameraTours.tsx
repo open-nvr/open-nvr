@@ -44,7 +44,7 @@ export function CameraTours() {
   const confirm = useConfirm()
   const { showSuccess, showError } = useSnackbar()
   const { hasPermission } = usePermissions()
-  const canManage = hasPermission('cameras.manage')
+  const canManage = hasPermission('tours.manage')
 
   const tours = useQuery({
     queryKey: ['tours'],
