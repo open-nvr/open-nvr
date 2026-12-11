@@ -51,12 +51,12 @@ export function AccessControl() {
       </div>
 
       {/* Top-style navigation like Configuration tabs */}
-      <div className="shrink-0 bg-[var(--accent)] text-white px-3 py-2 text-sm flex flex-wrap items-center gap-4">
+      <div className="shrink-0 bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4 max-sm:gap-1 overflow-x-auto thin-scroll">
         {subtabs.map((s) => (
           <NavLink
             key={s.key}
             to={`/rbac/${s.key}`}
-            className={({ isActive }) => `px-2 py-1  ${isActive ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
+            className={({ isActive }) => `px-2 py-1 whitespace-nowrap ${isActive ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
             end
           >
             {s.label}

@@ -24,6 +24,7 @@ import { useTranslation } from '../i18n'
 import { KeyRound, Upload, FileText, Shield, CheckCircle, AlertCircle, Loader2, Info } from 'lucide-react'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Modal } from '../components/Modal'
+import { PageHeader } from '../components/ui'
 
 type KeyItem = { id: string; name: string; description?: string; cert_pem?: string; key_pem?: string; created_at?: string }
 
@@ -153,7 +154,7 @@ export function BYOK() {
   const isComplete = hasCert && hasKey
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-4">
       {/* Info Dialog */}
       {showInfo && (
         <Modal
@@ -199,10 +200,10 @@ export function BYOK() {
         </Modal>
       )}
 
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-semibold flex items-center gap-2">
+      {/* Header; the paste/upload switch rides in it so it stays in view */}
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2">
             <KeyRound className="text-[var(--accent)]" size={24} />
             {t('byok.title')}
             <button 
@@ -212,20 +213,46 @@ export function BYOK() {
             >
               <Info size={18} />
             </button>
-          </h1>
-          <p className="text-sm text-[var(--text-dim)] mt-1">
-            {t('byok.subtitle')}
-          </p>
-        </div>
-        <div className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${
-          isComplete ? 'bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] border border-[color-mix(in_oklab,var(--ok)_45%,var(--border))]' : 
-          hasCert || hasKey ? 'bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))]' : 
-          'bg-[var(--badge-neutral-bg)] text-[var(--text-dim)] border border-[var(--border)]'
-        }`}>
-          {isComplete ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
-          {isComplete ? t('byok.configured') : hasCert || hasKey ? t('byok.incomplete') : t('byok.notConfigured')}
-        </div>
-      </div>
+          </span>
+        }
+        description={t('byok.subtitle')}
+        actions={
+          <div className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${
+            isComplete ? 'bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] border border-[color-mix(in_oklab,var(--ok)_45%,var(--border))]' : 
+            hasCert || hasKey ? 'bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))]' : 
+            'bg-[var(--badge-neutral-bg)] text-[var(--text-dim)] border border-[var(--border)]'
+          }`}>
+            {isComplete ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
+            {isComplete ? t('byok.configured') : hasCert || hasKey ? t('byok.incomplete') : t('byok.notConfigured')}
+          </div>
+        }
+        tabs={
+          <div className="flex gap-2 border-b border-[var(--border)]">
+            <button
+              className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                activeTab === 'paste' 
+                  ? 'border-[var(--accent)] text-[var(--accent)]' 
+                  : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'
+              }`}
+              onClick={() => setActiveTab('paste')}
+            >
+              <FileText size={14} className="inline mr-2" />
+              {t('byok.pastePem')}
+            </button>
+            <button
+              className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                activeTab === 'upload' 
+                  ? 'border-[var(--accent)] text-[var(--accent)]' 
+                  : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'
+              }`}
+              onClick={() => setActiveTab('upload')}
+            >
+              <Upload size={14} className="inline mr-2" />
+              {t('byok.uploadFiles')}
+            </button>
+          </div>
+        }
+      />
 
       {/* Alerts */}
       {notice && (
@@ -241,32 +268,6 @@ export function BYOK() {
           <button className="ml-auto text-xs underline" onClick={() => setError(null)}>{t('common.dismiss')}</button>
         </div>
       )}
-
-      {/* Tab Selector */}
-      <div className="flex gap-2 border-b border-[var(--border)]">
-        <button
-          className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
-            activeTab === 'paste' 
-              ? 'border-[var(--accent)] text-[var(--accent)]' 
-              : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'
-          }`}
-          onClick={() => setActiveTab('paste')}
-        >
-          <FileText size={14} className="inline mr-2" />
-          {t('byok.pastePem')}
-        </button>
-        <button
-          className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
-            activeTab === 'upload' 
-              ? 'border-[var(--accent)] text-[var(--accent)]' 
-              : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'
-          }`}
-          onClick={() => setActiveTab('upload')}
-        >
-          <Upload size={14} className="inline mr-2" />
-          {t('byok.uploadFiles')}
-        </button>
-      </div>
 
       {/* Paste Tab */}
       {activeTab === 'paste' && (

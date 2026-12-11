@@ -979,7 +979,7 @@ function ComputeGatedPanel() {
       : translate('adapters.pipelineUnreachable')
     return (
       <Card>
-        <CardHeader>
+        <CardHeader className="flex-wrap">
           <Activity size={16} className="text-[var(--text-dim)]" />
           <CardTitle>{translate('adapters.computeGated')}</CardTitle>
           <div className="ml-auto"><Badge variant="neutral">{translate('adapters.unavailable')}</Badge></div>
@@ -1007,7 +1007,7 @@ function ComputeGatedPanel() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex-wrap">
         <Activity size={16} className="text-[var(--text-dim)]" />
         <CardTitle>{translate('adapters.computeGated')}</CardTitle>
         <div className="ml-auto flex items-center gap-2">
@@ -1278,7 +1278,7 @@ export function AIAdapters() {
 
       {/* KAI-C gateway status */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex-wrap">
           <Server size={16} className="text-[var(--text-dim)]" />
           <CardTitle>{t('adapters.gateway')}</CardTitle>
           <div className="ml-auto">
@@ -1323,7 +1323,7 @@ export function AIAdapters() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           {adapters.map((a) => (
             <Card key={a.name}>
-              <CardHeader>
+              <CardHeader className="flex-wrap">
                 <Layers size={16} className="text-[var(--text-dim)]" />
                 <CardTitle>{a.name}</CardTitle>
                 <div className="ml-auto flex items-center gap-2">

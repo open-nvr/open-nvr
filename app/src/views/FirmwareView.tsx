@@ -21,6 +21,7 @@ import { apiService } from '../lib/apiService'
 import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
+import { PageHeader } from '../components/ui'
 
 type OsInfo = { os?: string; kernel?: string; bios?: string; distro?: string; version?: string }
 type UpdateStatus = { available?: boolean; count?: number; packages?: string[]; method?: string }
@@ -62,16 +63,14 @@ export function FirmwareView() {
 
   return (
     <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">Firmware</h1>
-      </div>
+      <PageHeader title="Firmware" />
 
       {error && <div className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] text-sm">{error}</div>}
 
       {notice && <div className="p-2 bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] border border-[color-mix(in_oklab,var(--ok)_45%,var(--border))] text-[var(--ok)] text-sm">{notice}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="border border-[var(--border)] bg-[var(--panel-2)] p-3 text-sm space-y-1">
+        <div className="border border-[var(--border)] bg-[var(--panel-2)] p-3 text-sm space-y-1 break-words">
           <div className="text-[var(--text-dim)]">Operating System</div>
           <div className="text-[var(--text)]">{osInfo.os || '—'}</div>
           <div className="text-[var(--text-dim)]">Kernel</div>
@@ -108,7 +107,7 @@ export function FirmwareView() {
             <label htmlFor="auto-update">Enable auto updates (Linux & Windows)</label>
           </div>
           <div className="text-xs text-[var(--text-dim)]">Auto updates are enabled by default.</div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button 
               className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)] disabled:opacity-50" 
               disabled={!canCheck || loading}

@@ -127,6 +127,21 @@ NEW_PERMISSIONS_FOOTAGE_APPROVAL: tuple[NewPermission, ...] = (
                   "Approve another person's footage export or deletion"),
 )
 
+def _carry_over_view_overrides(db, permission):
+    from services.recordings_export import carry_over_view_overrides
+
+    return carry_over_view_overrides(db, permission)
+
+
+#: Downloading a clip used to come with recordings.view. Every role that
+#: plays back keeps downloading, and so does every user given playback by
+#: an allow override: nobody loses it on upgrade. An administrator then
+#: takes it off the roles that should only watch.
+NEW_PERMISSIONS_RECORDINGS_EXPORT: tuple[NewPermission, ...] = (
+    NewPermission("recordings.export", "Download recording clips",
+                  backfill_from="recordings.view", on_create=_carry_over_view_overrides),
+)
+
 #: Live View tours: creating and editing one needed cameras.manage, so a
 #: role could not build tours for a display wall without also being able to
 #: change cameras. Everyone who could edit tours yesterday keeps it.
@@ -146,6 +161,7 @@ UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *NEW_PERMISSIONS_APPS,
     *NEW_PERMISSIONS_SEARCH,
     *NEW_PERMISSIONS_FOOTAGE_APPROVAL,
+    *NEW_PERMISSIONS_RECORDINGS_EXPORT,
     *NEW_PERMISSIONS_TOURS,
 )
 

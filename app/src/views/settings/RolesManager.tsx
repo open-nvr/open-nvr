@@ -27,6 +27,9 @@ import { useTranslation } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { Modal } from '../../components/Modal'
 import { RoleCamerasDialog } from './RoleCamerasDialog'
+import { Pagination } from '../../components/ui/Pagination'
+import { SearchBox } from '../../components/ui/SearchBox'
+import { useClientPager } from '../../hooks/useClientPager'
 
 type Role = {
   id: number
@@ -59,10 +62,7 @@ export function RolesManager() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [roles, setRoles] = useState<Role[]>([])
-  const [total, setTotal] = useState(0)
-  const [limit, setLimit] = useState(20)
-  const [page, setPage] = useState(1)
-  const skip = useMemo(() => (page - 1) * limit, [page, limit])
+  const [search, setSearch] = useState('')
 
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [showEditDialog, setShowEditDialog] = useState(false)
@@ -87,17 +87,21 @@ export function RolesManager() {
         const res = await apiService.getRoles()
         const list = (res.data && (res.data as any).roles) ? (res.data as any).roles : (Array.isArray(res.data) ? res.data : [])
         setRoles(list)
-        setTotal((res.data && (res.data as any).total) ? (res.data as any).total : list.length)
       } catch (e: any) {
         setError(extractApiError(e, t('admin.failedLoadRoles')))
       } finally {
         setLoading(false)
       }
     })()
-  }, [canAdmin, skip, limit])
+  }, [canAdmin])
 
-  const totalPages = Math.max(1, Math.ceil(total / limit))
-  const paged = roles.slice(skip, skip + limit)
+  // Every role is loaded; search and paging happen here.
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return q ? roles.filter((r) => `${r.name} ${r.description ?? ''}`.toLowerCase().includes(q)) : roles
+  }, [roles, search])
+  const pager = useClientPager(filtered, 20)
+  const paged = pager.slice
 
   const resetForm = () => setForm({ name: '', description: '' })
 
@@ -162,7 +166,6 @@ export function RolesManager() {
     const res = await apiService.getRoles()
     const list = (res.data && (res.data as any).roles) ? (res.data as any).roles : (Array.isArray(res.data) ? res.data : [])
     setRoles(list)
-    setTotal((res.data && (res.data as any).total) ? (res.data as any).total : list.length)
   }
 
   const onCreate = async (e: React.FormEvent) => {
@@ -222,17 +225,14 @@ export function RolesManager() {
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
+    // Fills the panel like Users: only the table scrolls, the pager stays.
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">{t('admin.roles')}</h2>
-        <div className="ml-auto flex items-center gap-2 text-sm">
-          <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t('admin.previous')}</button>
-          <span className="whitespace-nowrap">{t('admin.page')} {page} / {totalPages}</span>
-          <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>{t('admin.next')}</button>
-          <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }}>
-            {[10, 20, 50].map(n => <option key={n} value={n}>{n}/page</option>)}
-          </select>
-          {canManage && <button className="px-2 py-1 bg-[var(--accent)] text-white" onClick={startCreate}>{t('admin.addRole')}</button>}
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
+          <SearchBox className="w-56 max-sm:w-full" value={search} onChange={(v) => { setSearch(v); pager.reset() }}
+            placeholder={t('admin.searchRoles')} testId="roles-search" />
+          {canManage && <button className="h-8 px-3 bg-[var(--accent)] text-white" onClick={startCreate}>{t('admin.addRole')}</button>}
         </div>
       </div>
 
@@ -309,9 +309,9 @@ export function RolesManager() {
         <RoleCamerasDialog role={camerasFor} onClose={() => setCamerasFor(null)} onSaved={() => loadCamSummary([camerasFor])} />
       )}
 
-      <div className="overflow-auto border border-[var(--border)]">
+      <div className="flex-1 min-h-[200px] overflow-auto thin-scroll border border-[var(--border)]">
         <table className="w-full text-sm">
-          <thead className="bg-[var(--panel-2)] text-left">
+          <thead className="sticky top-0 z-10 bg-[var(--panel-2)] text-left shadow-[0_1px_0_var(--border)]">
             <tr>
               <th className="p-2">{t('admin.name')}</th>
               <th className="p-2">{t('admin.description')}</th>
@@ -362,7 +362,11 @@ export function RolesManager() {
           </tbody>
         </table>
       </div>
-
+      <Pagination
+        className="shrink-0 border border-[var(--border)] bg-[var(--panel-2)]"
+        {...pager.props} pageSizeOptions={[10, 20, 50]} isFetching={loading}
+        label={t('admin.rolesNoun')}
+      />
     </div>
   )
 }

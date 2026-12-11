@@ -35,6 +35,7 @@ from services.permission_catalog import (
     NEW_PERMISSIONS_AUDIO,
     NEW_PERMISSIONS_CAMERA_RIGHTS,
     NEW_PERMISSIONS_FOOTAGE_APPROVAL,
+    NEW_PERMISSIONS_RECORDINGS_EXPORT,
     NEW_PERMISSIONS_HA,
     NEW_PERMISSIONS_UPDATE,
     NEW_PERMISSIONS_WORKFLOWS,
@@ -204,6 +205,7 @@ def create_initial_data():
                       *NEW_PERMISSIONS_AUDIO, *NEW_PERMISSIONS_CAMERA_RIGHTS,
                       *NEW_PERMISSIONS_ALARM_SOUND, *NEW_PERMISSIONS_APPS,
                       *NEW_PERMISSIONS_SEARCH, *NEW_PERMISSIONS_FOOTAGE_APPROVAL,
+                      *NEW_PERMISSIONS_RECORDINGS_EXPORT,
                       *NEW_PERMISSIONS_TOURS):
             get_or_create_perm(_perm.name, _perm.description)
 
@@ -224,6 +226,8 @@ def create_initial_data():
                 "cameras.manage",
                 "live.view",
                 "recordings.view",
+                # Downloading clips (the viewer role only watches).
+                "recordings.export",
                 "search.view",
                 "settings.view",
                 "network.view",

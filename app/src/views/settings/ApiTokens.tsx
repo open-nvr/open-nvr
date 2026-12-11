@@ -25,6 +25,8 @@ import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation, useDateFormat, type DateFormatters } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useAuth } from '../../auth/AuthContext'
+import { Pagination } from '../../components/ui/Pagination'
+import { useClientPager } from '../../hooks/useClientPager'
 
 type ApiToken = {
   id: number
@@ -210,6 +212,9 @@ export function ApiTokens() {
     }
   }
 
+  // Revoked tokens stay listed, so the table only grows; page it.
+  const pager = useClientPager(tokens, 25)
+
   if (loading || permsLoading) return <Skeleton className="h-40 w-full" />
   if (!canManage) {
     return <p className="text-sm text-[var(--text-dim)]">{t('apiTokens.noPermission')}</p>
@@ -222,7 +227,7 @@ export function ApiTokens() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <p className="text-xs text-[var(--text-dim)] max-w-2xl">{t('apiTokens.description')}</p>
         {!creating && (
           <Button variant="primary" data-testid="api-token-new" onClick={openForm}>
@@ -350,8 +355,8 @@ export function ApiTokens() {
         </div>
       )}
 
-      <div className="overflow-auto border border-[var(--border)]">
-        <table className="w-full text-sm">
+      <div className="overflow-x-auto border border-[var(--border)]">
+        <table className="w-full text-sm min-w-[760px]">
           <thead>
             <tr className="text-left text-[var(--text-dim)] border-b border-[var(--border)]">
               <th className="px-3 py-2 font-medium">{t('apiTokens.name')}</th>
@@ -371,7 +376,7 @@ export function ApiTokens() {
                 </td>
               </tr>
             )}
-            {tokens.map((tok) => {
+            {pager.slice.map((tok) => {
               const st = tokenStatus(tok)
               return (
                 <tr key={tok.id} data-testid="api-token-row" className="border-b border-[var(--border)]/60 align-top">
@@ -427,6 +432,7 @@ export function ApiTokens() {
           </tbody>
         </table>
       </div>
+      {tokens.length > 25 && <Pagination {...pager.props} label={t('pager.tokens')} />}
     </div>
   )
 }
