@@ -101,6 +101,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/audit-logs', label: 'Audit Logs', icon: <Bell size={16} />, perm: '/audit-logs' },
       { to: '/compliance', label: 'Compliance & Reports', icon: <FileCheck size={16} />, perm: '/compliance' },
+      // Footage approvals is hidden for now (lib/hiddenFeatures.ts).
       { to: '/alerts-incidents', label: 'Alerts & Incidents', icon: <AlertTriangle size={16} />, perm: '/alerts-incidents' },
       { to: '/rbac', label: 'Access Control (RBAC)', icon: <Shield size={16} />, perm: '/rbac' },
       { to: '/byok', label: 'Customer Keys (BYOK)', icon: <KeyRound size={16} />, perm: '/byok' },
@@ -127,7 +128,7 @@ const NAV_LABEL_KEYS: Record<string, string> = {
   'AI & Detections': 'nav.aiDetections', 'AI Models (BYOM)': 'nav.aiModels',
   'Detection Results': 'nav.detectionResults', 'AI Adapters': 'nav.aiAdapters', 'Security & Network': 'nav.securityNetwork',
   Network: 'nav.network', 'Logs & Forensics': 'nav.logsForensics', Governance: 'nav.governance', 'Audit Logs': 'nav.auditLogs',
-  'Compliance & Reports': 'nav.complianceReports', 'Alerts & Incidents': 'nav.alertsIncidents', 'Access Control (RBAC)': 'nav.accessControl',
+  'Compliance & Reports': 'nav.complianceReports', 'Alerts & Incidents': 'nav.alertsIncidents', 'Access Control (RBAC)': 'nav.accessControl', 'Footage approvals': 'nav.footageApprovals',
   'Customer Keys (BYOK)': 'nav.customerKeys', Administration: 'nav.administration', Configuration: 'nav.configuration',
   'Media Server Config': 'nav.mediaServerConfig', Integrations: 'nav.integrations', Sites: 'nav.sites', Cloud: 'nav.cloud', Firmware: 'nav.firmware',
   Support: 'nav.support', Applications: 'nav.applications', 'App Catalog': 'nav.appCatalog',
@@ -455,7 +456,7 @@ export function AppShell() {
                   <button
                     role="menuitem"
                     className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_10%,transparent)]"
-                    onClick={logout}
+                    onClick={() => void logout()}
                   >
                     <LogOut size={16} /> {t('header.logout')}
                   </button>

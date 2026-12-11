@@ -13,7 +13,7 @@ a catalog of third-party apps.
 
 | Credential | Who holds it | What it opens |
 |---|---|---|
-| **App key** `oak_<app-id>_<32 hex>` | one installed app | its own `GET /apps/{id}/config` and `/status`, re-registering itself, and the internal door (`/internal/camera-agent/cameras`, `/events`, evidence, `/recordings/frame`) **for its own camera roster** |
+| **App key** `oak_<app-id>_<32 hex>` | one installed app | its own `GET /apps/{id}/config` and `/status`, re-registering itself, and the internal door (`/internal/camera-agent/cameras`, `/events`, evidence, `/recordings/frame`) **for its own camera roster**; KAI-C inference and its capabilities view |
 | **Site key** `INTERNAL_API_KEY` | platform components (detect-pipeline, KAI-C, the OpenNVR Agent) and bootstrap | everything the internal door serves, unscoped; the pipeline's write routes |
 | **User JWT** | people | the operator API, per-camera RBAC applied |
 
@@ -70,6 +70,12 @@ their own clients take headers from `opennvr_app_sdk.AppCredentials`
   key itself is never readable back.
 * Audit rows: `app.register` carries `key_issued` and `sdk_version`;
   `app.key.rotate` / `app.key.revoke` name the administrator.
+* Who still uses the site key: each caller that presents
+  `INTERNAL_API_KEY` to core is recorded once a day as `site_key.used`,
+  with its address, the container name Docker's DNS gives for it and the
+  path it called (callers inside core's own container, such as KAI-C, are
+  left out). Filter the audit log on that action to see which apps still
+  depend on the site key before it stops being given to them.
 
 ## Core calling your app, without the site key
 
@@ -122,6 +128,16 @@ subscribe to anything. Now:
   gate decision; the table is `PROVIDES_PUBLISHES` in
   `server/services/nats_users.py`), plus `overlay.boxes` when it declares
   `overlay`.
+* **Scopes and published families are approved at install.** The first
+  registration records what the manifest asks for as approved (whoever
+  deployed the app deployed that). A later version that asks for more —
+  a new `requires_scopes` entry, or a `provides` that publishes another
+  event family — keeps only what was approved: the extra shows on the
+  app's card as "Event access — waiting for approval", is audited once as
+  `app.scope_pending`, and reaches the bus when a superuser approves it
+  (`POST /api/v1/apps/{id}/scopes/approve`, audited `app.scope_approved`).
+  Asking for less applies at once. Apps registered before approvals
+  existed keep what their manifest asked for until then.
 * Core renders the users file (bcrypt of each key — the key itself is
   never on disk) on start-up and on every key issue, rotate or revoke;
   `nats-apps` reloads within seconds. **Revoking an app's key
@@ -174,6 +190,23 @@ permissions for the unrestricted bus the apps bus exists to take away.
 An unlinked apps bus is an outage to surface, not a path to route
 around.
 
+## KAI-C: inference with your own key, not the site key
+
+KAI-C (the AI router in core's container, `KAIC_URL`) accepts an app key
+on the routes an app uses: `POST /api/v1/infer/{adapter}`, its WebSocket
+stream and `GET /api/v1/ai/capabilities`. It asks core whose the key is
+(`POST /api/v1/apps/keys/introspect`, which only the site key may call)
+and remembers the answer for 60 seconds, a refusal for 10: a revoked
+or rotated key stops working there within a minute, and a disabled
+app's key is refused. Adapter registration, permission grants, refresh
+and the audit log keep requiring the site key.
+
+A core whose KAI-C does this says so at registration
+(`registry.kaic = {"auth": "app_key"}`). The SDK remembers it next to the
+key file (`<key file>.kaic`) and from then on sends the app key to
+KAI-C; before that, or against an older core, it sends the site key as
+it always has. `KAIC_API_KEY` (or `kaic_api_key=`) still wins when set.
+
 ## Version negotiation
 
 The register response's `registry.min_sdk_version` is the oldest SDK the
@@ -190,3 +223,12 @@ may view and manage). The SDK verifies it against `sha256(app key)` and
 exposes it as `current_user()` — see
 [APP_SURFACES.md](APP_SURFACES.md#who-is-asking-current_user). No key
 issued → no identity forwarded.
+
+The token is a versioned contract (claim `v`). Version 2 adds
+`permissions`: every permission the operator holds, after their role and
+their own allow/deny. Ask `current_user().has_permission("apps.install")`
+rather than checking `is_superuser`, so an administrator can hand one
+person one power without making them a superuser. The contract only gains
+claims: an app built for version 1 keeps working, and an app built for
+version 2 that runs against an older core sees `permissions` as `None`,
+where `has_permission` answers with the superuser flag.

@@ -277,13 +277,22 @@ async def mtx_recording_get(
 async def mtx_recording_delete(
     camera_id: int,
     segment: str,
+    request: Request,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_superuser),
 ):
-    """Delete a recording segment."""
+    """Delete a recording segment (with a second person's approval when the
+    site's two-person policy covers deletion, RBAC P6-5)."""
     cam = db.query(Camera).filter(Camera.id == camera_id).first()
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
+    from routers.footage_requests import raise_for
+    from services import footage_approval
+
+    try:
+        footage_approval.gate(db, current_user, "delete_segment", camera_id, {"segment": segment}, request=request)
+    except (footage_approval.ApprovalNeededError, footage_approval.ApprovalRefusedError) as e:
+        raise_for(e)
 
     return await MediaMtxAdminService.delete_recording_segment(
         camera_id, cam.ip_address, segment

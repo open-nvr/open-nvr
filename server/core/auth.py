@@ -43,7 +43,9 @@ security = HTTPBearer()
 
 
 def get_lockout_policy(db: Session) -> tuple[int, int]:
-    """Return `(max_attempts, lockout_minutes)` with safe defaults."""
+    """Return `(max_attempts, lockout_minutes)` with safe defaults.
+
+    ``max_attempts`` 0 means no lockout (see ``lockout_reached``)."""
     policy = db.query(PasswordPolicy).first()
     if not policy:
         return 5, 3
@@ -51,6 +53,13 @@ def get_lockout_policy(db: Session) -> tuple[int, int]:
     max_attempts = policy.max_failed_attempts if policy.max_failed_attempts is not None else 5
     lockout_mins = policy.lockout_minutes if policy.lockout_minutes is not None else 3
     return max_attempts, lockout_mins
+
+
+def lockout_reached(failed_attempts: int, max_attempts: int) -> bool:
+    """Whether ``failed_attempts`` wrong passwords or codes in a row lock the
+    account. ``max_attempts`` 0 turns lockout off: it used to lock at the
+    first failure, since any count is ``>= 0`` (#1252)."""
+    return max_attempts > 0 and failed_attempts >= max_attempts
 
 
 def build_account_locked_detail(locked_until: datetime) -> dict:
@@ -124,6 +133,27 @@ def create_refresh_token(data: dict) -> str:
     return jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
 
 
+def session_user(db, token_data: TokenData | None):
+    """The active user a verified access token still stands for, or None:
+    the account exists and is active, the token is from its current password
+    generation (``token_version``) and its sign-in was not ended by a logout
+    (services.sessions). For the routes that read a bearer token themselves
+    rather than through get_current_user."""
+    from services import sessions
+
+    if token_data is None or not token_data.username:
+        return None
+    user = db.query(User).filter(User.username == token_data.username).first()
+    if user is None or not user.is_active:
+        return None
+    if int(token_data.ver or 0) != int(user.token_version or 0):
+        return None
+    if sessions.is_revoked(db, token_data.sid):
+        return None
+    user.auth_session_id = token_data.sid
+    return user
+
+
 def verify_token(token: str) -> TokenData | None:
     """Verify and decode JWT token."""
     try:
@@ -153,7 +183,8 @@ def verify_token(token: str) -> TokenData | None:
             )
             return None
 
-        token_data = TokenData(username=username, ver=payload.get("ver"))
+        token_data = TokenData(username=username, ver=payload.get("ver"),
+                               sid=payload.get("sid"))
         auth_logger.log_action(
             "auth.token_verify_success",
             message=f"Token verified successfully for user: {username}",
@@ -273,6 +304,29 @@ def get_current_user(
             extra_data={"username": user.username, "reason": "token_version"},
         )
         raise credentials_exception
+    from services import sessions
+
+    ended = sessions.revoked_reason(db, token_data.sid)
+    if ended:
+        # Signed out: this sign-in's tokens end with it.
+        auth_logger.log_action(
+            "auth.user_auth_failed",
+            user_id=user.id,
+            message=f"User authentication failed: session ended - {user.username}",
+            extra_data={"username": user.username, "reason": "session_revoked", "why": ended},
+        )
+        if ended == sessions.REPLACED:
+            # Single sign-in: say why, so the login page can.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Signed out: this account signed in somewhere else.",
+                headers={"WWW-Authenticate": "Bearer", "X-Session-Ended": "replaced"},
+            )
+        raise credentials_exception
+    # The session this request signed in with: logout ends it, and the
+    # event sockets remember it (not a column).
+    user.auth_session_id = token_data.sid
+    sessions.touch(db, token_data.sid, user)
     if not user.is_active:
         auth_logger.log_action(
             "auth.user_auth_failed",
@@ -356,7 +410,7 @@ def authenticate_user(db: Session, username: str, password: str) -> tuple[User |
 
         max_attempts, lockout_mins = get_lockout_policy(db)
 
-        if user.failed_login_attempts >= max_attempts:
+        if lockout_reached(user.failed_login_attempts, max_attempts):
             user.locked_until = datetime.now(UTC) + timedelta(minutes=lockout_mins)
             user.failed_login_attempts = 0
             auth_logger.log_action(
@@ -380,7 +434,9 @@ def authenticate_user(db: Session, username: str, password: str) -> tuple[User |
                 "detail": build_account_locked_detail(user.locked_until),
             }
 
-        remaining_attempts = max(0, max_attempts - user.failed_login_attempts)
+        # No count to show when lockout is off.
+        remaining_attempts = (max(0, max_attempts - user.failed_login_attempts)
+                              if max_attempts > 0 else None)
         return None, {
             "status_code": status.HTTP_401_UNAUTHORIZED,
             "reason": "invalid_credentials",

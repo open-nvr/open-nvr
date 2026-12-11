@@ -8,6 +8,10 @@
 2. **New permissions** (services.permission_catalog): each is created with
    its backfill, which gives it to every role holding the permission it
    follows (``alerts.sound`` follows ``alerts.view``).
+3. **Enforcement migrations** (services.enforcement_migrations): for each
+   permission newly enforced, the grants and strips that keep yesterday's
+   users working, recorded so an administrator can undo them. After step 2,
+   because a migration's target may be one of the new permissions.
 
 Step 2 reads what step 1 grants, so step 1 goes first. In the other order a
 site upgrading in one jump from before #1155 got ``alerts.sound`` for every
@@ -33,8 +37,16 @@ def run(db: Session) -> None:
     """Enforcement grants, then new permissions, then the one-time repair.
     Each part is best-effort: a failure is logged and the session rolled
     back, so the rest of startup can carry on."""
+    from core.roles import assign_builtin_keys
     from services.permission_enforcement_notice import announce_once
 
+    try:
+        assigned = assign_builtin_keys(db)
+        if assigned:
+            log.info("Gave the built-in roles their stable keys: %s", ", ".join(assigned))
+    except Exception:
+        log.warning("Assigning the built-in role keys failed", exc_info=True)
+        db.rollback()
     announce_once(db)
     try:
         from services.permission_catalog import seed_new_permissions
@@ -45,6 +57,13 @@ def run(db: Session) -> None:
                      if source else "")
     except Exception:
         log.warning("Upgrade-path permission seeding failed", exc_info=True)
+        db.rollback()
+    try:
+        from services.enforcement_migrations import run_pending
+
+        run_pending(db)
+    except Exception:
+        log.warning("Enforcement migrations failed", exc_info=True)
         db.rollback()
     try:
         _repair_viewer_alarm_sound(db)
@@ -60,7 +79,8 @@ def _repair_viewer_alarm_sound(db: Session) -> list[str]:
     """Once: give ``alerts.sound`` to the built-in roles that got
     ``alerts.view`` from the enforcement grant but missed the sound because
     the backfill ran first. Returns the roles repaired."""
-    from models import Permission, Role, RolePermission, SecuritySetting
+    from core.roles import by_keys
+    from models import Permission, RolePermission, SecuritySetting
     from services.permission_enforcement_notice import _BUILT_IN_GRANTS
 
     if db.query(SecuritySetting).filter(SecuritySetting.key == _REPAIR_KEY).first():
@@ -69,8 +89,7 @@ def _repair_viewer_alarm_sound(db: Session) -> list[str]:
              .filter(Permission.name.in_(("alerts.view", "alerts.sound"))).all()}
     repaired: list[str] = []
     if len(perms) == 2:
-        for role in db.query(Role).filter(
-                Role.name.in_(_BUILT_IN_GRANTS.get("alerts.view", ()))).all():
+        for role in by_keys(db, _BUILT_IN_GRANTS.get("alerts.view", ())):
             held = {rp.permission_id for rp in db.query(RolePermission)
                     .filter(RolePermission.role_id == role.id).all()}
             view, sound = perms["alerts.view"].id, perms["alerts.sound"].id

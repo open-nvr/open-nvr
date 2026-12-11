@@ -404,13 +404,26 @@ def _claim_values(claims: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
     return [str(v) for v in values]
 
 
+def _mapped_role(db, role_model, target):
+    """A role-map entry names a role by id, by built-in key (``viewer``) or by
+    name. Ids and keys survive a rename; names are kept for maps written
+    before keys existed. A key wins over a custom role given that name."""
+    text = str(target).strip()
+    if text.isdigit():
+        return db.query(role_model).filter(role_model.id == int(text)).first()
+    role = db.query(role_model).filter(role_model.key == text).first()
+    if role is None:
+        role = db.query(role_model).filter(role_model.name == text).first()
+    return role
+
+
 def _role_from_claims(db, claims, cfg, role_model):
     values = _claim_values(claims, cfg)
     role = None
     for value in values:
-        name = (cfg.get("role_map") or {}).get(value)
-        if name:
-            role = db.query(role_model).filter(role_model.name == name).first()
+        target = (cfg.get("role_map") or {}).get(value)
+        if target:
+            role = _mapped_role(db, role_model, target)
             if role is not None:
                 break
     superuser = any(v in (cfg.get("superuser_values") or []) for v in values)

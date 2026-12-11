@@ -44,6 +44,8 @@ export interface AppUpdate {
   installed_revoked: string | null
   available: AppOffer | null
   skipped: string[]
+  /** A plugin (Administration → its feature's page), not an app. */
+  plugin?: boolean
 }
 
 export interface AppsUpdateStatus {

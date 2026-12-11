@@ -111,7 +111,10 @@ def test_pause_is_durable_listed_and_audited_then_resumes(env, mtx):  # noqa: F8
 def test_pausing_needs_the_permission(env, mtx):  # noqa: F811
     _allow(env)
     s = env.Session()
+    # vera added camera 3: her grant there is the creator's view+manage.
     s.get(env.models.Camera, 3).owner_id = env.ids["viewer"]
+    s.query(env.models.CameraPermission).filter_by(
+        user_id=env.ids["viewer"], camera_id=3).update({"can_manage": True})
     s.commit()
     s.close()
     r = _pause(env, env.jwt("vera"), cam=3)

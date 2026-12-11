@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 
 export function MediaSourceSettings() {
@@ -43,7 +44,13 @@ export function MediaSourceSettings() {
     ll_hls_enabled: false,
   })
 
-  const canAdmin = !!me?.is_superuser
+  // settings.view reads, settings.manage saves (RBAC P3); the server checks both.
+  const { hasPermission } = usePermissions()
+  const canAdmin = hasPermission('settings.view')
+  const canSave = hasPermission('settings.manage')
+  // The media server's credentials and the TLS key: a superuser's alone
+  // (shown masked to everyone else, refused if changed).
+  const isSuper = !!me?.is_superuser
 
   useEffect(() => {
     if (!canAdmin) return
@@ -62,7 +69,7 @@ export function MediaSourceSettings() {
   }, [canAdmin])
 
   const save = async () => {
-    if (!canAdmin) return
+    if (!canSave) return
     try {
       setLoading(true)
       setError(null)
@@ -76,13 +83,13 @@ export function MediaSourceSettings() {
     }
   }
 
-  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
+  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">{t('admin.needsPermission', { perm: 'settings.view' })}</div>
 
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
     <h2 className="text-base font-semibold">{t('settings.mediaSourceTitle')}</h2>
-      <button className="ml-auto px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading}>{loading ? t('common.saving') : t('common.save')}</button>
+      <button className="ml-auto px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading || !canSave}>{loading ? t('common.saving') : t('common.save')}</button>
       </div>
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
 
@@ -96,7 +103,7 @@ export function MediaSourceSettings() {
           </label>
           <label className="flex items-center justify-between gap-2">
             <span>{t('settings.accessToken')}</span>
-            <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_token||''}
+            <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_token||''} readOnly={!isSuper}
               onChange={(e)=>setCfg({...cfg, mediamtx_token:e.target.value})} />
           </label>
           <label className="flex items-center justify-between gap-2">
@@ -142,7 +149,7 @@ export function MediaSourceSettings() {
           </label>
           <label className="flex items-center justify-between gap-2">
             <span>Token</span>
-            <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_admin_token||''}
+            <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_admin_token||''} readOnly={!isSuper}
               onChange={(e)=>setCfg({...cfg, mediamtx_admin_token:e.target.value})} />
           </label>
           <label className="flex items-center justify-between gap-2">

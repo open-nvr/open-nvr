@@ -19,10 +19,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation, useDateFormat } from '../i18n'
 import { extractApiError } from '../lib/apiError'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Modal } from '../components/Modal'
+import { PageHeader } from '../components/ui'
+import { Pagination } from '../components/ui/Pagination'
+import { useClientPager } from '../hooks/useClientPager'
 
 type DetectionResult = {
   id: number
@@ -100,7 +104,10 @@ export function AIDetectionResults() {
   const { t } = useTranslation()
   const confirm = useConfirm()
   const fmt = useDateFormat()
-  const { user, token } = useAuth()
+  const { token } = useAuth()
+  // Deleting follows the server's rule: results of cameras the account
+  // manages (the bulk delete is scoped to those cameras server-side).
+  const { canManageCamera, managesAnyCamera } = usePermissions()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -435,28 +442,34 @@ export function AIDetectionResults() {
     ? results.filter(r => r.camera_id === selectedCameraId)
     : results
 
+  // Up to 500 results, live rows prepended: page them so the window, not
+  // a fixed-height inner box, scrolls and the sticky header stays put.
+  const pager = useClientPager(filteredResults, 25)
+  const toFirstPage = pager.props.onPageChange
+  useEffect(() => { toFirstPage(1) }, [toFirstPage, filters.model_id, filters.task, filters.limit, selectedCameraId])
+
   return (
-    <div className="flex gap-4 h-[calc(100vh-8rem)]">
-      {/* Main Content */}
-      <section className="flex-1 flex flex-col overflow-hidden">
-      {/* Fixed Header */}
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-lg font-semibold">
-          {t('detection.title')}
-          {selectedCameraId && (
-            <span className="ml-2 text-sm text-[var(--text-dim)]">
-              - {cameras.find(c => c.id === selectedCameraId)?.name}
-            </span>
-          )}
-        </h1>
-        <div className="flex gap-2">
+    <section className="space-y-4">
+      <PageHeader
+        title={
+          <>
+            {t('detection.title')}
+            {selectedCameraId && (
+              <span className="ml-2 text-sm text-[var(--text-dim)]">
+                - {cameras.find(c => c.id === selectedCameraId)?.name}
+              </span>
+            )}
+          </>
+        }
+        actions={
+          <>
           <button
             onClick={() => loadResults()}
             className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)] text-sm hover:bg-[var(--panel-2)]"
           >
             {t('detection.refresh')}
           </button>
-          {user?.is_superuser && (
+          {managesAnyCamera && (
             <button
               onClick={() => handleDeleteOld(7)}
               className="px-3 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-sm"
@@ -464,8 +477,14 @@ export function AIDetectionResults() {
               Delete Old (7d+)
             </button>
           )}
-        </div>
-      </div>
+          </>
+        }
+      />
+
+    {/* Results beside the camera list on desktop; stacked on a phone. */}
+    <div className="flex flex-col lg:flex-row gap-4">
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
 
       {/* Notifications */}
       {notice && (
@@ -539,8 +558,8 @@ export function AIDetectionResults() {
         </div>
       </div>
 
-      {/* Scrollable Results Table */}
-      <div className="flex-1 overflow-hidden border border-[var(--border)] bg-[var(--panel-2)]">
+      {/* Results Table */}
+      <div className="border border-[var(--border)] bg-[var(--panel-2)]">
         <div className="p-3 border-b border-[var(--border)]">
           <h2 className="text-md font-medium">{t('detection.results')} ({filteredResults.length})</h2>
         </div>
@@ -552,9 +571,9 @@ export function AIDetectionResults() {
             {t('detection.empty')}
           </div>
         ) : (
-          <div className="overflow-auto h-[calc(100%-3.5rem)]">
-            <table className="w-full text-sm">
-              <thead className="bg-[var(--panel)] text-[var(--text-dim)] sticky top-0 z-10">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm min-w-[900px]">
+              <thead className="bg-[var(--panel)] text-[var(--text-dim)]">
                 <tr>
                   <th className="text-left p-3">ID</th>
                   <th className="text-left p-3">Model</th>
@@ -569,7 +588,7 @@ export function AIDetectionResults() {
                 </tr>
               </thead>
               <tbody>
-                {filteredResults.map((result) => (
+                {pager.slice.map((result) => (
                   <tr
                     key={result.id}
                     className="border-t border-[var(--border)] hover:bg-[var(--panel)]/50"
@@ -627,7 +646,7 @@ export function AIDetectionResults() {
                       {fmt.dateTime(result.created_at)}
                     </td>
                     <td className="p-3 text-center">
-                      {user?.is_superuser && (
+                      {canManageCamera(result.camera_id) && (
                         <button
                           onClick={() => handleDelete(result.id)}
                           className="px-2 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-xs"
@@ -642,11 +661,15 @@ export function AIDetectionResults() {
             </table>
           </div>
         )}
+        {!loading && filteredResults.length > 0 && (
+          <Pagination {...pager.props} label={t('pager.results')} className="border-t border-[var(--border)]" />
+        )}
       </div>
-    </section>
+    </div>
 
-    {/* Right Sidebar - Camera List */}
-    <aside className="w-80 border-l border-[var(--border)] bg-[var(--panel-2)] overflow-auto">
+    {/* Camera list: beside the results on desktop (scrolls on its own),
+        below them on a phone. */}
+    <aside className="w-full max-h-96 lg:w-80 lg:shrink-0 lg:self-start lg:max-h-[calc(100vh-12rem)] border border-[var(--border)] bg-[var(--panel-2)] overflow-auto">
       <div className="sticky top-0 bg-[var(--panel-2)] border-b border-[var(--border)] p-3 z-10">
         <h2 className="text-md font-medium mb-2">{t('detection.cameras')}</h2>
         <button
@@ -722,7 +745,7 @@ export function AIDetectionResults() {
             {/* Camera Info */}
             <div className="space-y-3">
               <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">Camera Information</h3>
-              <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <div>
                   <div className="text-xs text-[var(--text-dim)] mb-1">Name</div>
                   <div className="font-medium">{dialogCamera.name}</div>
@@ -779,7 +802,7 @@ export function AIDetectionResults() {
             {/* Detection Statistics */}
             <div className="space-y-3">
               <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">Detection Statistics</h3>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-[var(--panel)] p-3 border border-[var(--border)]">
                   <div className="text-2xl font-bold text-[var(--ok)]">
                     {results.filter(r => r.camera_id === dialogCamera.id).length}
@@ -816,7 +839,7 @@ export function AIDetectionResults() {
                       <div className="flex items-start justify-between mb-2">
                         <div>
                           <div className="font-medium text-sm">{model?.name || `Model ${modelId}`}</div>
-                          <div className="flex gap-1 mt-1">
+                          <div className="flex flex-wrap gap-1 mt-1">
                             {tasks.map(task => (
                               <span key={task} className="text-xs bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] px-2 py-0.5">
                                 {task}
@@ -857,7 +880,7 @@ export function AIDetectionResults() {
                         <span className="font-medium">{result.model_name || `Model ${result.model_id}`}</span>
                         <span className="text-[var(--text-dim)]">{fmt.dateTime(result.created_at)}</span>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <span className="bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] px-2 py-0.5">{result.task}</span>
                         {result.label && (
                           <span className="bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] px-2 py-0.5">{result.label}</span>
@@ -883,6 +906,7 @@ export function AIDetectionResults() {
           </div>
       </Modal>
     )}
-  </div>
+    </div>
+  </section>
   )
 }

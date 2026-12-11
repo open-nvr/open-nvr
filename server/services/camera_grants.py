@@ -6,7 +6,8 @@ A camera grant (``camera_permissions``) says on which cameras a user may
 view, manage or hear. Giving one out is allowed for:
 
 * a superuser;
-* the camera's owner;
+* the person who added the camera, while they can still manage it
+  (adding one gives its creator an ordinary view+manage grant);
 * a holder of ``cameras.assign`` who can manage that camera.
 
 The escalation guard: an assigner cannot give more than they hold on that
@@ -50,10 +51,13 @@ def assignable_camera_ids(db: Session, user) -> set[int] | None:
         return set()
     if user.is_superuser:
         return None
-    owned = {cid for (cid,) in db.query(Camera.id).filter(Camera.owner_id == user.id).all()}
-    if not user_has_permission(user, ASSIGN_PERMISSION):
-        return owned
-    return owned | (manageable_camera_ids(db, user) or set())
+    managed = manageable_camera_ids(db, user) or set()
+    if user_has_permission(user, ASSIGN_PERMISSION):
+        return managed
+    # Without cameras.assign: the cameras they added, while they still
+    # manage them (an administrator can take that away like any grant).
+    created = {cid for (cid,) in db.query(Camera.id).filter(Camera.owner_id == user.id).all()}
+    return created & managed
 
 
 def may_assign(db: Session, user, camera: Camera) -> bool:
@@ -87,7 +91,7 @@ def ceiling(db: Session, user, camera: Camera) -> Ceiling:
     if user.is_superuser:
         return Ceiling(True, True, True)
     return Ceiling(
-        view=camera.owner_id == user.id or can_view_camera(db, user, camera.id),
+        view=can_view_camera(db, user, camera.id),
         manage=True,
         hear=may_hear_camera(db, user, camera),
     )

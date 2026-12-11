@@ -47,7 +47,12 @@ export type SearchAnswerData = {
  * hover away. The full block used to sit above the grid and push the
  * results off the screen; the counts it carried are all still here.
  */
-export default function SearchAnswer({ answer }: { answer?: SearchAnswerData }) {
+export default function SearchAnswer({ answer, totalText }: {
+  answer?: SearchAnswerData
+  /** The total as the toolbar shows it ("≈ 756,000", "100,000+") when the
+   *  server's count is not exact; the bare number otherwise. */
+  totalText?: string
+}) {
   const { t } = useTranslation()
   const fmt = useDateFormat()
   if (!answer || !answer.shown) return null
@@ -84,7 +89,7 @@ export default function SearchAnswer({ answer }: { answer?: SearchAnswerData }) 
         <InfoTip label={t('search.answer.details')}>
           <div className="space-y-1.5">
             <div className="text-[var(--text-dim)]">
-              {t(total > shown ? 'search.answer.scopePage' : 'search.answer.scopeAll', { shown, total })}
+              {t(total > shown ? 'search.answer.scopePage' : 'search.answer.scopeAll', { shown, total: totalText ?? total })}
             </div>
             {cameras.length > 0 && (
               <div>

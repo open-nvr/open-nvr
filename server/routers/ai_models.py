@@ -36,8 +36,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
-from core.permissions import RequirePermission
+from core.permissions import RequireAnyPermission, RequirePermission
 from core.database import get_db
 from core.logging_config import main_logger
 from models import AIDetectionResult, Camera, User
@@ -309,7 +308,7 @@ class InferenceResponse(BaseModel):
 
 @router.get("/health", response_model=KaiCHealthResponse)
 async def check_kai_c_health(
-    current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
+    current_user: User = Depends(RequirePermission("ai.view")), db: Session = Depends(get_db)
 ):
     """
     Check if KAI-C and its configured AI Adapters are healthy.
@@ -336,7 +335,7 @@ async def check_kai_c_health(
 
 @router.get("/capabilities", response_model=CapabilitiesResponse)
 async def get_capabilities(
-    current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
+    current_user: User = Depends(RequireAnyPermission("ai.view", "apps.view")), db: Session = Depends(get_db)
 ):
     """
     Fetch all available capabilities from KAI-C.
@@ -385,7 +384,7 @@ async def get_capabilities(
 
 @router.get("/adapters-metrics")
 async def get_fleet_metrics(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
 ):
     """Every adapter's windowed rollup in one call — the AI Adapters
     page's fleet strip (N ok / worst p95 / total rpm) reads this."""
@@ -425,7 +424,7 @@ def _set_setting(db: Session, key: str, value: str) -> None:
 
 @router.get("/tier0-gate")
 async def get_tier0_gate(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """The managed gate-mode override (guided promotion). ``null`` = follow env."""
@@ -441,14 +440,14 @@ async def get_tier0_gate(
 @router.put("/tier0-gate")
 async def set_tier0_gate(
     payload: Tier0GateUpdate,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(RequirePermission("ai.manage")),
     db: Session = Depends(get_db),
 ):
     """Set the gate mode from the UI (the promotion card's Enable/Revert).
 
     Stored in the DB; the detect-pipeline picks it up on its next reconcile
-    tick (~30 s) — no redeploy, no .env edit. Superuser-only: enforcement
-    suppresses expensive looks, which is a product decision.
+    tick (~30 s) — no redeploy, no .env edit. Needs ai.manage (RBAC P3):
+    enforcement suppresses expensive looks, which is an AI configuration choice.
     """
     mode = (payload.mode or "").strip().lower()
     if mode not in _VALID_GATE_MODES:
@@ -470,7 +469,7 @@ async def set_tier0_gate(
 
 @router.get("/tier0-metrics")
 async def get_tier0_metrics(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """Compute-gated (Tier-0) inference metrics for the app's panel.
@@ -510,7 +509,7 @@ async def get_tier0_metrics(
 @router.get("/adapters/{adapter_name}/metrics")
 async def get_adapter_metrics(
     adapter_name: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """
@@ -574,7 +573,7 @@ def _map_kai_c_permission_error(e: Exception, adapter_name: str) -> HTTPExceptio
 @router.get("/adapters/{adapter_name}/permissions")
 async def get_adapter_permissions(
     adapter_name: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """Fetch the permission-approval view for one adapter (§8 / §11):
@@ -699,7 +698,7 @@ async def approve_all_adapter_permissions(
 
 @router.get("/use-cases", response_model=list[UseCaseEntry])
 async def get_use_cases(
-    current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
+    current_user: User = Depends(RequirePermission("ai.view")), db: Session = Depends(get_db)
 ):
     """
     The curated intent map: use case -> required capability -> suggested
@@ -718,7 +717,7 @@ async def get_use_cases(
 
 @router.get("/tasks", response_model=list[TaskEntry])
 async def get_tasks(
-    current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)
+    current_user: User = Depends(RequirePermission("ai.view")), db: Session = Depends(get_db)
 ):
     """
     The canonical task taxonomy: for each converged task, its canonical
@@ -741,7 +740,7 @@ async def get_tasks(
 @router.post("/inference", response_model=InferenceResponse)
 async def run_inference(
     request: InferenceRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """
@@ -861,7 +860,7 @@ async def run_inference(
 @router.get("/schema")
 async def get_task_schema(
     task: str | None = None,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """
@@ -901,7 +900,7 @@ def _recording_dirs_for(db: Session, scope: set[int] | None) -> set[str] | None:
 @router.post("/inference/recording")
 async def run_recording_inference(
     request: RecordingInferenceRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(RequirePermission("ai.view")),
     db: Session = Depends(get_db),
 ):
     """

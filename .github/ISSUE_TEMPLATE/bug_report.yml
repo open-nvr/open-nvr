@@ -28,7 +28,7 @@ body:
     attributes:
       label: OpenNVR version or commit
       description: The Support page in the web UI shows the running version.
-      placeholder: e.g. v0.1.12 or a commit hash
+      placeholder: e.g. v0.1.13 or a commit hash
   - type: dropdown
     id: host
     attributes:

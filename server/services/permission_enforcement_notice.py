@@ -113,7 +113,9 @@ def _grant_built_in(db: Session, permission: str) -> list[str]:
     if not names or perm is None:
         return []
     granted = []
-    for role in db.query(Role).filter(Role.name.in_(names)).all():
+    from core.roles import by_keys
+
+    for role in by_keys(db, names):
         has = (db.query(RolePermission)
                .filter(RolePermission.role_id == role.id,
                        RolePermission.permission_id == perm.id).first())

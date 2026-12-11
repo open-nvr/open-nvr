@@ -106,6 +106,50 @@ NEW_PERMISSIONS_ALARM_SOUND: tuple[NewPermission, ...] = (
                   on_create=_carry_over_silenced_users),
 )
 
+#: RBAC P3, apps area: enabling, disabling and configuring an app was
+#: superuser-only, so it is a new ability for everyone but admins.
+NEW_PERMISSIONS_APPS: tuple[NewPermission, ...] = (
+    NewPermission("apps.manage", "Enable, disable and configure apps"),
+)
+
+#: RBAC P3, search area: search, people and journeys were every signed-in
+#: user's (within their cameras). Everyone who sees cameras keeps them.
+NEW_PERMISSIONS_SEARCH: tuple[NewPermission, ...] = (
+    NewPermission("search.view", "Search visits, people and journeys",
+                  backfill_from="cameras.view"),
+)
+
+#: RBAC P6-5: approving another person's footage export or deletion under
+#: the two-person policy. A new ability, and the policy is off by default,
+#: so nobody but admins gets it on upgrade.
+NEW_PERMISSIONS_FOOTAGE_APPROVAL: tuple[NewPermission, ...] = (
+    NewPermission("recordings.approve",
+                  "Approve another person's footage export or deletion"),
+)
+
+def _carry_over_view_overrides(db, permission):
+    from services.recordings_export import carry_over_view_overrides
+
+    return carry_over_view_overrides(db, permission)
+
+
+#: Downloading a clip used to come with recordings.view. Every role that
+#: plays back keeps downloading, and so does every user given playback by
+#: an allow override: nobody loses it on upgrade. An administrator then
+#: takes it off the roles that should only watch.
+NEW_PERMISSIONS_RECORDINGS_EXPORT: tuple[NewPermission, ...] = (
+    NewPermission("recordings.export", "Download recording clips",
+                  backfill_from="recordings.view", on_create=_carry_over_view_overrides),
+)
+
+#: Live View tours: creating and editing one needed cameras.manage, so a
+#: role could not build tours for a display wall without also being able to
+#: change cameras. Everyone who could edit tours yesterday keeps it.
+NEW_PERMISSIONS_TOURS: tuple[NewPermission, ...] = (
+    NewPermission("tours.manage", "Create and edit Live View tours",
+                  backfill_from="cameras.manage"),
+)
+
 UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *_EARLIER_LATE_PERMISSIONS,
     *NEW_PERMISSIONS_HA,
@@ -114,6 +158,11 @@ UPGRADE_PATH_PERMISSIONS: tuple[NewPermission, ...] = (
     *NEW_PERMISSIONS_AUDIO,
     *NEW_PERMISSIONS_CAMERA_RIGHTS,
     *NEW_PERMISSIONS_ALARM_SOUND,
+    *NEW_PERMISSIONS_APPS,
+    *NEW_PERMISSIONS_SEARCH,
+    *NEW_PERMISSIONS_FOOTAGE_APPROVAL,
+    *NEW_PERMISSIONS_RECORDINGS_EXPORT,
+    *NEW_PERMISSIONS_TOURS,
 )
 
 

@@ -18,12 +18,13 @@
 
 import React, { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
-import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useSnackbar } from '../components/Snackbar'
 import { Modal } from '../components/Modal'
 import { Plus, Trash, Settings, Activity, CheckCircle, AlertCircle, Play, Plug } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
+import { PageHeader } from '../components/ui'
 
 type IntegrationType = 'webhook' | 'slack' | 'teams' | 'email' | 'mqtt' | 's3' | 'syslog' | 'prometheus' | 'home_assistant' | 'telegram'
 
@@ -43,8 +44,9 @@ const INTEGRATION_TYPES: { value: IntegrationType; label: string }[] = [
 export function Integrations() {
   const { t } = useTranslation()
   const confirm = useConfirm()
-  const { user } = useAuth()
-  const canAdmin = !!user?.is_superuser
+  // Changing integrations needs integrations.manage (RBAC P3); an MQTT one
+  // acting as another user's API token stays theirs or a superuser's.
+  const canAdmin = usePermissions().hasPermission('integrations.manage')
   const { showSuccess, showError } = useSnackbar()
   const [integrations, setIntegrations] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
@@ -219,7 +221,7 @@ export function Integrations() {
             <Field label="Webhook URL">
               <input className="input" value={config.webhook_url || ''} onChange={e => setConfig({...config, webhook_url: e.target.value})} placeholder="https://hooks.slack.com/services/..." required />
             </Field>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <Field label="Channel (Optional)">
                 <input className="input" value={config.channel || ''} onChange={e => setConfig({...config, channel: e.target.value})} placeholder="#alerts" />
               </Field>
@@ -246,7 +248,7 @@ export function Integrations() {
       case 'email':
         return (
           <div className="space-y-3">
-             <div className="grid grid-cols-2 gap-3">
+             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Field label="SMTP Host">
                   <input className="input" value={config.smtp_host || ''} onChange={e => setConfig({...config, smtp_host: e.target.value})} placeholder="smtp.gmail.com" required />
                 </Field>
@@ -278,7 +280,7 @@ export function Integrations() {
             <Field label="Broker URL">
               <input className="input" value={config.broker_url || ''} onChange={e => setConfig({...config, broker_url: e.target.value})} placeholder="mqtt://localhost:1883" required />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Username">
                 <input className="input" value={config.username || ''} onChange={e => setConfig({...config, username: e.target.value})} />
               </Field>
@@ -325,7 +327,7 @@ export function Integrations() {
              <Field label="Endpoint">
                 <input className="input" value={config.endpoint || ''} onChange={e => setConfig({...config, endpoint: e.target.value})} placeholder="https://s3.amazonaws.com" required />
              </Field>
-             <div className="grid grid-cols-2 gap-3">
+             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                <Field label="Access Key">
                  <input className="input" value={config.access_key || ''} onChange={e => setConfig({...config, access_key: e.target.value})} required />
                </Field>
@@ -355,30 +357,26 @@ export function Integrations() {
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      <div className="flex items-center justify-between">
-        <div>
-           <h1 className="text-xl font-semibold flex items-center gap-2">
-            <Plug /> {t('integrations.title')}
-           </h1>
-          <p className="text-[var(--text-dim)]">Connect third-party services for alerts, storage, and monitoring.</p>
-        </div>
-        {canAdmin && (
+    <div className="space-y-4 animate-in fade-in duration-300">
+      <PageHeader
+        title={<span className="flex items-center gap-2"><Plug /> {t('integrations.title')}</span>}
+        description="Connect third-party services for alerts, storage, and monitoring."
+        actions={canAdmin && (
           <button className="btn btn-primary flex items-center gap-2" onClick={openCreate}>
             <Plus size={16} /> {t('integrations.add')}
           </button>
         )}
-      </div>
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {integrations.map((item) => (
            <div key={item.id} className="card relative group hover:border-[var(--accent)] transition-colors">
               <div className="flex items-start justify-between mb-2">
-                 <div className="flex items-center gap-2">
+                 <div className="flex min-w-0 items-center gap-2">
                     <StatusIcon enabled={item.enabled} />
                     <span className="font-medium text-lg truncate" title={item.name}>{item.name}</span>
                  </div>
-                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                 <div className="flex shrink-0 items-center gap-1 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                     {canAdmin && (
                        <>
                          <button className="p-1.5 hover:bg-[var(--panel-2)]" onClick={() => handleTest(item.id)} title="Test Connection" disabled={testingId === item.id}>

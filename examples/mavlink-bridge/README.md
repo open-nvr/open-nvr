@@ -71,11 +71,14 @@ docker run -d --name sitl -p 5760:5760 radarku/ardupilot-sitl
 python mavlink_bridge.py --config config.yml      # dry_run: true to see poses in the log
 ```
 
-## What is next
+## Beyond the bridge
 
-- **Use the poses:** store them with the vehicle camera's recordings, and
-  geotag its detections, for a map of findings and a report per mission.
-- **Dispatch:** an alert on a fixed camera sends the drone, after a guard
+- **A report per mission** is in core: `GET /api/v1/vehicles/{camera}/report`
+  is the vehicle's last flight (arm to disarm), with its numbers, a drawing
+  of the track with each finding where it was seen, and the findings'
+  pictures. `?format=html` is one self-contained page that opens offline
+  (no map tiles). The track and findings alone: `.../track`, `.../findings`.
+- **Next, dispatch:** an alert on a fixed camera sends the drone, after a guard
   says yes (the workflow safety rule).
 - **ROS 2 robots** publish the same `vehicle.pose.v1` from the ROS 2 bridge.
 
