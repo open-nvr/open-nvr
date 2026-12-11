@@ -31,6 +31,7 @@ from services.permission_catalog import (
     NEW_PERMISSIONS_ALARM_SOUND,
     NEW_PERMISSIONS_APPS,
     NEW_PERMISSIONS_SEARCH,
+    NEW_PERMISSIONS_TOURS,
     NEW_PERMISSIONS_AUDIO,
     NEW_PERMISSIONS_CAMERA_RIGHTS,
     NEW_PERMISSIONS_FOOTAGE_APPROVAL,
@@ -204,7 +205,8 @@ def create_initial_data():
                       *NEW_PERMISSIONS_AUDIO, *NEW_PERMISSIONS_CAMERA_RIGHTS,
                       *NEW_PERMISSIONS_ALARM_SOUND, *NEW_PERMISSIONS_APPS,
                       *NEW_PERMISSIONS_SEARCH, *NEW_PERMISSIONS_FOOTAGE_APPROVAL,
-                      *NEW_PERMISSIONS_RECORDINGS_EXPORT):
+                      *NEW_PERMISSIONS_RECORDINGS_EXPORT,
+                      *NEW_PERMISSIONS_TOURS):
             get_or_create_perm(_perm.name, _perm.description)
 
         # Helper to set role permissions (replace)
@@ -246,6 +248,8 @@ def create_initial_data():
                 "workflows.approve",
                 # Hearing camera audio, with live.view (#1149).
                 "live.audio",
+                # Live View tours, with cameras.manage.
+                "tours.manage",
             ],
         )
         set_role_perms(

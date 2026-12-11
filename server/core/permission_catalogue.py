@@ -56,6 +56,7 @@ CATALOGUE: tuple[CataloguePermission, ...] = (
     # Live
     _p("live.view", "Live", "Watch live video", "view"),
     _p("live.audio", "Live", "Hear camera audio", "view"),
+    _p("tours.manage", "Live", "Create and edit Live View tours", "admin"),
     # Recordings
     _p("recordings.view", "Recordings", "Play back recordings", "view"),
     _p("recordings.export", "Recordings", "Download recording clips", "view"),

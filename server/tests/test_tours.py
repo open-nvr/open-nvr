@@ -5,8 +5,9 @@
 * CRUD is audited; a bad camera or layout is a 422 naming what is wrong;
 * every read is filtered to the caller's cameras, binned cameras drop out,
   and a layout deleted or disabled later is flagged, never an error;
-* running needs live.view, changing needs cameras.manage; a manager who
-  cannot see every camera in a tour may not overwrite it; tokens get 403;
+* running needs live.view, changing needs tours.manage; an editor who
+  cannot see every camera in a tour may not overwrite it; seeing a camera is
+  enough to put it in a tour (no cameras.manage); tokens get 403;
 * a stale revision is a 409; a corrupt window-settings row degrades to the
   predefined layouts instead of failing.
 """
@@ -45,18 +46,23 @@ def _window_settings(env, value):  # noqa: F811
     s.close()
 
 
-def _operator(env, *, view=(1,), manage=(1,)):  # noqa: F811
-    """olga: cameras.manage + live.view, scoped to the given cameras."""
+def _operator(env, *, view=(1,), manage=(1,), name="olga",  # noqa: F811
+              perms_of_role=("cameras.view", "cameras.manage", "live.view", "tours.manage")):
+    """olga: cameras.manage + live.view + tours.manage, scoped to the given
+    cameras (or another user with ``perms_of_role``)."""
     m = env.models
     s = env.Session()
     perms = {p.name: p for p in s.query(m.Permission).all()}
-    role = m.Role(name="operator")
+    if "tours.manage" not in perms:
+        perms["tours.manage"] = m.Permission(name="tours.manage", description="tours.manage")
+        s.add(perms["tours.manage"])
+    role = m.Role(name=f"role-{name}")
     s.add(role)
     s.commit()
-    for n in ("cameras.view", "cameras.manage", "live.view"):
+    for n in perms_of_role:
         s.add(m.RolePermission(role_id=role.id, permission_id=perms[n].id))
-    u = m.User(mfa_enabled=True, username="olga", email="o@x", hashed_password="h", is_active=True,
-               is_superuser=False, role_id=role.id)
+    u = m.User(mfa_enabled=True, username=name, email=f"{name}@x", hashed_password="h",
+               is_active=True, is_superuser=False, role_id=role.id)
     s.add(u)
     s.commit()
     for cid in set(view) | set(manage):
@@ -64,7 +70,7 @@ def _operator(env, *, view=(1,), manage=(1,)):  # noqa: F811
                                  can_manage=cid in manage))
     s.commit()
     s.close()
-    return env.jwt("olga")
+    return env.jwt(name)
 
 
 # ── CRUD ─────────────────────────────────────────────────────────────
@@ -301,6 +307,33 @@ def test_a_viewer_runs_a_tour_with_only_their_cameras(env):  # noqa: F811
     assert env.client.delete(f"{URL}/{t['id']}", headers=V).status_code == 403
 
 
+def test_a_view_only_role_with_tours_manage_builds_tours(env):  # noqa: F811
+    # Wall builder: watches cameras 1 and 2, manages none, holds tours.manage.
+    W = _operator(env, name="walt", view=(1, 2), manage=(),
+                  perms_of_role=("cameras.view", "live.view", "tours.manage"))
+    r = env.client.post(URL, headers=W, json=_body(
+        pages=[{"layout_id": "2x2", "camera_ids": [1, 2]}]))
+    assert r.status_code == 201, r.text
+    assert r.json()["editable"] is True
+    tid = r.json()["id"]
+    assert env.client.put(f"{URL}/{tid}", headers=W, json=_body(
+        pages=[{"layout_id": "1x1", "camera_ids": [2]}])).status_code == 200
+    # A camera hidden from them is refused, by name.
+    r = env.client.post(URL, headers=W, json=_body(
+        pages=[{"layout_id": "2x2", "camera_ids": [1, 3]}]))
+    assert r.status_code == 422 and r.json()["detail"]["camera_ids"] == [3]
+    # Still no camera changes: tours.manage is not cameras.manage.
+    assert env.client.delete(f"{URL}/{tid}", headers=W).status_code == 200
+
+
+def test_cameras_manage_alone_no_longer_edits_tours(env):  # noqa: F811
+    t = _create(env)
+    C = _operator(env, name="carl", view=(1, 2, 3), manage=(1, 2, 3),
+                  perms_of_role=("cameras.view", "cameras.manage", "live.view"))
+    assert env.client.post(URL, headers=C, json=_body()).status_code == 403
+    assert env.client.delete(f"{URL}/{t['id']}", headers=C).status_code == 403
+
+
 def test_a_manager_cannot_overwrite_a_tour_with_cameras_they_cannot_see(env):  # noqa: F811
     t = _create(env)
     O = _operator(env, view=(1,), manage=(1,))
@@ -317,17 +350,17 @@ def test_a_manager_cannot_overwrite_a_tour_with_cameras_they_cannot_see(env):  #
         pages=[{"layout_id": "1x1", "camera_ids": [1]}])).status_code == 201
 
 
-def test_a_manager_who_can_only_view_a_camera_may_not_change_its_tour(env):  # noqa: F811
-    """Sees every camera, manages one: Edit would only ever end in a 422,
-    so the tour is read-only for them, and they may not delete it either."""
+def test_seeing_every_camera_is_enough_to_change_a_tour(env):  # noqa: F811
+    """Sees every camera, manages one: a tour only arranges what a wall
+    shows, so seeing the cameras is enough to edit, switch and delete it."""
     t = _create(env, pages=[{"layout_id": "2x2", "camera_ids": [1, 2]}])
     O = _operator(env, view=(1, 2), manage=(1,))
     got = env.client.get(f"{URL}/{t['id']}", headers=O).json()
-    assert got["pages"][0]["camera_ids"] == [1, 2] and got["editable"] is False
+    assert got["pages"][0]["camera_ids"] == [1, 2] and got["editable"] is True
+    assert env.client.patch(f"{URL}/{t['id']}", headers=O, json={"enabled": False}).status_code == 200
     assert env.client.put(f"{URL}/{t['id']}", headers=O, json=_body(
-        pages=[{"layout_id": "2x2", "camera_ids": [1]}])).status_code == 403
-    assert env.client.patch(f"{URL}/{t['id']}", headers=O, json={"enabled": False}).status_code == 403
-    assert env.client.delete(f"{URL}/{t['id']}", headers=O).status_code == 403
+        pages=[{"layout_id": "2x2", "camera_ids": [1, 2]}])).status_code == 200
+    assert env.client.delete(f"{URL}/{t['id']}", headers=O).status_code == 200
 
 
 def test_turning_a_tour_off_rewrites_nothing_else(env):  # noqa: F811

@@ -120,7 +120,7 @@ def test_upgrade_grants_ptz_to_exactly_the_live_view_roles(db):
     assert {name for name, _g, _s in created} == (
         HA_NAMES | {"system.update"} | WORKFLOW_NAMES | {"live.audio"}
         | {"cameras.assign", "alerts.sound", "apps.manage", "search.view",
-           "recordings.approve", "recordings.export"})
+           "recordings.approve", "recordings.export", "tours.manage"})
     assert dict((n, g) for n, g, _s in created)["ptz.control"] == 2
     # Camera audio (#1149) follows live.view the same way: nobody loses sound.
     assert dict((n, g) for n, g, _s in created)["live.audio"] == 2
@@ -131,6 +131,9 @@ def test_upgrade_grants_ptz_to_exactly_the_live_view_roles(db):
     assert "recordings.export" in _perms_of(db, roles["viewer"])
     assert "recordings.export" in _perms_of(db, roles["archivist"])
     assert "recordings.export" not in _perms_of(db, roles["operator"])
+    # Tours follow cameras.manage: whoever edited tours yesterday still does.
+    assert "tours.manage" in _perms_of(db, roles["operator"])
+    assert "tours.manage" not in _perms_of(db, roles["viewer"])
 
     assert "ptz.control" in _perms_of(db, roles["operator"])
     assert "ptz.control" in _perms_of(db, roles["viewer"])
