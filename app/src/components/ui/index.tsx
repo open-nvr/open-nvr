@@ -184,25 +184,35 @@ export function StatusDot({ status }: { status: Status }) {
  *  above the title for nested screens (Settings > Camera-Config > Zones);
  *  `tabs` sits under the header, full width, for pages whose sections are
  *  routes or local tabs. */
-export function PageHeader({ title, description, actions, notice, breadcrumb, tabs }: {
+export function PageHeader({ title, description, actions, notice, breadcrumb, tabs, sticky = true }: {
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
   notice?: ReactNode
   breadcrumb?: ReactNode
   tabs?: ReactNode
+  /**
+   * Stays in view under the top bar (3rem) while the page scrolls, edge
+   * to edge across the shell's p-4, so the title, actions and tabs are
+   * always one glance away on a long page. Off for a header nested inside
+   * a panel that scrolls on its own.
+   */
+  sticky?: boolean
 }) {
   return (
-    <div className="mb-4">
+    <div className={sticky
+      ? 'sticky top-12 z-30 -mx-4 mb-4 border-b border-[var(--border)] bg-[var(--panel)] px-4 pt-1 pb-3'
+      : 'mb-4'}>
       {breadcrumb && (
         <nav aria-label="Breadcrumb" className="mb-1 text-xs text-[var(--text-dim)]">{breadcrumb}</nav>
       )}
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold text-[var(--text)]">{title}</h1>
-          {description && <p className="text-sm text-[var(--text-dim)] mt-0.5 max-w-3xl">{description}</p>}
+          {/* Phones: the title alone, so the stuck header stays short. */}
+          {description && <p className="hidden sm:block text-sm text-[var(--text-dim)] mt-0.5 max-w-3xl">{description}</p>}
         </div>
-        {actions && <div className="ml-auto shrink-0 flex flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {notice}
       {tabs && <div className="mt-3">{tabs}</div>}

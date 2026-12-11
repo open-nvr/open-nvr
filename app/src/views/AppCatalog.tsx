@@ -2780,6 +2780,8 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
   return (
     <div className="space-y-3">
       <AppHeader
+        // Carries a strip of screenshots: pinned, it would cover the screen.
+        sticky={false}
         name={app.name}
         category={app.category}
         version={app.version}
