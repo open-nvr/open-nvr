@@ -12,6 +12,10 @@ import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
 import { useSnackbar } from '../../components/Snackbar'
 import { useTranslation } from '../../i18n'
+import { Badge } from '../../components/ui'
+import { Chip } from '../../components/ui/layout'
+import { FormSection } from '../../components/ui/form'
+import { OptionCard, SettingsFooter, SettingsPanel } from './SettingsPanel'
 
 type Mode = 'off' | 'newest_wins' | 'ask'
 const MODES: Mode[] = ['off', 'newest_wins', 'ask']
@@ -68,52 +72,55 @@ export function SingleSessionSection() {
   }
 
   return (
-    <section className="space-y-4" data-testid="single-session">
-      <div className="flex items-center gap-2 text-base font-semibold"><MonitorSmartphone size={18} /> {t('singleSession.title')}</div>
-      <p className="text-sm text-[var(--text-dim)]">{t('singleSession.help')}</p>
-      <div className="space-y-2">
+    <SettingsPanel
+      title={t('singleSession.title')}
+      icon={<MonitorSmartphone size={14} />}
+      status={<Badge variant={saved.mode === 'off' ? 'neutral' : 'success'}>{t(`singleSession.mode.${saved.mode}`)}</Badge>}
+      description={t('singleSession.help')}
+      testId="single-session"
+      footer={(
+        <SettingsFooter dirty={changed} busy={busy} onSave={() => void save()} onDiscard={() => setDraft(saved)} />
+      )}
+    >
+      <fieldset className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <legend className="sr-only">{t('singleSession.title')}</legend>
         {MODES.map((m) => (
-          <label key={m} className="flex items-start gap-2 text-sm">
-            <input type="radio" name="single-session-mode" className="mt-1 accent-[var(--accent)]"
-              checked={draft.mode === m} onChange={() => pickMode(m)} data-testid={`single-session-${m}`} />
-            <span>
-              <span className="font-medium">{t(`singleSession.mode.${m}`)}</span>
-              <span className="block text-xs text-[var(--text-dim)]">{t(`singleSession.modeHelp.${m}`)}</span>
-            </span>
-          </label>
+          <OptionCard
+            key={m}
+            name="single-session-mode"
+            checked={draft.mode === m}
+            onChange={() => pickMode(m)}
+            title={t(`singleSession.mode.${m}`)}
+            help={t(`singleSession.modeHelp.${m}`)}
+            testId={`single-session-${m}`}
+          />
         ))}
-      </div>
+      </fieldset>
       {draft.mode !== 'off' && (
-        <div className="space-y-2">
-          <div className="text-sm font-medium">{t('singleSession.who')}</div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="radio" name="single-session-who" className="accent-[var(--accent)]" checked={everyone}
-              onChange={() => setDraft((d) => ({ ...d, role_ids: [] }))} />
-            {t('singleSession.everyone')}
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="radio" name="single-session-who" className="accent-[var(--accent)]" checked={!everyone}
-              onChange={() => { if (everyone && roles[0]) toggleRole(roles[0].id, true) }} />
-            {t('singleSession.onlyRoles')}
-          </label>
+        <FormSection title={t('singleSession.who')} description={t('singleSession.idleNote')}>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="radio" name="single-session-who" className="accent-[var(--accent)]" checked={everyone}
+                onChange={() => setDraft((d) => ({ ...d, role_ids: [] }))} />
+              {t('singleSession.everyone')}
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="radio" name="single-session-who" className="accent-[var(--accent)]" checked={!everyone}
+                onChange={() => { if (everyone && roles[0]) toggleRole(roles[0].id, true) }} />
+              {t('singleSession.onlyRoles')}
+            </label>
+          </div>
           {!everyone && (
-            <div className="flex flex-wrap gap-3 pl-6">
+            <div className="flex flex-wrap gap-2">
               {roles.map((r) => (
-                <label key={r.id} className="flex items-center gap-1.5 text-sm">
-                  <input type="checkbox" className="accent-[var(--accent)]" checked={draft.role_ids.includes(r.id)}
-                    onChange={(e) => toggleRole(r.id, e.target.checked)} />
+                <Chip key={r.id} selected={draft.role_ids.includes(r.id)} onClick={() => toggleRole(r.id, !draft.role_ids.includes(r.id))}>
                   {r.name}
-                </label>
+                </Chip>
               ))}
             </div>
           )}
-          <p className="text-xs text-[var(--text-dim)]">{t('singleSession.idleNote')}</p>
-        </div>
+        </FormSection>
       )}
-      <button type="button" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50"
-        disabled={busy || !changed} onClick={() => void save()} data-testid="single-session-save">
-        {t('singleSession.save')}
-      </button>
-    </section>
+    </SettingsPanel>
   )
 }
