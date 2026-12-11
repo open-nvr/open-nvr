@@ -18,13 +18,13 @@
 
 import React from 'react'
 import { useTranslation } from '../i18n'
+import { PageHeader } from '../components/ui'
 
 export function Logs() {
   const { t } = useTranslation()
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-semibold">{t('admin.logs')}</h1>
-      <p className="text-[var(--text-dim)]">{t('admin.logsDescription')}</p>
+      <PageHeader title={t('admin.logs')} description={t('admin.logsDescription')} />
       <div className="p-4 bg-[var(--bg-2)] border border-[var(--border)]">{t('admin.comingSoon')}</div>
     </div>
   )

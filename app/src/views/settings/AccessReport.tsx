@@ -21,11 +21,12 @@
 // The server answers from the rules it enforces; CSV comes from the server,
 // PDF is this report printed by the browser.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
+import { ChipPicker } from '../../components/ui/ChipPicker'
 import { isShownPermission } from '../../lib/hiddenFeatures'
 
 type Right = {
@@ -50,20 +51,39 @@ type UserReport = {
   permissions: { name: string; group: string; label: string; allowed: boolean; source: string; roles: string[] }[]
   cameras: { camera_id: number; name: string; rights: Rights }[]
 }
+type Mode = 'camera' | 'user'
 
 const cell = 'p-2 border-b border-[var(--border)] align-top'
+// Each subject is one request (and one audited export); past this many the
+// report is a wall nobody reads, and the server does the work for nothing.
+const MAX_SUBJECTS = 20
+
+/** One CSV from several: the server's own files, each row led by its subject. */
+async function mergeCsv(parts: { subject: string; blob: Blob }[], subjectHeader: string): Promise<string> {
+  const quote = (v: string) => `"${v.replace(/"/g, '""')}"`
+  let header = ''
+  const rows: string[] = []
+  for (const { subject, blob } of parts) {
+    const text = (await blob.text()).replace(/^\uFEFF/, '')
+    const lines = text.split(/\r?\n/)
+    if (!header) header = `${quote(subjectHeader)},${lines[0]}`
+    for (const line of lines.slice(1)) if (line) rows.push(`${quote(subject)},${line}`)
+  }
+  return [header, ...rows].join('\r\n') + '\r\n'
+}
 
 export function AccessReport() {
   const { t } = useTranslation()
   const { hasPermission } = usePermissions()
   const canRead = hasPermission('audit.view')
-  const [mode, setMode] = useState<'camera' | 'user'>('camera')
-  const [subjects, setSubjects] = useState<{ users: { id: number; username: string }[]; cameras: { id: number; name: string }[] }>({ users: [], cameras: [] })
-  const [subjectId, setSubjectId] = useState<number | null>(null)
-  const [cameraReport, setCameraReport] = useState<CameraReport | null>(null)
-  const [userReport, setUserReport] = useState<UserReport | null>(null)
+  const [mode, setMode] = useState<Mode>('camera')
+  const [subjects, setSubjects] = useState<{ users: { id: number; username: string; is_active?: boolean }[]; cameras: { id: number; name: string }[] }>({ users: [], cameras: [] })
+  // Several people or cameras at once, in the order they were picked.
+  const [selected, setSelected] = useState<number[]>([])
+  const [cameraReports, setCameraReports] = useState<Record<number, CameraReport>>({})
+  const [userReports, setUserReports] = useState<Record<number, UserReport>>({})
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState(0)
   const printable = useRef<HTMLDivElement>(null)
 
   // Readable names for the sources the server reports.
@@ -91,27 +111,58 @@ export function AccessReport() {
       .catch((e) => setError(extractApiError(e, t('accessReport.failedLoad'))))
   }, [canRead])
 
+  // Load what was just picked; what is already loaded is kept, so adding a
+  // fifth camera does not fetch the other four again.
   useEffect(() => {
-    setCameraReport(null)
-    setUserReport(null)
-    if (subjectId == null) return
-    setBusy(true)
+    const have = mode === 'camera' ? cameraReports : userReports
+    const missing = selected.filter((id) => !(id in have))
+    if (!missing.length) return
     setError(null)
-    const load = mode === 'camera'
-      ? apiService.getCameraAccessReport(subjectId).then(({ data }) => setCameraReport(data))
-      : apiService.getUserAccessReport(subjectId).then(({ data }) => setUserReport(data))
-    load.catch((e) => setError(extractApiError(e, t('accessReport.failedLoad'))))
-      .finally(() => setBusy(false))
-  }, [mode, subjectId])
+    setPending((n) => n + missing.length)
+    for (const id of missing) {
+      const load = mode === 'camera'
+        ? apiService.getCameraAccessReport(id).then(({ data }) => setCameraReports((m) => ({ ...m, [id]: data })))
+        : apiService.getUserAccessReport(id).then(({ data }) => setUserReports((m) => ({ ...m, [id]: data })))
+      load.catch((e) => setError(extractApiError(e, t('accessReport.failedLoad'))))
+        .finally(() => setPending((n) => n - 1))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, selected])
+
+  const switchMode = (m: Mode) => {
+    setMode(m)
+    setSelected([])
+    setCameraReports({})
+    setUserReports({})
+    setError(null)
+  }
+
+  const options = useMemo(() => (mode === 'camera'
+    ? subjects.cameras.map((c) => ({ id: c.id, label: c.name, hint: `#${c.id}` }))
+    : subjects.users.map((u) => ({ id: u.id, label: u.username, hint: u.is_active === false ? t('admin.inactive') : undefined }))),
+  [mode, subjects, t])
+  const nameOf = (id: number) => options.find((o) => o.id === id)?.label ?? `#${id}`
+
+  const loadedCameras = selected.map((id) => cameraReports[id]).filter((r): r is CameraReport => !!r)
+  const loadedUsers = selected.map((id) => userReports[id]).filter((r): r is UserReport => !!r)
+  const anyLoaded = mode === 'camera' ? loadedCameras.length > 0 : loadedUsers.length > 0
 
   const exportCsv = async () => {
-    if (subjectId == null) return
+    if (!selected.length) return
     try {
-      const res = await apiService.exportAccessReport(mode === 'camera' ? 'cameras' : 'users', subjectId)
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }))
+      const kind = mode === 'camera' ? 'cameras' : 'users'
+      const parts = await Promise.all(selected.map(async (id) => ({
+        subject: nameOf(id), blob: (await apiService.exportAccessReport(kind, id)).data as Blob,
+      })))
+      // One subject: the server's file as it is. Several: one file, a
+      // subject column first, so a spreadsheet can filter by it.
+      const blob = parts.length === 1
+        ? parts[0].blob
+        : new Blob([await mergeCsv(parts, mode === 'camera' ? t('accessReport.camera') : t('accessReport.person'))], { type: 'text/csv' })
+      const url = window.URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = `access_${mode}_${subjectId}.csv`
+      link.download = parts.length === 1 ? `access_${mode}_${selected[0]}.csv` : `access_${mode}s_${parts.length}.csv`
       document.body.appendChild(link)
       link.click()
       document.body.removeChild(link)
@@ -128,7 +179,7 @@ export function AccessReport() {
     if (!w || !html) return
     w.document.title = t('accessReport.title')
     const style = w.document.createElement('style')
-    style.textContent = 'body{font:12px system-ui,sans-serif;margin:24px;color:#000}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px;text-align:left;vertical-align:top}h3{margin:16px 0 6px}'
+    style.textContent = 'body{font:12px system-ui,sans-serif;margin:24px;color:#000}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px;text-align:left;vertical-align:top}h3{margin:16px 0 6px}section{break-inside:auto;margin-bottom:24px}'
     w.document.head.appendChild(style)
     w.document.body.innerHTML = html
     w.focus()
@@ -137,38 +188,59 @@ export function AccessReport() {
 
   if (!canRead) return <div className="text-sm text-[var(--warn)]">{t('admin.needsPermission', { perm: 'audit.view' })}</div>
 
-  const options = mode === 'camera'
-    ? subjects.cameras.map((c) => ({ id: c.id, label: `${c.name} (#${c.id})` }))
-    : subjects.users.map((u) => ({ id: u.id, label: u.username }))
+  const btn = 'h-8 px-2.5 border border-[var(--border)] bg-[var(--panel-2)] hover:bg-[var(--panel)] disabled:opacity-50 whitespace-nowrap'
+  const atCap = selected.length >= MAX_SUBJECTS
 
   return (
     <div className="space-y-3 text-sm" data-testid="access-report">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold mr-2">{t('accessReport.title')}</h2>
-        <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={mode}
-          onChange={(e) => { setMode(e.target.value as 'camera' | 'user'); setSubjectId(null) }}>
-          <option value="camera">{t('accessReport.byCamera')}</option>
-          <option value="user">{t('accessReport.byUser')}</option>
-        </select>
-        <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={subjectId ?? ''}
-          onChange={(e) => setSubjectId(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">{mode === 'camera' ? t('accessReport.pickCamera') : t('accessReport.pickUser')}</option>
-          {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-        </select>
-        <div className="ml-auto flex gap-2">
-          <button type="button" className="px-2 py-1 border border-[var(--border)] disabled:opacity-50" disabled={subjectId == null} onClick={exportCsv}>{t('accessReport.exportCsv')}</button>
-          <button type="button" className="px-2 py-1 border border-[var(--border)] disabled:opacity-50" disabled={!cameraReport && !userReport} onClick={print}>{t('accessReport.printPdf')}</button>
+        <div className="inline-flex border border-[var(--border)]" role="group" aria-label={t('accessReport.title')}>
+          {(['camera', 'user'] as const).map((m) => (
+            <button key={m} type="button" aria-pressed={mode === m}
+              className={`h-8 px-3 ${mode === m ? 'bg-[var(--accent)] text-white' : 'bg-[var(--panel-2)] text-[var(--text-dim)] hover:text-[var(--text)]'}`}
+              onClick={() => { if (mode !== m) switchMode(m) }}>
+              {m === 'camera' ? t('accessReport.byCamera') : t('accessReport.byUser')}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <button type="button" className={btn} disabled={!selected.length} onClick={exportCsv}>{t('accessReport.exportCsv')}</button>
+          <button type="button" className={btn} disabled={!anyLoaded} onClick={print}>{t('accessReport.printPdf')}</button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <ChipPicker
+          key={mode}
+          options={atCap ? options.filter((o) => selected.includes(o.id)) : options}
+          value={selected}
+          onChange={(ids) => setSelected(ids.slice(0, MAX_SUBJECTS))}
+          placeholder={mode === 'camera' ? t('accessReport.searchCameras') : t('accessReport.searchPeople')}
+          emptyText={mode === 'camera' ? t('accessReport.pickCameras') : t('accessReport.pickUsers')}
+          noMatch={atCap ? t('accessReport.atCap', { max: MAX_SUBJECTS }) : t('accessReport.noMatch')}
+          removeLabel={(label) => t('accessReport.remove', { name: label })}
+          testId="access-report-picker"
+        />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-dim)]">
+          <span>{t('accessReport.selectedCount', { count: selected.length, max: MAX_SUBJECTS })}</span>
+          {options.length > 0 && options.length <= MAX_SUBJECTS && selected.length < options.length && (
+            <button type="button" className="underline hover:text-[var(--text)]" onClick={() => setSelected(options.map((o) => o.id))}>{t('accessReport.selectAll')}</button>
+          )}
+          {selected.length > 0 && (
+            <button type="button" className="underline hover:text-[var(--text)]" onClick={() => setSelected([])}>{t('accessReport.clear')}</button>
+          )}
         </div>
       </div>
       <div className="text-xs text-[var(--text-dim)]">{t('accessReport.intro')}</div>
       {error && <div className="text-[var(--danger)]">{error}</div>}
-      {busy && <div className="text-[var(--text-dim)]">{t('common.loading')}</div>}
+      {pending > 0 && <div className="text-[var(--text-dim)]">{t('common.loading')}</div>}
 
       <div ref={printable}>
-        {cameraReport && (
-          <div className="overflow-x-auto">
+        {mode === 'camera' && loadedCameras.map((cameraReport) => (
+          <section key={cameraReport.camera.id} className="overflow-x-auto mb-5">
             <h3 className="font-semibold mb-2">{t('accessReport.cameraHeading', { name: cameraReport.camera.name })}</h3>
-            <table className="w-full">
+            <table className="w-full min-w-[36rem]">
               <thead className="text-left bg-[var(--panel-2)]">
                 <tr>
                   <th className={cell}>{t('accessReport.person')}</th>
@@ -198,11 +270,11 @@ export function AccessReport() {
                 )}
               </tbody>
             </table>
-          </div>
-        )}
+          </section>
+        ))}
 
-        {userReport && (
-          <div className="space-y-3">
+        {mode === 'user' && loadedUsers.map((userReport) => (
+          <section key={userReport.user.id} className="space-y-3 mb-6 overflow-x-auto">
             <h3 className="font-semibold">
               {t('accessReport.userHeading', { name: userReport.user.username })}
               <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">
@@ -210,7 +282,7 @@ export function AccessReport() {
                 {!userReport.user.is_active && ` · ${t('admin.inactive')}`}
               </span>
             </h3>
-            <table className="w-full">
+            <table className="w-full min-w-[36rem]">
               <thead className="text-left bg-[var(--panel-2)]">
                 <tr>
                   <th className={cell}>{t('accessReport.permission')}</th>
@@ -232,7 +304,7 @@ export function AccessReport() {
               </tbody>
             </table>
             <h3 className="font-semibold">{t('accessReport.camerasReached')}</h3>
-            <table className="w-full">
+            <table className="w-full min-w-[36rem]">
               <thead className="text-left bg-[var(--panel-2)]">
                 <tr>
                   <th className={cell}>{t('accessReport.camera')}</th>
@@ -259,8 +331,8 @@ export function AccessReport() {
                 )}
               </tbody>
             </table>
-          </div>
-        )}
+          </section>
+        ))}
       </div>
     </div>
   )

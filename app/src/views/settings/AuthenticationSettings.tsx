@@ -23,6 +23,7 @@ import { PasswordPolicySection } from './PasswordPolicy'
 import { MfaPolicySection } from './MfaPolicySection'
 import { SingleSessionSection } from './SingleSessionSection'
 import { DelegationSwitch } from './DelegationSwitch'
+import { SearchableSections } from '../../components/ui/SearchableSections'
 import { SettingsFooter, SettingsPanel, SwitchRow } from './SettingsPanel'
 
 export function AuthenticationSettings() {
@@ -30,14 +31,22 @@ export function AuthenticationSettings() {
   const { user } = useAuth()
   if (!user?.is_superuser) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
   return (
-    <div className="space-y-4 max-w-5xl">
+    // Six sections in one long page: the search narrows it to the ones that
+    // mention what is typed (a setting's name, its help, a field label).
+    <SearchableSections
+      className="max-w-5xl"
+      barClassName="sticky -top-3 z-10 -mx-3 -mt-3 mb-3 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2"
+      placeholder={t('authSettings.search')}
+      noMatch={t('authSettings.searchNoMatch')}
+      testId="sign-in-security"
+    >
       <PasswordPolicySection />
       <MfaPolicySection />
       <SingleSessionSection />
       <OidcSection />
       <MailSection />
       <DelegationSwitch />
-    </div>
+    </SearchableSections>
   )
 }
 

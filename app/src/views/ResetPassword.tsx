@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * The page a reset link opens: a new password, twice, then back to sign
- * in. The token in the URL is single-use and thirty minutes old at most;
- * the server says so when it is neither.
+ * in. The token in the URL is single-use and lasts as long as the password
+ * policy's reset-link lifetime; the server says so when it is neither.
+ * Sign-in also sends a person here when their password has expired
+ * (``expired=1``, #1253).
  */
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -19,6 +21,7 @@ export function ResetPassword() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const token = params.get('token') || ''
+  const expired = params.get('expired') === '1'
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
@@ -50,6 +53,7 @@ export function ResetPassword() {
         <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
           <KeyRound size={16} /> {t('reset.title')}
         </div>
+        {expired && token && !done && <AuthAlert tone="info" icon={<KeyRound size={16} />}>{t('reset.expired')}</AuthAlert>}
         {!token && <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{t('reset.noToken')}</AuthAlert>}
         {error && <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{error}</AuthAlert>}
         {done && <AuthAlert tone="ok" icon={<CheckCircle2 size={16} />}>{t('reset.done')}</AuthAlert>}

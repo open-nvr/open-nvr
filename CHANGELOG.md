@@ -8,6 +8,25 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Watching recordings no longer means downloading them.** Downloading a
+  clip now needs its own permission, **Download recording clips**
+  (`recordings.export`), as well as playback (`recordings.view`). A role
+  can let people review footage without taking copies away; the Export and
+  Download buttons are hidden from them. On upgrade every role that plays
+  back recordings, and every user allowed playback by an override, gets it,
+  so nobody loses downloads until an administrator takes it off a role. On a
+  fresh install the viewer role only watches. API tokens keep the
+  `recordings.view` scope for exports; the token's owner must hold
+  `recordings.export`.
+- **Tours without camera rights.** Creating and editing Live View tours
+  now has its own permission, **Create and edit Live View tours**
+  (`tours.manage`), instead of needing `cameras.manage`. A view-only role
+  given it can build display-wall tours without being able to change
+  cameras. A tour may now hold any camera its editor can see (it used to
+  need cameras they could manage); everyone running it still sees only
+  their own cameras. On upgrade every role with `cameras.manage` gets
+  `tours.manage`, so whoever edited tours keeps doing so.
+
 - **Camera groups are just sets of cameras.** A built-in **All cameras**
   group holds every camera, including ones added later, and cannot be
   changed or deleted; it replaces the role "Every camera" ticks (the

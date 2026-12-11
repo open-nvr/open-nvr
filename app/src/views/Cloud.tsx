@@ -22,6 +22,7 @@ import { useTranslation } from '../i18n'
 import { Play, Square, Server, Plus, Trash2, AlertCircle, CheckCircle, Loader2, Info, Shield, Pencil } from 'lucide-react'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Modal } from '../components/Modal'
+import { PageHeader } from '../components/ui'
 import { usePermissions } from '../hooks/usePermissions'
 
 type CloudSettings = {
@@ -421,7 +422,7 @@ export function Cloud() {
                 </label>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="flex flex-col gap-1">
                   <span className="text-[var(--text-dim)] text-sm">Video Codec</span>
                   <select 
@@ -465,19 +466,37 @@ export function Cloud() {
         </Modal>
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold flex items-center gap-2">
-          Cloud
-          <button 
-            onClick={() => setShowInfo(true)} 
-            className="text-[var(--text-dim)] hover:text-[var(--accent)] transition-colors"
-            title="Learn about Cloud Streaming"
-          >
-            <Info size={18} />
-          </button>
-        </h1>
-      </div>
+      {/* Header; the tab switch rides in it so it stays in view */}
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2">
+            Cloud
+            <button 
+              onClick={() => setShowInfo(true)} 
+              className="text-[var(--text-dim)] hover:text-[var(--accent)] transition-colors"
+              title="Learn about Cloud Streaming"
+            >
+              <Info size={18} />
+            </button>
+          </span>
+        }
+        tabs={
+          <div className="flex border-b border-[var(--border)]">
+            <button
+              className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${activeTab === 'streaming' ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-[var(--text-dim)]'}`}
+              onClick={() => setActiveTab('streaming')}
+            >
+              {t('cloud.streamToServer')}
+            </button>
+            <button
+              className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${activeTab === 's3' ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-[var(--text-dim)]'}`}
+              onClick={() => setActiveTab('s3')}
+            >
+              {t('cloud.recordingServer')}
+            </button>
+          </div>
+        }
+      />
 
       {notice && (
         <div className="p-2 bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] border border-[color-mix(in_oklab,var(--ok)_45%,var(--border))] text-[var(--ok)] text-sm flex items-center gap-2">
@@ -490,26 +509,10 @@ export function Cloud() {
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="flex border-b border-[var(--border)]">
-        <button
-          className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${activeTab === 'streaming' ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-[var(--text-dim)]'}`}
-          onClick={() => setActiveTab('streaming')}
-        >
-          {t('cloud.streamToServer')}
-        </button>
-        <button
-          className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${activeTab === 's3' ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-[var(--text-dim)]'}`}
-          onClick={() => setActiveTab('s3')}
-        >
-          {t('cloud.recordingServer')}
-        </button>
-      </div>
-
       {/* Stream to Server Tab */}
       {activeTab === 'streaming' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex flex-wrap justify-between items-center gap-2">
             <p className="text-sm text-[var(--text-dim)]">
               Push camera streams to your custom RTMP/RTMPS/SRT servers
             </p>
@@ -534,12 +537,12 @@ export function Cloud() {
             <div className="space-y-2">
               {streamTargets.map(target => (
                 <div key={target.target_id} className="bg-[var(--panel-2)] border border-[var(--border)] p-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <Server size={20} className="text-[var(--accent)]" />
-                      <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Server size={20} className="shrink-0 text-[var(--accent)]" />
+                      <div className="min-w-0">
                         <div className="font-medium">{getCameraName(target)}</div>
-                        <div className="text-sm text-[var(--text-dim)]">
+                        <div className="text-sm text-[var(--text-dim)] break-all">
                           {target.protocol.toUpperCase()} • {target.server_url}
                           {target.use_custom_ca && <span className="ml-2 text-xs text-[var(--warn)]">(BYOK CA)</span>}
                         </div>

@@ -1,7 +1,11 @@
 @import "tailwindcss";
 
-/* App theme tokens - modern dark slate + blue accent */
-:root {
+/* App theme tokens - modern dark slate + blue accent. `.theme-dark` gives
+   a subtree these tokens whatever <html> says: the signed-out screens are
+   dark artwork in either theme, and signing out leaves data-theme="light"
+   on <html> behind (the shell sets it), which turned their text dark on
+   dark. */
+:root, .theme-dark {
   /* Tells the browser the page is dark, so the controls it draws itself —
      checkboxes, scrollbars, date pickers — are dark too; without it they
      stayed light on a dark page. It does NOT fix an open <select> list:
@@ -195,7 +199,9 @@ select:not([multiple], [size]) {
   color: #fff;
   border-color: transparent;
 }
-.btn-primary:hover { filter: brightness(0.95); }
+/* Same specificity as .btn:hover and later, so it wins: a button with both
+   classes kept white text on the grey .btn hover background and vanished. */
+.btn-primary:hover { background: var(--accent); filter: brightness(0.92); }
 .btn-primary:disabled { opacity: 0.6; }
 
 .btn-outline {

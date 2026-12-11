@@ -23,6 +23,9 @@ import { useAuth } from '../auth/AuthContext'
 import { durationFieldError } from '../utils/mediamtxDuration'
 import { Link } from 'react-router-dom'
 import { Check, X, RotateCcw, AlertTriangle, FileText, Settings } from 'lucide-react'
+import { PageHeader } from '../components/ui'
+import { Pagination } from '../components/ui/Pagination'
+import { useClientPager } from '../hooks/useClientPager'
 
 type Jsonish = any
 type ConfigSection = 'global' | 'defaults' | 'streams'
@@ -261,6 +264,8 @@ export function Updates() {
 
   const [paths, setPaths] = useState<any[]>([])
   const [pathsLoading, setPathsLoading] = useState(false)
+  // Two paths (main + sub) per camera: a 40-camera site lists 80+.
+  const pathsPager = useClientPager(paths)
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
@@ -389,20 +394,27 @@ export function Updates() {
   }
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-10">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('updates.title')}</h1>
-          <p className="text-[var(--text-dim)] mt-1">{t('updates.description')}</p>
-          <p className="text-xs text-[var(--text-dim)] mt-1">
-            Setup, active streams and recordings are under <Link to="/settings/media-source/media-server-manager" className="text-[var(--accent)] hover:underline">Settings &rsaquo; Media-Source &rsaquo; Media Server Manager</Link>.
-          </p>
-        </div>
-        <div className="text-xs text-[var(--text-dim)] bg-white/5 px-3 py-1.5 rounded-full border border-white/10 flex items-center gap-2">
+    <div className="space-y-4 pb-10">
+      {/* The header spans the page like every other; the body keeps its
+          centred reading width. */}
+      <PageHeader
+        title={t('updates.title')}
+        description={
+          <>
+            {t('updates.description')}
+            <span className="block text-xs mt-1">
+              Setup, active streams and recordings are under <Link to="/settings/media-source/media-server-manager" className="text-[var(--accent)] hover:underline">Settings &rsaquo; Media-Source &rsaquo; Media Server Manager</Link>.
+            </span>
+          </>
+        }
+        actions={
+          <div className="text-xs text-[var(--text-dim)] bg-white/5 px-3 py-1.5 rounded-full border border-white/10 flex items-center gap-2">
             <span className={`w-2 h-2 rounded-full ${health ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`}></span>
             {health?.version ? <>Server v{health.version}</> : t('updates.connecting')}
-        </div>
-      </div>
+          </div>
+        }
+      />
+      <div className="space-y-6 max-w-5xl mx-auto">
 
       {!canAdmin && (
         <div className="p-3 bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] text-[var(--warn)] text-sm flex items-center gap-2">
@@ -426,7 +438,7 @@ export function Updates() {
 
       {/* Control Bar */}
       <div className="flex items-center gap-4 bg-[var(--panel-2)] p-4 border border-[var(--border)] shadow-sm flex-wrap">
-        <div className="flex-1 min-w-[200px]">
+        <div className="flex-1 min-w-0 sm:min-w-[200px]">
         <label className="text-xs font-semibold text-[var(--text-dim)] uppercase tracking-wider mb-1 block">{t('updates.section')}</label>
         <div className="relative">
           <select 
@@ -442,7 +454,7 @@ export function Updates() {
         </div>
 
         {activeSection !== 'streams' && (
-             <div className="min-w-[150px]">
+             <div className="w-full sm:w-auto sm:min-w-[150px]">
                 <label className="text-xs font-semibold text-[var(--text-dim)] uppercase tracking-wider mb-1 block">{t('updates.editMode')}</label>
                  <div className="flex bg-[var(--bg)] p-1 border border-[var(--border)]">
                     <button 
@@ -465,8 +477,8 @@ export function Updates() {
       <div className="min-h-[400px]">
         {/* Global config */}
         {activeSection === 'global' && (
-          <div className="card p-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div className="flex items-center justify-between mb-6 pb-4 border-b border-[var(--border)]">
+          <div className="card p-4 sm:p-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-[var(--border)]">
               <div>
                 <h2 className="text-lg font-medium">{t('updates.globalTitle')}</h2>
                 <p className="text-xs text-[var(--text-dim)]">Configure protocols, logging, and system timeouts.</p>
@@ -503,8 +515,8 @@ export function Updates() {
 
         {/* Path defaults */}
         {activeSection === 'defaults' && (
-          <div className="card p-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-             <div className="flex items-center justify-between mb-6 pb-4 border-b border-[var(--border)]">
+          <div className="card p-4 sm:p-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
+             <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-[var(--border)]">
               <div>
                 <h2 className="text-lg font-medium">{t('updates.pathTitle')}</h2>
                 <p className="text-xs text-[var(--text-dim)]">These settings apply to all cameras unless specifically overridden in the camera configuration.</p>
@@ -544,7 +556,7 @@ export function Updates() {
         {/* Active paths */}
         {activeSection === 'streams' && (
           <div className="card p-0 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div className="flex items-center justify-between p-4 border-b border-[var(--border)] bg-[var(--bg-sub)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-[var(--border)] bg-[var(--bg-sub)]">
               <div>
                 <h2 className="text-lg font-medium">{t('updates.activeTitle')}</h2>
                 <p className="text-xs text-[var(--text-dim)]">Real-time status of all active media paths.</p>
@@ -572,7 +584,7 @@ export function Updates() {
                   {paths.length === 0 && (
                     <tr><td className="py-8 text-center text-[var(--text-dim)]" colSpan={4}>{t('updates.noStreams')}</td></tr>
                   )}
-                  {paths.map((p: any) => {
+                  {pathsPager.slice.map((p: any) => {
                     const name = p?.name || p?.path || '-'
                     const conf = p?.conf || {}
                     const readers = (p?.readers && Array.isArray(p.readers) ? p.readers.length : (p?.readers ?? 0)) as number
@@ -613,8 +625,10 @@ export function Updates() {
                 </tbody>
               </table>
             </div>
+            {paths.length > 0 && <Pagination {...pathsPager.props} className="border-t border-[var(--border)]" />}
           </div>
         )}
+      </div>
       </div>
     </div>
   )

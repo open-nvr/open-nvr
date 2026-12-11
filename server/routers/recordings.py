@@ -977,6 +977,13 @@ async def create_export_ticket(
     if not user_obj:
         raise HTTPException(status_code=401, detail="Unauthorized")
     _require_recordings_view(user_obj)
+    # Watching is not taking: a download also needs recordings.export.
+    from services.recordings_export import EXPORT_PERMISSION, can_export
+
+    if not can_export(user_obj):
+        raise HTTPException(
+            status_code=403, detail=f"Requires the '{EXPORT_PERMISSION}' permission"
+        )
 
     # Recorded history stays exportable for paused AND binned cameras (the
     # Deleted Cameras page plays and exports through these endpoints); the

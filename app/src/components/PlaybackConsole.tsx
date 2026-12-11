@@ -44,6 +44,7 @@ import { useTranslation } from '../i18n'
 import { displayAspect, isStretched } from '../lib/aspect'
 import type { AspectOverride } from '../lib/aspect'
 import { useVideoSize } from '../hooks/useVideoAspect'
+import { useRecordingsExportDenied } from '../hooks/usePermissions'
 import { AspectFrame } from './VideoPlayer'
 import { ZoomSurface } from './ZoomSurface'
 import { loadHls, warmHls } from '../lib/loadHls'
@@ -196,6 +197,8 @@ export function PlaybackConsole({
 
   // Clip-export state.
   const [clipMode, setClipMode] = useState(false)
+  // Watching without taking a copy: no Export button (recordings.export).
+  const exportDenied = useRecordingsExportDenied()
   const [selection, setSelection] = useState<{ inMs: number; outMs: number } | null>(null)
   const [exporting, setExporting] = useState(false)
 
@@ -844,7 +847,7 @@ export function PlaybackConsole({
               </IconBtn>
             )}
 
-            <button
+            {!exportDenied && <button
               title={clipMode ? 'Exit clip mode' : 'Clip / export'}
               onClick={toggleClipMode}
               className={`p-1.5 rounded transition-colors ${
@@ -857,7 +860,7 @@ export function PlaybackConsole({
                 <Scissors size={16} />
                 <span className="text-[11px] font-medium hidden sm:inline">{clipMode ? 'Done' : 'Export'}</span>
               </span>
-            </button>
+            </button>}
 
             <div className="flex-1" />
 

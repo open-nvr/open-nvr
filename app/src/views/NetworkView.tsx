@@ -22,6 +22,7 @@ import { apiService } from '../lib/apiService'
 import { useSnackbar } from '../components/Snackbar'
 import { useTranslation } from '../i18n'
 import { usePermissions } from '../hooks/usePermissions'
+import { PageHeader } from '../components/ui'
 
 const SUBTABS = [
   { key: 'camera-lan', label: 'Camera LAN' },
@@ -107,25 +108,27 @@ export function NetworkView() {
   }, [])
   return (
     <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">{t('network.title')}</h1>
-      </div>
+      {/* Top-style navigation like Configuration tabs; it rides in the
+          sticky header so the section switch stays in view. */}
+      <PageHeader
+        title={t('network.title')}
+        tabs={
+          <div className="bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4 overflow-x-auto">
+            {SUBTABS.map((s) => (
+              <NavLink
+                key={s.key}
+                to={`/network/${s.key}`}
+                className={({ isActive }) => `shrink-0 whitespace-nowrap px-2 py-1  ${isActive ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
+                end
+              >
+                {s.key === 'camera-lan' ? t('network.cameraLan') : t('network.uplink')}
+              </NavLink>
+            ))}
+          </div>
+        }
+      />
 
-      {/* Top-style navigation like Configuration tabs */}
-      <div className="bg-[var(--accent)] text-white px-3 py-2 text-sm flex items-center gap-4">
-        {SUBTABS.map((s) => (
-          <NavLink
-            key={s.key}
-            to={`/network/${s.key}`}
-            className={({ isActive }) => `px-2 py-1  ${isActive ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
-            end
-          >
-            {s.key === 'camera-lan' ? t('network.cameraLan') : t('network.uplink')}
-          </NavLink>
-        ))}
-      </div>
-
-      <div className="p-4 bg-[var(--panel)] space-y-4">
+      <div className="p-3 sm:p-4 bg-[var(--panel)] space-y-4">
         {error && <div className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] text-sm">{error}</div>}
         {!loaded ? (
           <div className="text-sm text-[var(--text-dim)]">{t('common.loading')}</div>
