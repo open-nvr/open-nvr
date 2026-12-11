@@ -127,6 +127,10 @@ export function Login() {
         setRetryAfterSeconds(Math.max(0, Number(e?.retryAfterSeconds || 0)))
         return
       }
+      if (e?.passwordExpired) {
+        navigate(`/reset-password?expired=1&token=${encodeURIComponent(e.resetToken)}`, { replace: true })
+        return
+      }
       if (e?.mfaRequired) {
         navigate('/mfa-verify', { state: { username, password } })
         return

@@ -69,6 +69,10 @@ export function MFAVerify() {
       if (e?.accountLocked) {
         setRetryAfterSeconds(Math.max(0, Number(e?.retryAfterSeconds || 0)))
       }
+      if (e?.passwordExpired) {
+        navigate(`/reset-password?expired=1&token=${encodeURIComponent(e.resetToken)}`, { replace: true })
+        return
+      }
       const c = sessionConflictOf(e)
       if (c) setConflict(c)
     }

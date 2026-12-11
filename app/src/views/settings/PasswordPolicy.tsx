@@ -77,9 +77,8 @@ function NumberField({ label, hint, value, min, max, unit, disabled, onChange }:
 }
 
 /**
- * The password rules: strength, passphrases, lockout. History, expiry and
- * the reset-link lifetime are stored with the policy but nothing enforces
- * them yet, so they are not offered here; Save sends them back unchanged.
+ * The password rules: strength, passphrases, lockout, and reuse and expiry
+ * (history, maximum age, reset-link lifetime; enforced since #1253).
  */
 export function PasswordPolicySection() {
   const { t } = useTranslation()
@@ -159,6 +158,17 @@ export function PasswordPolicySection() {
             value={policy.max_failed_attempts} onChange={(n) => set({ max_failed_attempts: n })} />
           <NumberField label={t('passwordRules.lockFor')} hint={t('passwordRules.lockForHint')} unit={t('passwordRules.minutes')} min={0} max={1440}
             value={policy.lockout_minutes} onChange={(n) => set({ lockout_minutes: n })} />
+        </div>
+      </FormSection>
+
+      <FormSection title={t('passwordRules.reuse')}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <NumberField label={t('passwordRules.history')} hint={t('passwordRules.historyHint')} unit={t('passwordRules.passwords')} min={0} max={50}
+            value={policy.history_count} onChange={(n) => set({ history_count: n })} />
+          <NumberField label={t('passwordRules.expiry')} hint={t('passwordRules.expiryHint')} unit={t('passwordRules.days')} min={0} max={3650}
+            value={policy.expiration_days ?? 0} onChange={(n) => set({ expiration_days: n || null })} />
+          <NumberField label={t('passwordRules.resetLink')} hint={t('passwordRules.resetLinkHint')} unit={t('passwordRules.minutes')} min={1} max={1440}
+            value={policy.reset_token_ttl_minutes} onChange={(n) => set({ reset_token_ttl_minutes: n })} />
         </div>
       </FormSection>
     </SettingsPanel>
