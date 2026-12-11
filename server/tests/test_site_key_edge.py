@@ -112,3 +112,16 @@ def test_nginx_refuses_the_internal_routes_and_marks_what_it_forwards_to_core():
     assert to_core, "no location proxies to core"
     for where, body in to_core:
         assert re.search(r"proxy_set_header\s+X-OpenNVR-Edge\s+1;", body), where
+
+
+def test_key_introspection_takes_the_site_key_only_off_the_edge():
+    """KAI-C asks whose app key this is with the site key, on the Docker
+    network; the same question through the edge is refused."""
+    from routers.apps import _require_site_key
+
+    tc = _client(_require_site_key)
+    assert tc.get("/probe", headers={"X-Internal-Api-Key": KEY}).status_code == 200
+    assert tc.get("/probe", headers={"X-Internal-Api-Key": KEY,
+                                     site_key.EDGE_HEADER: "1"}).status_code == 401
+    assert tc.get("/probe", headers={"X-Internal-Api-Key": "wrong"}).status_code == 401
+    assert tc.get("/probe").status_code == 401

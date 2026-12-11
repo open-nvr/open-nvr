@@ -1279,13 +1279,13 @@ class AppKeyIntrospect(BaseModel):
 
 
 def _require_site_key(
+    request: Request,
     x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
 ) -> None:
     """The site key (``INTERNAL_API_KEY``) and nothing else: no app key,
-    no user. 401 otherwise."""
-    expected = _internal_api_key()
-    if not (expected and x_internal_api_key
-            and secrets.compare_digest(x_internal_api_key.encode("utf-8"), expected.encode("utf-8"))):
+    no user. 401 otherwise, and on any request through the public edge
+    (core.site_key)."""
+    if not is_site_key(x_internal_api_key, request):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Only the site key may introspect app keys")
 
