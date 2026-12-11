@@ -54,6 +54,19 @@ type UserReport = {
 type Mode = 'camera' | 'user'
 
 const cell = 'p-2 border-b border-[var(--border)] align-top'
+// The report's tables scroll inside one box under the controls, and each
+// table's header sticks to its top while that table passes. The heading
+// ("Who reaches Back Office") is the header's first row, so it sticks too:
+// with a dozen cameras selected you always know whose rows you are in.
+// Printed, a thead repeats on every page, heading included.
+// Two things keep the stuck header solid: the table's borders are separate
+// (collapsed borders belong to the table, stay behind while the header
+// moves, and leave a see-through seam between its rows), and every header
+// cell paints its own background instead of relying on the thead's.
+const table = 'w-full min-w-[36rem] border-separate border-spacing-0'
+const stickyHead = 'sticky top-0 z-10 text-left'
+const headingCell = `${cell} bg-[var(--panel)] text-[var(--text)] font-semibold`
+const colHead = `${cell} bg-[var(--panel-2)]`
 // Each subject is one request (and one audited export); past this many the
 // report is a wall nobody reads, and the server does the work for nothing.
 const MAX_SUBJECTS = 20
@@ -179,7 +192,7 @@ export function AccessReport() {
     if (!w || !html) return
     w.document.title = t('accessReport.title')
     const style = w.document.createElement('style')
-    style.textContent = 'body{font:12px system-ui,sans-serif;margin:24px;color:#000}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px;text-align:left;vertical-align:top}h3{margin:16px 0 6px}section{break-inside:auto;margin-bottom:24px}'
+    style.textContent = 'body{font:12px system-ui,sans-serif;margin:24px;color:#000}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px;text-align:left;vertical-align:top}h3{margin:16px 0 6px}thead tr:first-child th{border:0;padding:12px 0 6px;font-size:13px}section{break-inside:auto;margin-bottom:24px}'
     w.document.head.appendChild(style)
     w.document.body.innerHTML = html
     w.focus()
@@ -192,7 +205,7 @@ export function AccessReport() {
   const atCap = selected.length >= MAX_SUBJECTS
 
   return (
-    <div className="space-y-3 text-sm" data-testid="access-report">
+    <div className="flex h-full min-h-0 flex-col gap-3 text-sm" data-testid="access-report">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold mr-2">{t('accessReport.title')}</h2>
         <div className="inline-flex border border-[var(--border)]" role="group" aria-label={t('accessReport.title')}>
@@ -236,15 +249,19 @@ export function AccessReport() {
       {error && <div className="text-[var(--danger)]">{error}</div>}
       {pending > 0 && <div className="text-[var(--text-dim)]">{t('common.loading')}</div>}
 
-      <div ref={printable}>
+      <div ref={printable} className="flex-1 min-h-0 overflow-auto thin-scroll" data-testid="access-report-tables">
         {mode === 'camera' && loadedCameras.map((cameraReport) => (
-          <section key={cameraReport.camera.id} className="overflow-x-auto mb-5">
-            <h3 className="font-semibold mb-2">{t('accessReport.cameraHeading', { name: cameraReport.camera.name })}</h3>
-            <table className="w-full min-w-[36rem]">
-              <thead className="text-left bg-[var(--panel-2)]">
+          <section key={cameraReport.camera.id} className="mb-5">
+            <table className={table}>
+              <thead className={stickyHead}>
                 <tr>
-                  <th className={cell}>{t('accessReport.person')}</th>
-                  {cameraReport.actions.map((a) => <th key={a} className={cell}>{ACTIONS[a] ?? a}</th>)}
+                  <th className={headingCell} colSpan={cameraReport.actions.length + 1}>
+                    {t('accessReport.cameraHeading', { name: cameraReport.camera.name })}
+                  </th>
+                </tr>
+                <tr>
+                  <th className={colHead}>{t('accessReport.person')}</th>
+                  {cameraReport.actions.map((a) => <th key={a} className={colHead}>{ACTIONS[a] ?? a}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -274,20 +291,22 @@ export function AccessReport() {
         ))}
 
         {mode === 'user' && loadedUsers.map((userReport) => (
-          <section key={userReport.user.id} className="space-y-3 mb-6 overflow-x-auto">
-            <h3 className="font-semibold">
-              {t('accessReport.userHeading', { name: userReport.user.username })}
-              <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">
-                {userReport.user.is_superuser ? SOURCES.superuser : userReport.user.roles.join(', ')}
-                {!userReport.user.is_active && ` · ${t('admin.inactive')}`}
-              </span>
-            </h3>
-            <table className="w-full min-w-[36rem]">
-              <thead className="text-left bg-[var(--panel-2)]">
+          <section key={userReport.user.id} className="space-y-3 mb-6">
+            <table className={table}>
+              <thead className={stickyHead}>
                 <tr>
-                  <th className={cell}>{t('accessReport.permission')}</th>
-                  <th className={cell}>{t('accessReport.allowed')}</th>
-                  <th className={cell}>{t('accessReport.why')}</th>
+                  <th className={headingCell} colSpan={3}>
+                    {t('accessReport.userHeading', { name: userReport.user.username })}
+                    <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">
+                      {userReport.user.is_superuser ? SOURCES.superuser : userReport.user.roles.join(', ')}
+                      {!userReport.user.is_active && ` · ${t('admin.inactive')}`}
+                    </span>
+                  </th>
+                </tr>
+                <tr>
+                  <th className={colHead}>{t('accessReport.permission')}</th>
+                  <th className={colHead}>{t('accessReport.allowed')}</th>
+                  <th className={colHead}>{t('accessReport.why')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -303,12 +322,17 @@ export function AccessReport() {
                 ))}
               </tbody>
             </table>
-            <h3 className="font-semibold">{t('accessReport.camerasReached')}</h3>
-            <table className="w-full min-w-[36rem]">
-              <thead className="text-left bg-[var(--panel-2)]">
+            <table className={table}>
+              <thead className={stickyHead}>
                 <tr>
-                  <th className={cell}>{t('accessReport.camera')}</th>
-                  {userReport.actions.map((a) => <th key={a} className={cell}>{ACTIONS[a] ?? a}</th>)}
+                  <th className={headingCell} colSpan={userReport.actions.length + 1}>
+                    {t('accessReport.camerasReached')}
+                    <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{userReport.user.username}</span>
+                  </th>
+                </tr>
+                <tr>
+                  <th className={colHead}>{t('accessReport.camera')}</th>
+                  {userReport.actions.map((a) => <th key={a} className={colHead}>{ACTIONS[a] ?? a}</th>)}
                 </tr>
               </thead>
               <tbody>
