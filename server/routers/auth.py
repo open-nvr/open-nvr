@@ -37,7 +37,6 @@ from core.auth import (
     get_lockout_policy,
     get_current_active_user,
     get_mfa_provisioning_uri,
-    get_password_hash,
     lockout_reached,
     mfa_enrolment_pending,
 )
@@ -59,7 +58,7 @@ from schemas import (
     UserRegister,
     UserResponse,
 )
-from services import mfa_service
+from services import mfa_service, password_lifecycle
 from services.audit_service import write_audit_log
 from services.first_time_setup_service import (
     close_enrolment as _close_enrolment,
@@ -159,8 +158,8 @@ async def first_time_setup(
             db, user.username, user.email, payload.password
         )
 
-        # Set password
-        user.hashed_password = get_password_hash(payload.password)
+        # Set password (a first one: nothing earlier to compare with)
+        password_lifecycle.set_password(db, user, payload.password)
         user.password_set = True
 
         # The authenticator stays pending until step 2 sees a code from it;
@@ -460,6 +459,31 @@ def _mfa_login_required(db: Session, user: User) -> bool:
     return user.mfa_enabled
 
 
+def _refuse_if_password_expired(db: Session, user: User) -> None:
+    """The password is older than the policy allows (#1253): no session.
+    Called once the password and any MFA code have passed, so the answer
+    carries a short-lived reset token, and the sign-in page sends the person
+    to choose a new password with it (the same page an e-mailed link opens)."""
+    if not password_lifecycle.expired(db, user):
+        return
+    from routers.sso import reset_token_for
+
+    auth_logger.log_action(
+        "auth.password_expired",
+        user_id=user.id,
+        message=f"Password expired for user: {user.username}",
+        extra_data={"username": user.username},
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "error": "password_expired",
+            "message": "Your password has expired. Choose a new one to sign in.",
+            "reset_token": reset_token_for(user, password_lifecycle.reset_minutes(db)),
+        },
+    )
+
+
 @router.post("/login", response_model=Token)
 async def login_for_access_token(
     form_data: OAuth2PasswordRequestForm = Depends(),
@@ -601,6 +625,8 @@ async def login_for_access_token(
         user.locked_until = None
         db.add(user)
         db.commit()
+
+    _refuse_if_password_expired(db, user)
 
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
     claims = _begin_session(db, user, request, "password")
@@ -759,6 +785,8 @@ async def login_with_json(
         user.locked_until = None
         db.add(user)
         db.commit()
+
+    _refuse_if_password_expired(db, user)
 
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
     claims = _begin_session(db, user, request, "password")

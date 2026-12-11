@@ -153,6 +153,21 @@ class UserPermissionOverride(Base):
     permission = relationship("Permission", lazy="joined")
 
 
+class PasswordHistory(Base):
+    """A password an account used before (#1253), kept as its hash so the
+    password policy can refuse it again ("remember the last N"). The current
+    password is ``users.hashed_password``, not a row here.
+    services.password_lifecycle writes and prunes these."""
+
+    __tablename__ = "password_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    hashed_password = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class UserExtraRole(Base):
     """A role a user holds besides their primary one (``users.role_id``)
     (#1154 step 6). The user holds every permission of every role they
@@ -206,6 +221,11 @@ class User(Base):
     # Bumped on every password change or reset; tokens carry it as ``ver``
     # and stop working when it moves, so a reset ends the old sessions.
     token_version = Column(Integer, default=0, nullable=False, server_default="0")
+    # When the password was last set (#1253): the password policy's expiry
+    # counts from here. NULL for an account made before it existed until the
+    # migration fills it in (with the upgrade time, so nothing expires at
+    # once). services.password_lifecycle sets it.
+    password_changed_at = Column(DateTime(timezone=True), nullable=True)
     # Retired (#1148 -> the alerts.sound permission, #1154 step 5): read
     # once on upgrade to carry silenced accounts over as deny overrides
     # (services/alarm_sound); dropped in a later release. Not read otherwise.

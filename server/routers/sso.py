@@ -41,14 +41,15 @@ from core.config import settings
 from core.database import get_db
 from models import User
 from schemas import Token
-from services import mailer, oidc
+from services import mailer, oidc, password_lifecycle
 from services.audit_service import write_audit_log
 from services.user_service import UserService
 
 logger = logging.getLogger("opennvr.sso")
 router = APIRouter(prefix="/auth", tags=["auth-sso"])
 
-RESET_TTL_MINUTES = 30
+# How long a reset link lasts is the password policy's reset_token_ttl_minutes
+# (services.password_lifecycle.reset_minutes); it used to be a fixed 30 (#1253).
 _forgot_calls: dict[str, list[float]] = {}
 FORGOT_PER_HOUR = 5
 
@@ -135,10 +136,10 @@ def _rate_limited(key: str) -> bool:
     return False
 
 
-def reset_token_for(user: User) -> str:
+def reset_token_for(user: User, minutes: int) -> str:
     now = datetime.now(UTC)
     return jwt.encode({"sub": user.username, "ver": int(user.token_version or 0), "type": "reset",
-                       "iat": now, "exp": now + timedelta(minutes=RESET_TTL_MINUTES)},
+                       "iat": now, "exp": now + timedelta(minutes=minutes)},
                       settings.secret_key, algorithm=settings.algorithm)
 
 
@@ -179,10 +180,11 @@ async def forgot_password(body: ForgotBody, request: Request, db: Session = Depe
                 "password reset mail not sent: this site has no address to put in the link. "
                 "Set the Site address under Access Control > Authentication > Mail server, or set PUBLIC_HOSTNAME.")
             return {"ok": True, "mail_configured": True}
-        link = f"{origin}/reset-password?token={reset_token_for(user)}"
+        minutes = password_lifecycle.reset_minutes(db)
+        link = f"{origin}/reset-password?token={reset_token_for(user, minutes)}"
         text = (f"Hello {user.first_name or user.username},\n\n"
                 f"Someone asked to reset the OpenNVR password for this address. If that was you, "
-                f"open this link within {RESET_TTL_MINUTES} minutes:\n\n{link}\n\n"
+                f"open this link within {minutes} minutes:\n\n{link}\n\n"
                 f"If it was not you, ignore this message; nothing changes until the link is used.\n")
         try:
             await mailer.send(db, str(body.email), "Reset your OpenNVR password", text)
@@ -201,10 +203,8 @@ async def reset_password(body: ResetBody, request: Request, db: Session = Depend
     if user is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="This reset link is invalid, expired or already used. Ask for a new one.")
-    from core.auth import get_password_hash
-
     UserService._enforce_password_policy(db, user.username, user.email, body.password)
-    user.hashed_password = get_password_hash(body.password)
+    password_lifecycle.set_password(db, user, body.password)
     user.password_set = True
     user.token_version = int(user.token_version or 0) + 1
     user.failed_login_attempts = 0

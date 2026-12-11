@@ -188,6 +188,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw mfaErr
       }
 
+      // The password is older than the policy allows (#1253): the server has
+      // checked the password and any code, and hands a reset token so the
+      // page can send the person to choose a new one.
+      if (e?.status === 403 && payload?.error === 'password_expired' && payload?.reset_token) {
+        setState((s) => ({ ...s, loading: false, error: null }))
+        const expiredErr: any = new Error(payload?.message || 'Password expired')
+        expiredErr.passwordExpired = true
+        expiredErr.resetToken = String(payload.reset_token)
+        throw expiredErr
+      }
+
       // Single sign-in ("ask"): the page offers to sign the other session out.
       if (e?.status === 409 && payload?.error === 'session_conflict') {
         setState((s) => ({ ...s, loading: false, error: null }))
