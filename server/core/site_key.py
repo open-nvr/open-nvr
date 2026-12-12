@@ -10,8 +10,10 @@ it forwards with :data:`EDGE_HEADER`, and a site key on a marked request
 counts as no key at all. A caller on the Docker network that adds the header
 itself only refuses its own key.
 
-App keys (``oak_…``) and user credentials are unaffected: apps may run off
-the box and reach core through the edge.
+This module does not refuse app keys (``oak_…``) or user credentials
+through the edge. Apps run in the stack and call core on the Docker network
+too; the edge serves no ``/api/v1/internal/`` route at all (nginx answers
+404), so an app's internal routes are reachable only from inside the stack.
 """
 from __future__ import annotations
 
