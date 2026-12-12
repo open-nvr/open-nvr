@@ -6,6 +6,28 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Attendly recognises faces with SFace, not InsightFace.** The
+  `attendly` profile now starts `sface-attendly-adapter` (KAI-C name
+  `sface_attendly`): YuNet and SFace from the OpenCV Zoo, which may be
+  used commercially without a licence fee. The InsightFace `buffalo_l`
+  models are for non-commercial research only, and Attendly is a paid
+  app. **On upgrade** the new adapter starts with an empty face database
+  on a new volume. The Attendly release after 1.5.0 enrols everyone again
+  from the photos it kept; on 1.5.0, people have to be enrolled again by
+  hand. Core moves the face-route claims of gates and departments to the
+  new adapter name when it starts. The overlay raises
+  `ATTENDLY_REPEAT_THRESHOLD` to 0.45 for SFace's score scale. The old
+  volume `opennvr_insightface_attendly_faces` is left on disk. See
+  `docs/apps/attendly.md`, "Moving from InsightFace". The Smart Doorbell
+  still uses the InsightFace adapter.
+
+### Added
+
+- **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
+  beside InsightFace.
+
 ## [0.1.13] — 2026-12-11
 
 Access control, security fixes, and apps that pay their way. Every page and route now follows a permission: live view, playback, clip download, alarms, search, settings, apps and the rest each have their own, a user can hold several roles and per-user exceptions, and camera access can be given by a non-superuser, grouped, time-limited, or made to need a second person's approval for footage; an access report shows who can see what. Nine security advisories are fixed, among them the password-reset link, which is now built only on `PUBLIC_HOSTNAME` or the saved Site address (**on upgrade, a site with mail configured and no `PUBLIC_HOSTNAME` sends no reset mail until an administrator saves the Site address**). Workflows start on more than app alerts, can be tried on recent events, and gain Telegram, Home Assistant and the remaining actions. Paid apps have licences and 14-day trials and update without an OpenNVR release. Drones and ROVs report position over MAVLink, with tracks, geotagged detections and mission reports; a ROS 2 bridge joins them. The detector passes each frame on at once, Qualcomm boards can decode video in hardware (opt-in), playback shows detection boxes, and the NVR has its own Prometheus metrics. Adapter pins at `0.1.13` (adds the `sface` face adapter, which may be used commercially). App SDK 0.17.0 (`sdk-v0.17.0`).

@@ -522,3 +522,37 @@ def test_a_claim_can_name_its_adapter_and_names_merge(db):
     svc.declare(s, skill=LPR, camera_id=yard, consumer="operator")
     s.commit()
     assert _assignments_of(s, yard) == [{"skill": LPR}]
+
+
+def test_a_replaced_adapter_name_is_moved_to_its_successor_at_startup(db):
+    """Attendly's adapter was renamed when it moved from InsightFace to
+    SFace. Its claims are written with an administrator's login, so the
+    app cannot rewrite them: core does, at start, and the doorbell's own
+    adapter name in the same claim list is left alone."""
+    s, (gate, _yard) = db
+    svc.declare(s, skill="face_recognition", camera_id=gate, consumer="app:attendly",
+                params={"adapters": ["insightface_attendly"], "stay_active_until": "2026-12-12T10:00:00Z"})
+    svc.declare(s, skill="face_recognition", camera_id=gate, consumer="app:doorbell",
+                params={"adapters": ["insightface"]})
+    s.commit()
+
+    stats = svc.reconcile_on_startup(s)
+    s.commit()
+    assert stats["renamed_adapter_claims"] == 1
+    assert {"skill": "face_recognition", "adapters": ["insightface", "sface_attendly"]} in _assignments_of(s, gate)
+    row = s.query(models.SkillAssignment).filter_by(consumer="app:attendly").one()
+    # Everything else the claim carried is kept.
+    assert row.params == {"adapters": ["sface_attendly"], "stay_active_until": "2026-12-12T10:00:00Z"}
+    # A second start finds nothing to move.
+    assert svc.reconcile_on_startup(s)["renamed_adapter_claims"] == 0
+    s.commit()
+
+
+def test_a_claim_naming_both_the_old_and_the_new_adapter_names_it_once(db):
+    s, (gate, _yard) = db
+    svc.declare(s, skill="face_recognition", camera_id=gate, consumer="app:attendly",
+                params={"adapters": ["insightface_attendly", "sface_attendly"]})
+    s.commit()
+    assert svc.rename_adapters_in_claims(s) == 1
+    s.commit()
+    assert s.query(models.SkillAssignment).filter_by(consumer="app:attendly").one().params == {"adapters": ["sface_attendly"]}

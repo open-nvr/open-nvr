@@ -1465,8 +1465,8 @@ services:
   # Same shape as the fast-plate-ocr pair above. The ~280 MB buffalo_l
   # weights download on first start into a named cache volume; the
   # enrolled-faces DB lives on its own volume so re-pulling the image
-  # never forgets a family member. The ``attendly`` profile starts the
-  # Attendly runs its own pair (insightface-attendly-*, below).
+  # never forgets a family member. Attendly runs its own adapter, on
+  # other models (sface-attendly-*, below).
   # ──────────────────────────────────────────────────────────────
   insightface-adapter:
     profiles: [apps, smart-doorbell]
@@ -1556,53 +1556,61 @@ services:
       - opennvr_internal
 
   # ──────────────────────────────────────────────────────────────
-  # Attendly's own InsightFace: the same image as the doorbell's, with
-  # its own face database, cache and queue — a school's gallery never
-  # shares a queue (or a database) with the doorbell, and a crowded
-  # classroom frame never delays a visitor at the door. Registered with
-  # KAI-C as ``insightface_attendly``. The detector size is raised so
-  # back-row faces in a 1080p frame are found (an adapter image older
-  # than ai-adapter#81 ignores the setting).
+  # Attendly's own face adapter: YuNet + SFace (ai-adapter's sface
+  # adapter), models that may be used commercially without a licence
+  # fee. Attendly is a paid app, and the InsightFace buffalo_l pack the
+  # doorbell's adapter downloads is for non-commercial research only, so
+  # Attendly does not use it. Its own face database and queue: a school's
+  # gallery never shares a queue (or a database) with the doorbell, and a
+  # crowded classroom frame never delays a visitor at the door.
+  # Registered with KAI-C as ``sface_attendly``. The models are inside
+  # the image (no download at first start, no cache volume). The detector
+  # reads a 1080p frame at full size (1920); raise ATTENDLY_DET_SIZE for
+  # a 4K camera whose back-row faces are small.
+  #
+  # Before 0.1.14 this was an InsightFace instance (insightface-attendly-
+  # adapter, KAI-C name insightface_attendly). Templates of the two
+  # models cannot be compared, so this adapter starts with an empty
+  # database on a NEW volume; the Attendly release after 1.5.0 enrols
+  # everyone again from the photos it kept. The old volume
+  # (opennvr_insightface_attendly_faces) is left on disk, unused.
   # ──────────────────────────────────────────────────────────────
-  insightface-attendly-adapter:
+  sface-attendly-adapter:
     profiles: [apps, attendly]
-    image: ghcr.io/open-nvr/insightface-adapter:${ADAPTER_TAG:-latest}
-    container_name: opennvr_insightface_attendly_adapter
+    image: ghcr.io/open-nvr/sface-adapter:${ADAPTER_TAG:-latest}
+    container_name: opennvr_sface_attendly_adapter
     logging: *svc-logs
     restart: unless-stopped
     environment:
       - OPENNVR_ADAPTER_TOKEN=${INTERNAL_API_KEY}
-      - OPENNVR_INSIGHTFACE_FACE_DB=/data/faces.json
-      - OPENNVR_INSIGHTFACE_DET_SIZE=${ATTENDLY_DET_SIZE:-1280}
+      - OPENNVR_SFACE_FACE_DB=/data/faces.json
+      - OPENNVR_SFACE_DET_SIZE=${ATTENDLY_DET_SIZE:-1920}
     volumes:
-      - opennvr_insightface_attendly_faces:/data
-      - opennvr_insightface_attendly_cache:/root/.insightface
+      - opennvr_sface_attendly_faces:/data
     networks:
       - opennvr_internal
       - opennvr_apps
     healthcheck:
-      # Healthy while the model loads, or while its download is being
-      # retried (/health "loading"); unhealthy once the adapter says it
-      # can never load (/health "error": fetching off and no pack, a
-      # model onnxruntime cannot build, a bad det size). /health answers
-      # 200 in every state, so a status-code check alone called a dead
-      # adapter healthy. Images before ai-adapter#95 never say "error".
-      test: ["CMD", "python", "-c", "import httpx, sys; r = httpx.get('http://127.0.0.1:9005/health', timeout=2); sys.exit(0 if r.status_code == 200 and r.json().get('status') != 'error' else 1)"]
+      # Unhealthy once the adapter says it can never load (/health
+      # "error": a model file missing, or a database that holds another
+      # model's templates). /health answers 200 in every state, so a
+      # status-code check alone would call a dead adapter healthy.
+      test: ["CMD", "python", "-c", "import httpx, sys; r = httpx.get('http://127.0.0.1:9014/health', timeout=2); sys.exit(0 if r.status_code == 200 and r.json().get('status') != 'error' else 1)"]
       interval: 15s
       timeout: 5s
-      start_period: 180s
+      start_period: 60s
       retries: 20
 
-  insightface-attendly-register:
+  sface-attendly-register:
     profiles: [apps, attendly]
     image: alpine:3.20
-    container_name: opennvr_insightface_attendly_register
+    container_name: opennvr_sface_attendly_register
     logging: *svc-logs
     restart: "no"
     depends_on:
       opennvr-core:
         condition: service_healthy
-      insightface-attendly-adapter:
+      sface-attendly-adapter:
         condition: service_healthy
         # Optional: a face adapter that cannot load must not fail the
         # whole `up`, which start.sh and the updater (and its rollback)
@@ -1616,8 +1624,9 @@ services:
       - -c
       - |
         set -e
-        name="insightface_attendly"
-        url="http://insightface-attendly-adapter:9005"
+        name="sface_attendly"
+        url="http://sface-attendly-adapter:9014"
+        retired="insightface_attendly"
         echo "Auto-registering '$$name' -> $$url with KAI-C…"
         i=0
         while [ $$i -lt 30 ]; do
@@ -1636,6 +1645,14 @@ services:
             else
               echo "WARN: could not approve '$$name' permissions — if face recognition 403s, grant them via the AI models page." >&2
             fi
+            # The InsightFace instance this adapter replaced (before
+            # 0.1.14) has no container any more; left registered, it
+            # shows on the AI models page as an adapter that never
+            # answers. busybox wget cannot send DELETE, so the request is
+            # written out for nc. Best effort: KAI-C answers 404 when the
+            # name was never there.
+            printf 'DELETE /api/v1/adapters/%s HTTP/1.0\r\nHost: opennvr-core\r\nX-Internal-Api-Key: %s\r\n\r\n' \
+              "$$retired" "$${INTERNAL_API_KEY}" | nc -w 5 opennvr-core 8100 >/dev/null 2>&1 || true
             exit 0
           fi
           i=$$((i+1)); echo "register attempt $$i/30 failed (adapter warming up?); retry in 5s"; sleep 5
@@ -1654,7 +1671,7 @@ services:
   # by attendly-edge below; the App Catalog card's "Open app" opens
   # that UI in a new tab. Frames come from core's snapshot
   # path, detection and recognition go through KAI-C to the
-  # InsightFace adapter pair above (provisioned with it), gate
+  # SFace adapter pair above (provisioned with it), gate
   # decisions go on the bus for the gate-controller app.
   # ──────────────────────────────────────────────────────────────
   attendly:
@@ -1690,14 +1707,14 @@ services:
         condition: service_healthy
       egress-proxy:
         condition: service_started
-      insightface-attendly-adapter:
+      sface-attendly-adapter:
         condition: service_healthy
         # Optional: a face adapter that cannot load must not fail the
         # whole `up`, which start.sh and the updater (and its rollback)
         # stop on. Compose warns and starts this service anyway, and
         # callers get the adapter's own 503 with its reason.
         required: false
-      insightface-attendly-register:
+      sface-attendly-register:
         condition: service_completed_successfully
       # The certificate the HTTPS listener serves: OpenNVR's own.
       nginx-certs-init:
@@ -1716,8 +1733,18 @@ services:
       - KAIC_URL=http://opennvr-core:8100
       # Enrolment / listing go to the adapter directly (KAI-C does not
       # proxy /faces/*); its token is the site key.
-      - ATTENDLY_FACES_URL=http://insightface-attendly-adapter:9005
-      - ATTENDLY_RECOGNITION_ADAPTER=insightface_attendly
+      - ATTENDLY_FACES_URL=http://sface-attendly-adapter:9014
+      - ATTENDLY_RECOGNITION_ADAPTER=sface_attendly
+      # SFace scores sit on another scale than InsightFace's: on the
+      # same test photos the highest score a stranger got was 0.47 with
+      # SFace and 0.32 with buffalo_l. Attendly's single-look threshold
+      # (0.5) and its duplicate threshold (0.6) are above both and stay;
+      # the average it accepts over several agreeing looks (0.36 for
+      # InsightFace) would name strangers with SFace, so it is raised.
+      # Measured on LFW press photos (ai-adapter adapters/sface/README.md),
+      # not in a classroom: a starting point, changed on Attendly's
+      # Settings page.
+      - ATTENDLY_REPEAT_THRESHOLD=${ATTENDLY_REPEAT_THRESHOLD:-0.45}
       # Where the browser opens the app. Blank = https://{host}:9300/ (the
       # catalog fills {host}); set for a reverse proxy / public hostname,
       # e.g. ATTENDLY_PUBLIC_URL=https://attendance.school.example
@@ -1733,7 +1760,7 @@ services:
       # way out is the egress proxy (see the note on smart-doorbell).
       - HTTP_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
       - HTTPS_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
-      - NO_PROXY=opennvr-core,nats,nats-apps,egress-proxy,mediamtx,detect-pipeline,ollama,insightface-attendly-adapter,localhost,127.0.0.1
+      - NO_PROXY=opennvr-core,nats,nats-apps,egress-proxy,mediamtx,detect-pipeline,ollama,sface-attendly-adapter,localhost,127.0.0.1
     volumes:
       - opennvr_attendly_data:/data
       - ./nginx-certs:/certs:ro
@@ -3084,11 +3111,10 @@ volumes:
   # Faster-whisper model cache for the speech adapter (whisper-adapter).
   opennvr_whisper_models:
   # Attendly's own SQLite (students, rooms, classes, gates, bookings),
-  # and its own InsightFace face database and model cache.
+  # and its own face database (the SFace adapter's).
   opennvr_attendly_data:
   opennvr_stockwise_data:
-  opennvr_insightface_attendly_faces:
-  opennvr_insightface_attendly_cache:
+  opennvr_sface_attendly_faces:
   # Generated config.yml files (mounted read-only by each app).
   opennvr_loitering_config:
   opennvr_occupancy_config:

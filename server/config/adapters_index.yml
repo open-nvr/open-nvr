@@ -148,6 +148,39 @@
   source: https://github.com/open-nvr/ai-adapter/tree/main/adapters/insightface
   contact: https://github.com/open-nvr/ai-adapter/issues
 
+- id: sface-recognition
+  name: SFace Recognition
+  summary: >-
+    Face detection and recognition on models that may be used commercially
+    without a licence fee: YuNet (MIT) and SFace (Apache-2.0), from the
+    OpenCV Zoo. Same tasks and /faces routes as the InsightFace adapter,
+    whose buffalo_l models are for non-commercial research only. Attendly
+    runs its own instance. Templates of the two adapters cannot be mixed:
+    moving from one to the other means enrolling again. Faces are PII;
+    installing this is an operator decision.
+  version: "1.0.0"
+  tier: first_party
+  image: ghcr.io/open-nvr/sface-adapter:latest
+  tasks_advertised: [face_detection, face_recognition]
+  model:
+    framework: opencv
+    modalities_in: [image]
+    modalities_out: [embedding]
+    fingerprinted: true
+  permissions:
+    gpu: false
+    # Empty: both model files are inside the image and fetching is off.
+    network_egress: []
+    host_filesystem: []
+  scheduling: { max_inflight: 1, fair_queuing: per_camera }
+  supports_stream: false
+  license: AGPL-3.0
+  vendor: open-nvr
+  model_card_url: https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface
+  docs_url: https://github.com/open-nvr/ai-adapter/blob/main/adapters/sface/README.md
+  source: https://github.com/open-nvr/ai-adapter/tree/main/adapters/sface
+  contact: https://github.com/open-nvr/ai-adapter/issues
+
 - id: clip-embeddings
   name: CLIP Embeddings
   summary: >-
