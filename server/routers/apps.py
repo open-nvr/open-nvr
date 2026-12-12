@@ -52,7 +52,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser, session_user, verify_token
+from core.auth import get_current_active_user, get_current_superuser, principal_for_bearer
 from core.database import get_db
 from core.permissions import RequirePermission
 from core.site_key import is_site_key
@@ -600,7 +600,7 @@ def _service_or_user_principal(
     x_internal_api_key: str | None,
     credentials: HTTPAuthorizationCredentials | None,
     db: Session,
-    request: Request | None = None,
+    request: Request,
 ) -> User | AppPrincipal | None:
     """Shared body of the two service-capable principals.
 
@@ -640,20 +640,9 @@ def _service_or_user_principal(
             )
 
     if credentials is not None:
-        from services import api_tokens
-
-        if api_tokens.looks_like_token(credentials.credentials):
-            # An API token (HA-101): same route table, permission and
-            # camera checks as core.auth. Raises 401/403 itself.
-            return api_tokens.authorize_request(request, db, credentials.credentials)
-        user = session_user(db, verify_token(credentials.credentials))
-        if user is not None:
-            return user
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        # Exactly what get_current_user checks: an API token's route table
+        # and scopes; a JWT's token version, active account and MFA wall.
+        return principal_for_bearer(request, db, credentials.credentials)
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

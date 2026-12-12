@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser, get_current_user, session_user, verify_token
+from core.auth import get_current_superuser, get_current_user, principal_for_bearer
 from core.config import settings
 from core.database import get_db
 from core.logging_config import recording_logger
@@ -406,24 +406,17 @@ async def _authenticate_request(request: Request, db: Session) -> User | None:
 
     The JWT is taken ONLY from the header — never from a ?token= query param,
     which would leak the long-lived token into access logs / browser history.
+    The credential gets exactly the checks ``get_current_user`` makes (token
+    version, active account, MFA wall; API tokens their route table):
+    ``core.auth.principal_for_bearer`` raises when it fails. ``None`` means no
+    bearer was sent.
     """
-    user_obj = None
-
-    if request:
-        auth_header = request.headers.get("authorization")
-        if auth_header and auth_header.lower().startswith("bearer "):
-            tok = auth_header.split(" ", 1)[1]
-            from services import api_tokens
-
-            if api_tokens.looks_like_token(tok):
-                # Same route table, permission and camera checks as
-                # core.auth; raises 401/403 itself.
-                return api_tokens.authorize_request(request, db, tok)
-            user_obj = session_user(db, verify_token(tok))
-
-    if user_obj and user_obj.is_active:
-        return user_obj
-    return None
+    if not request:
+        return None
+    auth_header = request.headers.get("authorization")
+    if not (auth_header and auth_header.lower().startswith("bearer ")):
+        return None
+    return principal_for_bearer(request, db, auth_header.split(" ", 1)[1])
 
 
 # =============================================================================

@@ -264,13 +264,22 @@ def get_current_user(
     services.api_tokens.TOKEN_ROUTES, and is checked against its scopes, its
     owner's permissions and its camera allow-list before the route runs.
     """
+    return principal_for_bearer(request, db, credentials.credentials)
+
+
+def principal_for_bearer(request: Request, db: Session, token: str):
+    """The one check of a bearer credential, for every route that reads the
+    Authorization header itself as well as through :func:`get_current_user`:
+    an API token goes through its route table and scopes; a JWT must name an
+    existing, active user at the account's current token version, and that
+    user must have enrolled MFA if the site requires it. Raises 401 (or 400
+    for an inactive account, 403 for the MFA wall); never returns None."""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-    token = credentials.credentials
     from services import api_tokens
 
     if api_tokens.looks_like_token(token):

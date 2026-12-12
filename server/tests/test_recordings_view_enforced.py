@@ -91,3 +91,31 @@ def test_notice_for_recordings_view_reaches_a_site_already_told_about_live(ctx):
         assert notice.announce_once(s) == []
     finally:
         s.close()
+
+
+def _set(ctx, username, **values):
+    s = ctx.Session()
+    try:
+        s.query(ctx.models.User).filter_by(username=username).update(values)
+        s.commit()
+    finally:
+        s.close()
+
+
+def test_recordings_routes_check_a_bearer_like_every_other_route(ctx):
+    """The recordings router reads the Authorization header itself; it must
+    refuse what get_current_user refuses (S5): a session from before a
+    password reset, and an account that has yet to enrol MFA."""
+    from core.auth import create_access_token
+
+    path = PLAYBACK_ROUTES[1]
+    _add_user(ctx, "pat", ["cameras.view", "recordings.view"])
+    _set(ctx, "pat", token_version=2)
+    stale = {"Authorization": f"Bearer {create_access_token({'sub': 'pat', 'ver': 1})}"}
+    assert ctx.client.request(*path, headers=stale).status_code == 401
+    current = {"Authorization": f"Bearer {create_access_token({'sub': 'pat', 'ver': 2})}"}
+    assert ctx.client.request(*path, headers=current).status_code not in (401, 403)
+
+    _set(ctx, "pat", mfa_enabled=False)
+    r = ctx.client.request(*path, headers=current)
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "mfa_enrollment_required"
