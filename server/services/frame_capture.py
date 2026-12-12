@@ -96,6 +96,15 @@ DRAIN_LIVE_EDGE_SECONDS = 0.015
 #: And never more than this many grabs per call, so a stream that keeps a
 #: deep queue (or lies about timing) costs a bounded amount per request.
 DRAIN_MAX_GRABS = 150
+#: The frame interval both drain constants are sized against: the comment
+#: above names 25 fps (40 ms) as the shortest interval DRAIN_LIVE_EDGE_SECONDS
+#: must stay below.
+ASSUMED_FRAME_INTERVAL_SECONDS = 0.040
+#: How much video one bounded drain can skip past: DRAIN_MAX_GRABS queued
+#: frames at that interval. A gap longer than this leaves more backlog
+#: than the drain reaches the end of, so a fresh capture is the only way
+#: to the live edge.
+DRAIN_COVERAGE_SECONDS = DRAIN_MAX_GRABS * ASSUMED_FRAME_INTERVAL_SECONDS
 
 
 @dataclass
@@ -104,6 +113,10 @@ class _CameraEntry:
     url: Optional[str] = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     consecutive_failures: int = 0
+    #: ``time.monotonic()`` when the last read returned a frame. None until
+    #: the first successful read, and again whenever the capture is
+    #: replaced or closed: neither has a read history to measure from.
+    last_read_at: float | None = None
 
 
 class PersistentCapturePool:
@@ -133,8 +146,9 @@ class PersistentCapturePool:
     def get_jpeg(self, camera_id: int, url: str) -> Optional[bytes]:
         """Grab the latest frame from ``camera_id`` (opening/reusing a
         persistent capture for ``url``) and return JPEG bytes, or None on
-        failure. Reopens the capture transparently if the URL changed or
-        a read fails."""
+        failure. Reopens the capture transparently if the URL changed, a
+        read fails, or the previous read is too long ago for the drain to
+        reach the live edge."""
         entry = self._entry(camera_id)
         with entry.lock:
             # (Re)open if we have no capture or the URL changed (e.g. a
@@ -143,6 +157,23 @@ class PersistentCapturePool:
                 self._open_locked(entry, url)
             if entry.capture is None:
                 return None
+
+            # A persistent capture queues every frame that arrives between
+            # reads. The bounded drain below clears a few seconds of that
+            # backlog, after which it hands back whatever frame it stopped
+            # on — minutes old after a minutes-long gap. Reopening costs one
+            # reconnect, which a caller polling every few minutes does not
+            # notice, so a gap the drain cannot cover reopens rather than
+            # drains. A failed reopen returns None: the old capture is gone
+            # and falling back to it would return the stale frame this
+            # exists to avoid.
+            if (
+                entry.last_read_at is not None
+                and time.monotonic() - entry.last_read_at > DRAIN_COVERAGE_SECONDS
+            ):
+                self._open_locked(entry, url)
+                if entry.capture is None:
+                    return None
 
             frame = self._read_locked(entry)
             if frame is None:
@@ -154,22 +185,48 @@ class PersistentCapturePool:
                 frame = self._read_locked(entry)
             if frame is None:
                 entry.consecutive_failures += 1
+                # The capture we failed to read is still open and has no
+                # timestamp, so the gap check above cannot see it: the
+                # next call would drain its by-then huge backlog and
+                # return a stale frame. Close it here (under this lock,
+                # never via the locking public release()) so the next
+                # call opens once and starts at the live edge.
+                self._close_locked(entry)
                 return None
 
             entry.consecutive_failures = 0
+            # The read emptied the queue up to the live edge, so the next
+            # call's backlog is measured from here. Only a successful read
+            # counts: a failure closes the capture above, so there is no
+            # backlog left to age.
+            entry.last_read_at = time.monotonic()
             try:
                 return self._encode(frame, self._jpeg_quality)
             except Exception:
                 return None
 
+    def _close_locked(self, entry: _CameraEntry) -> None:
+        # Caller holds entry.lock. The public release() takes that lock,
+        # so it cannot be called from here.
+        # Forget the read history with the capture: a capture that is not
+        # open never read a frame, and a stale timestamp would make the
+        # next call reopen a capture it has just rebuilt.
+        entry.last_read_at = None
+        cap = entry.capture
+        entry.capture = None
+        entry.url = None
+        if cap is None:
+            return
+        try:
+            cap.release()
+        except Exception:
+            pass
+
     def _open_locked(self, entry: _CameraEntry, url: str) -> None:
         # Caller holds entry.lock.
-        if entry.capture is not None:
-            try:
-                entry.capture.release()
-            except Exception:
-                pass
-            entry.capture = None
+        # A capture we are about to build has no queue; the previous
+        # capture's read history must not trigger another reopen later.
+        self._close_locked(entry)
         try:
             cap = self._factory(url)
         except Exception:
@@ -237,23 +294,11 @@ class PersistentCapturePool:
         loop stops)."""
         entry = self._entry(camera_id)
         with entry.lock:
-            if entry.capture is not None:
-                try:
-                    entry.capture.release()
-                except Exception:
-                    pass
-                entry.capture = None
-                entry.url = None
+            self._close_locked(entry)
 
     def release_all(self) -> None:
         with self._dict_lock:
             entries = list(self._cameras.values())
         for entry in entries:
             with entry.lock:
-                if entry.capture is not None:
-                    try:
-                        entry.capture.release()
-                    except Exception:
-                        pass
-                    entry.capture = None
-                    entry.url = None
+                self._close_locked(entry)

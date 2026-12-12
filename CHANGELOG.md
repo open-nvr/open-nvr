@@ -6,6 +6,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Snapshots after a long gap are live, not minutes old (#796).** A camera
+  polled only every few minutes queues every frame that arrived while nobody
+  read it. The drain to the live edge is capped at 150 grabs after the first
+  (151 in one call), i.e. 6 s of video at the assumed 25 fps, so a 150 s gap
+  could still return a frame about 144 s old. A gap longer than that coverage
+  now reopens the capture before reading; shorter gaps keep draining. The 6 s
+  cutoff is a fixed estimate: above 25 fps, or with slow queued grabs, the
+  same 151 grabs cover less video and lag can accumulate over repeated polls.
+
 ## [0.1.13] — 2026-12-11
 
 Access control, security fixes, and apps that pay their way. Every page and route now follows a permission: live view, playback, clip download, alarms, search, settings, apps and the rest each have their own, a user can hold several roles and per-user exceptions, and camera access can be given by a non-superuser, grouped, time-limited, or made to need a second person's approval for footage; an access report shows who can see what. Nine security advisories are fixed, among them the password-reset link, which is now built only on `PUBLIC_HOSTNAME` or the saved Site address (**on upgrade, a site with mail configured and no `PUBLIC_HOSTNAME` sends no reset mail until an administrator saves the Site address**). Workflows start on more than app alerts, can be tried on recent events, and gain Telegram, Home Assistant and the remaining actions. Paid apps have licences and 14-day trials and update without an OpenNVR release. Drones and ROVs report position over MAVLink, with tracks, geotagged detections and mission reports; a ROS 2 bridge joins them. The detector passes each frame on at once, Qualcomm boards can decode video in hardware (opt-in), playback shows detection boxes, and the NVR has its own Prometheus metrics. Adapter pins at `0.1.13` (adds the `sface` face adapter, which may be used commercially). App SDK 0.17.0 (`sdk-v0.17.0`).
