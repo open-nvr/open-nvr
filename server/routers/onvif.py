@@ -23,6 +23,7 @@ HTTP Digest is more compatible with Hikvision and similar devices.
 
 import asyncio
 import contextlib
+import functools
 import ipaddress
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -75,11 +76,19 @@ def _assert_ip_in_camera_lan(ip: str, db: Session) -> None:
     * **Subnet** — when the operator has configured Camera LAN subnet(s),
       require the target to be inside one of them (the same restriction
       ``/discover`` already enforces on its scan ranges).
+    * **Never the stack itself** — loopback and cloud-metadata addresses are
+      always refused, and so are the Docker networks core sits on unless
+      the operator lists one as a Camera LAN subnet (simulated cameras):
+      otherwise any signed-in user could make core knock on its own
+      services and read back what they answer.
     """
     try:
         target = ipaddress.ip_address(ip)
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Invalid IP address: {ip!r}")
+
+    if target.is_loopback or target.is_unspecified or target in _METADATA_ADDRESSES:
+        raise HTTPException(status_code=403, detail=_NOT_A_CAMERA)
 
     if not _host_is_internal(ip):
         raise HTTPException(
@@ -105,6 +114,64 @@ def _assert_ip_in_camera_lan(ip: str, db: Session) -> None:
                 f"({', '.join(configured)})."
             ),
         )
+    if any(target in net for net in _own_container_networks()):
+        raise HTTPException(status_code=403, detail=_NOT_A_CAMERA)
+
+
+_NOT_A_CAMERA = ("That address belongs to OpenNVR itself, not a camera. If cameras "
+                 "really live there, add the subnet under Camera LAN settings.")
+
+#: Cloud instance-metadata services (AWS/GCP/Azure, AWS IPv6).
+_METADATA_ADDRESSES = frozenset({ipaddress.ip_address("169.254.169.254"),
+                                 ipaddress.ip_address("fd00:ec2::254")})
+
+
+@functools.lru_cache(maxsize=1)
+def _own_container_networks() -> tuple:
+    """The networks core's own interfaces sit on, when core runs in a
+    container: there they are the Docker networks of the stack, never the
+    camera LAN (core is always on a bridge; only the LAN prober uses host
+    networking). Outside a container (a developer running core on the
+    host) the interfaces are the real LAN, so nothing is returned."""
+    import os
+
+    if not os.path.exists("/.dockerenv"):
+        return ()
+    try:
+        import socket
+
+        import psutil
+    except ImportError:
+        return ()
+    nets = []
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            if a.family not in (socket.AF_INET, socket.AF_INET6) or not a.netmask:
+                continue
+            try:
+                net = ipaddress.ip_network(f"{a.address.split('%')[0]}/{a.netmask}", strict=False)
+            except ValueError:
+                continue
+            if not net.is_loopback and not net.is_link_local:
+                nets.append(net)
+    return tuple(nets)
+
+
+def _device_error(ip: str, e: Exception) -> HTTPException:
+    """What the caller is told when talking to the device failed: the kind
+    of failure, never the library's message (it can carry what the device,
+    or whatever really answers at that address, sent back)."""
+    main_logger.info("ONVIF request to %s failed: %s: %s", ip, type(e).__name__, e)
+    if isinstance(e, TimeoutError):
+        detail = "The device did not answer in time."
+    elif isinstance(e, ConnectionRefusedError):
+        detail = "The device refused the connection on that port."
+    elif isinstance(e, OSError):
+        detail = "The device could not be reached."
+    else:
+        detail = ("The device did not answer as an ONVIF camera. Check the address, "
+                  "port, user name and password.")
+    return HTTPException(status_code=502, detail=detail)
 
 
 # ── Per-camera authorization for the IP-keyed routes ───────────────────
@@ -150,7 +217,17 @@ def _authorize_camera_ip(db: Session, user, ip: str, *, action: str) -> None:
     )
     if not registered:
         if action == "view":
-            return                       # onboarding a device nobody owns yet
+            # Onboarding a device nobody owns yet probes an arbitrary LAN
+            # address: that is discovery, so it needs onvif.discover.
+            from core.permissions import user_has_permission
+
+            if user_has_permission(user, "onvif.discover"):
+                return
+            raise HTTPException(
+                status_code=403,
+                detail="Probing a device that is not a camera here needs the "
+                       "onvif.discover permission.",
+            )
         raise HTTPException(
             status_code=403,
             detail=f"No registered camera at {ip}; add it first to control it.",
@@ -422,7 +499,7 @@ async def connect_device(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
     _mark_added_channels(db, current_user, result.get("channels") or [])
     return result
 
@@ -500,7 +577,7 @@ async def camera_profiles(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
 
 
 @router.get("/camera/{ip}/stream-uri")
@@ -530,7 +607,7 @@ async def camera_stream_uri(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
 
 
 def _audit_ptz(db, request, user, ip: str, action: str, details: dict) -> None:
@@ -577,7 +654,7 @@ async def camera_ptz_move(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
 
 
 @router.post("/camera/{ip}/ptz/stop")
@@ -600,7 +677,7 @@ async def camera_ptz_stop(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
 
 
 @router.get("/camera/{ip}/time")
@@ -619,7 +696,7 @@ async def camera_get_time(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
 
 
 @router.post("/camera/{ip}/time/sync")
@@ -639,7 +716,7 @@ async def camera_sync_time(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
 
 
 @router.post("/camera/{ip}/ptz/preset")
@@ -685,4 +762,4 @@ async def camera_ptz_preset(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _device_error(ip, e) from e
