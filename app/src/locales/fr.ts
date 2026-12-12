@@ -354,6 +354,7 @@ export const translations: TranslationCatalog = {
   'authSettings.redirectUri': 'URI de redirection à enregistrer chez le fournisseur',
   'authSettings.autoCreate': 'Créer un compte à la première connexion',
   'authSettings.defaultRole': 'Rôle des nouveaux comptes',
+  'authSettings.defaultRoleNone': 'viewer (si aucune correspondance de rôle)',
   'authSettings.roleClaim': 'Claim portant les groupes / rôles',
   'authSettings.superuserValues': 'Valeurs qui font un superutilisateur',
   'authSettings.roleMap': 'Correspondance des rôles',

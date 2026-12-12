@@ -218,7 +218,7 @@ function OidcSection() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label={t('authSettings.defaultRole')}>
             <Select value={cfg.default_role_id ?? ''} onChange={(e) => set({ default_role_id: e.target.value ? Number(e.target.value) : null })}>
-              <option value="">—</option>
+              <option value="">{t('authSettings.defaultRoleNone')}</option>
               {cfg.roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </Select>
           </Field>

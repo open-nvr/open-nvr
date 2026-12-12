@@ -354,6 +354,7 @@ export const translations: TranslationCatalog = {
   'authSettings.redirectUri': 'Redirect URI to register with the provider',
   'authSettings.autoCreate': 'Create an account on first sign-in',
   'authSettings.defaultRole': 'Role for new accounts',
+  'authSettings.defaultRoleNone': 'viewer (when no role mapping matches)',
   'authSettings.roleClaim': 'Claim that carries groups / roles',
   'authSettings.superuserValues': 'Values that make a superuser',
   'authSettings.roleMap': 'Role map',

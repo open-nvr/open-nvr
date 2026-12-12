@@ -86,6 +86,8 @@ type UserForm = {
 type Role = {
   id: number
   name: string
+  // Set for the built-in roles; a rename keeps it.
+  key?: string | null
   description?: string
 }
 
@@ -125,7 +127,15 @@ export function UsersManager() {
   const [camsUser, setCamsUser] = useState<User | null>(null)
   const [expiryUser, setExpiryUser] = useState<User | null>(null)
 
-  const [form, setForm] = useState<UserForm>({ username: '', email: '', password: '', role_id: 1, first_name: '', last_name: '', is_superuser: false })
+  // A new account starts on the built-in read-only role. Role ids are not
+  // fixed (id 1 is the admin role on every install), so look it up by its
+  // built-in key (a rename keeps the key), by name on a site without keys.
+  const blankForm = (list: Role[]): UserForm => ({
+    username: '', email: '', password: '',
+    role_id: (list.find((r) => r.key === 'viewer') ?? list.find((r) => r.name === 'viewer'))?.id ?? 0,
+    first_name: '', last_name: '', is_superuser: false,
+  })
+  const [form, setForm] = useState<UserForm>(() => blankForm([]))
   // TOTP code for the MFA-gated writes inside the create/edit dialogs
   // (creating a superuser, promoting or demoting one).
   const [formMfaCode, setFormMfaCode] = useState('')
@@ -154,7 +164,9 @@ export function UsersManager() {
   setTotal(data.total ?? 0)
   // Load roles for dropdown
   const rolesRes = await apiService.getRoles()
-  setRoles((rolesRes.data && (rolesRes.data as any).roles) ? (rolesRes.data as any).roles : (Array.isArray(rolesRes.data) ? rolesRes.data : []))
+  const loadedRoles = (rolesRes.data && (rolesRes.data as any).roles) ? (rolesRes.data as any).roles : (Array.isArray(rolesRes.data) ? rolesRes.data : [])
+  setRoles(loadedRoles)
+  setForm((f) => (f.role_id ? f : { ...f, role_id: blankForm(loadedRoles).role_id }))
       } catch (e: any) {
         setError(extractApiError(e, 'Failed to load users'))
       } finally {
@@ -163,7 +175,7 @@ export function UsersManager() {
     })()
   }, [canAdmin, skip, limit, isActiveView, q])
 
-  const resetForm = () => { setForm({ username: '', email: '', password: '', role_id: 1, first_name: '', last_name: '', is_superuser: false }); setFormMfaCode('') }
+  const resetForm = () => { setForm(blankForm(roles)); setFormMfaCode('') }
 
   const onCreate = async (e: React.FormEvent) => {
     e.preventDefault()
