@@ -439,6 +439,145 @@ def _scope_per_camera_config(manifest: dict, config: dict,
     return out
 
 
+#: What a non-superuser is shown in place of a stored secret. A secret is
+#: write-only for them, ``apps.manage`` holders included: they may set a new
+#: value, and a mask saved back keeps the stored one (:func:`_restore_masked`).
+SECRET_MASK = "********"
+#: Config keys, at any depth, whose string values are treated as secrets
+#: even when the manifest does not say so (a bot token inside a channel
+#: list, an MQTT password, a webhook key).
+_SECRET_KEY_RE = re.compile(
+    r"(token|password|passwd|passphrase|secret|api[_-]?key|private[_-]?key|credential|authorization)", re.I)
+
+
+def _secret_param_names(manifest: dict) -> set[str]:
+    """Params the manifest marks secret (``secret: true``, or a
+    ``password`` / ``secret`` type)."""
+    out: set[str] = set()
+    for param in manifest.get("params") or []:
+        if not (isinstance(param, dict) and param.get("name")):
+            continue
+        if param.get("secret") is True or str(param.get("type") or "").lower() in ("password", "secret"):
+            out.add(str(param["name"]))
+    return out
+
+
+def _redact_value(value: Any, secret: bool = False) -> Any:
+    if isinstance(value, dict):
+        return {k: _redact_value(v, secret or bool(_SECRET_KEY_RE.search(str(k))))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(v, secret) for v in value]
+    if secret and isinstance(value, str) and value:
+        return SECRET_MASK
+    return value
+
+
+def _redact_config(manifest: dict, config: dict) -> dict:
+    """``config`` with every secret string replaced by :data:`SECRET_MASK`.
+
+    Site-wide settings are shown read-only to users who are not
+    superusers; the secrets among them (an alert channel's bot token, a
+    relay's password) are not theirs to read."""
+    secret_names = _secret_param_names(manifest)
+    return {k: _redact_value(v, k in secret_names or bool(_SECRET_KEY_RE.search(str(k))))
+            for k, v in (config or {}).items()}
+
+
+def _restore_masked(manifest: dict, stored: dict, incoming: dict) -> dict:
+    """``incoming`` with every :data:`SECRET_MASK` put back to the stored
+    value at the same place. The mask is what a reader was shown, never a
+    value to keep: whoever saves a form holding one (any caller, any
+    permission) leaves that secret as it was. A mask with nothing stored
+    behind it becomes an empty string."""
+    secret_names = _secret_param_names(manifest)
+
+    def walk(new: Any, old: Any, secret: bool) -> Any:
+        if isinstance(new, dict):
+            old = old if isinstance(old, dict) else {}
+            return {k: walk(v, old.get(k), secret or bool(_SECRET_KEY_RE.search(str(k))))
+                    for k, v in new.items()}
+        if isinstance(new, list):
+            old = old if isinstance(old, list) else []
+            return [walk(v, old[i] if i < len(old) else None, secret)
+                    for i, v in enumerate(new)]
+        if secret and new == SECRET_MASK:
+            return old if isinstance(old, str) else ""
+        return new
+
+    stored = stored or {}
+    return {k: walk(v, stored.get(k), k in secret_names or bool(_SECRET_KEY_RE.search(str(k))))
+            for k, v in (incoming or {}).items()}
+
+
+def _config_view(principal: Any, row: InstalledApp, db: Session,
+                 visible: Any = None) -> dict:
+    """The config of ``row`` as ``principal`` may read it.
+
+    * the site key (``None``): all of it, as platform components need;
+    * an app key: its own app's, trimmed to the cameras picked for it,
+      and nothing of any other app's;
+    * a superuser: all of it;
+    * any other user: trimmed to the cameras they can see, secrets masked.
+
+    ``visible`` is a callable returning the user's visible camera ids,
+    so a listing works it out once."""
+    config = row.config_json or {}
+    manifest = row.manifest_json or {}
+    if principal is None:
+        return config
+    if isinstance(principal, AppPrincipal):
+        if principal.app_id != row.id:
+            return {}
+        from services.skill_assignments import picked_camera_ids as _picked
+
+        return _scope_per_camera_config(manifest, config, _picked(db, row.id))
+    if getattr(principal, "is_superuser", None) is True:
+        return config
+    if isinstance(principal, User):
+        if visible is None:
+            from services.camera_scope import visible_camera_ids
+
+            scope = visible_camera_ids(db, principal)
+        else:
+            scope = visible()
+        return _redact_config(manifest, _scope_per_camera_config(manifest, config, scope))
+    return {}
+
+
+def _serialize_for(principal: Any, row: InstalledApp, db: Session,
+                   visible: Any = None) -> dict[str, Any]:
+    """:func:`_serialize_app` with the config ``principal`` may read."""
+    item = _serialize_app(row)
+    item["config"] = _config_view(principal, row, db, visible)
+    return item
+
+
+def _keep_unseen_cameras(manifest: dict, stored: dict, incoming: dict,
+                         seen: set[int] | None) -> dict:
+    """``incoming`` with every ``per_camera`` entry for a camera outside
+    ``seen`` (None = unrestricted) put back to its stored value.
+
+    For an ``apps.manage`` holder who is not a superuser: they read the
+    config trimmed to the cameras they can see, so a camera missing from
+    their save is one they never saw, not one they emptied, and an entry
+    they send for such a camera is not theirs to set."""
+    if seen is None:
+        return incoming
+    from services.camera_scope import in_scope
+
+    out = dict(incoming)
+    for name in _per_camera_param_names(manifest):
+        if name not in out:
+            continue
+        new = out[name] if isinstance(out[name], dict) else {}
+        old = stored.get(name) if isinstance(stored.get(name), dict) else {}
+        kept = {k: v for k, v in new.items() if in_scope(seen, k)}
+        kept.update({k: v for k, v in old.items() if not in_scope(seen, k)})
+        out[name] = kept
+    return out
+
+
 def _merge_scoped_config(manifest: dict, stored: dict, incoming: dict,
                          manage_scope: set[int] | None) -> tuple[dict, list[str]]:
     """Apply a NON-superuser's ``incoming`` config on top of ``stored``.
@@ -459,11 +598,14 @@ def _merge_scoped_config(manifest: dict, stored: dict, incoming: dict,
     from services.camera_scope import in_scope
 
     per_camera = _per_camera_param_names(manifest)
+    # What the caller was shown of each site-wide setting: secrets masked
+    # (_redact_config). Sending that back unchanged is not a change.
+    shown = _redact_config(manifest, stored)
     merged = dict(stored)
     denied: list[str] = []
     for key in sorted(set(stored) | set(incoming)):
         if key not in per_camera:
-            if key in incoming and incoming[key] != stored.get(key):
+            if key in incoming and incoming[key] != stored.get(key)                     and incoming[key] != shown.get(key):
                 denied.append(f"'{key}' (site-wide setting)")
             continue
         if key not in incoming:
@@ -869,9 +1011,19 @@ async def list_apps(
         .group_by(SkillAssignment.consumer)
         .all()
     )
+    visible_cache: list = []
+
+    def _visible():
+        # The caller's visible cameras, worked out once for the listing.
+        if not visible_cache:
+            from services.camera_scope import visible_camera_ids
+
+            visible_cache.append(visible_camera_ids(db, principal))
+        return visible_cache[0]
+
     out = []
     for row in rows:
-        item = _serialize_app(row)
+        item = _serialize_for(principal, row, db, _visible)
         item["picked_cameras"] = int(picked_counts.get(f"{APP_CONSUMER_PREFIX}{row.id}", 0))
         out.append(item)
     return out
@@ -1219,7 +1371,7 @@ async def register_app(
         from core.background_tasks import spawn_background
 
         spawn_background(verify_soon(app_id), name=f"licence-verify-{app_id}")
-    out = _serialize_app(row)
+    out = _serialize_for(principal, row, db)
     out["registry"] = _registry_info()
     if issued_key is not None:
         # The only time the key exists in the clear. The SDK persists it.
@@ -1480,6 +1632,9 @@ async def get_app_config(
         config = _scope_per_camera_config(
             row.manifest_json or {}, config,
             visible_camera_ids(db, principal))
+        # Site-wide settings stay readable, their secrets do not, not even
+        # to apps.manage holders: they may set a secret, never read it back.
+        config = _redact_config(row.manifest_json or {}, config)
     elif isinstance(principal, AppPrincipal):
         # The app itself gets per-camera settings (zones, ROIs) only for
         # the cameras picked for it. Stored entries for other cameras stay
@@ -1637,6 +1792,9 @@ async def update_app_config(
     manifest = row.manifest_json or {}
     from core.permissions import user_has_permission
 
+    # A mask is what a reader was shown, not a value: whoever saves it
+    # back keeps the stored secret.
+    config = _restore_masked(manifest, row.config_json or {}, config)
     # Site-wide settings need apps.manage (RBAC P3); per-camera entries need
     # only the right to manage that camera.
     if not user_has_permission(current_user, "apps.manage"):
@@ -1651,6 +1809,11 @@ async def update_app_config(
                 detail=("Changing these needs the apps.manage permission: "
                         + ", ".join(denied)),
             )
+    elif getattr(current_user, "is_superuser", None) is not True:
+        from services.camera_scope import visible_camera_ids
+
+        config = _keep_unseen_cameras(manifest, row.config_json or {}, config,
+                                      visible_camera_ids(db, current_user))
     errors = validate_app_config(manifest, config)
     if errors:
         raise HTTPException(
@@ -1688,7 +1851,7 @@ async def update_app_config(
         entity_id=app_id,
         details={"config_keys": sorted(effective)},
     )
-    return _serialize_app(row)
+    return _serialize_for(current_user, row, db)
 
 
 @router.post("/{app_id}/actions/{action_name}")
