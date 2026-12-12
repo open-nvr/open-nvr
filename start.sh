@@ -2733,6 +2733,28 @@ with_retry() {
     done
 }
 
+# ── Post-up: nginx loads the checkout's config ──
+# nginx copies its site config in when its container starts
+# (nginx/15-opennvr-layout.sh). `compose up` leaves a running nginx alone
+# when its image and mounts are unchanged, which is every update: a new
+# nginx/opennvr.conf from a release or a `git pull` was never loaded until
+# something restarted the container. Render it again in place and reload.
+# If the new config fails `nginx -t`, nothing is reloaded and the running
+# nginx keeps serving what it had. Never fatal: a running site stays up.
+refresh_nginx_config() {
+    local args="$1" cid
+    cid=$(docker compose $args ps -q nginx 2>/dev/null | head -n 1)
+    [ -n "$cid" ] || return 0
+    [ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null)" = true ] || return 0
+    docker exec "$cid" sh /opt/opennvr-nginx/15-opennvr-layout.sh >/dev/null 2>&1 || true
+    if docker exec "$cid" nginx -t >/dev/null 2>&1 && docker exec "$cid" nginx -s reload >/dev/null 2>&1; then
+        return 0
+    fi
+    echo -e "  ${YELLOW}! nginx did not take the new config (nginx -t or reload failed); it keeps the one it had.${NC}" >&2
+    echo -e "  ${GRAY}  docker compose restart nginx shows why.${NC}" >&2
+    return 0
+}
+
 run_up() {
     if [ ! -f ".env" ]; then
         echo -e "${RED}  No .env found. Run ./start.sh (no arguments) to set up.${NC}"
@@ -2774,6 +2796,7 @@ run_up() {
     run_step "Starting OpenNVR"
     with_retry "Starting OpenNVR" docker compose $ARGS up -d $up_flags
     ensure_compose_networks "$ARGS"
+    refresh_nginx_config "$ARGS"
     run_step ""
     echo ""
     print_security_posture
@@ -2855,6 +2878,7 @@ run_build() {
     run_step "Starting OpenNVR"
     with_retry "Starting OpenNVR" docker compose $ARGS up -d --remove-orphans
     ensure_compose_networks "$ARGS"
+    refresh_nginx_config "$ARGS"
     run_step ""
     echo ""
     print_security_posture

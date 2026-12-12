@@ -1166,6 +1166,27 @@ function Invoke-WithRetry([string]$What, [scriptblock]$Command) {
     }
 }
 
+# nginx copies its site config in when its container starts
+# (nginx/15-opennvr-layout.sh). `compose up` leaves a running nginx alone
+# when its image and mounts are unchanged, which is every update: a new
+# nginx/opennvr.conf from a release or a `git pull` was never loaded until
+# something restarted the container. Render it again in place and reload.
+# If the new config fails `nginx -t`, nothing is reloaded and the running
+# nginx keeps serving what it had. Never fatal: a running site stays up.
+function Update-NginxConfig([string[]]$ComposeArgs) {
+    $cid = @(docker compose @ComposeArgs ps -q nginx 2>$null) | Select-Object -First 1
+    if (-not $cid) { return }
+    if ((docker inspect -f '{{.State.Running}}' $cid 2>$null) -ne "true") { return }
+    docker exec $cid sh /opt/opennvr-nginx/15-opennvr-layout.sh *> $null
+    docker exec $cid nginx -t *> $null
+    if ($LASTEXITCODE -eq 0) {
+        docker exec $cid nginx -s reload *> $null
+        if ($LASTEXITCODE -eq 0) { return }
+    }
+    Write-Color "  ! nginx did not take the new config (nginx -t or reload failed); it keeps the one it had." Yellow
+    Write-Color "    docker compose restart nginx shows why." Gray
+}
+
 function Invoke-Up {
     if (-not (Test-Path ".env")) {
         Write-Color "  No .env found. Run .\start.ps1 (no arguments) to set up." Red
@@ -1194,6 +1215,7 @@ function Invoke-Up {
     if ($env:UP_BUILD -eq "1") { $upFlags += "--build" }
     Invoke-WithRetry 'Starting OpenNVR' { docker compose @ca up -d @upFlags }
     if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE; Show-FailureReport 'Starting OpenNVR' $rc; exit $rc }
+    Update-NginxConfig -ComposeArgs $ca
     $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
     if ($script:CoreReady) { Test-EdgeReachable }
@@ -1225,6 +1247,7 @@ function Invoke-Build {
     Invoke-PullMissingImages -ComposeArgs $ca
     Invoke-WithRetry 'Building images' { docker compose @ca build }
     Invoke-WithRetry 'Starting OpenNVR' { docker compose @ca up -d --remove-orphans }
+    Update-NginxConfig -ComposeArgs $ca
     $script:CoreReady = $true
     Show-FirstTimeSetupToken -ComposeArgs $ca
     if ($script:CoreReady) { Test-EdgeReachable }
