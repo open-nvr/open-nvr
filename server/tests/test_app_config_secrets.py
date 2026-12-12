@@ -225,14 +225,16 @@ def _give_apps_manage(SessionLocal, user):
         s.commit()
 
 
-def test_a_holder_of_apps_manage_reads_and_keeps_the_secrets_they_may_set(env):
+def test_a_holder_of_apps_manage_sets_secrets_but_never_reads_them(env):
     """apps.manage lets a user who is not a superuser set every site-wide
-    setting, so they read them unmasked, and saving the form keeps them."""
+    setting. Secrets stay write-only for them: they are shown masks, saving
+    the form keeps the stored values, and a new value they type is stored."""
     tc, current, admin, guard, yard, SessionLocal = env
     _give_apps_manage(SessionLocal, guard)
     shown = tc.get("/apps/alert-notifier/config").json()["config"]
-    assert shown["channels"][0]["bot_token"] == BOT_TOKEN
-    assert shown["relay_login"] == "hunter2"
+    _assert_masked(shown)
+    _assert_masked(_listed(tc, "alert-notifier")["config"])
+    assert BOT_TOKEN not in tc.get("/apps").text
     r = tc.put("/apps/alert-notifier/config", json=dict(shown, max_per_hour=10))
     assert r.status_code == 200, r.text
     with SessionLocal() as s:
@@ -272,3 +274,32 @@ def test_restoring_a_mask_with_nothing_stored_leaves_it_empty():
         {"password": apps_router.SECRET_MASK, "api_key": apps_router.SECRET_MASK,
          "name": apps_router.SECRET_MASK})
     assert out == {"password": "p", "api_key": "", "name": apps_router.SECRET_MASK}
+
+
+def test_an_apps_manage_save_keeps_the_zones_of_cameras_they_cannot_see(env):
+    """An apps.manage holder reads per-camera entries only for cameras they
+    can see. Their save must not erase, or set, another camera's entry."""
+    tc, current, admin, guard, yard, SessionLocal = env
+    with SessionLocal() as s:
+        gate = Camera(name="Gate", ip_address="10.0.0.3", owner_id=admin.id)
+        s.add(gate)
+        s.flush()
+        gate_key = f"cam{gate.id}"
+        row = s.get(InstalledApp, "alert-notifier")
+        row.config_json = dict(row.config_json,
+                               zones=dict(row.config_json["zones"], **{gate_key: [[5, 5], [6, 5], [6, 6]]}))
+        s.commit()
+    _give_apps_manage(SessionLocal, guard)
+    shown = tc.get("/apps/alert-notifier/config").json()["config"]
+    assert set(shown["zones"]) == {yard}
+    assert gate_key not in _listed(tc, "alert-notifier")["config"]["zones"]
+    tri = [[0, 0], [3, 0], [3, 3]]
+    r = tc.put("/apps/alert-notifier/config", json=dict(shown, zones={yard: tri}))
+    assert r.status_code == 200, r.text
+    r = tc.put("/apps/alert-notifier/config",
+               json=dict(shown, zones={yard: tri, gate_key: [[9, 9], [8, 9], [8, 8]]}))
+    assert r.status_code == 200, r.text
+    with SessionLocal() as s:
+        zones = s.get(InstalledApp, "alert-notifier").config_json["zones"]
+    assert zones == {yard: tri, gate_key: [[5, 5], [6, 5], [6, 6]]}
+

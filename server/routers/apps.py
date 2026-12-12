@@ -439,8 +439,9 @@ def _scope_per_camera_config(manifest: dict, config: dict,
     return out
 
 
-#: What a user who may not change an app's site-wide settings is shown in
-#: place of a stored secret.
+#: What a non-superuser is shown in place of a stored secret. A secret is
+#: write-only for them, ``apps.manage`` holders included: they may set a new
+#: value, and a mask saved back keeps the stored one (:func:`_restore_masked`).
 SECRET_MASK = "********"
 #: Config keys, at any depth, whose string values are treated as secrets
 #: even when the manifest does not say so (a bot token inside a channel
@@ -516,8 +517,7 @@ def _config_view(principal: Any, row: InstalledApp, db: Session,
     * the site key (``None``): all of it, as platform components need;
     * an app key: its own app's, trimmed to the cameras picked for it,
       and nothing of any other app's;
-    * a superuser, or a user holding ``apps.manage`` (who may set every
-      one of these settings): all of it;
+    * a superuser: all of it;
     * any other user: trimmed to the cameras they can see, secrets masked.
 
     ``visible`` is a callable returning the user's visible camera ids,
@@ -535,10 +535,6 @@ def _config_view(principal: Any, row: InstalledApp, db: Session,
     if getattr(principal, "is_superuser", None) is True:
         return config
     if isinstance(principal, User):
-        from core.permissions import user_has_permission
-
-        if user_has_permission(principal, "apps.manage"):
-            return config
         if visible is None:
             from services.camera_scope import visible_camera_ids
 
@@ -555,6 +551,31 @@ def _serialize_for(principal: Any, row: InstalledApp, db: Session,
     item = _serialize_app(row)
     item["config"] = _config_view(principal, row, db, visible)
     return item
+
+
+def _keep_unseen_cameras(manifest: dict, stored: dict, incoming: dict,
+                         seen: set[int] | None) -> dict:
+    """``incoming`` with every ``per_camera`` entry for a camera outside
+    ``seen`` (None = unrestricted) put back to its stored value.
+
+    For an ``apps.manage`` holder who is not a superuser: they read the
+    config trimmed to the cameras they can see, so a camera missing from
+    their save is one they never saw, not one they emptied, and an entry
+    they send for such a camera is not theirs to set."""
+    if seen is None:
+        return incoming
+    from services.camera_scope import in_scope
+
+    out = dict(incoming)
+    for name in _per_camera_param_names(manifest):
+        if name not in out:
+            continue
+        new = out[name] if isinstance(out[name], dict) else {}
+        old = stored.get(name) if isinstance(stored.get(name), dict) else {}
+        kept = {k: v for k, v in new.items() if in_scope(seen, k)}
+        kept.update({k: v for k, v in old.items() if not in_scope(seen, k)})
+        out[name] = kept
+    return out
 
 
 def _merge_scoped_config(manifest: dict, stored: dict, incoming: dict,
@@ -1637,12 +1658,9 @@ async def get_app_config(
         config = _scope_per_camera_config(
             row.manifest_json or {}, config,
             visible_camera_ids(db, principal))
-        # Site-wide settings stay readable; their secrets only to someone
-        # who may set them (apps.manage).
-        from core.permissions import user_has_permission
-
-        if not user_has_permission(principal, "apps.manage"):
-            config = _redact_config(row.manifest_json or {}, config)
+        # Site-wide settings stay readable, their secrets do not, not even
+        # to apps.manage holders: they may set a secret, never read it back.
+        config = _redact_config(row.manifest_json or {}, config)
     elif isinstance(principal, AppPrincipal):
         # The app itself gets per-camera settings (zones, ROIs) only for
         # the cameras picked for it. Stored entries for other cameras stay
@@ -1817,6 +1835,11 @@ async def update_app_config(
                 detail=("Changing these needs the apps.manage permission: "
                         + ", ".join(denied)),
             )
+    elif getattr(current_user, "is_superuser", None) is not True:
+        from services.camera_scope import visible_camera_ids
+
+        config = _keep_unseen_cameras(manifest, row.config_json or {}, config,
+                                      visible_camera_ids(db, current_user))
     errors = validate_app_config(manifest, config)
     if errors:
         raise HTTPException(
