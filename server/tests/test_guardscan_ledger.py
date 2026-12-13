@@ -248,6 +248,14 @@ def _report(db, **kw):
     return asyncio.run(compliance_report(current_user=_Super(), db=db, **kw))
 
 
+def _recent_day() -> datetime:
+    """Midnight UTC ten days ago: inside every report window these tests
+    ask for, whatever day they run on. (A fixed date fell out of the
+    90-day window three months after it was written.)"""
+    now = datetime.now(UTC)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=10)
+
+
 def _screened(db, *, at, verdict="compliant", missing=None, cam=3):
     """One screening in the ledger, at a given instant."""
     import json
@@ -305,7 +313,7 @@ def test_the_hour_of_day_is_the_operators_hour_not_utc(db):
     fact, and "closing" is a local idea. Reporting 18:30 IST as 13:00
     would point a manager at the wrong shift."""
     # 13:00 UTC is 18:30 in Delhi (+05:30).
-    _screened(db, at=datetime(2026, 9, 13, 13, 0, tzinfo=UTC))
+    _screened(db, at=_recent_day().replace(hour=13))
 
     utc = _report(db, days=90, period="day", camera_id=None,
                   tz_offset_minutes=0)["hours"]
@@ -320,7 +328,7 @@ def test_the_hour_of_day_is_the_operators_hour_not_utc(db):
 
 def test_only_the_hours_that_saw_somebody_are_reported(db):
     """Twenty-four rows, twenty of them zero, hide the four that matter."""
-    day = datetime(2026, 9, 13, tzinfo=UTC)
+    day = _recent_day()
     _screened(db, at=day.replace(hour=9))
     _screened(db, at=day.replace(hour=9), verdict="partial", missing=["Back"])
     _screened(db, at=day.replace(hour=17))
