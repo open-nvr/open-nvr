@@ -58,7 +58,7 @@ export const translations: TranslationCatalog = {
   'catalog.noParameters': 'Cette application ne déclare aucun paramètre configurable.',
   'catalog.adminOnly': 'administrateur uniquement',
   'catalog.thirdParty': 'tierce partie',
-  'catalog.description': 'Applications basées sur le SDK OpenNVR. Activez, configurez et surveillez les applications installées, ou parcourez l’index pour en installer d’autres — chaque fiche vérifie ses tâches IA auprès des adaptateurs KAI-C et de la détection Tier-0.',
+  'catalog.description': 'Gérez les applications installées sur ce système et trouvez-en d’autres à installer.',
   'catalog.registryUnavailable': 'Registre des applications indisponible', 'catalog.indexUnavailable': 'Index des applications indisponible', 'catalog.loadRegistry': 'Impossible de charger le registre des applications.', 'catalog.loadIndex': 'Impossible de charger la liste des applications disponibles. Les applications déjà installées ne sont pas affectées.', 'catalog.feedback': 'Vos retours contribuent à améliorer ce catalogue', 'catalog.missingBroken': 'Signalez ce qui manque ou ce qui ne fonctionne pas à',
   'catalog.contributeNext': 'notamment ce que l’application devrait faire ensuite', 'catalog.orSend': 'ou envoyez vous-même l’amélioration — les applications sont une entrée dans un index organisé et la PR se fait en cinq étapes :', 'catalog.howContribute': 'Comment contribuer à une application',
   'header.switchToDark': 'Passer en mode sombre',
