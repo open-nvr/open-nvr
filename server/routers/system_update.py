@@ -29,7 +29,7 @@ import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -67,6 +67,15 @@ class UpdatePolicy(BaseModel):
     apps_mode: Literal["", "off", "notify", "manual", "auto"] = ""
     apps_auto_scope: Literal["", "patch", "minor"] = ""
     app_modes: dict[str, Literal["off", "notify", "manual", "auto"]] = {}
+    #: A site that is not running a release (its folder or core image was
+    #: changed by hand). auto: with ``mode`` auto it is brought to the
+    #: release by itself after a notice of days, the release replacing what
+    #: is there; ask: it is left until someone says Update anyway.
+    off_release: Literal["auto", "ask"] = "auto"
+    #: Days of notice before that: from when the site was first found off
+    #: its release with an update waiting. An urgent release waits one day
+    #: at most. 0: at the next maintenance window.
+    off_release_days: int = Field(7, ge=0, le=90)
 
     @field_validator("app_modes")
     @classmethod
@@ -123,7 +132,11 @@ def _installed() -> tuple[str, str | None]:
 async def get_update_status(db: Session = Depends(get_db), current_user: User = Depends(_view)):
     version, commit = _installed()
     out = update_status.status(version, commit)
-    out["policy"] = _policy(db).model_dump()
+    policy = _policy(db)
+    out["policy"] = policy.model_dump()
+    offer = (out["available"] or {}).get("adopt")
+    if offer:
+        offer.update(update_status.off_release_plan(policy.model_dump(), version, out["runner"]))
     return out
 
 

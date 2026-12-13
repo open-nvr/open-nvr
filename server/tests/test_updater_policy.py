@@ -153,3 +153,61 @@ def test_an_update_needing_steps_is_kept_for_the_app(tmp_path, monkeypatch, sign
     assert (work / "candidate" / "release-manifest.json").is_file()
     assert not (work / "plan.env").exists()
     assert "Add NATS_APPS_TOKEN" in (work / "check.log").read_text()
+
+
+# ── a site that is not on a release ─────────────────────────────────
+
+
+def test_an_off_release_site_is_updated_after_its_notice():
+    """Found off its release with an update waiting: left for seven days
+    (one for an urgent release), then installed in the window like any
+    other, whatever this site's random delay would have been."""
+    OFF_RELEASE_NOTICE, OFF_RELEASE_NOTICE_URGENT = timedelta(days=7), timedelta(days=1)
+
+    since = datetime(2026, 10, 25, 2, 0, tzinfo=UTC)
+
+    def at(utc, **kw):
+        return due(kw.pop("policy", AUTO), kw.pop("candidate", None) or man(), "0.1.8", local_now=SUN_0300,
+                   utc_now=utc, first_seen=utc, seed="s", off_release_since=since)
+
+    ok, why = at(since + OFF_RELEASE_NOTICE - timedelta(minutes=1))
+    assert not ok and "not on a release: left until 2026-11-01 02:00 UTC" in why
+    assert at(since + OFF_RELEASE_NOTICE) == (True, "due")
+    assert not at(since + OFF_RELEASE_NOTICE_URGENT - timedelta(minutes=1), candidate=man(urgent=True))[0]
+    assert at(since + OFF_RELEASE_NOTICE_URGENT, candidate=man(urgent=True))[0]
+    # The policy sets the days; an urgent release never waits more than one.
+    two = Policy(mode="auto", off_release_days=2)
+    assert not at(since + timedelta(days=2, minutes=-1), policy=two)[0]
+    assert at(since + timedelta(days=2), policy=two)[0]
+    assert at(since, policy=Policy(mode="auto", off_release_days=0))[0]  # no notice: the next window
+    assert at(since, policy=Policy(mode="auto", off_release_days=0), candidate=man(urgent=True))[0]
+    long = Policy(mode="auto", off_release_days=30)
+    assert not at(since + timedelta(days=29), policy=long)[0]
+    assert at(since + OFF_RELEASE_NOTICE_URGENT, policy=long, candidate=man(urgent=True))[0]
+
+
+def test_an_off_release_site_keeps_the_other_rules():
+    since = datetime(2026, 10, 1, tzinfo=UTC)
+    now = datetime(2026, 11, 1, 2, 0, tzinfo=UTC)
+
+    def why(policy=AUTO, candidate=None, local=SUN_0300):
+        ok, said = due(policy, candidate or man(), "0.1.8", local_now=local, utc_now=now, first_seen=since,
+                       seed="s", off_release_since=since)
+        assert not ok
+        return said
+
+    assert "leaves it as it is" in why(Policy(mode="auto", off_release="ask"))
+    assert "not automatic" in why(Policy(mode="manual"))
+    assert "major update" in why(candidate=man("1.0.0"))
+    assert "maintenance window" in why(local=SUN_0300.replace(hour=12))
+
+
+def test_the_off_release_setting_is_read_from_the_policy_file():
+    assert Policy.from_env({}).off_release == "auto"  # nothing saved: the default
+    assert Policy.from_env({"OFF_RELEASE": "ask"}).off_release == "ask"
+    assert Policy.from_env({"OFF_RELEASE": "whatever"}).off_release == "auto"
+    assert Policy.from_env({}).off_release_days == 7
+    assert Policy.from_env({"OFF_RELEASE_DAYS": "3"}).off_release_days == 3
+    assert Policy.from_env({"OFF_RELEASE_DAYS": "0"}).off_release_days == 0
+    for bad in ("", "soon", "-1", "900"):
+        assert Policy.from_env({"OFF_RELEASE_DAYS": bad}).off_release_days == 7
