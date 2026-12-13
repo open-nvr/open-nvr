@@ -308,6 +308,31 @@ def test_cli_check_without_a_record_of_the_installed_release(tmp_path, monkeypat
     assert envfile.read_env(work / "plan.env")["ADOPTED"] == "1"  # the host skips the post-rollback verify
 
 
+def test_a_refused_check_says_what_update_anyway_would_replace(tmp_path, monkeypatch, signed, capsys):
+    """A site moved off its release by hand: the check still refuses, and
+    leaves the candidate and what --adopt would replace for the app's
+    Update anyway."""
+    old, new = signed(release("0.1.8", OLD_C, "aaa")), signed(release("0.1.9", NEW_C, "bbb"))
+    code, work = run_check(tmp_path, monkeypatch, {None: new, "0.1.8": old}, "--head", "3" * 40)
+    assert code == check.REFUSED and "can vouch for" in capsys.readouterr().out
+    assert not (work / "plan.env").exists()  # nothing an automatic install could act on
+    offer = json.loads((work / "adopt.json").read_text())
+    assert offer["version"] == "0.1.9" and "can vouch for" in offer["reason"]
+    assert "CORE_TAG=0.1.8 is replaced by the release's 0.1.9." in offer["replaces"]
+    assert (work / "candidate" / "release-manifest.json").read_bytes() == new[0]
+    # The next check that goes through clears it.
+    code, work = run_check(tmp_path, monkeypatch, {None: new, "0.1.8": old})
+    assert code == check.READY and not (work / "adopt.json").exists()
+
+
+def test_no_update_anyway_when_adopting_would_stop_too(tmp_path, monkeypatch, signed, capsys):
+    old = signed(release("0.1.8", OLD_C, "aaa"))
+    new = signed(release("0.1.9", NEW_C, "bbb", manual_steps=[{"id": "x", "text": "Add NATS_APPS_TOKEN"}]))
+    code, work = run_check(tmp_path, monkeypatch, {None: new, "0.1.8": old}, "--head", "3" * 40)
+    assert code == check.REFUSED and "Even with --adopt it would stop" in capsys.readouterr().out
+    assert not (work / "adopt.json").exists()
+
+
 def test_cli_check_from_a_bundle_needs_no_network(tmp_path, monkeypatch, signed):
     bundle = tmp_path / "bundle"
     source.save(bundle, *signed(release("0.1.9", NEW_C, "bbb")))

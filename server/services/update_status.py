@@ -86,6 +86,15 @@ def status(installed_version: str, installed_commit: str | None, *, now: datetim
         }
 
     check = _kv_last(STATE_DIR / "check.env")
+    # Refused only because the site is not on a release (a hand-moved folder,
+    # a core image that is not the release's): the check left what Update
+    # anyway (--adopt) would replace. None when the update can go in as usual.
+    if available:
+        adopt = _json(STATE_DIR / "adopt.json") if check.get("CODE") == "20" else {}
+        available["adopt"] = {
+            "reason": str(adopt.get("reason") or ""),
+            "replaces": [w for w in adopt.get("replaces") or [] if isinstance(w, str)],
+        } if adopt.get("version") == candidate["version"] else None
     message_file = STATE_DIR / "check.log"
     last_check = None
     if check:
@@ -293,12 +302,14 @@ def request_check(username: str) -> str:
     return rid
 
 
-def request_update(version: str, username: str) -> str:
-    """Ask the host runner to update to *version*; returns the request id."""
+def request_update(version: str, username: str, *, adopt: bool = False) -> str:
+    """Ask the host runner to update to *version*; returns the request id.
+    *adopt*: Update anyway, on a site that does not match a release (the
+    runner passes ``--adopt``)."""
     REQUEST_DIR.mkdir(parents=True, exist_ok=True)
     rid = uuid.uuid4().hex
     tmp = REQUEST_DIR / "request.env.tmp"
-    envfile.write_kv(tmp, {"ID": rid, "ACTION": "update", "TO": version,
+    envfile.write_kv(tmp, {"ID": rid, "ACTION": "update", "TO": version, "ADOPT": "1" if adopt else "0",
                            "REQUESTED_BY": _token(username),
                            "REQUESTED_AT": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")})
     tmp.replace(REQUEST_DIR / "request.env")  # the runner never sees half a file

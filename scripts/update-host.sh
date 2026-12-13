@@ -750,7 +750,13 @@ upd_queue() {
     if [ -n "$id" ] && [ "$id" != "$handled" ]; then
         # Marked first: a request is tried once, never in a loop.
         echo "$id" > "$UPD_DIR/last-request"
-        run_update --to "$(upd_kv "$req" TO)" --yes
+        # Update anyway (ADOPT=1): asked for in the app on a site that does
+        # not match a release; the release replaces what is there.
+        if [ "$(upd_kv "$req" ADOPT)" = 1 ]; then
+            run_update --to "$(upd_kv "$req" TO)" --yes --adopt
+        else
+            run_update --to "$(upd_kv "$req" TO)" --yes
+        fi
         return
     fi
     # Update now for one app, asked for in the app: tried once, like a release.

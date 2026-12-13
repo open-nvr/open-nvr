@@ -30,7 +30,7 @@ import os
 import re
 import sys
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -132,7 +132,7 @@ def cmd_check(a: argparse.Namespace) -> int:
 
 def _check(a: argparse.Namespace) -> int:
     work: Path = a.work
-    for stale in ("plan.json", "plan.env", "pins.env", "images.txt"):
+    for stale in ("plan.json", "plan.env", "pins.env", "images.txt", "adopt.json"):
         (work / stale).unlink(missing_ok=True)
     version = a.installed_version or installed_version()
     try:
@@ -170,6 +170,19 @@ def _check(a: argparse.Namespace) -> int:
             # Kept so the app can show the update and the steps it needs.
             source.save(work / "candidate", raw, sig)
             _note_seen(work, candidate.version)
+        if result.adoptable:
+            # Would --adopt get it installed? If so the app offers it as
+            # Update anyway, with what the release would replace here.
+            adopted = check.decide(replace(site, adopt=True), candidate)
+            if isinstance(adopted, check.Plan):
+                source.save(work / "candidate", raw, sig)
+                _note_seen(work, candidate.version)
+                (work / "adopt.json").write_text(json.dumps({
+                    "version": candidate.version, "reason": result.reason,
+                    "replaces": list(adopted.warnings),
+                }, indent=2) + "\n", encoding="utf-8")
+            else:
+                print(f"  - Even with --adopt it would stop: {adopted.reason}")
         return result.code
 
     source.save(work / "candidate", raw, sig)

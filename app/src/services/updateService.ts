@@ -59,7 +59,12 @@ export interface AppsUpdateStatus {
 
 export interface UpdateStatus {
   installed: { version: string; commit: string | null }
-  available: { version: string; notes_url: string | null; urgent: boolean; manual_steps: string[]; state_migrations: boolean } | null
+  available: {
+    version: string; notes_url: string | null; urgent: boolean; manual_steps: string[]; state_migrations: boolean
+    /** Set when the site does not match a release, so the update only goes in
+     *  with Update anyway: why, and what the release would replace here. */
+    adopt?: { reason: string; replaces: string[] } | null
+  } | null
   last_check: { at: string | null; result: 'available' | 'up_to_date' | 'refused' | 'needs_operator' | 'error'; message: string } | null
   run: { from: string | null; to: string | null; step: string; started: string | null; finished: string | null; in_progress: boolean; message?: string } | null
   history: Array<{ finished: string; from: string; to: string; result: string }>
@@ -77,7 +82,8 @@ export interface UpdateStatus {
 export const updateService = {
   getUpdateStatus: () => api.get('/api/v1/system/update'),
   setUpdatePolicy: (policy: UpdatePolicy) => api.put('/api/v1/system/update/policy', policy),
-  requestUpdate: (version: string) => api.post('/api/v1/system/update/request', { version }),
+  /** adopt: Update anyway, on a site that does not match a release. */
+  requestUpdate: (version: string, adopt = false) => api.post('/api/v1/system/update/request', { version, adopt }),
   cancelUpdateRequest: () => api.delete('/api/v1/system/update/request'),
   requestAppUpdate: (appId: string) => api.post(`/api/v1/system/update/apps/${encodeURIComponent(appId)}/request`),
   cancelAppUpdateRequest: () => api.delete('/api/v1/system/update/apps/request'),

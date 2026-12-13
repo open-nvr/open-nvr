@@ -91,7 +91,23 @@ export function OpenNvrUpdates() {
 
   const requestUpdate = async () => {
     if (!offer) return
-    const ok = await confirm({
+    // Update anyway: the site is not on a release, so the release replaces
+    // what was set up by hand. Said in full before anything is asked for.
+    const adopt = offer.adopt ?? null
+    const ok = await confirm(adopt ? {
+      title: t('upd.anywayConfirmTitle', { version: offer.version }),
+      message: (
+        <div className="space-y-2">
+          <p>{t('upd.anywayConfirmMessage', { version: offer.version })}</p>
+          {adopt.replaces.length > 0 && (
+            <ul className="list-disc pl-5 space-y-0.5 text-xs font-mono">{adopt.replaces.map((r) => <li key={r}>{r}</li>)}</ul>
+          )}
+          <p>{t('upd.anywayConfirmRollback', { version: offer.version })}</p>
+        </div>
+      ),
+      confirmLabel: t('upd.updateAnyway'),
+      danger: true,
+    } : {
       title: t('upd.confirmTitle', { version: offer.version }),
       message: t('upd.confirmMessage', { from: s.installed.version, to: offer.version }),
       confirmLabel: t('upd.updateNow'),
@@ -99,7 +115,7 @@ export function OpenNvrUpdates() {
     if (!ok) return
     setBusy(true)
     try {
-      await apiService.requestUpdate(offer.version)
+      await apiService.requestUpdate(offer.version, !!adopt)
       showSuccess(t('upd.requested', { version: offer.version }))
       qc.invalidateQueries({ queryKey: ['opennvr-update'] })
     } catch (e) {
@@ -264,9 +280,10 @@ export function OpenNvrUpdates() {
                 </a>
               )}
               <span className="ml-auto">
-                <Button variant="primary" size="sm" onClick={requestUpdate} disabled={!mayRequest || busy} data-testid="upd-update-now"
+                <Button variant={offer.adopt ? 'outline' : 'primary'} size="sm" onClick={requestUpdate} disabled={!mayRequest || busy}
+                  data-testid={offer.adopt ? 'upd-update-anyway' : 'upd-update-now'}
                   title={!canUpdate ? t('upd.noPermission') : s.policy.mode === 'off' ? t('upd.turnedOff') : undefined}>
-                  <Download size={13} /> {t('upd.updateNow')}
+                  <Download size={13} /> {t(offer.adopt ? 'upd.updateAnyway' : 'upd.updateNow')}
                 </Button>
               </span>
             </div>
@@ -274,6 +291,13 @@ export function OpenNvrUpdates() {
               <div className="text-xs space-y-1">
                 <p className="font-medium text-[var(--warn)]">{t('upd.manualSteps')}</p>
                 <ul className="list-disc pl-5 space-y-0.5">{offer.manual_steps.map((m) => <li key={m}>{m}</li>)}</ul>
+              </div>
+            )}
+            {offer.adopt && (
+              <div className="text-xs space-y-1" data-testid="upd-off-release">
+                <p className="font-medium text-[var(--warn)]">{t('upd.offRelease')}</p>
+                <p>{offer.adopt.reason}</p>
+                <p className="text-[var(--text-dim)]">{t('upd.offReleaseHint')}</p>
               </div>
             )}
             {offer.state_migrations && <p className="text-xs text-[var(--warn)]">{t('upd.noAutoRollback')}</p>}

@@ -424,7 +424,11 @@ function Invoke-UpdateQueue {
     if ($id -and $id -ne $handled) {
         # Marked first: a request is tried once, never in a loop.
         [IO.File]::WriteAllText((Join-Path $here "$UpdDir\last-request"), "$id`n", $Utf8NoBom)
-        Invoke-Update -UpdateArgs @("--to", (Get-UpdKV $req TO), "--yes")
+        # Update anyway (ADOPT=1): asked for in the app on a site that does
+        # not match a release; the release replaces what is there.
+        $reqArgs = @("--to", (Get-UpdKV $req TO), "--yes")
+        if ((Get-UpdKV $req ADOPT) -eq "1") { $reqArgs += "--adopt" }
+        Invoke-Update -UpdateArgs $reqArgs
         return
     }
     # Update now for one app, asked for in the app: tried once, like a release.
