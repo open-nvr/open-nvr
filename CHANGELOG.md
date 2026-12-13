@@ -10,12 +10,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Snapshots after a long gap are live, not minutes old (#796).** A camera
   polled only every few minutes queues every frame that arrived while nobody
-  read it. The drain to the live edge is capped at 150 grabs after the first
-  (151 in one call), i.e. 6 s of video at the assumed 25 fps, so a 150 s gap
-  could still return a frame about 144 s old. A gap longer than that coverage
-  now reopens the capture before reading; shorter gaps keep draining. The 6 s
-  cutoff is a fixed estimate: above 25 fps, or with slow queued grabs, the
-  same 151 grabs cover less video and lag can accumulate over repeated polls.
+  read it. The drain to the live edge is capped at 151 grabs per call, so a
+  150 s gap on a 25 fps camera could still return a frame about 144 s old. A
+  drain that spends its whole budget without reaching the live edge now
+  reopens the capture, which starts live, instead of returning the frame it
+  stopped on. The decision comes from what the drain saw, not from the clock
+  or an assumed frame rate: a camera whose backlog the drain clears is never
+  reconnected, whatever its frame rate, and one whose backlog it cannot clear
+  no longer falls further behind on every poll.
 
 ## [0.1.13] — 2026-12-11
 

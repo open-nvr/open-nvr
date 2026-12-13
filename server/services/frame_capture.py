@@ -95,16 +95,12 @@ def _default_encode_jpeg(frame: object, quality: int) -> Optional[bytes]:
 DRAIN_LIVE_EDGE_SECONDS = 0.015
 #: And never more than this many grabs per call, so a stream that keeps a
 #: deep queue (or lies about timing) costs a bounded amount per request.
+#: A drain that spends the whole budget without one grab that waited has
+#: not reached the live edge: the backlog is deeper than the budget and
+#: the frame it stopped on is as old as what remains queued. The read
+#: then reports failure so the caller reopens, because a fresh capture
+#: starts at the live edge and nothing else does.
 DRAIN_MAX_GRABS = 150
-#: The frame interval both drain constants are sized against: the comment
-#: above names 25 fps (40 ms) as the shortest interval DRAIN_LIVE_EDGE_SECONDS
-#: must stay below.
-ASSUMED_FRAME_INTERVAL_SECONDS = 0.040
-#: How much video one bounded drain can skip past: DRAIN_MAX_GRABS queued
-#: frames at that interval. A gap longer than this leaves more backlog
-#: than the drain reaches the end of, so a fresh capture is the only way
-#: to the live edge.
-DRAIN_COVERAGE_SECONDS = DRAIN_MAX_GRABS * ASSUMED_FRAME_INTERVAL_SECONDS
 
 
 @dataclass
@@ -113,10 +109,6 @@ class _CameraEntry:
     url: Optional[str] = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     consecutive_failures: int = 0
-    #: ``time.monotonic()`` when the last read returned a frame. None until
-    #: the first successful read, and again whenever the capture is
-    #: replaced or closed: neither has a read history to measure from.
-    last_read_at: float | None = None
 
 
 class PersistentCapturePool:
@@ -147,8 +139,8 @@ class PersistentCapturePool:
         """Grab the latest frame from ``camera_id`` (opening/reusing a
         persistent capture for ``url``) and return JPEG bytes, or None on
         failure. Reopens the capture transparently if the URL changed, a
-        read fails, or the previous read is too long ago for the drain to
-        reach the live edge."""
+        read fails, or the queued backlog is deeper than one drain reaches
+        through."""
         entry = self._entry(camera_id)
         with entry.lock:
             # (Re)open if we have no capture or the URL changed (e.g. a
@@ -158,48 +150,32 @@ class PersistentCapturePool:
             if entry.capture is None:
                 return None
 
-            # A persistent capture queues every frame that arrives between
-            # reads. The bounded drain below clears a few seconds of that
-            # backlog, after which it hands back whatever frame it stopped
-            # on — minutes old after a minutes-long gap. Reopening costs one
-            # reconnect, which a caller polling every few minutes does not
-            # notice, so a gap the drain cannot cover reopens rather than
-            # drains. A failed reopen returns None: the old capture is gone
-            # and falling back to it would return the stale frame this
-            # exists to avoid.
-            if (
-                entry.last_read_at is not None
-                and time.monotonic() - entry.last_read_at > DRAIN_COVERAGE_SECONDS
-            ):
-                self._open_locked(entry, url)
-                if entry.capture is None:
-                    return None
-
             frame = self._read_locked(entry)
             if frame is None:
-                # One transparent reopen + retry — covers a capture that
-                # silently died (stream restart, token rotation).
+                # One transparent reopen + retry. Covers a capture that
+                # silently died (stream restart, token rotation) and one
+                # whose backlog outran the drain: a persistent capture
+                # queues every frame that arrives between reads, and after
+                # a gap longer than one drain reaches through, the frame it
+                # stops on is as old as the gap. A fresh capture starts at
+                # the live edge for the price of one reconnect, which a
+                # caller polling every few seconds or minutes does not
+                # notice. The old capture is gone by now, so a failed reopen
+                # returns None rather than the stale frame this exists to
+                # avoid. The retry's capture is kept either way: the next
+                # call reads it, and if its backlog has grown meanwhile the
+                # drain reports that and the reopen happens then, so a
+                # stream that is up but not yet delivering costs one open
+                # per call, not two.
                 self._open_locked(entry, url)
                 if entry.capture is None:
                     return None
                 frame = self._read_locked(entry)
             if frame is None:
                 entry.consecutive_failures += 1
-                # The capture we failed to read is still open and has no
-                # timestamp, so the gap check above cannot see it: the
-                # next call would drain its by-then huge backlog and
-                # return a stale frame. Close it here (under this lock,
-                # never via the locking public release()) so the next
-                # call opens once and starts at the live edge.
-                self._close_locked(entry)
                 return None
 
             entry.consecutive_failures = 0
-            # The read emptied the queue up to the live edge, so the next
-            # call's backlog is measured from here. Only a successful read
-            # counts: a failure closes the capture above, so there is no
-            # backlog left to age.
-            entry.last_read_at = time.monotonic()
             try:
                 return self._encode(frame, self._jpeg_quality)
             except Exception:
@@ -208,10 +184,6 @@ class PersistentCapturePool:
     def _close_locked(self, entry: _CameraEntry) -> None:
         # Caller holds entry.lock. The public release() takes that lock,
         # so it cannot be called from here.
-        # Forget the read history with the capture: a capture that is not
-        # open never read a frame, and a stale timestamp would make the
-        # next call reopen a capture it has just rebuilt.
-        entry.last_read_at = None
         cap = entry.capture
         entry.capture = None
         entry.url = None
@@ -224,8 +196,6 @@ class PersistentCapturePool:
 
     def _open_locked(self, entry: _CameraEntry, url: str) -> None:
         # Caller holds entry.lock.
-        # A capture we are about to build has no queue; the previous
-        # capture's read history must not trigger another reopen later.
         self._close_locked(entry)
         try:
             cap = self._factory(url)
@@ -269,7 +239,10 @@ class PersistentCapturePool:
         # was two minutes stale within a minute. grab() decodes nothing
         # and returns at once while frames are queued; the first grab
         # that has to WAIT is the one that fetched a frame the camera
-        # produced just now. Bounded, so a stalled stream cannot spin.
+        # produced just now. Bounded, so a stalled stream cannot spin;
+        # and a drain that spends the whole bound in the queue reports
+        # None, because the frame it holds is as old as the backlog it
+        # did not get through, and only a fresh capture is live.
         try:
             started = time.monotonic()
             if not cap.grab():
@@ -282,6 +255,9 @@ class PersistentCapturePool:
                 if not cap.grab():
                     break                       # keep the last good grab
                 waited = time.monotonic() - started >= DRAIN_LIVE_EDGE_SECONDS
+            else:
+                if not waited:
+                    return None                 # budget spent, still queued
             ok, frame = cap.retrieve()
         except Exception:
             return None
