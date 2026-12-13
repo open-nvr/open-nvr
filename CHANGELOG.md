@@ -27,6 +27,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
   beside InsightFace.
+### Fixed
+
+- **An update now loads the release's nginx configuration.** nginx copies
+  its site config in when its container starts, and an update's
+  `compose up` leaves a running nginx alone, so changes to
+  `nginx/opennvr.conf` took effect only after the nginx container was next
+  restarted. `start.sh up` / `start.ps1 up` (which the updater runs) and
+  `build` now render the config again in the running nginx and reload it.
+  A config that fails `nginx -t` is not loaded: nginx keeps serving the one
+  it had, and the start says so.
 
 ## [0.1.13] — 2026-12-11
 

@@ -48,7 +48,7 @@ superusers by that path.
 |---|---|---|
 | Create | `POST /users/` | `users.manage`* |
 | List / read | `GET /users/`, `GET /users/{id}` | `users.view`* |
-| Update | `PUT /users/{id}` | `users.manage`*; `PUT /users/me` for yourself |
+| Update | `PUT /users/{id}` | `users.manage`*; `PUT /users/me` for yourself (a new `password` or `email` needs `current_password` and, with an authenticator, `X-MFA-Code`; the username is changed by an administrator) |
 | Deactivate / reactivate | `DELETE /users/{id}`, `POST /users/{id}/activate` | `users.manage`* |
 | Delete permanently | `DELETE /users/{id}/permanent` | superuser |
 | Two-factor reset, authenticators | `POST /users/{id}/mfa/reset`, `GET`/`PATCH`/`DELETE /users/{id}/mfa/factors…` | `users.manage`* (`GET`: `users.view`*) |

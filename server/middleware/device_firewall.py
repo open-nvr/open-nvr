@@ -52,8 +52,6 @@ state, never an accident.
 
 from __future__ import annotations
 
-import secrets
-
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -90,16 +88,9 @@ def _is_open(path: str) -> bool:
 
 def _has_internal_key(request: Request) -> bool:
     """True for a sibling service presenting the shared internal API key."""
-    sent = request.headers.get("x-internal-api-key") or ""
-    if not sent:
-        return False
-    try:
-        from core.config import settings
+    from core.site_key import is_site_key
 
-        expected = settings.internal_api_key or ""
-    except Exception:
-        return False
-    return bool(expected) and secrets.compare_digest(sent, expected)
+    return is_site_key(request.headers.get("x-internal-api-key"), request)
 
 
 class DeviceFirewallMiddleware(BaseHTTPMiddleware):

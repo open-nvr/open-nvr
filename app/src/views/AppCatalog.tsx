@@ -61,6 +61,7 @@ import {
 import { taskProvider, type CapabilitiesLike, type Tier0Like } from '../lib/kaic'
 import { listOf, skillLabel } from '../lib/skillNames'
 import { InfoTip } from '../components/ui/InfoTip'
+import { MoreMenu } from '../components/ui/MoreMenu'
 import { AppHeader } from './apps/AppHeader'
 import { AlarmThumb, AlertReview } from '../components/alarms/AlertReview'
 import { verticalFor } from '../lib/appVerticals'
@@ -2035,7 +2036,11 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
     save.mutate([...allow, h])
   }
   return (
-    <div className="border border-[var(--border)] p-2 space-y-2 text-xs">
+    <div className="rounded-[var(--radius)] bg-[var(--bg-2)] px-2.5 py-1.5 space-y-1.5 text-xs">
+      {/* What it may reach and the two toggles share one line when they
+          fit: as two stacked rows inside a border the panel was the
+          heaviest block on a card whose usual answer is "nothing". */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <div className="flex items-center gap-2 flex-wrap">
         <span className="font-medium text-[var(--text)]">Network</span>
         {eg.enforced.length === 0 && denied.length === 0 ? (
@@ -2081,6 +2086,7 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
             <Check size={12} aria-hidden /> {open === 'allow' ? 'Hide' : 'Allow a host'}
           </button>
         )}
+      </div>
       </div>
       {open === 'help' && (
         <p className="text-[var(--text-dim)] leading-relaxed">
@@ -2160,7 +2166,8 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
   const [activeAction, setActiveAction] = useState<ManifestAction | null>(null)
 
   const requires = asStringList(app.manifest?.requires_tasks)
-  const manifestActions = (app.manifest?.actions ?? []).filter((a) => a && a.name && a.label)
+  const noCameras = app.camera_picker !== false && !app.all_cameras && app.picked_cameras === 0
+  const manifestActions =(app.manifest?.actions ?? []).filter((a) => a && a.name && a.label)
 
   // Where this app surfaces once enabled, decided from the manifest:
   // an external app is a product of its own at a URL; an internal app
@@ -2263,31 +2270,32 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
           own under an empty gap, at a different height on every card.
           enabled/disabled is STATE, not an action: it stays beside the
           health chip, never at the end of the button row. */}
-      <CardHeader className="flex-col items-stretch gap-1.5">
+      <CardHeader className="flex-col items-stretch gap-1 px-3 py-2.5">
         <div className="flex items-start gap-2">
           <Boxes size={16} className="mt-0.5 shrink-0 text-[var(--text-dim)]" />
           <Link to={`/app-catalog/${app.id}`} className="min-w-0 flex-1 hover:underline" title={app.name}>
             <CardTitle className="break-words leading-snug">{app.name}</CardTitle>
           </Link>
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-            <Badge variant={app.enabled ? 'success' : 'neutral'}>
-              {app.enabled ? 'enabled' : 'disabled'}
-            </Badge>
-            <AppStatusChip appId={app.id} />
-          </div>
+          <Badge variant={app.enabled ? 'success' : 'neutral'} className="shrink-0">
+            {app.enabled ? 'Enabled' : 'Disabled'}
+          </Badge>
         </div>
+        {/* The health check sits at the end of the facts line: beside the
+            name it made the title row three controls wide and squeezed a
+            long app name onto two lines. */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 text-xs text-[var(--text-dim)]">
-          <Badge variant="info">{app.category}</Badge>
+          <Badge variant="info" className="capitalize">{app.category}</Badge>
           <span>v{app.version}</span>
           <AppUpdateBadge appId={app.id} />
           <PricingBadge pricing={app.manifest?.pricing} note={app.manifest?.price_note} />
+          <span className="ml-auto"><AppStatusChip appId={app.id} /></span>
         </div>
       </CardHeader>
-      <CardContent className="flex flex-1 flex-col gap-3 text-sm">
+      <CardContent className="flex flex-1 flex-col gap-2.5 p-3 text-sm">
         {/* Three lines on the card (the whole text on hover and on the
             app's page): a six-line summary made one card twice as tall as
             its row. */}
-        <div className="line-clamp-3 text-[var(--text-dim)]" title={app.manifest?.summary || undefined}>
+        <div className="line-clamp-2 text-[var(--text-dim)]" title={app.manifest?.summary || undefined}>
           {app.manifest?.summary || 'No summary provided.'}
         </div>
 
@@ -2304,42 +2312,40 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
         {/* RFC-0002 Phase 1: the skill this app provides, as the platform
             registry sees it — same derivation the agent's panel renders,
             so the two consumers can never tell a different story. */}
-        {skill && (
-          <div className="flex items-center gap-2 flex-wrap text-xs">
-            <Badge variant={skillStatusVariant(skill.status)}>
-              skill: {skill.status}
-              {skill.reason ? ` — ${skill.reason}` : ''}
-            </Badge>
-            {skill.publishes.length > 0 && (
-              <span className="text-[var(--text-dim)]">
-                publishes {skill.publishes.join(', ')}
-              </span>
+        {/* One wrapping row of status chips. Each used to be a row of its
+            own, so a card was a ladder of four single badges; the event
+            names a skill publishes are a developer's detail and moved to
+            the chip's hover text. */}
+        {(skill || requires.length > 0 || app.all_cameras || noCameras) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Where every freshly installed app starts. Said on the card,
+                not only inside Configure, because an enabled app with no
+                cameras otherwise looks exactly like one that is working. */}
+            {noCameras && (
+              <Badge variant="warning" title="Select cameras in Open & configure — until then this app does nothing">
+                No cameras selected
+              </Badge>
             )}
-          </div>
-        )}
-
-        {requires.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            <RequiresBadge requires={requires} caps={caps} tier0={tier0} />
-            <HardwareBadge hardware={app.hardware} />
-          </div>
-        )}
-
-        {/* Where every freshly installed app starts. Said on the card, not
-            only inside Configure, because an enabled app with no cameras
-            otherwise looks exactly like one that is working. */}
-        {app.all_cameras && (
-          <div>
-            <Badge title="Runs on every camera — the platform selects them for this app, and its skills are in every camera's set while it is enabled">
-              All cameras
-            </Badge>
-          </div>
-        )}
-        {app.camera_picker !== false && !app.all_cameras && app.picked_cameras === 0 && (
-          <div>
-            <Badge variant="warning" title="Select cameras in Configure — until then this app does nothing">
-              No cameras
-            </Badge>
+            {app.all_cameras && (
+              <Badge title="Runs on every camera — the platform selects them for this app, and its skills are in every camera's set while it is enabled">
+                All cameras
+              </Badge>
+            )}
+            {skill && (
+              <Badge
+                variant={skillStatusVariant(skill.status)}
+                title={skill.publishes.length > 0 ? `Publishes ${skill.publishes.join(', ')}` : undefined}
+              >
+                Skill {skill.status}
+                {skill.reason ? ` — ${skill.reason}` : ''}
+              </Badge>
+            )}
+            {requires.length > 0 && (
+              <>
+                <RequiresBadge requires={requires} caps={caps} tier0={tier0} />
+                <HardwareBadge hardware={app.hardware} />
+              </>
+            )}
           </div>
         )}
 
@@ -2353,12 +2359,15 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
             filled the cache and the card sprouted plate tables nobody
             asked for. Card title → AppView is the route to results. */}
 
-        {/* Pinned to the card's foot (mt-auto) so the buttons line up
-            across a row of cards; Uninstall at the far end, apart from the
-            everyday actions. */}
-        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1 [&_button]:whitespace-nowrap">
+        {/* The same three places on every card, pinned to its foot: the
+            Enable/Disable switch, then Open, then a "more" menu at the far
+            end. The app's own actions and Uninstall live in that menu:
+            as buttons, an app with one extra action wrapped its row and
+            pushed Uninstall to a different spot on every card. */}
+        <div className="mt-auto flex items-center gap-2 border-t border-[var(--border)] pt-2.5 [&_button]:whitespace-nowrap">
           {isAdmin && (
           <Button
+            size="sm"
             variant={app.enabled ? 'default' : 'primary'}
             onClick={() => toggleMutation.mutate()}
             disabled={toggleMutation.isPending || (!app.enabled && needsLicense)}
@@ -2368,37 +2377,45 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
             {toggleMutation.isPending ? 'Working…' : app.enabled ? 'Disable' : 'Enable'}
           </Button>
           )}
+          {/* Configuration lives on the app's own page: the catalog is
+              the store (install, enable, remove), the page is the product. */}
+          <Link to={verticalFor(app.manifest)?.to ?? `/app-catalog/${app.id}`}>
+            <Button size="sm" variant="outline"><Settings2 size={13} /> Open &amp; configure</Button>
+          </Link>
           {app.manifest?.ui_mode === 'external' && app.manifest?.ui_url && (
             // A full application with its own web UI (the OpenNVR Agent):
             // link out to it — its {host} is wherever this browser is.
             <Button
+              size="sm"
               variant="primary"
               onClick={() => window.open(resolveUiUrl(app.manifest!.ui_url!), '_blank', 'noopener,noreferrer')}
               disabled={!app.enabled}
               title={app.enabled ? resolveUiUrl(app.manifest.ui_url) : 'Enable the app first'}
             >
-              <ExternalLink size={14} /> Open app
+              <ExternalLink size={13} /> Open app
             </Button>
           )}
-          {/* Configuration lives on the app's own page: the catalog is
-              the store (install, enable, remove), the page is the product. */}
-          <Link to={verticalFor(app.manifest)?.to ?? `/app-catalog/${app.id}`}>
-            <Button variant="outline"><Settings2 size={14} /> Open &amp; configure</Button>
-          </Link>
-          {canAct && manifestActions.map((a) => (
-            <Button
-              key={a.name}
-              variant="outline"
-              onClick={() => setActiveAction(a)}
-              disabled={!app.enabled}
-              title={a.description || a.name}
-            >
-              {a.label}
-            </Button>
-          ))}
-          <Button variant="danger" className="ml-auto" onClick={confirmUninstall} disabled={uninstallInFlight}>
-            <Trash2 size={14} /> {uninstallInFlight ? 'Uninstalling…' : 'Uninstall'}
-          </Button>
+          <div className="ml-auto">
+            <MoreMenu
+              label={`More actions for ${app.name}`}
+              items={[
+                ...(canAct ? manifestActions.map((a) => ({
+                  key: a.name,
+                  label: a.label,
+                  onClick: () => setActiveAction(a),
+                  disabled: !app.enabled,
+                  title: app.enabled ? (a.description || a.name) : 'Enable the app first',
+                })) : []),
+                {
+                  key: 'uninstall',
+                  label: <span className="text-[var(--danger)]">{uninstallInFlight ? 'Uninstalling…' : 'Uninstall'}</span>,
+                  icon: <Trash2 size={13} className="text-[var(--danger)]" />,
+                  onClick: confirmUninstall,
+                  disabled: uninstallInFlight,
+                },
+              ]}
+            />
+          </div>
         </div>
 
         {enableNote && app.enabled && (
@@ -2598,7 +2615,7 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
           In one wrapping row a long name pushed the version onto a line of
           its own. An uninstalled listing has a detail page too, so the
           title links to it like the installed card's. */}
-      <CardHeader className="flex-col items-stretch gap-1.5">
+      <CardHeader className="flex-col items-stretch gap-1 px-3 py-2.5">
         <div className="flex items-start gap-2">
           <Boxes size={16} className="mt-0.5 shrink-0 text-[var(--text-dim)]" />
           <Link to={`/app-catalog/${app.id}`} className="min-w-0 flex-1 hover:underline" title={app.name}>
@@ -2606,7 +2623,7 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
           </Link>
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 text-xs text-[var(--text-dim)]">
-          <Badge variant="info">{app.category}</Badge>
+          <Badge variant="info" className="capitalize">{app.category}</Badge>
           <span>v{app.version}</span>
           <PricingBadge pricing={app.pricing} note={app.price_note} />
           <LicenceRequiredBadge entitlement={app.entitlement} />
@@ -2614,9 +2631,9 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
           {app.kind === 'external' && <Badge variant="neutral">third-party</Badge>}
         </div>
       </CardHeader>
-      <CardContent className="flex flex-1 flex-col gap-3 text-sm">
+      <CardContent className="flex flex-1 flex-col gap-2.5 p-3 text-sm">
         <ScreenshotStrip shots={app.screenshots} appName={app.name} />
-        <div className="text-[var(--text-dim)]">{app.summary || 'No summary provided.'}</div>
+        <div className="line-clamp-2 text-[var(--text-dim)]" title={app.summary || undefined}>{app.summary || 'No summary provided.'}</div>
         {(app.author || app.verified) && (
           <div className="flex items-center gap-2 text-xs text-[var(--text-dim)]">
             {app.author && <span>by {app.author}</span>}
@@ -2639,32 +2656,32 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
         )}
 
         {/* At the card's foot, so Install lines up across a row. */}
-        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
+        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--border)] pt-2.5">
           {app.kind === 'external' && app.external_url ? (
             <a href={app.external_url} target="_blank" rel="noreferrer">
-              <Button variant="primary">
-                <ExternalLink size={14} /> Learn more
+              <Button size="sm" variant="primary">
+                <ExternalLink size={13} /> Learn more
               </Button>
             </a>
           ) : (
-            <Button variant="primary" onClick={onInstall}>
-              <Download size={14} /> Install
+            <Button size="sm" variant="primary" onClick={onInstall}>
+              <Download size={13} /> Install
             </Button>
           )}
           <Link
             to={`/app-catalog/${app.id}`}
-            className="inline-flex items-center gap-1 text-sm text-[var(--text-dim)] hover:text-[var(--text)]"
+            className="inline-flex items-center gap-1 text-xs text-[var(--text-dim)] hover:text-[var(--text)]"
           >
-            Details <ArrowRight size={14} />
+            Details <ArrowRight size={13} />
           </Link>
           {app.docs_url && (
             <a
               href={app.docs_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-sm text-[var(--text-dim)] hover:text-[var(--text)]"
+              className="ml-auto inline-flex items-center gap-1 text-xs text-[var(--text-dim)] hover:text-[var(--text)]"
             >
-              <ExternalLink size={14} /> Docs
+              <ExternalLink size={13} /> Docs
             </a>
           )}
         </div>
@@ -2912,6 +2929,12 @@ function SkeletonGrid({ count = 3 }: { count?: number }) {
   )
 }
 
+// Category chips. The selected one is FILLED: an accent border alone was
+// one hairline of difference from the eleven chips beside it.
+const CHIP = 'px-2.5 py-1 text-xs rounded-[var(--radius)] border transition-colors'
+const CHIP_ON = 'border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] font-medium text-[var(--accent)]'
+const CHIP_OFF = 'border-[var(--border)] text-[var(--text-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--text)]'
+
 function CatalogFilters({
   query, onQuery, category, onCategory, categories, resultCount,
   sort, onSort, allowPopular,
@@ -2932,7 +2955,7 @@ function CatalogFilters({
   const { t } = useTranslation()
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="relative flex-1 min-w-[14rem]">
+      <div className="relative flex-1 min-w-[14rem] max-w-md">
         <Search
           size={14}
           className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-dim)] pointer-events-none"
@@ -2943,41 +2966,13 @@ function CatalogFilters({
           onChange={(e) => onQuery(e.target.value)}
           placeholder={t('catalog.search')}
           aria-label="Search apps"
-          className="w-full pl-7 pr-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
+          className="w-full rounded-[var(--radius)] pl-7 pr-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
         />
       </div>
-      {/* On a phone the chips are one row that scrolls sideways; wrapped,
-          they took four rows before the first app. */}
-      <div
-        className="flex items-center gap-1 sm:flex-wrap max-sm:w-full max-sm:overflow-x-auto max-sm:pb-1 [&>button]:shrink-0 [&>button]:max-sm:py-1.5"
-        role="group"
-        aria-label="Filter by category"
-      >
-        <button
-          type="button"
-          onClick={() => onCategory(null)}
-          aria-pressed={category === null}
-          className={`px-2 py-1 text-xs rounded border ${category === null
-            ? 'border-[var(--accent)] text-[var(--text)]'
-            : 'border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)]'}`}
-        >
-          All
-        </button>
-        {categories.map((c) => (
-          <button
-            key={c}
-            type="button"
-            onClick={() => onCategory(category === c ? null : c)}
-            aria-pressed={category === c}
-            className={`px-2 py-1 text-xs rounded border ${category === c
-              ? 'border-[var(--accent)] text-[var(--text)]'
-              : 'border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)]'}`}
-          >
-            {c}
-          </button>
-        ))}
-      </div>
-      <label className="flex items-center gap-1 text-xs text-[var(--text-dim)]">
+      {/* Search and sort share the first line; the chips take the whole
+          second one. In a single wrapping row the sort broke
+          onto a third line of its own, and this bar is sticky. */}
+      <label className="ml-auto flex items-center gap-1 text-xs text-[var(--text-dim)]">
         <ArrowDownWideNarrow size={14} />
         <span className="sr-only sm:not-sr-only">{t('catalog.sort')}</span>
         <select
@@ -2996,6 +2991,33 @@ function CatalogFilters({
           {resultCount === 0 ? 'no matches' : `${resultCount} match${resultCount === 1 ? '' : 'es'}`}
         </span>
       )}
+      {/* On a phone the chips are one row that scrolls sideways; wrapped,
+          they took four rows before the first app. */}
+      <div
+        className="flex w-full items-center gap-1 sm:flex-wrap max-sm:overflow-x-auto max-sm:pb-1 [&>button]:shrink-0 [&>button]:max-sm:py-1.5"
+        role="group"
+        aria-label="Filter by category"
+      >
+        <button
+          type="button"
+          onClick={() => onCategory(null)}
+          aria-pressed={category === null}
+          className={`${CHIP} ${category === null ? CHIP_ON : CHIP_OFF}`}
+        >
+          All
+        </button>
+        {categories.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => onCategory(category === c ? null : c)}
+            aria-pressed={category === c}
+            className={`${CHIP} capitalize ${category === c ? CHIP_ON : CHIP_OFF}`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
@@ -3041,12 +3063,12 @@ function ScreenshotStrip({ shots, appName }: { shots?: string[]; appName: string
 
 function GroupHeader({ title, count }: { title: string; count?: number }) {
   return (
-    <h3 className="text-sm font-semibold text-[var(--text)] tracking-wide">
+    <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
       {title}
       {typeof count === 'number' && count > 0 && (
-        <span className="ml-2 text-xs font-normal text-[var(--text-dim)]">{count}</span>
+        <Badge variant="neutral" className="font-normal">{count}</Badge>
       )}
-    </h3>
+    </h2>
   )
 }
 
@@ -3174,18 +3196,22 @@ export function AppCatalog() {
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> {t('catalog.refresh')}
           </Button>
         }
-      />
-
-      <CatalogFilters
-        query={query}
-        onQuery={setQuery}
-        category={category}
-        onCategory={setCategory}
-        categories={categories}
-        resultCount={filtering ? shownInstalled.length + shownAvailable.length : null}
-        sort={sort}
-        onSort={setSort}
-        allowPopular={anyRanked}
+        // Search and filters ride in the header's full-width slot, so they
+        // stay in view with the title: the catalog is three grids long, and
+        // changing the filter used to mean scrolling back to the top.
+        tabs={
+          <CatalogFilters
+            query={query}
+            onQuery={setQuery}
+            category={category}
+            onCategory={setCategory}
+            categories={categories}
+            resultCount={filtering ? shownInstalled.length + shownAvailable.length : null}
+            sort={sort}
+            onSort={setSort}
+            allowPopular={anyRanked}
+          />
+        }
       />
 
       {/* --------------------------- Installed --------------------------- */}

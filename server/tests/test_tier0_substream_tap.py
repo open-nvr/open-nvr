@@ -302,11 +302,10 @@ def test_sub_tap_cameras_get_a_playback_url_for_the_main_stream(client, monkeypa
     assert cams["cam3"]["playback_url"] is None, "no sub tap, detection already sees the main stream"
 
 
-def test_an_app_is_never_handed_the_admin_playback_token(client, monkeypatch):
-    """The listing's playback token names no path: it reads, publishes and
-    plays back every camera and reaches MediaMTX's control API. The
+def test_an_app_is_never_handed_the_listing_playback_token(client, monkeypatch):
+    """The listing's playback token covers every camera's recordings. The
     platform's own pipeline holds it; an app holding it would have every
-    camera on the site, whatever its roster says."""
+    camera's footage, whatever its roster says."""
     monkeypatch.setattr(internal_router, "_playback_token_once", lambda: "ADMIN")
     monkeypatch.setattr(internal_router, "_mint_mediamtx_jwt", lambda **_k: "scoped")
     monkeypatch.setattr(settings, "mediamtx_playback_url", "http://mediamtx:9996")
@@ -325,3 +324,58 @@ def test_an_app_is_never_handed_the_admin_playback_token(client, monkeypatch):
 def test_no_playback_token_means_no_playback_url(client, monkeypatch):
     monkeypatch.setattr(internal_router, "_playback_token_once", lambda: None)
     assert _cams(client)["cam1"]["playback_url"] is None
+
+
+def test_the_listing_playback_token_is_playback_only(monkeypatch):
+    """Whoever holds the listing's credential gets recorded footage from
+    this token and nothing more: no live read, no publish, no control API.
+    Checked on the token itself, whatever key asked for the listing."""
+    from services.mediamtx_jwt_service import MediaMtxJwtService
+
+    minted: list[dict] = []
+
+    def _stream(**kw):
+        minted.append(kw)
+        return "playback-only"
+
+    def _admin(**_kw):
+        raise AssertionError("the listing must not mint an admin token")
+
+    monkeypatch.setattr(MediaMtxJwtService, "create_stream_token", staticmethod(_stream))
+    monkeypatch.setattr(MediaMtxJwtService, "create_admin_token", staticmethod(_admin))
+    monkeypatch.setattr(internal_router, "_listing_token_cache",
+                        internal_router.ShortLivedTokenCache(reuse_s=60.0))
+
+    assert internal_router._playback_token_once() == "playback-only"
+    assert len(minted) == 1
+    assert minted[0]["actions"] == ["playback"]
+
+
+def test_the_listing_playback_token_claims(monkeypatch, tmp_path):
+    """The same, on a really signed token: its MediaMTX permissions hold
+    the playback action only."""
+    from jose import jwt as jose_jwt
+
+    from services.mediamtx_jwt_service import MediaMtxJwtService
+
+    try:
+        MediaMtxJwtService._load_keys()
+    except Exception as exc:  # no key material in this environment
+        pytest.skip(f"MediaMTX signing keys unavailable: {exc}")
+    monkeypatch.setattr(internal_router, "_listing_token_cache",
+                        internal_router.ShortLivedTokenCache(reuse_s=60.0))
+    token = internal_router._playback_token_once()
+    assert token
+    claims = jose_jwt.get_unverified_claims(token)
+    actions = {p["action"] for p in claims["mediamtx_permissions"]}
+    assert actions == {"playback"}
+
+
+def test_no_router_hands_out_an_admin_mediamtx_token():
+    """An admin MediaMTX token (every path, every action, the control API)
+    is minted only by the services that call MediaMTX themselves. A router
+    that mints one would be handing it to its caller."""
+    routers = Path(__file__).resolve().parents[1] / "routers"
+    offenders = [p.name for p in routers.glob("*.py")
+                 if "create_admin_token" in p.read_text(encoding="utf-8")]
+    assert offenders == []

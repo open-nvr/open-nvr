@@ -112,12 +112,14 @@ from models import (  # noqa: E402
     AuditLog,
     Camera,
     InstalledApp,
+    PasswordPolicy,
     Permission,
     Role,
     RolePermission,
     SkillAssignment,
     User,
     UserExtraRole,
+    UserMfaFactor,
     UserPermissionOverride,
 )
 from routers import apps as apps_router  # noqa: E402
@@ -166,6 +168,10 @@ def _make_app():
             # camera picks, which live in the claim table.
             Camera.__table__,
             SkillAssignment.__table__,
+            # A user's bearer gets the same checks as everywhere else,
+            # the MFA wall included, which reads the site's policy.
+            PasswordPolicy.__table__,
+            UserMfaFactor.__table__,
         ],
     )
     session_factory = sessionmaker(bind=engine)
@@ -240,12 +246,26 @@ def auth_client(monkeypatch):
             # Registering an app as a user takes apps.install (a superuser has it).
             is_superuser=True,
             role_id=role.id,
+            # Enrolled: an account the policy still requires to enrol is
+            # walled off these routes like every other (S5).
+            mfa_enabled=True,
         )
     )
     session.add(
         User(
             username="viewer",
             email="viewer@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
+            role_id=role.id,
+            mfa_enabled=True,
+        )
+    )
+    session.add(
+        User(
+            username="unenrolled",
+            email="unenrolled@example.com",
             hashed_password="x",
             is_active=True,
             is_superuser=False,
@@ -479,6 +499,23 @@ def test_register_with_user_jwt_still_works(auth_client):
     )
     assert resp.status_code == 200
     assert resp.json()["id"] == "loitering-detection"
+
+
+def test_a_user_bearer_gets_the_same_checks_as_everywhere_else(auth_client):
+    """The registry reads the Authorization header itself; it must still
+    refuse what get_current_user refuses: a session from before a password
+    reset, and an account that has yet to enrol MFA."""
+    session = auth_client.session_factory()
+    session.query(User).filter(User.username == "viewer").update({"token_version": 3})
+    session.commit()
+    session.close()
+    stale = create_access_token({"sub": "viewer", "ver": 2})
+    assert auth_client.get("/apps", headers={"Authorization": f"Bearer {stale}"}).status_code == 401
+    current = create_access_token({"sub": "viewer", "ver": 3})
+    assert auth_client.get("/apps", headers={"Authorization": f"Bearer {current}"}).status_code == 200
+    walled = create_access_token({"sub": "unenrolled"})
+    r = auth_client.get("/apps", headers={"Authorization": f"Bearer {walled}"})
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "mfa_enrollment_required"
 
 
 def test_register_jwt_wins_when_key_header_does_not_match(auth_client):

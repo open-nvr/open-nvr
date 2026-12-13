@@ -458,6 +458,16 @@ class UserUpdate(BaseModel):
         return v
 
 
+
+class SelfUserUpdate(UserUpdate):
+    """``PUT /users/me``: the caller's own account. A new password or e-mail
+    address needs ``current_password`` and, once the account has an
+    authenticator, a current code in ``X-MFA-Code``: a session alone (a
+    stolen token, an unlocked screen) must not be able to take the account
+    over. The username cannot be changed here."""
+
+    current_password: str | None = Field(None, max_length=128)
+
 class CameraAssignment(BaseModel):
     """One per-camera capability assignment — "this camera does <skill>".
 
