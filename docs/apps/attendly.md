@@ -3,8 +3,8 @@
 > Attendly is a first-party app from OpenNVR, distributed as a signed image
 > (`ghcr.io/open-nvr/attendly`). Its source is not published; see
 > [APP_LISTING_TERMS.md](../APP_LISTING_TERMS.md) for what that means for a
-> catalog listing. Everything it needs from your site (the InsightFace
-> adapter, the compose service, the catalog entry) is in this repository.
+> catalog listing. Everything it needs from your site (the face adapter,
+> the compose service, the catalog entry) is in this repository.
 
 Classroom attendance on your OpenNVR cameras. Students enrol their faces by
 photo or webcam; rooms are cameras; courses have sections; a weekly planner
@@ -15,7 +15,15 @@ Attendly runs beside OpenNVR the way the Camera Agent does: its own
 container, its own web UI on port 9300, a card in the App Catalog whose
 **Open app** button opens that UI in a new tab, and sign-in with your OpenNVR
 account. OpenNVR does the lower layer: detection and recognition go through
-KAI-C to the InsightFace adapter, which the `attendly` compose profile starts.
+KAI-C to Attendly's own face adapter, which the `attendly` compose profile
+starts.
+
+That adapter is the [SFace adapter](https://github.com/open-nvr/ai-adapter/blob/main/adapters/sface/README.md):
+YuNet and SFace from the OpenCV Zoo, models that may be used commercially
+without a licence fee. Attendly is a paid app, so it does not use the
+InsightFace `buffalo_l` models, which are for non-commercial research only.
+See [Moving from InsightFace](#moving-from-insightface) if your site ran
+Attendly before OpenNVR 0.1.14.
 
 ### Where the faces come from
 
@@ -51,7 +59,7 @@ it later from **Settings → App Catalog**, or from the repo root:
 docker compose -f docker-compose.yml -f docker-compose.apps.yml --profile attendly up -d
 ```
 
-That profile starts the app and the InsightFace adapter it needs. To keep
+That profile starts the app and the face adapter it needs. To keep
 it in `./start.sh`'s hands, the installer writes (or you add) to `.env`:
 
 ```
@@ -240,14 +248,15 @@ nothing is sent anywhere.
 | `OPENNVR_URL` | `http://opennvr-core:8000` | core (cameras, snapshots, login, catalog) |
 | `KAIC_URL` | `http://opennvr-core:8100` | KAI-C (`face_detection`, `face_recognition`) |
 | `OPENNVR_INTERNAL_API_KEY` | — | the site key, as the overlay passes it |
-| `ATTENDLY_RECOGNITION_ADAPTER` | `insightface_attendly` (overlay) | the KAI-C adapter name; the overlay runs Attendly's own InsightFace instance |
-| `ATTENDLY_FACES_URL` | `http://insightface-attendly-adapter:9005` | the adapter's `/faces/*` (enrol, list, delete) |
-| `ATTENDLY_DET_SIZE` | `1280` | the adapter's detector input (back rows in a 1080p frame); an adapter older than ai-adapter#81 ignores it |
+| `ATTENDLY_RECOGNITION_ADAPTER` | `sface_attendly` (overlay) | the KAI-C adapter name; the overlay runs Attendly's own SFace instance |
+| `ATTENDLY_FACES_URL` | `http://sface-attendly-adapter:9014` | the adapter's `/faces/*` (enrol, list, delete) |
+| `ATTENDLY_DET_SIZE` | `1920` | the long side at which the adapter's detector reads a frame (a 1080p frame is read at full size); raise it for a 4K camera whose back-row faces are small |
 | `ATTENDLY_IDENTIFY_MARGIN` | `0.05` | with `face_identify`, a match this close to the runner-up is ambiguous, not a hit |
 | `ATTENDLY_MIN_FACE_PX` / `ATTENDLY_MAX_FACES` | `20` / `60` | the webcam guidance ignores faces smaller than this ("come closer"); a frame holds at most this many |
 | `ATTENDLY_RECOGNITION_MIN_FACE_PX` | `60` | the smallest face a camera frame is named from (attendance, gates, staff). Smaller faces are counted as too small and logged, not matched: a wrong name is worse than none. Lower it only after measuring |
 | `ATTENDLY_RECOGNITION_THRESHOLD` | `0.5` | cosine similarity to count a match |
 | `ATTENDLY_DUPLICATE_THRESHOLD` | `0.6` | similarity at which an enrolment photo is somebody already enrolled; refuses the whole set |
+| `ATTENDLY_REPEAT_THRESHOLD` | `0.45` (overlay) | what the matches of several agreeing looks must average for a face that stays a little under the recognition threshold. The app's own default (0.36) is for InsightFace scores and would name strangers with SFace |
 
 | `ATTENDLY_GATE_RECOGNITION_THRESHOLD` | `0` (= recognition threshold) | a stricter match for admitting people |
 | `ATTENDLY_FACE_ROUTE` | `true` | gates and departments take faces from OpenNVR's face route (`face.recognized.v1`); `false` = every one takes its own snapshots |
@@ -279,3 +288,33 @@ raise it if strangers are matched. Changes take effect on restart.
 | `ATTENDLY_MIN_COVERAGE_RATIO` | `0.5` | a class watched in fewer of its slots is flagged; its automatic marks are Not watched |
 | `ATTENDLY_KEEP_EVIDENCE_FRAMES` | `true` | one frame per slot with a recognition goes to core's evidence store |
 | `ATTENDLY_SAVE_DEBUG_FRAMES` | `false` | keep attempt frames and face crops under the data dir |
+
+
+## Moving from InsightFace
+
+Before OpenNVR 0.1.14 Attendly ran an InsightFace adapter
+(`insightface-attendly-adapter`, registered as `insightface_attendly`). It now
+runs the SFace adapter. Templates of the two models cannot be compared, so
+the new adapter starts with an empty face database on a new volume
+(`opennvr_sface_attendly_faces`).
+
+- **Enrolled people.** Attendly keeps the photos each person was enrolled
+  with. The Attendly release after 1.5.0 enrols everyone again from those
+  photos when it starts and finds them missing from the adapter, and the
+  log says how many people it restored. A person enrolled before photos were kept has none to restore
+  and shows as not enrolled: enrol them again. On Attendly 1.5.0 nobody is
+  restored; update Attendly before or with OpenNVR.
+- **Gates and departments.** Their face-route claims named the old adapter.
+  Core moves them to `sface_attendly` when it starts; nothing has to be
+  saved again.
+- **Thresholds.** The overlay sets `ATTENDLY_REPEAT_THRESHOLD=0.45`. A
+  recognition, duplicate or repeat threshold you changed on Attendly's
+  Settings page was chosen for InsightFace scores: look at it again.
+- **The old data.** The volume `opennvr_insightface_attendly_faces` is left
+  on disk and no longer used. Remove it with `docker volume rm` once you are
+  satisfied; `opennvr_insightface_attendly_cache` (the downloaded models)
+  can go at the same time.
+
+The figures behind the thresholds are in the SFace adapter's README. They
+were measured on press photos, not in a classroom: check a class or two
+against the room before relying on the register.

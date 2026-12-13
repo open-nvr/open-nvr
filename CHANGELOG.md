@@ -6,6 +6,27 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Attendly recognises faces with SFace, not InsightFace.** The
+  `attendly` profile now starts `sface-attendly-adapter` (KAI-C name
+  `sface_attendly`): YuNet and SFace from the OpenCV Zoo, which may be
+  used commercially without a licence fee. The InsightFace `buffalo_l`
+  models are for non-commercial research only, and Attendly is a paid
+  app. **On upgrade** the new adapter starts with an empty face database
+  on a new volume. The Attendly release after 1.5.0 enrols everyone again
+  from the photos it kept; on 1.5.0, people have to be enrolled again by
+  hand. Core moves the face-route claims of gates and departments to the
+  new adapter name when it starts. The overlay raises
+  `ATTENDLY_REPEAT_THRESHOLD` to 0.45 for SFace's score scale. The old
+  volume `opennvr_insightface_attendly_faces` is left on disk. See
+  `docs/apps/attendly.md`, "Moving from InsightFace". The Smart Doorbell
+  still uses the InsightFace adapter.
+
+### Added
+
+- **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
+  beside InsightFace.
 ### Fixed
 
 - **Snapshots after a long gap are live, not minutes old (#796).** A camera

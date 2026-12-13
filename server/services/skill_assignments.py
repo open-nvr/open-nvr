@@ -776,13 +776,49 @@ def adopt_new_camera(db: Session, camera_id: int) -> int:
     return n
 
 
+#: Adapter names a release replaced, and the name that took each one's
+#: place. A claim that names its adapter (the face route) is written by an
+#: app with an administrator's own login, so the app cannot rewrite its
+#: claims when the deployment renames its adapter: the claims would go on
+#: sending faces to a name nothing answers until somebody saved every gate
+#: again. 0.1.14: Attendly's adapter moved from InsightFace to SFace
+#: (docker-compose.apps.yml, sface-attendly-adapter).
+RENAMED_ADAPTERS: dict[str, str] = {"insightface_attendly": "sface_attendly"}
+
+
+def rename_adapters_in_claims(db: Session, renamed: dict[str, str] | None = None) -> int:
+    """Point every claim that names a replaced adapter at its successor,
+    and return how many claims changed (no commit). The caller
+    re-projects: ``reconcile_on_startup`` does, for every camera."""
+    renamed = RENAMED_ADAPTERS if renamed is None else renamed
+    if not renamed:
+        return 0
+    changed = 0
+    for row in db.query(SkillAssignment).filter(SkillAssignment.params.isnot(None)).all():
+        params = row.params
+        raw = params.get("adapters") if isinstance(params, dict) else None
+        if not isinstance(raw, list) or not any(str(a).strip() in renamed for a in raw):
+            continue
+        names: list[str] = []
+        for a in raw:
+            name = renamed.get(str(a).strip(), a)
+            if name not in names:
+                names.append(name)
+        # A new dict: SQLAlchemy does not see a change made inside a JSON value.
+        row.params = {**params, "adapters": names}
+        changed += 1
+    return changed
+
+
 def reconcile_on_startup(db: Session) -> dict[str, int]:
     """Bring the table and every projection in line with the rules above
     (no commit): retire the camera page's rows, give all-cameras apps
-    their picks, and re-project every live camera so derived skills from
-    manifests registered before this code exist in the JSON the gates
-    read. Idempotent — a second run changes nothing."""
+    their picks, move claims off adapter names a release replaced, and
+    re-project every live camera so derived skills from manifests
+    registered before this code exist in the JSON the gates read.
+    Idempotent — a second run changes nothing."""
     stats = {"retired_operator_rows": retire_operator_claims(db), "all_camera_picks": 0,
+             "renamed_adapter_claims": rename_adapters_in_claims(db),
              "cameras_projected": 0}
     for app_id in all_camera_app_ids(db):
         stats["all_camera_picks"] += sync_all_camera_picks(db, app_id)
