@@ -58,7 +58,7 @@ export const translations: TranslationCatalog = {
   'catalog.noParameters': 'This app declares no configurable parameters.',
   'catalog.adminOnly': 'administrator only',
   'catalog.thirdParty': 'third-party',
-  'catalog.description': 'Apps built on the OpenNVR App SDK. Enable, configure, and monitor installed apps, or browse the index for more to install — each card checks its required AI tasks against registered KAI-C adapters and Tier-0 detection.',
+  'catalog.description': 'Manage the apps installed on this system and find more to install.',
   'catalog.registryUnavailable': 'App registry unavailable', 'catalog.indexUnavailable': 'App index unavailable', 'catalog.loadRegistry': 'Could not load the app registry.', 'catalog.loadIndex': 'Could not load the list of apps available to install. Installed apps above are unaffected.', 'catalog.feedback': 'Your feedback shapes this catalog', 'catalog.missingBroken': 'Tell us what is missing or broken at',
   'catalog.contributeNext': 'including what the app should do next', 'catalog.orSend': 'or send the improvement yourself — apps are one entry in a curated index and the PR is five steps:', 'catalog.howContribute': 'How to contribute an app',
   'header.switchToDark': 'Switch to dark',

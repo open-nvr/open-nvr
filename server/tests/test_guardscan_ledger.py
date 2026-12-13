@@ -240,6 +240,17 @@ class _Super:
     is_superuser = True
 
 
+def _yesterday(hour=0, minute=0):
+    """A fixed clock time on the day before today (UTC).
+
+    These reports look back a number of days from NOW, so a screening
+    written with a calendar date falls out of the window as the suite
+    ages: 13 September 2026 left the 90-day report on 13 December and two
+    tests went red on every branch. Yesterday is always inside."""
+    day = datetime.now(UTC) - timedelta(days=1)
+    return day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
 def _report(db, **kw):
     import asyncio
 
@@ -305,7 +316,7 @@ def test_the_hour_of_day_is_the_operators_hour_not_utc(db):
     fact, and "closing" is a local idea. Reporting 18:30 IST as 13:00
     would point a manager at the wrong shift."""
     # 13:00 UTC is 18:30 in Delhi (+05:30).
-    _screened(db, at=datetime(2026, 9, 13, 13, 0, tzinfo=UTC))
+    _screened(db, at=_yesterday(13))
 
     utc = _report(db, days=90, period="day", camera_id=None,
                   tz_offset_minutes=0)["hours"]
@@ -320,10 +331,9 @@ def test_the_hour_of_day_is_the_operators_hour_not_utc(db):
 
 def test_only_the_hours_that_saw_somebody_are_reported(db):
     """Twenty-four rows, twenty of them zero, hide the four that matter."""
-    day = datetime(2026, 9, 13, tzinfo=UTC)
-    _screened(db, at=day.replace(hour=9))
-    _screened(db, at=day.replace(hour=9), verdict="partial", missing=["Back"])
-    _screened(db, at=day.replace(hour=17))
+    _screened(db, at=_yesterday(9))
+    _screened(db, at=_yesterday(9), verdict="partial", missing=["Back"])
+    _screened(db, at=_yesterday(17))
 
     hours = _report(db, days=90, period="day", camera_id=None,
                     tz_offset_minutes=0)["hours"]
