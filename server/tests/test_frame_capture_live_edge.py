@@ -73,14 +73,34 @@ def test_the_drain_is_bounded_and_a_deeper_backlog_reopens(monkeypatch):
     made = []
 
     def factory(url):
-        queued = [f"old-{i}" for i in range(500)] if not made else []
-        made.append(_QueuedCapture(url, queued=queued))
+        made.append(_QueuedCapture(url, queued=[]))
         return made[-1]
 
     pool = PersistentCapturePool(capture_factory=factory, encode_jpeg=lambda f, q: str(f).encode())
     assert pool.get_jpeg(1, "rtsp://cam") == b"live-1"
-    assert made[0].grabs == 11, "the budget was spent on the backlog, then the capture given up"
+    made[0].queued = [f"old-{i}" for i in range(500)]   # a backlog builds up unread
+    assert pool.get_jpeg(1, "rtsp://cam") == b"live-1"
+    assert made[0].grabs == 1 + 11, "the budget was spent on the backlog, then the capture given up"
     assert len(made) == 2 and made[1].grabs == 1, "the fresh capture is live on its first grab"
+
+
+def test_a_source_that_never_makes_a_grab_wait_still_yields_a_frame(monkeypatch):
+    # A file, a looped demo source or a very high frame rate: every grab
+    # returns at once, on a fresh capture too. There is nothing fresher to
+    # reopen for, so the frame stands instead of the call failing forever.
+    monkeypatch.setattr(frame_capture, "DRAIN_MAX_GRABS", 10)
+    made = []
+
+    def factory(url):
+        made.append(_QueuedCapture(url, queued=[f"f-{i}" for i in range(500)]))
+        return made[-1]
+
+    pool = PersistentCapturePool(capture_factory=factory, encode_jpeg=lambda f, q: str(f).encode())
+    assert pool.get_jpeg(1, "rtsp://cam") == b"f-10"
+    assert len(made) == 1
+    # Held and still never waiting: one reopen, then the fresh frame stands.
+    assert pool.get_jpeg(1, "rtsp://cam") == b"f-10"
+    assert len(made) == 2
 
 
 class _ReadOnlyCapture:
@@ -178,6 +198,7 @@ class _Stream:
         self.releases = 0
         self.grabs_after_release = 0
         self.dead = False
+        self.grabs_until_eof: int | None = None
         self.fail_grab = False
         self.fail_retrieve = False
         self.raise_on_retrieve = False
@@ -203,6 +224,10 @@ class _Stream:
             self.grabs_after_release += 1
         if self.dead:
             return False
+        if self.grabs_until_eof is not None:
+            if self.grabs_until_eof == 0:
+                return False
+            self.grabs_until_eof -= 1
         if self.fail_grab:
             self.fail_grab = False
             return False
@@ -281,7 +306,8 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
 # 151 grabs with the last one waiting at the live edge, and a backlog of
 # 151 spends all 151 grabs in the queue and reopens. The boundary is in
 # frames, not seconds: at 15 fps a 10 s gap is drainable, at 30 fps a
-# 5.5 s gap is not.
+# 5.5 s gap is not. Past REOPEN_AFTER_IDLE_SECONDS (30 s) the capture is
+# reopened without draining at all, whatever the frame rate.
 @pytest.mark.parametrize(
     ("fps", "gap", "reopens", "old_grabs"),
     [
@@ -289,7 +315,12 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
         (25, 5.96, 0, 150),
         (25, 6.0, 0, 151),
         (25, 6.04, 1, 151),
-        (25, 150.0, 1, 151),
+        (25, 30.0, 1, 151),
+        (25, 30.04, 1, 0),
+        (25, 150.0, 1, 0),
+        (5, 29.0, 0, 146),
+        (5, 30.0, 0, 151),
+        (5, 31.0, 1, 0),
         (15, 10.0, 0, 151),
         (15, 10.1, 1, 151),
         (30, 5.0, 0, 151),
@@ -383,12 +414,9 @@ def test_a_failed_read_and_retry_keeps_the_retry_capture_for_the_next_poll(
         # The open capture's read fails, then the retry's first read fails.
         world.streams[-1].fail(failure)
         world.plan.append(failure)
-    elif before == "long":
-        # The open capture's backlog outruns the drain, then the retry's
-        # first read fails.
-        world.plan.append(failure)
     else:
-        # The first open and the one retry both fail their read.
+        # The first open (or the reopen after the long gap) and the one
+        # retry both fail their read.
         world.plan.extend([failure, failure])
 
     assert world.pool.get_jpeg(1, "cam") is None
@@ -396,8 +424,8 @@ def test_a_failed_read_and_retry_keeps_the_retry_capture_for_the_next_poll(
     retry = world.streams[-1]
     assert retry.releases == 0, "the retry capture is kept for the next poll"
 
-    # The next poll reads the kept capture: a short gap drains it, a long
-    # one finds the backlog too deep and reopens, in both cases live.
+    # The next poll finds the kept capture: a short gap drains it, a long
+    # one reopens without reading it, in both cases live.
     world.clock.advance(1.0 if after == "short" else 150.0)
     assert world.pool.get_jpeg(1, "cam") == world.live()
     if after == "short":
@@ -424,3 +452,17 @@ def test_a_stream_that_opens_but_never_delivers_costs_one_open_per_poll(
         assert len(world.opens) == poll + 1, f"poll {poll} opened more than once"
         world.plan.append("dead")
     assert [stream.releases for stream in world.streams] == [1, 1, 1, 0]
+
+
+def test_a_session_that_ended_mid_drain_is_reopened_not_answered_from_its_buffer(
+    world: _World,
+) -> None:
+    # The server dropped the unread session: a few old frames are still
+    # in the socket buffer, then grab fails. The last good grab is old.
+    assert world.pool.get_jpeg(1, "cam") == world.live()
+    world.clock.advance(20.0)
+    world.streams[0].grabs_until_eof = 3
+
+    assert world.pool.get_jpeg(1, "cam") == world.live(), "a buffered frame was returned"
+    assert len(world.opens) == 2
+    assert world.streams[0].releases == 1

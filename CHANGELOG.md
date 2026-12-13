@@ -14,10 +14,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   150 s gap on a 25 fps camera could still return a frame about 144 s old. A
   drain that spends its whole budget without reaching the live edge now
   reopens the capture, which starts live, instead of returning the frame it
-  stopped on. The decision comes from what the drain saw, not from the clock
-  or an assumed frame rate: a camera whose backlog the drain clears is never
-  reconnected, whatever its frame rate, and one whose backlog it cannot clear
-  no longer falls further behind on every poll.
+  stopped on. The decision comes from what the drain saw, not from an assumed
+  frame rate: a camera whose backlog the drain clears is never reconnected,
+  whatever its frame rate, and one whose backlog it cannot clear no longer
+  falls further behind on every poll. A capture left unread for more than
+  30 s is reopened without draining first, and a session the server ended
+  during the gap is reopened rather than answered from its last buffered
+  frame.
 
 ## [0.1.13] — 2026-12-11
 
