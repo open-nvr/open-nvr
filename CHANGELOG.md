@@ -29,6 +29,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beside InsightFace.
 ### Fixed
 
+- **Snapshots after a long gap are live, not minutes old (#796).** A camera
+  polled only every few minutes queues every frame that arrived while nobody
+  read it. The drain to the live edge is capped at 151 grabs per call, so a
+  150 s gap on a 25 fps camera could still return a frame about 144 s old. A
+  drain that spends its whole budget without reaching the live edge now
+  reopens the capture, which starts live, instead of returning the frame it
+  stopped on. The decision comes from what the drain saw, not from an assumed
+  frame rate: a camera whose backlog the drain clears is never reconnected,
+  whatever its frame rate, and one whose backlog it cannot clear no longer
+  falls further behind on every poll. A capture left unread for more than
+  30 s is reopened without draining first, and a session the server ended
+  during the gap is reopened rather than answered from its last buffered
+  frame.
 - **An update now loads the release's nginx configuration.** nginx copies
   its site config in when its container starts, and an update's
   `compose up` leaves a running nginx alone, so changes to
