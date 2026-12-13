@@ -116,11 +116,12 @@ def test_startup_reconcile_retires_operator_rows_and_projects_derived_skills(db)
     db.commit()
     stats = sa.reconcile_on_startup(db)
     db.commit()
-    assert stats == {"retired_operator_rows": 1, "all_camera_picks": 2, "cameras_projected": 2}
+    assert stats == {"retired_operator_rows": 1, "all_camera_picks": 2,
+                     "renamed_adapter_claims": 0, "cameras_projected": 2}
     assert _skills(db, 1) == {"smart_doorbell", "face_recognition", "camera_agent", "vqa"}
     assert _skills(db, 2) == {"camera_agent", "vqa"}
     assert sa.reconcile_on_startup(db) == {"retired_operator_rows": 0, "all_camera_picks": 0,
-                                           "cameras_projected": 2}
+                                           "renamed_adapter_claims": 0, "cameras_projected": 2}
 
 
 def test_the_skill_view_shows_derived_claims_and_who_brings_them(db):

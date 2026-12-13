@@ -61,9 +61,10 @@ LISTED_WITHOUT_A_SERVICE = {
 #: name-routed instance is not in that race. An entry here must say
 #: which app calls it, by which name, and why sharing would be wrong.
 DEDICATED_INSTANCES = {
-    "docker-compose.apps.yml:insightface-attendly-adapter":
-        "Attendly's own gallery (students and staff), registered as "
-        "insightface_attendly and called by that name via "
+    "docker-compose.apps.yml:sface-attendly-adapter":
+        "Attendly's own gallery (students and staff), on the SFace models "
+        "(a paid app cannot use the InsightFace pack), registered as "
+        "sface_attendly and called by that name via "
         "ATTENDLY_RECOGNITION_ADAPTER. The doorbell calls insightface by "
         "name. Core never resolves face_recognition by task (it refuses "
         "to write face_id), so neither app can be handed the other's "
