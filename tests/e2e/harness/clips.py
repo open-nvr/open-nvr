@@ -36,7 +36,7 @@ from pathlib import Path
 #: Container image used to render clips. The fake-camera rig already requires
 #: it, so this adds no pull — and it means neither the host nor the runner
 #: image needs its own ffmpeg for clip preparation.
-FFMPEG_IMAGE = "bluenviron/mediamtx:1.15.4-ffmpeg"
+FFMPEG_IMAGE = "bluenviron/mediamtx:1.15.5-ffmpeg"
 
 #: Extensions the rig picks up (docs/FAKE_CAMERAS.md).
 VIDEO_SUFFIXES = {".mp4", ".m4v", ".mkv", ".mov", ".avi", ".ts", ".webm"}
