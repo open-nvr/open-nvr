@@ -41,6 +41,12 @@ const INTEGRATION_TYPES: { value: IntegrationType; label: string }[] = [
   { value: 'telegram', label: 'Telegram' },
 ]
 
+/** A random signing secret: 32 bytes from the browser's CSPRNG, base64url. */
+function generateSigningSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return 'whsec_' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
 export function Integrations() {
   const { t } = useTranslation()
   const confirm = useConfirm()
@@ -171,6 +177,15 @@ export function Integrations() {
             <Field label="Secret Token (Optional)">
               <input className="input" value={config.secret || ''} onChange={e => setConfig({...config, secret: e.target.value})} placeholder="x-auth-token" />
             </Field>
+            <Field label="Signing secret (Optional, recommended)">
+              <div className="flex gap-2">
+                <input type="password" className="input flex-1" value={config.webhook_secret || ''} onChange={e => setConfig({...config, webhook_secret: e.target.value})} placeholder="Signs every delivery (HMAC-SHA256)" autoComplete="off" />
+                <button type="button" className="btn" onClick={() => setConfig({...config, webhook_secret: generateSigningSecret()})}>Generate</button>
+              </div>
+            </Field>
+            <p className="text-xs text-[var(--text-dim)]">
+              With a signing secret, each delivery carries X-OpenNVR-Signature and X-OpenNVR-Timestamp, so the receiver can check it came from this OpenNVR, unchanged and recent (docs/WEBHOOKS.md). Copy the secret to the receiver before saving: it is masked afterwards.
+            </p>
             <Field label="Events">
               <EventsMatrix value={config.events || {}} onChange={v => setConfig({...config, events: v})} />
             </Field>
