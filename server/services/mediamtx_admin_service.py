@@ -1250,6 +1250,15 @@ class MediaMtxAdminService:
                 },
             }
 
+        # A source whose RTSP login the camera refuses is never handed to
+        # MediaMTX: it would retry it every few seconds and lock the camera's
+        # account (services/rtsp_login_hold.py).
+        from services import rtsp_login_hold
+
+        held = await rtsp_login_hold.gate(camera_id, name, config)
+        if held is not None:
+            return held
+
         url = MediaMtxAdminService._base() + f"/config/paths/add/{name}"
         payload = MediaMtxAdminService._map_conf(config)
 
@@ -1434,6 +1443,15 @@ class MediaMtxAdminService:
                 "path": name,
                 "details": {"message": "mediamtx_admin_api not configured; no-op"},
             }
+
+        # Same RTSP-login gate as provision_path. On a refusal the running
+        # path is left as it is: it belongs to the camera's current settings,
+        # and the edit that brought the refused login is the thing refused.
+        from services import rtsp_login_hold
+
+        held = await rtsp_login_hold.gate(camera_id, name, config)
+        if held is not None:
+            return held
 
         url = MediaMtxAdminService._base() + f"/config/paths/replace/{name}"
         payload = MediaMtxAdminService._map_conf(config)
