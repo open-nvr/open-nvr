@@ -686,6 +686,25 @@ prepare_environment() {
     ensure_plain_value POSTGRES_USER "PostgreSQL user" "opennvr_user"
     ensure_plain_value POSTGRES_DB "PostgreSQL database" "opennvr_db"
 
+    # Size Postgres memory once from host RAM if the owner has not set them.
+    if [[ -z "$(env_get POSTGRES_SHARED_BUFFERS)" || -z "$(env_get POSTGRES_EFFECTIVE_CACHE_SIZE)" ]]; then
+        local pg_ram_gb=0 pg_shared="256MB" pg_cache="1GB"
+        if [[ "$(uname -s)" == "Darwin" ]]; then
+            pg_ram_gb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 ))
+        else
+            pg_ram_gb=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))
+        fi
+        if (( pg_ram_gb >= 16 )); then
+            pg_shared="1GB"; pg_cache="4GB"
+        elif (( pg_ram_gb >= 8 )); then
+            pg_shared="512MB"; pg_cache="2GB"
+        elif (( pg_ram_gb > 0 && pg_ram_gb <= 4 )); then
+            pg_shared="128MB"; pg_cache="512MB"
+        fi
+        [[ -z "$(env_get POSTGRES_SHARED_BUFFERS)" ]] && env_set POSTGRES_SHARED_BUFFERS "$pg_shared"
+        [[ -z "$(env_get POSTGRES_EFFECTIVE_CACHE_SIZE)" ]] && env_set POSTGRES_EFFECTIVE_CACHE_SIZE "$pg_cache"
+    fi
+
     # Curated settings most people set. Press Enter to accept the default shown
     # in [brackets]; type a value to change it. All are local — no accounts,
     # no API keys.
