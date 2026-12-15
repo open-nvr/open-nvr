@@ -40,7 +40,7 @@ services:
       context: .
       dockerfile_inline: |
         FROM postgres:15-alpine AS tz-source
-        FROM bluenviron/mediamtx:1.15.4-ffmpeg
+        FROM bluenviron/mediamtx:1.15.5-ffmpeg
         USER root
         COPY --from=tz-source /usr/share/zoneinfo /usr/share/zoneinfo
         RUN apk add --no-cache curl
