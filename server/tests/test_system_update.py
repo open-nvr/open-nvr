@@ -95,6 +95,7 @@ def test_request_lands_for_the_host_and_is_audited(env, host):  # noqa: F811
     assert r.status_code == 202, r.text
     lines = dict(line.split("=", 1) for line in (req / "request.env").read_text().splitlines())
     assert lines["TO"] == "9.9.9" and lines["ACTION"] == "update" and lines["REQUESTED_BY"] == "admin"
+    assert lines["ADOPT"] == "0"
     assert lines["ID"] == r.json()["request"]
     s = env.client.get(URL, headers=env.jwt("admin")).json()
     assert s["pending_request"]["to"] == "9.9.9"
@@ -121,6 +122,54 @@ def test_requests_that_cannot_go_ahead(env, host, setup, body, words):  # noqa: 
     r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json=body)
     assert r.status_code == 409 and words in r.json()["detail"], r.text
     assert not (host[1] / "request.env").exists()
+
+
+def _off_release(state, version="9.9.9"):
+    """The check found *version* but refused: the site is not on a release.
+    It left what Update anyway would replace (updater/cli.py)."""
+    _found(state, version)
+    (state / "check.env").write_text("CHECKED_AT=2026-10-29T01:00:00Z\nCODE=20\n")
+    (state / "adopt.json").write_text(json.dumps({
+        "version": version, "reason": "This site is not running a release the updater can vouch for.",
+        "replaces": ["CORE_TAG=main is replaced by the release's 9.9.9."]}))
+
+
+def test_update_anyway_on_a_site_that_is_not_on_a_release(env, host):  # noqa: F811
+    state, req = host
+    _off_release(state)
+    _policy(env)
+    s = env.client.get(URL, headers=env.jwt("admin")).json()
+    assert s["last_check"]["result"] == "refused"
+    assert s["available"]["adopt"] == {"reason": "This site is not running a release the updater can vouch for.",
+                                       "replaces": ["CORE_TAG=main is replaced by the release's 9.9.9."]}
+    # A plain Update now would only be refused on the host again.
+    r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json={"version": "9.9.9"})
+    assert r.status_code == 409 and "Update anyway" in r.json()["detail"]
+    assert not (req / "request.env").exists()
+    r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json={"version": "9.9.9", "adopt": True})
+    assert r.status_code == 202, r.text
+    lines = dict(line.split("=", 1) for line in (req / "request.env").read_text().splitlines())
+    assert lines["TO"] == "9.9.9" and lines["ADOPT"] == "1"
+    sess = env.Session()
+    details = [d for (d,) in sess.query(env.models.AuditLog.details)
+               .filter(env.models.AuditLog.action == "system.update_request").all()]
+    sess.close()
+    assert len(details) == 1 and "adopt" in str(details[0])
+
+
+def test_update_anyway_is_only_for_a_site_the_check_found_off_its_release(env, host):  # noqa: F811
+    state, req = host
+    _found(state)
+    _policy(env)
+    assert env.client.get(URL, headers=env.jwt("admin")).json()["available"]["adopt"] is None
+    r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json={"version": "9.9.9", "adopt": True})
+    assert r.status_code == 409 and "does not match a release" in r.json()["detail"]
+    assert not (req / "request.env").exists()
+    # A note left by an earlier check for another version does not count.
+    _off_release(state, "9.9.8")
+    _found(state)
+    (state / "check.env").write_text("CHECKED_AT=2026-10-29T01:00:00Z\nCODE=20\n")
+    assert env.client.get(URL, headers=env.jwt("admin")).json()["available"]["adopt"] is None
 
 
 def test_no_request_while_updates_are_off_or_one_is_waiting(env, host):  # noqa: F811

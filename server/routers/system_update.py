@@ -7,7 +7,8 @@
   alive, and the policy. Needs ``settings.view``.
 * ``PUT /system/update/policy`` — off / notify / manual / auto, the window
   and how big an automatic update may be. Needs ``system.update``.
-* ``POST /system/update/request`` — install the update the host found.
+* ``POST /system/update/request`` — install the update the host found
+  (``adopt``: Update anyway, when the site does not match a release).
   ``DELETE`` withdraws it until the runner picks it up. ``system.update``.
 * ``POST /system/update/apps/{id}/request`` — install an app's newest
   release from the registry now; ``DELETE /system/update/apps/request``
@@ -97,6 +98,9 @@ class UpdatePolicy(BaseModel):
 
 class UpdateRequestIn(BaseModel):
     version: str
+    #: Update anyway: the site does not match the release it says it runs,
+    #: and the release's files, tags and images replace what is there.
+    adopt: bool = False
 
 
 def _policy(db: Session) -> UpdatePolicy:
@@ -161,11 +165,18 @@ async def request_update(body: UpdateRequestIn, request: Request, db: Session = 
     if now["available"]["manual_steps"]:
         raise HTTPException(status_code=409, detail="This update needs steps on the host first: "
                             + " ".join(now["available"]["manual_steps"]))
-    rid = update_status.request_update(body.version, current_user.username)
+    offered = now["available"]["adopt"]
+    if offered and not body.adopt:
+        raise HTTPException(status_code=409, detail="This site is not running a release, so the update is only "
+                            "installed with Update anyway: " + offered["reason"])
+    if body.adopt and not offered:
+        raise HTTPException(status_code=409, detail="Update anyway is for a site that does not match a release; "
+                            "the last check did not find that here.")
+    rid = update_status.request_update(body.version, current_user.username, adopt=body.adopt)
     audit_request(db, request, action="system.update_request", user_id=current_user.id,
                   entity_type="system", entity_id=None,
-                  details={"from": version, "to": body.version, "request": rid})
-    return {"request": rid, "to": body.version}
+                  details={"from": version, "to": body.version, "request": rid, "adopt": body.adopt})
+    return {"request": rid, "to": body.version, "adopt": body.adopt}
 
 
 @router.post("/check", status_code=202)
