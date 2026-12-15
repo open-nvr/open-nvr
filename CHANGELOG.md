@@ -25,6 +25,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The dashboard shows what the machine has.** The Vitals tiles now give
+  the CPU cores, the free and total memory and the total recordings disk
+  beside each figure, and a GPU or NPU has its own tile, marked idle when
+  object detection does not run on it. Before, a laptop-sized screen showed
+  percentages only, and a GPU or NPU nobody used did not appear at all. A
+  **Details** button on Host resources lists the same hardware there.
+  `GET /system/resources` carries it as `hardware`.
 - **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
   beside InsightFace.
 ### Fixed
