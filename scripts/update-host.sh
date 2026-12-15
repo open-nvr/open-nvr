@@ -739,7 +739,9 @@ upd_queue() {
     upd_setup_finished || return 0
     mkdir -p "$UPD_DIR" data/update-requests
     chmod 755 "$UPD_DIR" 2>/dev/null || true
-    echo "LAST_SEEN=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$UPD_DIR/runner.env"
+    # OFF_RELEASE=1: this runner brings a site that is not on a release to
+    # the release by itself (below), so the app may say that it will.
+    printf 'LAST_SEEN=%s\nOFF_RELEASE=1\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$UPD_DIR/runner.env"
     # Someone (or the last tick) is updating: nothing to do this minute.
     if [ -d "$UPD_DIR/.lock" ] && kill -0 "$(cat "$UPD_DIR/.lock/pid" 2>/dev/null)" 2>/dev/null; then
         return 0
@@ -790,6 +792,28 @@ upd_queue() {
             ARGS=$(compose_args) || return 1
             if upd_run "" due --policy-file /repo/$policy --local-time "$(date +%Y-%m-%dT%H:%M)"; then
                 run_update --to "$(upd_kv "$UPD_DIR/plan.env" TO_VERSION)" --yes
+                return
+            fi
+        fi
+        # A site that is not on a release (the check refused, and left what
+        # adopting would replace): brought to the release by itself once
+        # its notice is over, unless the policy leaves such a site alone.
+        # The notice is days long (OFF_RELEASE_DAYS in the policy, 7 unless
+        # set; an urgent release waits one day at most), so `due` is only
+        # asked after it. The same sum as updater/policy.py.
+        local adopt_to adopt_from="" adopt_since adopt_days
+        adopt_to=$(upd_kv "$UPD_DIR/adopt.env" VERSION)
+        adopt_since=$(upd_kv "$UPD_DIR/adopt.env" SINCE_EPOCH)
+        adopt_days=$(upd_kv "$policy" OFF_RELEASE_DAYS)
+        case "$adopt_days" in ''|*[!0-9]*) adopt_days=7 ;; esac
+        if [ "$(upd_kv "$UPD_DIR/adopt.env" URGENT)" = 1 ] && [ "$adopt_days" -gt 1 ]; then adopt_days=1; fi
+        case "$adopt_since" in ''|*[!0-9]*) ;; *) adopt_from=$((adopt_since + adopt_days * 86400)) ;; esac
+        if [ "$mode" = auto ] && [ "$(upd_kv "$UPD_DIR/check.env" CODE)" = 20 ] && [ -n "$adopt_to" ] \
+            && [ "$(upd_kv "$policy" OFF_RELEASE)" != ask ] \
+            && [ -n "$adopt_from" ] && [ "$(date +%s)" -ge "$adopt_from" ]; then
+            ARGS=$(compose_args) || return 1
+            if upd_run "" due --policy-file /repo/$policy --local-time "$(date +%Y-%m-%dT%H:%M)"; then
+                run_update --to "$adopt_to" --yes --adopt
                 return
             fi
         fi

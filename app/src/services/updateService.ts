@@ -21,6 +21,11 @@ export interface UpdatePolicy {
   apps_auto_scope: '' | 'patch' | 'minor'
   /** One app's mode, over both. */
   app_modes: Record<string, UpdateMode>
+  /** A site that is not on a release: 'auto' brings it to the release by
+   *  itself after a notice (with mode 'auto'), 'ask' waits for Update anyway. */
+  off_release: 'auto' | 'ask'
+  /** Days of notice before that (0-90; an urgent release waits one at most). */
+  off_release_days: number
 }
 
 /** The newest release of an app the host found (updater/apps.py). */
@@ -63,12 +68,16 @@ export interface UpdateStatus {
     version: string; notes_url: string | null; urgent: boolean; manual_steps: string[]; state_migrations: boolean
     /** Set when the site does not match a release, so the update only goes in
      *  with Update anyway: why, and what the release would replace here. */
-    adopt?: { reason: string; replaces: string[] } | null
+    adopt?: {
+      reason: string; replaces: string[]
+      /** The host will install it by itself, on or after auto_after (in the window). */
+      auto?: boolean; auto_after?: string | null; since?: string | null
+    } | null
   } | null
   last_check: { at: string | null; result: 'available' | 'up_to_date' | 'refused' | 'needs_operator' | 'error'; message: string } | null
   run: { from: string | null; to: string | null; step: string; started: string | null; finished: string | null; in_progress: boolean; message?: string } | null
   history: Array<{ finished: string; from: string; to: string; result: string }>
-  runner: { last_seen: string | null; running: boolean }
+  runner: { last_seen: string | null; running: boolean; off_release?: boolean }
   pending_request: { to: string; requested_by: string; requested_at: string } | null
   /** A Check now the host runner has not picked up yet. */
   pending_check?: { requested_by: string; requested_at: string } | null
