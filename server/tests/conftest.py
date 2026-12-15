@@ -24,16 +24,66 @@ the fresh objects.
 """
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import os
+import sqlite3
 import sys
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 _NAMESPACE = ("core",)
 
 
 def _is_core(name: str) -> bool:
     return any(name == ns or name.startswith(ns + ".") for ns in _NAMESPACE)
+
+
+@event.listens_for(Engine, "connect")
+def _no_disk_sync_for_test_databases(dbapi_connection, _record):
+    """SQLite test databases skip the fsync after every commit.
+
+    ``create_all`` commits each table and index on its own, and many tests
+    build the whole schema in a fresh file: the syncs took up to 4 s per
+    test. They only protect the file against a power cut or an OS crash.
+    What SQL does (constraints, transactions, what another connection sees)
+    is the same without them.
+    """
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        dbapi_connection.execute("PRAGMA synchronous=OFF")
+
+
+# RFC 5737 TEST-NET-1: the tests' cameras live here, and nothing ever answers.
+_TEST_NET = ipaddress.ip_network("192.0.2.0/24")
+
+
+def _in_test_net(host) -> bool:
+    try:
+        return ipaddress.ip_address(host) in _TEST_NET
+    except ValueError:  # a name, or None
+        return False
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _test_net_refuses_at_once():
+    """Connecting to a TEST-NET camera fails now, not after the timeout.
+
+    A route that probes the camera's ports waited out a timeout on each one
+    (100 s for one snapshot request). The camera is unreachable either way.
+    Every other address is left alone.
+    """
+    real = asyncio.BaseEventLoop.create_connection
+
+    async def create_connection(self, protocol_factory, host=None, port=None, **kwargs):
+        if _in_test_net(host):
+            raise ConnectionRefusedError(f"{host}:{port} is a TEST-NET address")
+        return await real(self, protocol_factory, host, port, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(asyncio.BaseEventLoop, "create_connection", create_connection)
+        yield
 
 
 @pytest.fixture(autouse=True, scope="module")
