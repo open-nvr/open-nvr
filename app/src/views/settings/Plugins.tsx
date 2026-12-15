@@ -19,6 +19,7 @@ import { useSnackbar } from '../../components/Snackbar'
 import { HostCommand, PluginInstall } from '../../components/PluginInstall'
 import { usePermissions } from '../../hooks/usePermissions'
 import { extractApiError } from '../../lib/apiError'
+import { pluginNotRunning } from '../../lib/featureLinks'
 import { featureService, type FeatureState, type FeatureView } from '../../services/featureService'
 
 const STATE: Record<FeatureState, [string, BadgeVariant]> = {
@@ -57,7 +58,8 @@ function PluginRow({ view, canInstall, onChanged }: { view: FeatureView; canInst
   const { showSuccess, showError } = useSnackbar()
   const [removeCommand, setRemoveCommand] = useState<string | null>(null)
   const info = view.install
-  const [label, variant] = view.state === 'ready' && view.running === false
+  const notRunning = pluginNotRunning(view)
+  const [label, variant] = notRunning
     ? ['Not running', 'destructive' as BadgeVariant]
     : STATE[view.state]
   const installed = view.state !== 'not_installed'
@@ -104,7 +106,7 @@ function PluginRow({ view, canInstall, onChanged }: { view: FeatureView; canInst
         </div>
       </div>
       {view.summary && <p className="text-sm text-[var(--text-dim)]">{view.summary}</p>}
-      {!installed && canInstall && <PluginInstall view={view} onChanged={onChanged} />}
+      {(!installed || notRunning) && canInstall && <PluginInstall view={view} onChanged={onChanged} again={notRunning} />}
       {!installed && !canInstall && (
         <p className="text-sm text-[var(--text-dim)]">Ask an administrator of this server to install it.</p>
       )}

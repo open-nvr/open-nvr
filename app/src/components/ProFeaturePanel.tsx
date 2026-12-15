@@ -17,7 +17,7 @@ import { useSnackbar } from './Snackbar'
 import { usePermissions } from '../hooks/usePermissions'
 import { extractApiError } from '../lib/apiError'
 import { featureService, type FeatureView } from '../services/featureService'
-import { trialRequestHref } from '../lib/featureLinks'
+import { pluginNotRunning, trialRequestHref } from '../lib/featureLinks'
 import { ExtendedTrialLink, StartTrialButton } from './TrialControls'
 import { ServerIdLine } from './ServerIdLine'
 import { PluginInstall } from './PluginInstall'
@@ -37,6 +37,7 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
   const [busy, setBusy] = useState(false)
   const trialDays = view.trial?.days
   const requestHref = trialRequestHref(view)
+  const notRunning = pluginNotRunning(view)
   const canTrial = !!trialDays && !view.trial_used && (view.state === 'unlicensed' || view.state === 'disabled')
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -61,14 +62,17 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
       </div>
       {view.summary && <p className="text-sm">{view.summary}</p>}
       <p className="text-sm text-[var(--text-dim)]">
-        {STATE_TEXT[view.state]}
-        {view.licence?.message ? ` ${view.licence.message}` : ''}
+        {notRunning
+          ? 'Installed, but not running on this server. Install it again to start it; its data is kept. A licence can be entered once it runs.'
+          : <>{STATE_TEXT[view.state]}{view.licence?.message ? ` ${view.licence.message}` : ''}</>}
       </p>
 
       {!isSuperuser ? (
         <p className="text-sm text-[var(--text-dim)]">Ask an administrator of this server to set it up.</p>
       ) : view.state === 'not_installed' ? (
         <PluginInstall view={view} onChanged={onChanged} />
+      ) : notRunning ? (
+        <PluginInstall view={view} onChanged={onChanged} again />
       ) : view.state === 'disabled' && !view.licence_required ? (
         <Button variant="primary" disabled={busy}
           onClick={() => run(() => featureService.enable(view.app_id), 'Switched on')}>

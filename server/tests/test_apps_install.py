@@ -38,6 +38,7 @@ import sys
 import types as _types
 from pathlib import Path
 
+import httpx
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -518,3 +519,87 @@ def test_installed_app_carries_its_removal_command():
     assert apps_router._serialize_app(row)["remove_command"] == (
         f"docker compose rm -s -f {REAL_APP_ID}"
     )
+
+# ── An app that registers while it is being removed ────────────────────
+
+
+def _self_register(client, app_id: str = REAL_APP_ID):
+    """The app's own registration (the service path, as the SDK does it)."""
+    client.app.dependency_overrides[apps_router.get_register_principal] = lambda: None
+    return client.post("/apps/register", json={
+        "url": f"http://{app_id}:9200",
+        "manifest": {"id": app_id, "name": "App", "version": "1.0.0"},
+    })
+
+
+def _set_intent(client, **kw) -> None:
+    s = client.session_factory()
+    try:
+        row = s.query(AppInstallIntent).one()
+        for k, v in kw.items():
+            setattr(row, k, v)
+        s.commit()
+    finally:
+        s.close()
+
+
+def _registered(client, app_id: str = REAL_APP_ID) -> bool:
+    s = client.session_factory()
+    try:
+        return s.query(InstalledApp).filter(InstalledApp.id == app_id).first() is not None
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("status_", ["pending", "failed"])
+def test_an_app_being_removed_cannot_register_itself_back(admin_client, status_):
+    """The container outlives the uninstall request by up to a sweep. Seen
+    live: the Sites plugin registered again 3 s before its container was
+    removed, and stayed listed as installed with nothing running."""
+    assert _self_register(admin_client).status_code == 200
+    assert admin_client.post(f"/apps/index/{REAL_APP_ID}/uninstall").status_code == 200
+    _set_intent(admin_client, status=status_)
+
+    resp = _self_register(admin_client)
+    assert resp.status_code == 409, resp.text
+    assert "being removed" in resp.json()["detail"]
+    assert not _registered(admin_client)
+
+
+def test_installing_again_lets_the_app_register(admin_client):
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/uninstall")
+    assert _self_register(admin_client).status_code == 409
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/install")
+    assert _self_register(admin_client).status_code == 200
+
+
+def test_an_app_started_by_hand_after_its_removal_registers(admin_client):
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/uninstall")
+    _set_intent(admin_client, status="applied")
+    assert _self_register(admin_client).status_code == 200
+
+
+def test_an_old_removal_request_does_not_lock_out_a_registered_app(admin_client):
+    """A site whose removal failed long ago and whose app runs on."""
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/uninstall")
+    _set_intent(admin_client, status="failed")
+    _register(admin_client, REAL_APP_ID)
+    assert _self_register(admin_client).status_code == 200
+
+
+def test_a_removal_request_holds_nothing_back_with_one_click_off(admin_client, monkeypatch):
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/uninstall")
+    monkeypatch.setattr(config_module.settings, "apps_install_enabled", False, raising=False)
+    assert _self_register(admin_client).status_code == 200
+
+
+@pytest.mark.parametrize("exc, said", [
+    (httpx.ConnectError("[Errno -3] Temporary failure in name resolution"), "the app is not running"),
+    (httpx.ReadTimeout("slow"), "did not answer in time"),
+    (RuntimeError("HTTP 500: boom"), "HTTP 500: boom"),
+])
+def test_a_licence_that_could_not_be_checked_says_why_in_words(exc, said):
+    from services.app_entitlements import _unreachable_message
+
+    msg = _unreachable_message(exc)
+    assert said in msg and "Errno" not in msg

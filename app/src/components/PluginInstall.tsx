@@ -48,7 +48,12 @@ export function HostCommand({ command, note }: { command: string; note: string }
 /** The Install button (or the host command), and the install's progress.
  *  ``onChanged`` refreshes the feature view; it is called until the plugin
  *  has registered, which follows the container start by a few seconds. */
-export function PluginInstall({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
+export function PluginInstall({ view, onChanged, again = false }: {
+  view: FeatureView
+  onChanged?: () => void
+  /** It is installed but not running: installing starts it again. */
+  again?: boolean
+}) {
   const { showError } = useSnackbar()
   const fmt = useDateFormat()
   const info = view.install
@@ -119,7 +124,7 @@ export function PluginInstall({ view, onChanged }: { view: FeatureView; onChange
       {info.one_click && !refused && (
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="primary" disabled={busy} onClick={install}>
-            <Download size={14} /> {busy ? 'Installing…' : `Install ${name}`}
+            <Download size={14} /> {busy ? 'Installing…' : again ? `Install ${name} again` : `Install ${name}`}
           </Button>
           <span className="text-xs text-[var(--text-dim)]">
             Version {info.version}
