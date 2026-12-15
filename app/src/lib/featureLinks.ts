@@ -32,6 +32,13 @@ export function trialRequestHref(view: TrialRequestable): string | null {
   return u.toString()
 }
 
+/** Whether a plugin is installed but its container does not answer. Nothing
+ *  can be done with it then (the plugin itself checks a licence), except
+ *  starting it again. Unknown (an older core) is not "not running". */
+export function pluginNotRunning(view: { state: string; running?: boolean | null }): boolean {
+  return view.state !== 'not_installed' && view.running === false
+}
+
 /** Whole days left before ``iso`` (0 when past; null when unknown). */
 export function daysLeft(iso: string | null | undefined, now = Date.now()): number | null {
   if (!iso) return null
