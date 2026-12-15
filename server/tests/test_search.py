@@ -330,11 +330,40 @@ def test_the_fts_expression_matches_the_migration():
 # ── API ──────────────────────────────────────────────────────────────
 
 
+#: What the routes asked KAI-C for, newest last (see ``_no_kai_c``).
+KAI_C_ASKED: list[str] = []
+
+
+def _no_kai_c(monkeypatch):
+    """KAI-C is unreachable, at once.
+
+    Every search asks it for the box's skills, and these tests always
+    relied on nothing answering on localhost:8100. Now the HTTP client
+    refuses by itself: the real socket took Windows over 4 s per search to
+    refuse, and reached a real KAI-C where one was running."""
+    import httpx
+
+    from services import kai_c_service
+
+    def refuse(request):
+        KAI_C_ASKED.append(request.url.path)
+        raise httpx.ConnectError("no KAI-C in this test", request=request)
+
+    class UnreachableKaiC(kai_c_service.KaiCService):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.http_client = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
+
+    KAI_C_ASKED.clear()
+    monkeypatch.setattr(kai_c_service, "KaiCService", UnreachableKaiC)
+
+
 @pytest.fixture()
-def client(db):
+def client(db, monkeypatch):
     """The search route on the same in-memory store the service tests
     use, with auth stubbed to a superuser (scoping itself is covered at
     the service level, where it is enforced)."""
+    _no_kai_c(monkeypatch)
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -348,6 +377,14 @@ def client(db):
     app.dependency_overrides[get_current_active_user] = lambda: db.get(User, 1)
     with TestClient(app) as c:
         yield c
+
+
+def test_a_search_answers_while_kai_c_is_unreachable(client, db):
+    _camera(db, 1, "Loading dock")
+    _visit(db, camera_id=1, label="truck", minutes_ago=0)
+    r = client.get("/api/v1/search", params={"q": "trucks today"})
+    assert r.status_code == 200, r.text
+    assert KAI_C_ASKED == ["/capabilities", "/adapters/health"]
 
 
 def test_the_api_answers_with_what_it_understood(client, db):
@@ -442,9 +479,10 @@ def test_a_nonsense_query_says_what_it_ignored(client, db):
 
 
 @pytest.fixture()
-def internal_client(db):
+def internal_client(db, monkeypatch):
     """The internal enrichment endpoint, internal-key authed as the
     detect-pipeline and the apps are."""
+    _no_kai_c(monkeypatch)
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
