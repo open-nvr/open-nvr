@@ -36,6 +36,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beside InsightFace.
 ### Fixed
 
+- **Installing Docker no longer looks frozen on a slow connection.** The
+  installer ran `apt-get update` silently, so a slow mirror left an
+  unmoving screen for minutes. Every apt step now shows apt's own
+  progress, says it can take a few minutes, and moves on from a server
+  that does not answer within 20 seconds.
 - **A removed app or plugin no longer comes back as installed.** Removing
   one deletes its registration at once, but its container runs for a few
   more seconds, and an app that registered again in that gap stayed listed
