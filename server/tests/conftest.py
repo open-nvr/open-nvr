@@ -101,3 +101,19 @@ def _fresh_camera_auth_guard():
     camera_auth_guard.clear()
     yield
     camera_auth_guard.clear()
+
+
+@pytest.fixture(autouse=True)
+def _rtsp_login_hold_off(request):
+    """Most suites provision made-up camera URLs: no real RTSP probes there.
+    test_rtsp_login_hold switches it on for itself."""
+    try:
+        from services import rtsp_login_hold
+    except Exception:  # noqa: BLE001 — a test that never imports services
+        yield
+        return
+    rtsp_login_hold.reset()
+    rtsp_login_hold._enabled = request.module.__name__.endswith("test_rtsp_login_hold")
+    yield
+    rtsp_login_hold.reset()
+    rtsp_login_hold._enabled = True
