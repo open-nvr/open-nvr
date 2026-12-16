@@ -523,6 +523,71 @@ class FleetAdvisor:
         )
 
 
+def managed_profile(conf: Mapping | None) -> str | None:
+    """The profile an administrator chose in the web interface, from core's
+    detect-config answer; None when there is none (or the answer is not one
+    this version knows, which must not change the detector)."""
+    raw = str((conf or {}).get("profile") or "").strip().lower()
+    return raw if raw in PROFILE_NAMES or raw == "manual" else None
+
+
+class DetectorStatus:
+    """What this detector runs and what it would run now: the document the
+    settings page shows (``/detector`` on the metrics port).
+
+    ``env`` is the environment the selection was made from, the managed
+    profile already written in. The camera count is updated by the manager;
+    the selection is worked out again for it on every read, quietly, so the
+    page can say "a restart would switch to the faster model".
+    """
+
+    def __init__(self, env: Mapping[str, str], *, cameras: int | None, managed: str | None,
+                 detector: str = "", model_id: str = "", advisor=None,
+                 exists=os.path.exists, soc: str | None = None, digest=None) -> None:
+        self._env = dict(env)
+        self._exists, self._digest = exists, digest
+        self._soc = read_soc() if soc is None else soc
+        self.managed = managed
+        self.cameras_at_start = cameras
+        self.cameras = cameras
+        self._detector, self._model_id = detector, model_id
+        # The class the detector factory really built, set once it is known.
+        # "StubDetector" means the model did not load: detection is off.
+        self.loaded: str | None = None
+        self._advisor = advisor
+        running = resolve(self._env, exists, self._soc, cameras, digest, say=False)
+        profile, implicit = selected_profile(self._env)
+        if implicit and running is not None and running.id == STOCK_ID:
+            running = None              # the default stepped aside: hand settings run
+        self.running = running
+
+    def on_fleet_size(self, cameras: int) -> None:
+        """The manager's word on how many cameras are analysed now."""
+        self.cameras = cameras
+        if self._advisor is not None:
+            self._advisor(cameras)
+
+    def document(self) -> dict:
+        d = describe(self._env, self._exists, self._soc, self.cameras, self._digest)
+        running = self.running.id if self.running else None
+        d.update({
+            # What the detector process loaded when it started.
+            "running": running,
+            "running_detector": self._detector,
+            "running_model_id": self._model_id,
+            "loaded": self.loaded,
+            "detection_off": self.loaded == "StubDetector" and self._detector != "stub",
+            "cameras_at_start": self.cameras_at_start,
+            # The administrator's choice, when there is one; else the
+            # install's own setting (``profile`` / ``implicit``) is in effect.
+            "managed": self.managed,
+            # True when the same profile would pick another model for the
+            # cameras analysed now. Applied by a restart, never on its own.
+            "restart_would_switch": bool(running and d["selected"] and d["selected"] != running),
+        })
+        return d
+
+
 def describe(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
              cameras: int | None = None, digest=None) -> dict:
     """The catalogue as this box sees it, as plain data: what a settings
@@ -560,5 +625,10 @@ def describe(env: Mapping[str, str], exists=os.path.exists, soc: str | None = No
         "profile": profile or "manual", "implicit": implicit,
         "selected": chosen.id if chosen else None,
         "profiles": {name: list(ids) for name, ids in PROFILES[hardware].items()},
+        # What each profile would run on this box, for this many cameras.
+        "would_run": {
+            name: resolve(dict(env, DETECT_PROFILE=name), exists, soc, cameras, digest, say=False).id
+            for name in PROFILE_NAMES
+        },
         "entries": entries,
     }

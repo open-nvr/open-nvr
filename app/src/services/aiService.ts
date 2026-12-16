@@ -54,6 +54,11 @@ export const aiService = {
   getTier0Gate: () => api.get('/api/v1/ai-models/tier0-gate'),
   setTier0Gate: (mode: 'off' | 'shadow' | 'enforce') =>
     api.put('/api/v1/ai-models/tier0-gate', { mode }),
+  // The detector choice (Detection model panel): the pipeline's catalogue
+  // for this box plus the profile chosen here; null clears the choice.
+  getDetector: () => api.get('/api/v1/ai-models/detector'),
+  setDetector: (profile: 'auto' | 'accurate' | 'fast' | 'classic' | 'manual' | null) =>
+    api.put('/api/v1/ai-models/detector', { profile }),
 
   // Adapter permission approval (AI Adapter Contract v1 governance).
   getAdapterPermissions: (name: string) =>

@@ -474,6 +474,14 @@ added or removed across a line, the log names the model `auto` would now
 run and a restart of the detector makes the change. If core does not answer
 within half a minute, the choice is made without a count.
 
+**Chosen in the web interface.** The AI page has a Detection model panel
+with one card per profile. A profile chosen there is stored by core and
+wins over `DETECT_PROFILE` here; the detector reads it when it starts, and
+when it changes the detector leaves cleanly and its restart policy starts
+it again with the new model (it does not swap models while running). The
+panel reads `/detector` on the metrics port: the catalogue as this box sees
+it, what runs, and what each profile would run for the cameras analysed now.
+
 **Checked before use.** The catalogue lists the SHA-256 of each file of a
 compiled model. Before a profile uses one, the files are checked against
 it, so a half-finished checkout, a file replaced by hand or models from
