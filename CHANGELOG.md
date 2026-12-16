@@ -58,6 +58,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Detection notices a camera whose resolution was changed while it
+  runs.** The detect pipeline read a stream's size once, when the camera's
+  worker started. A camera set to another resolution dropped its stream
+  and came back, and the reader kept decoding to the old size until the
+  service was restarted. On a Qualcomm board that also kept the old choice
+  between the video hardware and software: a 1114x720 stream the hardware
+  refuses stayed on software after it became 1280x720 (Ventuno Q,
+  2026-12-14). After a stream drop the reader now asks for the size again,
+  and a changed size ends it, so the worker is rebuilt for the new size on
+  the next reconcile tick. A camera whose size comes from the camera
+  listing is not asked.
+
 - **A camera that stays connected but stops sending video is reconnected
   (#1279).** After packet loss a camera can keep its connection open and send
   only audio. The media server never timed it out, so the camera read Online
