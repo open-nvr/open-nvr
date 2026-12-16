@@ -1432,6 +1432,7 @@ class WorkerManager:
         detector_pool: int = 0,                           # 0 = one detector per worker
         start_spread_s: float = 10.0,                     # spread simultaneous dials
         cv_threads_pinned: bool = False,                  # operator set DETECT_CV_THREADS
+        on_fleet_size: Callable[[int], None] | None = None,   # told the analysed-camera count when it changes
 
         model_size: int = 320,
         model_id: str | None = None,                      # detector identity (benchmark labels)
@@ -1551,6 +1552,8 @@ class WorkerManager:
         # the operator set DETECT_CV_THREADS and we leave it alone.
         self._cv_threads = 0
         self._cv_threads_pinned = cv_threads_pinned
+        self._on_fleet_size = on_fleet_size
+        self._fleet_size_told: int | None = None
 
     def current_url(self, camera_id: str) -> str | None:
         """The freshest known stream URL for a camera (see _latest_url)."""
@@ -1687,6 +1690,12 @@ class WorkerManager:
             # Keep what's running; the next tick retries.
             return
         desired = {c.camera_id: c for c in cams if c.analyze}
+        if self._on_fleet_size is not None and len(desired) != self._fleet_size_told:
+            self._fleet_size_told = len(desired)
+            try:
+                self._on_fleet_size(len(desired))
+            except Exception:  # noqa: BLE001 - advice must never stop a reconcile
+                log.debug("tier0: fleet-size callback failed", exc_info=True)
         # Every camera we just heard about, analyzed or not — a running
         # worker's source reads this to pick up a re-minted JWT.
         for c in cams:

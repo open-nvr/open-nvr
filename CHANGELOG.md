@@ -8,6 +8,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A Qualcomm install now runs the `auto` detector profile, and `auto`
+  goes by the number of cameras.** With `DETECT_PROFILE` empty, the Qualcomm
+  image selects the licence-free YOLOX builds that come with the checkout
+  in place of YOLO26n: YOLOX-m 8-bit up to 12 analysed cameras and YOLOX-s
+  8-bit beyond, the lines measured on a Ventuno Q with every camera busy at
+  once. The detector asks core for the camera count when it starts, chooses
+  once, and never swaps the model while running; when the count later
+  crosses a line the log names the model `auto` would run and a restart of
+  the detector applies it. **On upgrade** a Qualcomm QCS8275 install that
+  never chose a detector moves from YOLO26n at a floor of 0.4 to YOLOX-m at
+  0.6, and a `DETECT_CONF` in `.env` is then ignored with a warning. Nothing
+  changes where a detector was chosen by hand (`DETECT_DETECTOR` or the
+  model file set), on another Qualcomm chip, or without the
+  `detect-pipeline/models` folder. `DETECT_PROFILE=manual` keeps the
+  hand-set `DETECT_*` values; `DETECT_PROFILE=classic` keeps YOLO26n.
+
 - **The YOLOX detector decodes a two-output head directly.** It used to
   rebuild one large array from the two outputs and scan all of it; it now
   reads the scores as the model lays them out and decodes boxes only for
