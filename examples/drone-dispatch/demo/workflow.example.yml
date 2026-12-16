@@ -1,0 +1,27 @@
+# Ask a guard, then send the drone. Save it as a workflow (open-nvr
+# docs/WORKFLOWS.md, section 2); it starts in Test.
+#
+# The trigger here is the intrusion app's alert on the cameras that have
+# a surveyed point in the dispatch app's config. Any app's alert works:
+# change `app` and `type`.
+workflow: v1
+name: Drone to the alert
+limits: { cooldown: 5m, one_at_a_time: none, per_hour: 6 }
+when:
+  alert: { app: intrusion-detection, type: intrusion, cameras: [pool, front-gate] }
+then:
+  - ask_person:
+      who: role:guard
+      message: "{title} at {camera_name}. Send the drone?"
+      replies: ["Send the drone", "Not now"]
+      default: "Not now"
+      timeout: 2m
+    # dispatch is confirm=True: the validator allows it only here, under
+    # a person's reply. Under an AI outcome, or under no_answer, the file
+    # is refused.
+    "Send the drone":
+      - app: { id: drone-dispatch, action: dispatch, args: { camera: "{camera_id}" } }
+      - save_clip: { camera: "{camera}", before: 30s, after: 5m }
+    "Not now": [ log: "Drone not sent: {reply}" ]
+    no_answer:
+      - notify: { who: role:guard, message: "Nobody answered: the drone stayed home.", severity: medium }

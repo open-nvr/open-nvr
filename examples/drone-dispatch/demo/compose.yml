@@ -1,0 +1,29 @@
+# The simulator the demo flies: ArduPilot's own software-in-the-loop
+# copter. It waits for a connection on TCP 5760 before it starts, then
+# also speaks MAVLink on 5762 and 5763 (three "serial
+# ports" of the same autopilot), so the dispatch app and the MAVLink
+# bridge each get a link of their own.
+#
+#   docker compose -f demo/compose.yml up -d
+#   uv run python demo/run_demo.py
+#
+# The image is amd64; on an Apple Silicon or ARM host it runs emulated,
+# which is slow to start (allow two minutes) but flies in real time.
+services:
+  sitl:
+    image: radarku/ardupilot-sitl
+    platform: linux/amd64
+    container_name: drone-dispatch-sitl
+    environment:
+      VEHICLE: ArduCopter
+      MODEL: quad
+      # Home: where the drone sits. The demo's points are around it.
+      LAT: "12.9716"
+      LON: "77.5946"
+      ALT: "900"
+      DIR: "90"
+      SPEEDUP: "1"
+    ports:
+      - "127.0.0.1:5760:5760"
+      - "127.0.0.1:5762:5762"
+      - "127.0.0.1:5763:5763"

@@ -1,0 +1,89 @@
+# Drone Dispatch
+
+**A guard says yes, and a drone goes to where the alert is.** A fixed
+camera raises an alert; a workflow asks a person; on yes this app arms
+the drone, takes it to its cruise height, flies it to the point surveyed
+for that camera, holds it there, and brings it home.
+
+```
+fixed camera ──alert──► workflow: "Send the drone?" ──yes──► dispatch {camera}
+                                                                  │
+            drone (PX4 / ArduPilot) ◄──── MAVLink goals ──────────┘
+                     │
+                     └── position ──► MAVLink bridge ──► track, geotagged findings, mission report
+```
+
+**Status: simulator demo.** It has flown ArduPilot's simulator only. It
+has not flown a real drone, and it is not in the catalog.
+
+## What it does, and what it never does
+
+| It does | It never does |
+|---|---|
+| Change the flight mode, arm, take off, fly to a point, return, switch one payload output | Send velocity, attitude or motor commands: the autopilot flies |
+| Start a flight after a person's yes (`dispatch` is `confirm=True`) | Start a flight on an alert or an AI result alone |
+| Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, or when a step does not happen in time | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch |
+| Refuse a dispatch with no contact, no GPS fix, a low battery, or a point beyond `max_range_m` from home | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle |
+
+## Actions
+
+| Action | Needs a yes | What it does |
+|---|---|---|
+| `dispatch {camera}` | yes | To that camera's point. A drone already out is sent on to the new point. `camera` is an id (`3`, `cam3`) or the camera's name. |
+| `recall` | no | Home, now. Before take-off it disarms instead. |
+| `hold` | no | Stops where it is and waits, until recalled or its time is up. |
+| `release` | yes | Switches the payload output. Only on scene or held. |
+
+Stopping never waits for a confirmation.
+
+## Try it on the simulator
+
+Needs Docker and `uv`. No OpenNVR stack.
+
+```bash
+cd examples/drone-dispatch && uv sync --extra dev
+uv run pytest -q                                   # 33 tests, no simulator needed
+docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
+uv run python demo/run_demo.py                     # one dispatch, start to landed
+uv run python demo/run_demo.py --scenario retarget # a second alert while it is out
+docker compose -f demo/compose.yml down
+```
+
+The simulator refuses to arm for the first minute or so while its
+position estimate settles; the demo asks again, and prints the
+autopilot's reason each time.
+
+## On a stack
+
+1. Give the drone's MAVLink stream to the box (see `config.example.yml`),
+   one link for this app and one for the
+   [MAVLink bridge](https://github.com/open-nvr/open-nvr/tree/main/examples/mavlink-bridge),
+   which records where the drone was.
+2. Add the drone's video as a camera (RTSP or WHIP), and name that camera
+   in the bridge's config.
+3. Survey one point per fixed camera into `points`.
+4. Save `demo/workflow.example.yml` as a workflow. It starts in Test,
+   where it asks nobody and sends nothing; an admin turns it On.
+
+## Where the drone is sent
+
+Version one flies to **one surveyed point per fixed camera**: accurate
+to the size of what that camera watches. The drone then finds the person
+with its own camera. Placing the incident exactly needs a calibration
+from a camera's pixels to the ground, which OpenNVR does not have yet;
+when it does, `dispatch` already takes a new point for a drone that is
+out (the retarget path), so the app follows a subject who moves.
+
+## Not built
+
+- A screen of its own (map, live drone view, buttons): the actions are in
+  the catalog and in workflows only.
+- Pixel-to-ground location and following a moving subject.
+- Light and loudspeaker control; more than one drone; PX4 testing.
+- Any check of local flight rules. Flying beyond line of sight and
+  releasing a payload need permission in most places.
+
+| | |
+|---|---|
+| Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py` |
+| Tests | 33: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
