@@ -660,10 +660,20 @@ class CameraWorker:
         )
         return src, w, h
 
+    #: How long the question after a drop may wait on the network. Short on
+    #: purpose: it is asked before every respawn while a camera is away, and
+    #: at the stream's own 10 s timeout a powered-off camera took twice as
+    #: long per retry (measured on a Ventuno Q, 2026-12-16). A probe that
+    #: runs out of time decides nothing and is asked again.
+    SIZE_PROBE_TIMEOUT_S = 3.0
+
     def _probe_size(self, url: str) -> tuple[int, int] | None:
         """The stream's size now, for a source that asks after a drop
         (FrameSource._stream_resized). None when it cannot be read."""
-        probed = probe_stream(url)
+        probed = probe_stream(
+            url, timeout=self.SIZE_PROBE_TIMEOUT_S * 2,
+            rtsp_timeout_s=self.SIZE_PROBE_TIMEOUT_S,
+        )
         if probed is None:
             return None
         return probed[0], probed[1]
