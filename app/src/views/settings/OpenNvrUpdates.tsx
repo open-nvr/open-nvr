@@ -91,7 +91,23 @@ export function OpenNvrUpdates() {
 
   const requestUpdate = async () => {
     if (!offer) return
-    const ok = await confirm({
+    // Update anyway: the site is not on a release, so the release replaces
+    // what was set up by hand. Said in full before anything is asked for.
+    const adopt = offer.adopt ?? null
+    const ok = await confirm(adopt ? {
+      title: t('upd.anywayConfirmTitle', { version: offer.version }),
+      message: (
+        <div className="space-y-2">
+          <p>{t('upd.anywayConfirmMessage', { version: offer.version })}</p>
+          {adopt.replaces.length > 0 && (
+            <ul className="list-disc pl-5 space-y-0.5 text-xs font-mono">{adopt.replaces.map((r) => <li key={r}>{r}</li>)}</ul>
+          )}
+          <p>{t('upd.anywayConfirmRollback', { version: offer.version })}</p>
+        </div>
+      ),
+      confirmLabel: t('upd.updateAnyway'),
+      danger: true,
+    } : {
       title: t('upd.confirmTitle', { version: offer.version }),
       message: t('upd.confirmMessage', { from: s.installed.version, to: offer.version }),
       confirmLabel: t('upd.updateNow'),
@@ -99,7 +115,7 @@ export function OpenNvrUpdates() {
     if (!ok) return
     setBusy(true)
     try {
-      await apiService.requestUpdate(offer.version)
+      await apiService.requestUpdate(offer.version, !!adopt)
       showSuccess(t('upd.requested', { version: offer.version }))
       qc.invalidateQueries({ queryKey: ['opennvr-update'] })
     } catch (e) {
@@ -184,6 +200,22 @@ export function OpenNvrUpdates() {
     setPolicy({ ...policy, app_modes: modes })
   }
 
+  // The warning on a site that is not on a release carries its own switch:
+  // saved at once, over the saved policy, not with the unsaved form below.
+  const setOffRelease = async (value: UpdatePolicy['off_release']) => {
+    setBusy(true)
+    try {
+      await apiService.setUpdatePolicy({ ...s.policy, off_release: value })
+      if (policy) setPolicy({ ...policy, off_release: value })
+      showSuccess(t(value === 'ask' ? 'upd.offReleaseKept' : 'upd.offReleaseAutoOn'))
+      qc.invalidateQueries({ queryKey: ['opennvr-update'] })
+    } catch (e) {
+      showError(extractApiError(e, t('upd.policyFailed')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const savePolicy = async () => {
     if (!policy) return
     setBusy(true)
@@ -264,9 +296,10 @@ export function OpenNvrUpdates() {
                 </a>
               )}
               <span className="ml-auto">
-                <Button variant="primary" size="sm" onClick={requestUpdate} disabled={!mayRequest || busy} data-testid="upd-update-now"
+                <Button variant={offer.adopt ? 'outline' : 'primary'} size="sm" onClick={requestUpdate} disabled={!mayRequest || busy}
+                  data-testid={offer.adopt ? 'upd-update-anyway' : 'upd-update-now'}
                   title={!canUpdate ? t('upd.noPermission') : s.policy.mode === 'off' ? t('upd.turnedOff') : undefined}>
-                  <Download size={13} /> {t('upd.updateNow')}
+                  <Download size={13} /> {t(offer.adopt ? 'upd.updateAnyway' : 'upd.updateNow')}
                 </Button>
               </span>
             </div>
@@ -274,6 +307,39 @@ export function OpenNvrUpdates() {
               <div className="text-xs space-y-1">
                 <p className="font-medium text-[var(--warn)]">{t('upd.manualSteps')}</p>
                 <ul className="list-disc pl-5 space-y-0.5">{offer.manual_steps.map((m) => <li key={m}>{m}</li>)}</ul>
+              </div>
+            )}
+            {offer.adopt && offer.adopt.auto && offer.adopt.auto_after ? (
+              <Notice tone="warning" icon={<AlertTriangle size={15} />}>
+                <div className="text-xs space-y-1 flex-1" data-testid="upd-off-release-auto">
+                  <p className="font-medium">{t('upd.offReleaseAuto', { version: offer.version, at: fmt.dateTime(offer.adopt.auto_after) })}</p>
+                  <p>{offer.adopt.reason}</p>
+                  {offer.adopt.replaces.length > 0 && (
+                    <ul className="list-disc pl-5 space-y-0.5 font-mono text-[11px]">{offer.adopt.replaces.map((r) => <li key={r}>{r}</li>)}</ul>
+                  )}
+                  <p>{t('upd.offReleaseAutoHint')}</p>
+                </div>
+                {canUpdate && (
+                  <Button size="sm" variant="outline" onClick={() => setOffRelease('ask')} disabled={busy} data-testid="upd-off-release-keep">
+                    {t('upd.offReleaseKeep')}
+                  </Button>
+                )}
+              </Notice>
+            ) : offer.adopt && (
+              <div className="text-xs space-y-1" data-testid="upd-off-release">
+                <p className="font-medium text-[var(--warn)]">{t('upd.offRelease')}</p>
+                <p>{offer.adopt.reason}</p>
+                <p className="text-[var(--text-dim)]">{t('upd.offReleaseHint')}</p>
+                {s.policy.mode === 'auto' && s.policy.off_release === 'ask' && (
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span>{t('upd.offReleaseAsk')}</span>
+                    {canUpdate && (
+                      <Button size="sm" variant="ghost" onClick={() => setOffRelease('auto')} disabled={busy} data-testid="upd-off-release-auto-on">
+                        {t('upd.offReleaseLetItUpdate')}
+                      </Button>
+                    )}
+                  </p>
+                )}
               </div>
             )}
             {offer.state_migrations && <p className="text-xs text-[var(--warn)]">{t('upd.noAutoRollback')}</p>}
@@ -425,6 +491,26 @@ export function OpenNvrUpdates() {
                   <option value="minor">{t('upd.scopeMinor')}</option>
                 </Select>
               </Field>
+              <Field label={t('upd.offReleasePolicy')}
+                hint={t(`upd.offReleasePolicyHint.${policy.off_release ?? 'auto'}`, { days: policy.off_release_days ?? 7 })}>
+                <Select value={policy.off_release ?? 'auto'} disabled={!canUpdate} data-testid="upd-off-release-policy"
+                  onChange={(e) => setPolicy({ ...policy, off_release: e.target.value as UpdatePolicy['off_release'] })}>
+                  <option value="auto">{t('upd.offReleasePolicyAuto')}</option>
+                  <option value="ask">{t('upd.offReleasePolicyAsk')}</option>
+                </Select>
+              </Field>
+              {(policy.off_release ?? 'auto') === 'auto' && (
+                <Field label={t('upd.offReleaseDays')} hint={t('upd.offReleaseDaysHint')}>
+                  <div className="w-24">
+                    <Input type="number" min={0} max={90} step={1} value={policy.off_release_days ?? 7} disabled={!canUpdate}
+                      data-testid="upd-off-release-days"
+                      onChange={(e) => {
+                        const n = Math.round(Number(e.target.value))
+                        if (Number.isFinite(n)) setPolicy({ ...policy, off_release_days: Math.min(90, Math.max(0, n)) })
+                      }} />
+                  </div>
+                </Field>
+              )}
               <fieldset className="space-y-1">
                 <legend className="text-xs font-medium mb-1">{t('upd.window')}</legend>
                 <div className="flex flex-wrap gap-2">

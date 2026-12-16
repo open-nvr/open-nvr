@@ -411,7 +411,9 @@ function Invoke-UpdateQueue {
     $here = (Get-Location).Path
     New-Item -ItemType Directory -Force (Join-Path $here $UpdDir), (Join-Path $here "data\update-requests") | Out-Null
     $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    [IO.File]::WriteAllText((Join-Path $here "$UpdDir\runner.env"), "LAST_SEEN=$now`n", $Utf8NoBom)
+    # OFF_RELEASE=1: this runner brings a site that is not on a release to
+    # the release by itself (below), so the app may say that it will.
+    [IO.File]::WriteAllText((Join-Path $here "$UpdDir\runner.env"), "LAST_SEEN=$now`nOFF_RELEASE=1`n", $Utf8NoBom)
     $lock = Join-Path $UpdDir ".lock"
     if (Test-Path $lock) {
         $old = Get-Content $lock -ErrorAction SilentlyContinue
@@ -424,7 +426,11 @@ function Invoke-UpdateQueue {
     if ($id -and $id -ne $handled) {
         # Marked first: a request is tried once, never in a loop.
         [IO.File]::WriteAllText((Join-Path $here "$UpdDir\last-request"), "$id`n", $Utf8NoBom)
-        Invoke-Update -UpdateArgs @("--to", (Get-UpdKV $req TO), "--yes")
+        # Update anyway (ADOPT=1): asked for in the app on a site that does
+        # not match a release; the release replaces what is there.
+        $reqArgs = @("--to", (Get-UpdKV $req TO), "--yes")
+        if ((Get-UpdKV $req ADOPT) -eq "1") { $reqArgs += "--adopt" }
+        Invoke-Update -UpdateArgs $reqArgs
         return
     }
     # Update now for one app, asked for in the app: tried once, like a release.
@@ -462,6 +468,30 @@ function Invoke-UpdateQueue {
                                        "--local-time", (Get-Date -Format "yyyy-MM-ddTHH:mm"))
             if ($due -eq 0) {
                 Invoke-Update -UpdateArgs @("--to", (Get-UpdKV "$UpdDir\plan.env" TO_VERSION), "--yes")
+                return
+            }
+        }
+        # A site that is not on a release (the check refused, and left what
+        # adopting would replace): brought to the release by itself once
+        # its notice is over, unless the policy leaves such a site alone.
+        # The notice is days long (OFF_RELEASE_DAYS in the policy, 7 unless
+        # set; an urgent release waits one day at most), so `due` is only
+        # asked after it. The same sum as updater/policy.py.
+        $adoptTo = Get-UpdKV "$UpdDir\adopt.env" VERSION
+        $adoptSince = Get-UpdKV "$UpdDir\adopt.env" SINCE_EPOCH
+        $adoptDays = Get-UpdKV $policy OFF_RELEASE_DAYS
+        if ($adoptDays -notmatch '^\d+$') { $adoptDays = "7" }
+        $adoptDays = [long]$adoptDays
+        if ((Get-UpdKV "$UpdDir\adopt.env" URGENT) -eq "1" -and $adoptDays -gt 1) { $adoptDays = 1 }
+        $adoptFrom = if ($adoptSince -match '^\d+$') { [long]$adoptSince + $adoptDays * 86400 } else { $null }
+        if ($mode -eq "auto" -and (Get-UpdKV "$UpdDir\check.env" CODE -Last) -eq "20" -and $adoptTo `
+            -and (Get-UpdKV $policy OFF_RELEASE) -ne "ask" `
+            -and $null -ne $adoptFrom -and [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge $adoptFrom) {
+            $script:UpdCa = Get-ComposeArgs
+            $due = Invoke-Updater "" @("due", "--policy-file", "/repo/data/update-requests/policy.env",
+                                       "--local-time", (Get-Date -Format "yyyy-MM-ddTHH:mm"))
+            if ($due -eq 0) {
+                Invoke-Update -UpdateArgs @("--to", $adoptTo, "--yes", "--adopt")
                 return
             }
         }

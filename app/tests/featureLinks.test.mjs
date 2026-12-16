@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { daysLeft, trialRequestHref } from '../src/lib/featureLinks.ts'
+import { daysLeft, pluginNotRunning, trialRequestHref } from '../src/lib/featureLinks.ts'
 
 test('the trial request link carries the feature and this server', () => {
   const href = trialRequestHref({ feature: 'sites', trial_request_url: 'https://opennvr.org/trial',
@@ -12,6 +12,15 @@ test('no link without a url, or for a page that is not https', () => {
   assert.equal(trialRequestHref({ feature: 'sites' }), null)
   assert.equal(trialRequestHref({ feature: 'sites', trial_request_url: 'http://example.com/trial' }), null)
   assert.equal(trialRequestHref({ feature: 'sites', trial_request_url: 'javascript:alert(1)' }), null)
+})
+
+test('a plugin is not running only when it is installed and does not answer', () => {
+  for (const state of ['disabled', 'unlicensed', 'expired', 'ready']) {
+    assert.equal(pluginNotRunning({ state, running: false }), true)
+    assert.equal(pluginNotRunning({ state, running: true }), false)
+    assert.equal(pluginNotRunning({ state }), false)
+  }
+  assert.equal(pluginNotRunning({ state: 'not_installed', running: null }), false)
 })
 
 test('days left round up, never go below zero', () => {

@@ -164,6 +164,10 @@ class CameraStatusService:
                 )
             return
 
+        # A camera that just dropped may have had its password changed: find
+        # out now, before MediaMTX's retries lock its account.
+        _check_login(camera_id)
+
         if self._status.get(camera_id) is not True:
             # Already offline, or never seen online (e.g. still connecting at
             # boot) — record state, don't alert.
@@ -315,6 +319,10 @@ class CameraStatusService:
         for camera_id, camera_name, path in cam_info:
             online = ready_by_path.get(path, False)
             ready_at = ready_at_by_path.get(path)
+            if not online:
+                # Covers cameras that never came up (no hook fires for them)
+                # and a restart of this backend while MediaMTX kept retrying.
+                _check_login(camera_id)
             if seeding:
                 self._status[camera_id] = online
                 if online:
@@ -335,6 +343,23 @@ class CameraStatusService:
                 online_since=ready_at,
             )
         self._seeded = True
+        try:
+            from services import rtsp_login_hold
+
+            rtsp_login_hold.retry_due()
+        except Exception:  # noqa: BLE001 - never breaks status tracking
+            main_logger.exception("RTSP login hold retry pass failed")
+
+
+def _check_login(camera_id: int) -> None:
+    """Probe an offline camera's RTSP login in the background (rate-limited
+    there); a refused one gets its MediaMTX paths withheld."""
+    try:
+        from services import rtsp_login_hold
+
+        rtsp_login_hold.schedule_offline_check(camera_id)
+    except Exception:  # noqa: BLE001 - never breaks status tracking
+        main_logger.exception("RTSP login check for camera %s failed to start", camera_id)
 
 
 _service: CameraStatusService | None = None

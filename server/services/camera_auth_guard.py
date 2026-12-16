@@ -50,6 +50,7 @@ HOLD_S = 60.0
 
 ONVIF = "onvif"
 WEB = "web"
+RTSP = "rtsp"
 
 _REFUSED: dict[tuple[str, str, str, str], float] = {}
 
@@ -82,9 +83,14 @@ def refused_for(
 
 
 def note_refused(
-    protocol: str, url_or_host: str, username: str | None, password: str | None
+    protocol: str,
+    url_or_host: str,
+    username: str | None,
+    password: str | None,
+    *,
+    hold_s: float = HOLD_S,
 ) -> None:
-    _REFUSED[_key(protocol, url_or_host, username, password)] = time.monotonic() + HOLD_S
+    _REFUSED[_key(protocol, url_or_host, username, password)] = time.monotonic() + hold_s
 
 
 def note_accepted(

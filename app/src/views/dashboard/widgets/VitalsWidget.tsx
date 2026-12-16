@@ -11,8 +11,11 @@ import {
   useSystemResources,
   useSystemResourcesHistory,
   useUnackedAlerts,
+  type HardwareDevice,
+  type SystemResourcesResp,
 } from '../../../lib/queries'
 import { Sparkline } from '../../../components/ui/stats'
+import { coresText, deviceText, shortSizes } from '../hardware'
 import { WidgetFrame, cameraState, formatBytes, type CamState, STATE_INK } from '../WidgetFrame'
 
 type Tone = 'ok' | 'warn' | 'crit' | 'neutral'
@@ -28,6 +31,8 @@ function Tile({
   label,
   value,
   unit,
+  detail,
+  detailTitle,
   sub,
   tone = 'neutral',
   onClick,
@@ -38,6 +43,10 @@ function Tile({
   label: string
   value: ReactNode
   unit?: string
+  /** How big the thing is ("14 cores"). Beside the figure, not under it: the
+   *  `sub` line is dropped on a short screen and this must not be. */
+  detail?: string
+  detailTitle?: string
   sub?: ReactNode
   tone?: Tone
   onClick?: () => void
@@ -60,11 +69,16 @@ function Tile({
         <span className="shrink-0 flex">{icon}</span>
         <span className="truncate">{label}</span>
       </div>
-      <div className="flex items-baseline gap-1 mt-0.5">
+      <div className="flex items-baseline gap-1 mt-0.5" title={detailTitle ?? detail}>
         <span className="vital-value font-mono tabular-nums text-[22px] @3xl:text-[26px] leading-none font-semibold" style={{ color: TONE_INK[tone] }}>
           {value}
         </span>
-        {unit && <span className="font-mono text-[11px] text-[var(--text-dim)]">{unit}</span>}
+        {unit && <span className="font-mono text-[11px] text-[var(--text-dim)] whitespace-nowrap">{unit}</span>}
+        {detail && (
+          <span className="ml-auto pl-1 min-w-0 truncate font-mono tabular-nums text-[10.5px] text-[var(--text-dim)]">
+            {detail}
+          </span>
+        )}
       </div>
       {sub && <div className="vital-sub text-[10.5px] text-[var(--text-dim)] mt-1 truncate">{sub}</div>}
       {children && <div className="vital-extra mt-auto pt-1 min-h-0">{children}</div>}
@@ -98,9 +112,59 @@ function Meter({ percent, warnAt, critAt = 98 }: { percent: number | null | unde
   )
 }
 
+/** A tile's sparkline. Until there are two samples (just after a restart) it
+ *  is a dashed baseline: the sparkline's own sentence wraps out of the tile. */
+function Trend({ points }: { points: (number | null)[] }) {
+  const { t } = useTranslation()
+  if (points.filter((v) => v != null && Number.isFinite(v)).length < 2) {
+    return (
+      <div className="h-4 flex items-center" title={t('shared.notEnoughSamples')}>
+        <div className="w-full border-t border-dashed border-[var(--text-dim)] opacity-50" />
+      </div>
+    )
+  }
+  return <div className="text-[var(--accent)]"><Sparkline points={points} height={16} /></div>
+}
+
+type Accelerator = NonNullable<SystemResourcesResp['accelerators']>[number]
+type AccelTileProps = { kind: 'gpu' | 'npu'; live?: Accelerator; devices: HardwareDevice[]; points: (number | null)[] }
+
+const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? '—' : String(Math.round(v)))
+const level = (v: number | null | undefined, warn?: number | null): Tone =>
+  v == null ? 'neutral' : v >= 95 ? 'crit' : warn != null && v >= warn ? 'warn' : 'neutral'
+
+/** A GPU or NPU the machine has: how busy it is, or that detection leaves it idle. */
+function AccelTile({ kind, live, devices, points }: AccelTileProps) {
+  const { t } = useTranslation()
+  const names = deviceText(devices, t('dashboard.hw.idle')) || live?.name
+  const queued = (live?.inflight ?? 0) > 1.05
+  return (
+    <Tile
+      icon={<Cpu size={12} />}
+      label={kind.toUpperCase()}
+      value={live ? pct(live.busy_percent) : t('dashboard.hw.idle')}
+      unit={live ? '%' : undefined}
+      detail={devices.map((d) => d.name).join(', ') || live?.name}
+      detailTitle={live ? names : `${names}. ${t('dashboard.hw.idleHint')}`}
+      tone={queued ? 'crit' : level(live?.busy_percent, 90)}
+      sub={live && [
+        // The share is inference time over wall time and caps at 100.
+        // Above one request in flight the producers are queued behind
+        // each other, which the capped number cannot show.
+        ...(queued ? [t('dashboard.npuQueued', { n: live.inflight!.toFixed(1) })] : []),
+        ...live.users.map((u) => `${u.name} ${Math.round(Math.min(u.percent, 100))}%`),
+      ].join(' · ')}
+    >
+      {live && <Trend points={points} />}
+    </Tile>
+  )
+}
+
 /**
  * The headline numbers, one tile each, sized to read from across a room:
- * camera fleet, recording, CPU, memory, storage, open alarms. Every tile
+ * camera fleet, recording, CPU, GPU and NPU where the machine has one,
+ * memory, storage, open alarms. The hardware tiles say how much there is as
+ * well as how much is used: a percentage alone hides the size. Every tile
  * leads to the page where the operator can act on it.
  */
 export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemove?: () => void }) {
@@ -127,8 +191,14 @@ export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemov
   const thr = res.data?.thresholds
   const cpuPts = (hist.data ?? []).map((p) => p.cpu_percent)
   const accel = res.data?.accelerators ?? []
-  const npu = accel.find((a) => a.kind === 'npu')
-  const npuPts = (hist.data ?? []).map((p) => p.npu_percent ?? null)
+  const hw = res.data?.hardware
+  const accelTiles = ([
+    { kind: 'gpu', live: accel.find((a) => a.kind === 'gpu'), devices: hw?.gpus ?? [], points: (hist.data ?? []).map((p) => p.gpu_percent ?? null) },
+    { kind: 'npu', live: accel.find((a) => a.kind === 'npu'), devices: hw?.npus ?? [], points: (hist.data ?? []).map((p) => p.npu_percent ?? null) },
+  ] satisfies AccelTileProps[]).filter((a) => a.live || a.devices.length)
+  const cores = coresText(hw, t)
+  const freeOf = (free: number, total: number) =>
+    `${formatBytes(free)} ${t('dashboard.free')} ${t('dashboard.of')} ${formatBytes(total)}`
   const memPts = (hist.data ?? []).map((p) => p.memory_percent)
 
   const alarmList = alarms.data?.alerts ?? []
@@ -136,20 +206,17 @@ export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemov
   const high = alarmList.filter((a) => a.severity === 'high').length
   const unacked = alarms.data?.unacked_count ?? 0
 
-  const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? '—' : String(Math.round(v)))
-  const level = (v: number | null | undefined, warn?: number | null): Tone =>
-    v == null ? 'neutral' : v >= 95 ? 'crit' : warn != null && v >= warn ? 'warn' : 'neutral'
-
   return (
     <WidgetFrame icon={<Activity size={13} />} title={t('dashboard.w.vitals')} editing={editing} onRemove={onRemove}>
-      {/* Six tiles, or seven with the NPU: one row when wide, and when
-          narrow 3+3 or 4+3 with the last tile spanning the gap, so no
-          empty cell shows the border colour (a seventh tile used to sit
-          alone on a second row). */}
+      {/* Six tiles, plus one each for a GPU and an NPU: one row when wide,
+          and when narrow 3+3, 4+3 with the last tile spanning the gap, or
+          4+4, so no empty cell shows the border colour. */}
       <div
         className={clsx(
           'absolute inset-0 grid auto-rows-fr gap-px bg-[var(--border)]',
-          npu ? 'grid-cols-4 @4xl:grid-cols-7' : 'grid-cols-3 @4xl:grid-cols-6',
+          accelTiles.length === 2 ? 'grid-cols-4 @4xl:grid-cols-8'
+            : accelTiles.length === 1 ? 'grid-cols-4 @4xl:grid-cols-7'
+              : 'grid-cols-3 @4xl:grid-cols-6',
         )}
       >
         <Tile
@@ -196,30 +263,15 @@ export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemov
           label="CPU"
           value={pct(cpu)}
           unit="%"
+          detail={cores[0]}
+          detailTitle={[hw?.cpu_model, cores.join(' / ')].filter(Boolean).join(' · ')}
           tone={level(cpu, thr?.cpu_percent_threshold)}
           sub={res.data?.load_avg ? `${t('dashboard.load')} ${res.data.load_avg.map((v) => v.toFixed(1)).join(' ')}` : res.data?.monitoring_available === false ? t('dashboard.monitoringOff') : undefined}
         >
-          <div className="text-[var(--accent)]"><Sparkline points={cpuPts} height={16} /></div>
+          <Trend points={cpuPts} />
         </Tile>
 
-        {npu && (
-          <Tile
-            icon={<Cpu size={12} />}
-            label="NPU"
-            value={pct(npu.busy_percent)}
-            unit="%"
-            tone={(npu.inflight ?? 0) > 1.05 ? 'crit' : level(npu.busy_percent, 90)}
-            sub={[
-              // The share is inference time over wall time and caps at 100.
-              // Above one request in flight the producers are queued behind
-              // each other, which the capped number cannot show.
-              ...((npu.inflight ?? 0) > 1.05 ? [t('dashboard.npuQueued', { n: npu.inflight!.toFixed(1) })] : []),
-              ...(npu.users.length ? npu.users.map((u) => `${u.name} ${Math.round(Math.min(u.percent, 100))}%`) : [npu.name]),
-            ].join(' · ')}
-          >
-            <div className="text-[var(--accent)]"><Sparkline points={npuPts} height={16} /></div>
-          </Tile>
-        )}
+        {accelTiles.map((a) => <AccelTile key={a.kind} {...a} />)}
 
         <Tile
           icon={<MemoryStick size={12} />}
@@ -227,9 +279,10 @@ export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemov
           value={pct(mem?.percent)}
           unit="%"
           tone={level(mem?.percent, thr?.memory_percent_threshold)}
-          sub={mem ? `${formatBytes(mem.used)} / ${formatBytes(mem.total)}` : undefined}
+          detail={mem ? `${shortSizes(mem.total, mem.total - mem.used).join(' / ')} ${t('dashboard.free')}` : undefined}
+          detailTitle={mem ? freeOf(mem.total - mem.used, mem.total) : undefined}
         >
-          <div className="text-[var(--accent)]"><Sparkline points={memPts} height={16} /></div>
+          <Trend points={memPts} />
         </Tile>
 
         <Tile
@@ -238,7 +291,9 @@ export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemov
           value={disk ? formatBytes(disk.free).split(' ')[0] : '—'}
           unit={disk ? `${formatBytes(disk.free).split(' ')[1]} ${t('dashboard.free')}` : undefined}
           tone={disk ? (disk.percent >= 98 ? 'crit' : thr?.disk_used_percent_threshold != null && disk.percent >= thr.disk_used_percent_threshold ? 'warn' : 'neutral') : res.data?.disk_error ? 'crit' : 'neutral'}
-          sub={disk ? `${Math.round(disk.percent)}% ${t('dashboard.used')} ${t('dashboard.of')} ${formatBytes(disk.total)}` : res.data?.disk_error ?? undefined}
+          detail={disk ? `/ ${shortSizes(disk.total)[0]}` : undefined}
+          detailTitle={disk ? freeOf(disk.free, disk.total) : undefined}
+          sub={disk ? `${Math.round(disk.percent)}% ${t('dashboard.used')}` : res.data?.disk_error ?? undefined}
         >
           <Meter percent={disk?.percent} warnAt={thr?.disk_used_percent_threshold} />
         </Tile>
@@ -254,7 +309,7 @@ export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemov
               : unacked ? t('dashboard.lowSeverityOnly') : t('dashboard.allClear'))
             : undefined}
           onClick={() => navigate('/alerts-incidents')}
-          className={npu ? 'col-span-2 @4xl:col-span-1' : undefined}
+          className={accelTiles.length === 1 ? 'col-span-2 @4xl:col-span-1' : undefined}
         />
       </div>
     </WidgetFrame>

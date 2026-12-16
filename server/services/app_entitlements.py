@@ -243,6 +243,16 @@ async def verify_soon(app_id: str, session_factory=None,
     return status
 
 
+def _unreachable_message(exc: Exception) -> str:
+    """Why the licence could not be checked, for an administrator. The
+    exception itself is in core's log."""
+    if isinstance(exc, httpx.TimeoutException):
+        return "the licence could not be checked: the app did not answer in time"
+    if isinstance(exc, httpx.TransportError):
+        return "the licence could not be checked: the app is not running"
+    return f"the licence could not be checked: {exc}"[:500]
+
+
 async def verify_with_app(row) -> dict[str, Any]:
     """Ask the app; record and return its verdict.
 
@@ -287,7 +297,7 @@ async def verify_with_app(row) -> dict[str, Any]:
         logger.warning("app %s: licence verification unreachable: %s", row.id, exc)
         if row.entitlement_status in ("none", "unverified"):
             row.entitlement_status = "unverified"
-        row.entitlement_message = f"could not reach the app to verify: {exc}"[:500]
+        row.entitlement_message = _unreachable_message(exc)
         row.entitlement_checked_at = now
         return entitlement_view(row)
 

@@ -109,7 +109,7 @@ services:
         # mediamtx binary. If you change the FROM line, re-audit inherited
         # USER/WORKDIR/ENTRYPOINT/CMD/ENV so the boot doesn't silently break.
         FROM postgres:15-alpine AS tz-source
-        FROM bluenviron/mediamtx:1.15.4 AS mediamtx-base
+        FROM bluenviron/mediamtx:1.15.5 AS mediamtx-base
         FROM curlimages/curl:8.10.1
         USER root
         WORKDIR /

@@ -30,7 +30,7 @@ import os
 import re
 import sys
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -105,6 +105,22 @@ def _note_seen(work: Path, version: str) -> None:
                          {"VERSION": version, "FIRST_SEEN": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")})
 
 
+def _off_release_since(work: Path, *, start: bool = False) -> datetime | None:
+    """When this site was first found off its release with an update
+    waiting (off-release.env). *start*: it is now, if nothing says so yet."""
+    stamp = envfile.read_env(work / "off-release.env").get("SINCE")
+    if stamp:
+        try:
+            return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    if not start:
+        return None
+    now = datetime.now(UTC).replace(microsecond=0)
+    envfile.write_kv(work / "off-release.env", {"SINCE": now.strftime("%Y-%m-%dT%H:%M:%SZ")})
+    return now
+
+
 def cmd_check(a: argparse.Namespace) -> int:
     """`_check`, with its outcome recorded for the app: check.env (when,
     and the exit code) and check.log (what it said)."""
@@ -121,6 +137,11 @@ def cmd_check(a: argparse.Namespace) -> int:
         envfile.write_kv(a.work / "check.env", {"CHECKED_AT": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                                                 "CHECKED_EPOCH": str(int(now.timestamp())), "CODE": str(code)})
         (a.work / "check.log").write_text("".join(said), encoding="utf-8")
+        # The notice runs from the first check that found the site off its
+        # release. A check that says otherwise ends it; one that could not
+        # tell (1) leaves it.
+        if code != 1 and not (a.work / "adopt.json").is_file():
+            (a.work / "off-release.env").unlink(missing_ok=True)
     except OSError:
         pass  # the record is for the app; the check itself already answered
     # The install count (updater/ping.py): only with INSTALL_COUNT=on, once a
@@ -132,7 +153,7 @@ def cmd_check(a: argparse.Namespace) -> int:
 
 def _check(a: argparse.Namespace) -> int:
     work: Path = a.work
-    for stale in ("plan.json", "plan.env", "pins.env", "images.txt"):
+    for stale in ("plan.json", "plan.env", "pins.env", "images.txt", "adopt.json", "adopt.env"):
         (work / stale).unlink(missing_ok=True)
     version = a.installed_version or installed_version()
     try:
@@ -170,6 +191,30 @@ def _check(a: argparse.Namespace) -> int:
             # Kept so the app can show the update and the steps it needs.
             source.save(work / "candidate", raw, sig)
             _note_seen(work, candidate.version)
+        if result.adoptable:
+            # Would --adopt get it installed? If so the app offers it as
+            # Update anyway, with what the release would replace here.
+            adopted = check.decide(replace(site, adopt=True), candidate)
+            if isinstance(adopted, check.Plan):
+                source.save(work / "candidate", raw, sig)
+                _note_seen(work, candidate.version)
+                (work / "adopt.json").write_text(json.dumps({
+                    "version": candidate.version, "reason": result.reason,
+                    "replaces": list(adopted.warnings),
+                }, indent=2) + "\n", encoding="utf-8")
+                # For the host runner, which installs it by itself after
+                # the policy's notice (updater/policy.py) unless the policy
+                # says to leave such a site: the version, when the notice
+                # began and whether it is the short one. The runner adds
+                # the days itself, so it only asks `due` once they are
+                # over, not every minute for a week.
+                since = _off_release_since(work, start=True)
+                envfile.write_kv(work / "adopt.env", {
+                    "VERSION": candidate.version, "SINCE_EPOCH": str(int(since.timestamp())),
+                    "URGENT": "1" if candidate.urgent else "0",
+                })
+            else:
+                print(f"  - Even with --adopt it would stop: {adopted.reason}")
         return result.code
 
     source.save(work / "candidate", raw, sig)
@@ -239,9 +284,15 @@ def cmd_due(a: argparse.Namespace) -> int:
     first_seen = None
     if seen.get("VERSION") == candidate.version and seen.get("FIRST_SEEN"):
         first_seen = datetime.fromisoformat(seen["FIRST_SEEN"].replace("Z", "+00:00"))
+    # The last check refused because the site is not on a release, and left
+    # what adopting would replace: the install asked about is that one.
+    off_release_since = None
+    if _read_json(work / "adopt.json").get("version") == candidate.version:
+        off_release_since = _off_release_since(work, start=True)
     ok, why = pol.due(p, candidate, a.installed_version or installed_version(),
                       local_now=datetime.fromisoformat(a.local_time), utc_now=datetime.now(UTC),
-                      first_seen=first_seen, seed=seed_file.read_text(encoding="utf-8").strip())
+                      first_seen=first_seen, seed=seed_file.read_text(encoding="utf-8").strip(),
+                      off_release_since=off_release_since)
     print(f"{candidate.version}: {why}")
     return 0 if ok else NOT_DUE
 

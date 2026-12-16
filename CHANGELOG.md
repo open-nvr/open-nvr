@@ -25,10 +25,25 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The dashboard shows what the machine has.** The Vitals tiles now give
+  the CPU cores, the free and total memory and the total recordings disk
+  beside each figure, and a GPU or NPU has its own tile, marked idle when
+  object detection does not run on it. Before, a laptop-sized screen showed
+  percentages only, and a GPU or NPU nobody used did not appear at all. A
+  **Details** button on Host resources lists the same hardware there.
+  `GET /system/resources` carries it as `hardware`.
 - **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
   beside InsightFace.
 ### Fixed
 
+- **A removed app or plugin no longer comes back as installed.** Removing
+  one deletes its registration at once, but its container runs for a few
+  more seconds, and an app that registered again in that gap stayed listed
+  with nothing running. Core now refuses a new registration until the
+  removal is done. A plugin whose container is not running now says so, on
+  its page and in Settings → Plugins, and offers to install it again;
+  before, its page asked for a licence and answered a key with `[Errno -3]
+  Temporary failure in name resolution`.
 - **Snapshots after a long gap are live, not minutes old (#796).** A camera
   polled only every few minutes queues every frame that arrived while nobody
   read it. The drain to the live edge is capped at 151 grabs per call, so a

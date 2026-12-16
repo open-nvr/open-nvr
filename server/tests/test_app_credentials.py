@@ -924,7 +924,7 @@ def test_unreachable_app_keeps_its_last_verdict(licensed):
     state["reachable"] = False
     r = tc.post("/apps/paid-app/license/verify")
     ent = r.json()["entitlement"]
-    assert ent["status"] == "valid" and "could not reach" in ent["message"]
+    assert ent["status"] == "valid" and "could not be checked" in ent["message"]
     assert tc.post("/apps/paid-app/enable").status_code == 200
     # Clearing the key resets everything.
     assert tc.delete("/apps/paid-app/license").json()["entitlement"]["status"] == "none"
