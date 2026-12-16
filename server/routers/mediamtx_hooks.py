@@ -296,6 +296,11 @@ async def hook_segment_complete(
 
     # Best-effort; if not found, we still accept the webhook
     cam = _camera_from_path(db, path)
+    if cam:
+        # The recorder is rolling, whatever becomes of the file below.
+        from services.stall_reconnect import note_segment as note_recorder_alive
+
+        note_recorder_alive(cam.id)
 
     # Identity gate (TTL-cached): after a DB wipe the id sequence restarts,
     # so the camera this path resolves to may not own the directory the

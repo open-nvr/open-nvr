@@ -58,6 +58,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **A camera that stays connected but stops sending video is reconnected
+  (#1279).** After packet loss a camera can keep its connection open and send
+  only audio. The media server never timed it out, so the camera read Online
+  while nothing was recorded until someone switched it off and on. When the
+  recording watchdog finds such a camera, core now reconnects it, about four
+  to six minutes after its last recording with one-minute segments, then
+  waits 5, 10 and 30 minutes between further attempts. Cameras that still
+  close segments, are offline, are paused or are webcams are left alone. Each
+  attempt is stored as a `recording_reconnect` camera event and listed with
+  the system alerts.
 - **A trial that still runs can be resumed after a reinstall.** Removing
   an app or plugin forgets its licence key, and the page then hid the trial
   button because the trial had been used, so it asked for a licence with

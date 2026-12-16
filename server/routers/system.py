@@ -261,9 +261,9 @@ async def list_system_events(
     current_user=Depends(get_current_active_user),
 ):
     """System alert history, newest first. With ``include_camera_alerts``
-    (default), recent ``recording_stalled`` and ``recording_degraded`` camera
-    events are merged in (with camera id/name) so the Alerts view gets both
-    from one call."""
+    (default), recent ``recording_stalled``, ``recording_degraded`` and
+    ``recording_reconnect`` camera events are merged in (with camera id/name)
+    so the Alerts view gets both from one call."""
     q = db.query(SystemEvent)
     if event_type:
         q = q.filter(SystemEvent.event_type == event_type)
@@ -292,7 +292,8 @@ async def list_system_events(
             scope_query(
                 db.query(CameraEvent, Camera.name)
                 .outerjoin(Camera, Camera.id == CameraEvent.camera_id)
-                .filter(CameraEvent.event_type.in_(["recording_stalled", "recording_degraded"])),
+                .filter(CameraEvent.event_type.in_(
+                    ["recording_stalled", "recording_degraded", "recording_reconnect"])),
                 CameraEvent.camera_id,
                 visible_camera_ids(db, current_user),
             )

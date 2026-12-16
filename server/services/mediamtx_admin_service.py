@@ -1827,49 +1827,78 @@ class MediaMtxAdminService:
                 if i:
                     await asyncio.sleep(pause_s)
                 name = str(conf["name"])
-                try:
-                    resp = await client.delete(
-                        base + f"/config/paths/delete/{name}",
-                        headers=MediaMtxAdminService._headers(),
-                    )
-                    if resp.status_code == 404:
-                        continue  # removed meanwhile (camera deleted/paused)
-                    resp.raise_for_status()
-                except Exception as exc:
-                    mediamtx_logger.warning(
-                        "clock jump: could not remove path %s for restart: %s", name, exc)
-                    done["failed"].append(name)
-                    continue
-
-                added, err = False, "not attempted"
-                for attempt in range(add_attempts):
-                    try:
-                        resp = await client.post(
-                            base + f"/config/paths/add/{name}",
-                            headers=MediaMtxAdminService._headers(),
-                            json=conf,
-                        )
-                        # "path already exists": a concurrent provision put
-                        # it back first, which is just as good.
-                        if resp.is_success or (
-                            resp.status_code == 400 and "already exists" in resp.text
-                        ):
-                            added = True
-                            break
-                        err = f"HTTP {resp.status_code}: {resp.text[:200]}"
-                    except Exception as exc:
-                        err = str(exc)
-                    await asyncio.sleep(attempt + 1)
-                if added:
-                    done["restarted"].append(name)
-                else:
-                    # The camera is now without a path until the next
-                    # provision (camera save or core restart). Say so loudly.
-                    mediamtx_logger.error(
-                        "clock jump: path %s removed but could not be re-added: %s",
-                        name, err)
-                    done["failed"].append(name)
+                outcome = await MediaMtxAdminService._restart_path(
+                    client, conf, add_attempts=add_attempts)
+                if outcome != "skipped":
+                    done[outcome].append(name)
         return done
+
+    @staticmethod
+    async def restart_recording_path(name: str, *, add_attempts: int = 3) -> str:
+        """Reconnect one recording path, keeping its exact live config.
+
+        Returns ``restarted``, ``failed`` (it may be missing now), or
+        ``skipped`` when the path is gone or is not recording."""
+        if not MediaMtxAdminService.is_configured():
+            return "skipped"
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            resp = await client.get(
+                MediaMtxAdminService._base() + f"/config/paths/get/{name}",
+                headers=MediaMtxAdminService._headers(),
+            )
+            if resp.status_code == 404:
+                return "skipped"
+            resp.raise_for_status()
+            conf = resp.json()
+            if not conf.get("record"):
+                return "skipped"
+            return await MediaMtxAdminService._restart_path(
+                client, {**conf, "name": name}, add_attempts=add_attempts)
+
+    @staticmethod
+    async def _restart_path(
+        client: httpx.AsyncClient, conf: dict[str, Any], *, add_attempts: int
+    ) -> str:
+        """Delete a path and add its own config back: the only way to make
+        MediaMTX open a new source session."""
+        base = MediaMtxAdminService._base()
+        name = str(conf["name"])
+        try:
+            resp = await client.delete(
+                base + f"/config/paths/delete/{name}",
+                headers=MediaMtxAdminService._headers(),
+            )
+            if resp.status_code == 404:
+                return "skipped"  # removed meanwhile (camera deleted/paused)
+            resp.raise_for_status()
+        except Exception as exc:
+            mediamtx_logger.warning(
+                "path restart: could not remove path %s: %s", name, exc)
+            return "failed"
+
+        err = "not attempted"
+        for attempt in range(add_attempts):
+            try:
+                resp = await client.post(
+                    base + f"/config/paths/add/{name}",
+                    headers=MediaMtxAdminService._headers(),
+                    json=conf,
+                )
+                # "path already exists": a concurrent provision put it back
+                # first, which is just as good.
+                if resp.is_success or (
+                    resp.status_code == 400 and "already exists" in resp.text
+                ):
+                    return "restarted"
+                err = f"HTTP {resp.status_code}: {resp.text[:200]}"
+            except Exception as exc:
+                err = str(exc)
+            await asyncio.sleep(attempt + 1)
+        # The camera is now without a path until the next provision (camera
+        # save or core restart). Say so loudly.
+        mediamtx_logger.error(
+            "path restart: path %s removed but could not be re-added: %s", name, err)
+        return "failed"
 
     @staticmethod
     async def path_status(camera_id: int, camera_ip: str) -> dict[str, Any]:

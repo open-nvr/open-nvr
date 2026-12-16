@@ -687,6 +687,7 @@ async def lifespan(app: FastAPI):
                 EVENT_TYPE as STALL_EVENT_TYPE,
                 check_recording_health,
             )
+            from services.stall_reconnect import run_pass as reconnect_stalled
 
             await asyncio.sleep(180)  # let cameras provision + first segments land
             while True:
@@ -704,6 +705,8 @@ async def lifespan(app: FastAPI):
                                 "camera_name": t.get("camera_name"),
                             },
                         )
+                    # Connected but sending no video: dial the camera again.
+                    await reconnect_stalled(result.get("stalled_cameras", []))
                 except Exception as e:
                     main_logger.error(f"Recording watchdog failed: {e}", exc_info=True)
                 await asyncio.sleep(CHECK_INTERVAL_SECONDS)
