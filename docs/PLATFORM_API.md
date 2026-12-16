@@ -40,6 +40,35 @@ Until a local account has a working authenticator app, its session reaches only 
 setting; self-registered users get the default role and can never be
 superusers by that path.
 
+### API tokens are not sign-ins
+
+An API token (`Authorization: Bearer onvr_…`, made under Settings →
+API Tokens) reaches **only a fixed list of routes**, whatever scopes it
+holds. Every other route answers 403 `This endpoint is not available to
+API tokens` before the scopes are looked at. The list is
+`TOKEN_ROUTES` in `server/services/api_tokens.py`; the reference shows
+it per operation:
+
+* each signed-in operation in `/docs` ends with **API tokens:** allowed
+  with a named permission, or not available;
+* `/openapi.json` carries the same as `x-api-token`:
+  `{"allowed": true, "permission": "cameras.view"}` or
+  `{"allowed": false}`.
+
+A scope therefore means less on a token than the same permission on a
+person. `cameras.manage` on a token reaches `PUT /cameras/{id}` and may
+change only `detection_enabled` (and `is_active` where the site lets
+recording be paused). Creating, deleting or re-pointing cameras, and
+anything else that handles stream URLs or camera passwords, is not
+open to tokens.
+
+To script those, sign in as a user instead: `POST /auth/login-json`
+with `{"username", "password", "code"}` returns an access token (30
+minutes) and a refresh token (30 days); send the access token as
+`Authorization: Bearer …` and renew it with `POST /auth/refresh`
+`{"refresh_token": "…"}`. If the device firewall is on, approve the
+script's sign-in as a trusted device.
+
 ## 2. Users, roles, permissions
 
 ### Users — `/users`
@@ -191,9 +220,9 @@ A superuser implicitly holds every permission.
 
 | | Route | Who |
 |---|---|---|
-| Create | `POST /cameras/` | `cameras.manage`; the creator gets a view+manage grant on it |
+| Create | `POST /cameras/` | `cameras.manage`; the creator gets a view+manage grant on it. Not open to API tokens |
 | List / read | `GET /cameras/`, `GET /cameras/{id}` | scoped — see below |
-| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | `cameras.manage` + the camera at the manage tier |
+| Update / delete | `PUT /cameras/{id}`, `DELETE /cameras/{id}` | `cameras.manage` + the camera at the manage tier. A token may only `PUT` `detection_enabled` (and `is_active`, see [API tokens](#api-tokens-are-not-sign-ins)) |
 | Discover | `GET /cameras/by-ip/{ip}` | signed in |
 | Connection and transport | `POST /cameras/{id}/test-connection`, `POST /cameras/{id}/probe-transport`, `PUT /cameras/{id}/transport-security`, `POST /cameras/{id}/provision-mediamtx` | `cameras.manage` + manage tier |
 | Media server status | `GET /cameras/{id}/mediamtx-status` | `cameras.view` + view tier |

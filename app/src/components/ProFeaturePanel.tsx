@@ -18,7 +18,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { extractApiError } from '../lib/apiError'
 import { featureService, type FeatureView } from '../services/featureService'
 import { pluginNotRunning, trialRequestHref } from '../lib/featureLinks'
-import { ExtendedTrialLink, StartTrialButton } from './TrialControls'
+import { ExtendedTrialLink, TrialOffer } from './TrialControls'
 import { ServerIdLine } from './ServerIdLine'
 import { PluginInstall } from './PluginInstall'
 
@@ -35,10 +35,9 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
   const { showError, showSuccess } = useSnackbar()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
-  const trialDays = view.trial?.days
   const requestHref = trialRequestHref(view)
   const notRunning = pluginNotRunning(view)
-  const canTrial = !!trialDays && !view.trial_used && (view.state === 'unlicensed' || view.state === 'disabled')
+  const offerTrial = view.state === 'unlicensed' || view.state === 'disabled'
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true)
@@ -80,9 +79,10 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
         </Button>
       ) : (
         <div className="space-y-3">
-          {canTrial && trialDays && (
-            <StartTrialButton days={trialDays} busy={busy}
-              onStart={() => run(() => featureService.startTrial(view.app_id), 'Trial started')} />
+          {offerTrial && (
+            <TrialOffer view={view} busy={busy}
+              onStart={(offer) => run(() => featureService.startTrial(view.app_id),
+                offer === 'resume' ? 'Trial resumed' : 'Trial started')} />
           )}
           <Field label="Licence key">
             <div className="flex gap-2">

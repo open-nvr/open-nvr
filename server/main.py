@@ -1098,6 +1098,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_build_openapi = app.openapi
+
+
+def _openapi_with_token_access() -> dict:
+    """FastAPI's schema, plus whether an API token can call each operation."""
+    from services.api_tokens import annotate_openapi
+
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+    return annotate_openapi(_build_openapi())
+
+
+app.openapi = _openapi_with_token_access
+
 # Configure CORS middleware with security-hardened settings
 # Parse comma-separated origins from config
 cors_origins = [

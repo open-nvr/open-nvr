@@ -68,6 +68,26 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   close segments, are offline, are paused or are webcams are left alone. Each
   attempt is stored as a `recording_reconnect` camera event and listed with
   the system alerts.
+- **A trial that still runs can be resumed after a reinstall.** Removing
+  an app or plugin forgets its licence key, and the page then hid the trial
+  button because the trial had been used, so it asked for a licence with
+  days of the trial left. It now offers **Resume trial** with the days left
+  and keeps the original end date, or says when the trial ended.
+  Uninstalling a licensed app warns that its key has to be entered again.
+- **The API reference says which routes an API token can call (#1293).**
+  A token reaches only a fixed list of routes, but `/docs` named only the
+  permission a person needs, so a token with every scope got 403 "This
+  endpoint is not available to API tokens" on `POST /cameras/` with
+  nothing to explain it. Each signed-in operation now ends with whether a
+  token may call it and with which permission (`x-api-token` in
+  `/openapi.json`). `docs/PLATFORM_API.md` explains token limits and how to
+  script with a user sign-in instead, and the token scope `cameras.manage`
+  now reads "Turn detection on or off", which is all it allows.
+- **Installing Docker no longer looks frozen on a slow connection.** The
+  installer ran `apt-get update` silently, so a slow mirror left an
+  unmoving screen for minutes. Every apt step now shows apt's own
+  progress, says it can take a few minutes, and moves on from a server
+  that does not answer within 20 seconds.
 - **A removed app or plugin no longer comes back as installed.** Removing
   one deletes its registration at once, but its container runs for a few
   more seconds, and an app that registered again in that gap stayed listed

@@ -68,7 +68,7 @@ function PluginRow({ view, canInstall, onChanged }: { view: FeatureView; canInst
   const remove = async () => {
     const ok = await confirm({
       title: `Remove ${view.title}?`,
-      message: 'Its container stops and it is removed from this server. Its data is kept, so installing it again carries on where it left off, but a licence key has to be entered again. A used trial stays used.',
+      message: 'Its container stops and it is removed from this server. Its data is kept, so installing it again carries on where it left off, but a licence key has to be entered again, so keep a copy. A trial keeps running: it can be resumed until it ends, not started over.',
       confirmLabel: 'Remove',
       danger: true,
     })

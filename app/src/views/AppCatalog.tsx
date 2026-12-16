@@ -29,9 +29,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes, Check, Copy, Download, ExternalLink, Info, KeyRound, RefreshCw, Search, Settings2, Trash2 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { appsService } from '../services/appsService'
-import { trialRequestHref } from '../lib/featureLinks'
+import { trialOffer, trialRequestHref } from '../lib/featureLinks'
 import { INSTALL_RETRY_NOTE, RETRY_WATCH_ENDED_NOTE, lastAttemptText, nextInstallPoll } from '../lib/installRetry'
-import { ExtendedTrialLink, StartTrialButton, TrialDaysLeft } from '../components/TrialControls'
+import { ExtendedTrialLink, TrialDaysLeft, TrialOffer } from '../components/TrialControls'
 import { usePermissions } from '../hooks/usePermissions'
 import { copyText } from '../lib/copyText'
 import { ServerIdLine } from '../components/ServerIdLine'
@@ -282,6 +282,9 @@ export type RegisteredApp = {
    *  used it, and where to ask for a longer one (the catalog's page). */
   trial?: { days?: number; limits?: Record<string, number> } | null
   trial_used?: boolean
+  /** Until when the used trial runs or ran, and whether it can be resumed. */
+  trial_until?: string | null
+  trial_resumable?: boolean
   trial_request_url?: string | null
   egress?: AppEgress | null
   /** Operator allowed this app's overlay.boxes.v1 to draw over live video. */
@@ -1774,6 +1777,15 @@ function PanelHelp({ children }: { children: ReactNode }) {
   )
 }
 
+/** What uninstalling costs an app that holds a licence key (with a leading
+ *  space, to follow another sentence); empty for any other app. */
+export function uninstallLicenceWarning(app: RegisteredApp): string {
+  if (!app.entitlement?.has_license_key) return ''
+  return app.entitlement.plan === 'trial' && app.trial_resumable
+    ? ' Its trial keeps running; install it again to resume it.'
+    : ' Its licence key is removed too: keep a copy, it has to be entered again after a reinstall.'
+}
+
 /** The licence line on a licensed app's card: status, plan, expiry, the
  * app's own message; and, for administrators, the key entry itself. The
  * key is sent once and never read back. Also on the app's own page
@@ -1818,10 +1830,10 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
     onError: (e) => showError(extractApiError(e, 'Could not clear the licence key.')),
   })
   const startTrial = useMutation({
-    mutationFn: () => appsService.startTrial(app.id),
-    onSuccess: () => {
+    mutationFn: (_offer: 'start' | 'resume') => appsService.startTrial(app.id),
+    onSuccess: (_res, offer) => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
-      showSuccess(`${app.name}: trial started`)
+      showSuccess(`${app.name}: trial ${offer === 'resume' ? 'resumed' : 'started'}`)
     },
     onError: (e) => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
@@ -1829,8 +1841,7 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
     },
   })
   const onTrial = status === 'valid' && ent?.plan === 'trial'
-  const trialDays = app.trial?.days
-  const canStartTrial = isAdmin && !!trialDays && !app.trial_used && status !== 'valid'
+  const offerTrial = isAdmin && status !== 'valid' && trialOffer(app) !== null
   // Offered while the app has no licence, or runs on a trial.
   const requestHref = isAdmin && (status !== 'valid' || onTrial) ? trialRequestHref(app) : null
   // The server ID and the key box: what an admin needs to change a licence.
@@ -1883,10 +1894,10 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
   const fold = compact && isAdmin && status === 'valid'
   return (
     <div className="border border-[var(--border)] p-2 space-y-2">
-      {(canStartTrial || onTrial || requestHref) && (
+      {(offerTrial || onTrial || requestHref) && (
         <div className="flex items-center gap-3 flex-wrap text-sm">
-          {canStartTrial && trialDays && (
-            <StartTrialButton days={trialDays} busy={startTrial.isPending} onStart={() => startTrial.mutate()} />
+          {offerTrial && (
+            <TrialOffer view={app} busy={startTrial.isPending} onStart={(offer) => startTrial.mutate(offer)} />
           )}
           {onTrial && <TrialDaysLeft expiresAt={ent?.expires_at} />}
           <ExtendedTrialLink href={requestHref} />
@@ -2254,7 +2265,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
   const confirmUninstall = async () => {
     if (await confirm({
       title: `Uninstall ${app.name}?`,
-      message: 'Removes the app from this host, with its settings and camera selection. With one-click off you get the command to run instead.',
+      message: `Removes the app from this host, with its settings and camera selection.${uninstallLicenceWarning(app)} With one-click off you get the command to run instead.`,
       confirmLabel: 'Uninstall',
       danger: true,
     })) {
