@@ -36,6 +36,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beside InsightFace.
 ### Fixed
 
+- **The API reference says which routes an API token can call (#1293).**
+  A token reaches only a fixed list of routes, but `/docs` named only the
+  permission a person needs, so a token with every scope got 403 "This
+  endpoint is not available to API tokens" on `POST /cameras/` with
+  nothing to explain it. Each signed-in operation now ends with whether a
+  token may call it and with which permission (`x-api-token` in
+  `/openapi.json`). `docs/PLATFORM_API.md` explains token limits and how to
+  script with a user sign-in instead, and the token scope `cameras.manage`
+  now reads "Turn detection on or off", which is all it allows.
 - **A removed app or plugin no longer comes back as installed.** Removing
   one deletes its registration at once, but its container runs for a few
   more seconds, and an app that registered again in that gap stayed listed
