@@ -11,7 +11,7 @@ Cameras at other places (shops, branches, warehouses) are sent to this server by
 Remote sites is a **plugin-provided feature** ([PLUGIN_FEATURES.md](../PLUGIN_FEATURES.md)):
 
 - **It is licensed.** A free 14-day trial covers one site and up to four cameras. A longer trial can be requested from the Sites page.
-- **To start it:** install it from the Sites page (or Settings → Plugins), then start the trial or enter a licence key there. It is a plugin, part of OpenNVR, so it is not in the App Catalog.
+- **To start it:** install it from the Sites page (or Settings → Plugins), then start the trial or enter a licence key there. After a reinstall, **Resume trial** carries on a trial that still runs; a licence key has to be entered again. It is a plugin, part of OpenNVR, so it is not in the App Catalog.
 - **Until then** the Sites page shows what it takes. Without it, core works exactly as before.
 
 **More:**

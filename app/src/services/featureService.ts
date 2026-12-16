@@ -28,6 +28,10 @@ export type FeatureView = {
   /** The plugin's trial terms, when it offers one (its manifest). */
   trial?: { days?: number; limits?: Record<string, number> } | null
   trial_used?: boolean
+  /** Until when the used trial runs or ran, and whether it can be resumed
+   *  (a reinstall forgets the key, not the trial). */
+  trial_until?: string | null
+  trial_resumable?: boolean
   /** Where an admin asks for a longer trial (core's feature table). */
   trial_request_url?: string | null
   /** Whether the installed plugin answers now (null: not installed). */
