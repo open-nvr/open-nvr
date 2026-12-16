@@ -189,3 +189,147 @@ def test_read_soc_reads_the_kernel_name_and_tolerates_its_absence(tmp_path):
     f.write_text("qcs8275\n")
     assert read_soc(str(f)) == "QCS8275"
     assert read_soc(str(tmp_path / "none")) == ""
+
+
+# ── auto by camera count, the hardware default, the crossing notice ──
+
+M, S = "yolox-m-qcs8275-w8a8", "yolox-s-qcs8275-w8a8"
+AUTO = dict(QC, DETECT_PROFILE="auto")
+
+
+@pytest.mark.parametrize("cameras, want", [
+    (None, M), (0, M), (1, M), (12, M), (13, S), (20, S),
+    (21, S),            # past everything measured: the one that holds the most
+])
+def test_auto_picks_by_the_number_of_cameras(cameras, want):
+    assert resolve(AUTO, everything, soc="QCS8275", cameras=cameras).id == want
+
+
+def test_auto_past_the_measured_range_never_falls_to_an_unmeasured_model(caplog):
+    with caplog.at_level(logging.WARNING):
+        out = apply_profile(AUTO, everything, soc="QCS8275", cameras=40)
+    assert out["DETECT_MODEL_ID"] == S
+    assert "measured to hold 20" in caplog.text
+
+
+def test_auto_with_only_the_larger_model_installed_keeps_it_for_many_cameras():
+    only_m = lambda p: "yolox-m" in p or "yolo26n" in p      # noqa: E731
+    assert resolve(AUTO, only_m, soc="QCS8275", cameras=18).id == M
+
+
+def test_the_count_does_not_move_a_named_profile():
+    env = dict(QC, DETECT_PROFILE="accurate")
+    assert resolve(env, everything, soc="QCS8275", cameras=50).id == M
+
+
+def test_a_qualcomm_image_defaults_to_auto(caplog):
+    from detect_pipeline.profiles import selected_profile, wants_camera_count
+
+    assert selected_profile(QC) == ("auto", True)
+    assert wants_camera_count(QC)
+    with caplog.at_level(logging.INFO):
+        out = apply_profile(dict(QC, DETECT_CONF="0.4"), everything, soc="QCS8275", cameras=3)
+    assert out["DETECT_MODEL_ID"] == M and out["DETECT_CONF"] == "0.6"
+    assert "DETECT_PROFILE=manual" in caplog.text
+
+
+def test_other_images_have_no_default_profile():
+    from detect_pipeline.profiles import selected_profile
+
+    assert selected_profile({}) == ("", False)
+    assert selected_profile({"OPENNVR_ACCEL_FLAVOUR": "intel"}) == ("", False)
+    assert apply_profile({"DETECT_CONF": "0.35"}) == {"DETECT_CONF": "0.35"}
+
+
+@pytest.mark.parametrize("word", ["manual", "off", "none", "MANUAL"])
+def test_manual_keeps_the_hand_settings_on_a_qualcomm_image(word):
+    env = dict(QC, DETECT_PROFILE=word, DETECT_CONF="0.35")
+    assert apply_profile(env, everything, soc="QCS8275") == env
+
+
+@pytest.mark.parametrize("hand", [
+    {"DETECT_DETECTOR": "yolox"},
+    {"DETECT_DETECTOR": "rfdetr"},
+    {"DETECT_ONNX_MODEL": "/app/model_weights/my_model.onnx"},
+    {"DETECT_ONNX_PROVIDERS": "QNNExecutionProvider:cpu"},
+    {"DETECT_ONNX_BACKEND": "cvdnn"},
+    {"DETECT_ONNX_INPUT": "960"},
+])
+def test_the_default_steps_aside_for_a_detector_chosen_by_hand(hand):
+    env = dict(QC, **hand)
+    assert apply_profile(env, everything, soc="QCS8275") == env
+
+
+def test_the_default_changes_nothing_when_only_the_stock_model_is_usable():
+    # Another Qualcomm chip, or an install without the models folder: the
+    # tuned DETECT_CONF of a YOLO26n install must survive the upgrade.
+    env = dict(QC, DETECT_CONF="0.35", DETECT_ONNX_MODEL="/app/model_weights/yolo26n.onnx")
+    assert apply_profile(env, everything, soc="QCS6490") == env
+    assert apply_profile(env, nothing, soc="QCS8275") == env
+
+
+def test_the_advisor_speaks_once_per_crossing_and_never_for_a_fit(caplog):
+    from detect_pipeline.profiles import FleetAdvisor
+
+    adv = FleetAdvisor(AUTO, CATALOGUE[M], everything, soc="QCS8275")
+    with caplog.at_level(logging.WARNING):
+        adv(5); adv(12)                      # noqa: E702
+        assert caplog.text == ""
+        adv(14)
+        assert "auto would run YOLOX-s" in caplog.text and "Restart" in caplog.text
+        caplog.clear()
+        adv(15); adv(16)                     # noqa: E702
+        assert caplog.text == ""
+        adv(8)                               # back under the line: no warning
+        assert caplog.text == ""
+        adv(13)
+        assert "auto would run YOLOX-s" in caplog.text
+
+
+def test_the_advisor_is_silent_without_a_running_entry_or_cameras():
+    from detect_pipeline.profiles import FleetAdvisor
+
+    FleetAdvisor(AUTO, None, everything, soc="QCS8275")(30)
+    FleetAdvisor(AUTO, CATALOGUE[M], everything, soc="QCS8275")(0)
+
+
+def test_counting_cameras_retries_and_gives_up_as_unknown():
+    from types import SimpleNamespace as NS
+
+    from detect_pipeline.run import count_analysed_cameras
+
+    answers = iter([None, [NS(analyze=True), NS(analyze=False), NS(analyze=True)]])
+    slept = []
+    provider = NS(list_cameras=lambda: next(answers))
+    assert count_analysed_cameras(provider, sleep=slept.append) == 2
+    assert slept == [5.0]
+
+    def boom():
+        raise OSError("core is down")
+
+    assert count_analysed_cameras(NS(list_cameras=boom), tries=3, sleep=slept.append) is None
+
+
+def test_config_from_env_takes_the_camera_count(tmp_path):
+    for sub in ("yolox-m-qcs8275/w8a8", "yolox-s-qcs8275/w8a8"):
+        (tmp_path / sub).mkdir(parents=True)
+        (tmp_path / sub / "model.onnx").write_bytes(b"x")
+    env = dict(AUTO, DETECT_MODELS_DIR=str(tmp_path), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    assert config_from_env(env, cameras=4).model_id == M
+    assert config_from_env(env, cameras=16).model_id == S
+
+
+def test_what_the_qualcomm_overlay_passes_is_still_stock():
+    env = dict(QC, DETECT_DETECTOR="onnx", DETECT_ONNX_MODEL="/app/model_weights/yolo26n.onnx",
+               DETECT_ONNX_INPUT="640", DETECT_ONNX_BACKEND="ort",
+               DETECT_ONNX_PROVIDERS="QNNExecutionProvider:htp", DETECT_PROFILE="")
+    assert apply_profile(env, everything, soc="QCS8275", cameras=2)["DETECT_MODEL_ID"] == M
+
+
+def test_a_mistyped_profile_is_reported_once(caplog):
+    env = dict(QC, DETECT_PROFILE="acurate")
+    with caplog.at_level(logging.ERROR):
+        from detect_pipeline.profiles import wants_camera_count
+        assert not wants_camera_count(env) and resolve(env) is None
+        assert apply_profile(env) == env
+    assert caplog.text.count("is not one of") == 1

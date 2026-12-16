@@ -13,13 +13,28 @@ started on another).
 So the settings travel together, as one **catalogue entry** per model, and
 the operator states an intent, ``DETECT_PROFILE``:
 
-    auto       the best entry for this hardware whose files are present
+    auto       the best entry for this hardware whose files are present and
+               that holds the number of cameras this box analyses
     accurate   the most accurate entry for this hardware
     fast       the cheapest entry for this hardware: more cameras per box
     classic    YOLO26n, the detector every release so far has shipped
 
-``DETECT_PROFILE`` unset keeps the hand-set ``DETECT_*`` values exactly as
-they were; nothing changes for an existing install.
+    manual     the hand-set ``DETECT_*`` values, exactly as written
+
+``DETECT_PROFILE`` unset means ``manual``, except on hardware with a default
+profile (``DEFAULT_PROFILE``: the Qualcomm image runs ``auto``). The default
+steps aside for an operator who chose a detector by hand: it applies only
+while ``DETECT_DETECTOR`` and the model file are the stock ones, and when
+all it would select is the stock model it changes nothing at all.
+
+``auto`` and the camera count. Each compiled entry carries the number of
+busy cameras it was measured to hold on its chip (4 frames a second, 3
+crops a frame, every camera busy at once). ``auto`` takes the first entry
+that holds the cameras core lists for analysis when the service starts.
+The model is chosen once, at start: a detector that changed under a running
+system would change what is detected with nobody having asked. When the
+count later crosses a line, the log says which model ``auto`` would now run
+and that a restart of the detector makes the change.
 
 The hardware is the image flavour (``OPENNVR_ACCEL_FLAVOUR``: ``qualcomm``,
 ``intel``, …; anything without its own row is ``cpu``). An entry only enters
@@ -50,6 +65,10 @@ log = logging.getLogger("detect_pipeline.profiles")
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
 PROFILE_NAMES = ("auto", "accurate", "fast", "classic")
+MANUAL_NAMES = ("manual", "off", "none")
+STOCK_ID = "yolo26n"
+#: hardware -> the profile an unset DETECT_PROFILE means there.
+DEFAULT_PROFILE: dict[str, str] = {"qualcomm": "auto"}
 
 
 @dataclass(frozen=True)
@@ -66,6 +85,7 @@ class CatalogueEntry:
     backend: str | None = None      # DETECT_ONNX_BACKEND; None = leave as configured
     providers: str | None = None    # DETECT_ONNX_PROVIDERS; None = leave as configured
     soc: str | None = None          # the one chip a precompiled build runs on
+    max_cameras: int | None = None  # busy cameras it was measured to hold; None = not measured
 
 
 CATALOGUE: dict[str, CatalogueEntry] = {
@@ -89,6 +109,8 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             licence="Apache-2.0 (Megvii)",
             family="yolox", file="yolox-m-qcs8275/w8a8/model.onnx", input=640, conf=0.6,
             backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
+            # Held 16 on a Ventuno Q, 3.26 of 4 fps at 20: 12 leaves a margin.
+            max_cameras=12,
         ),
         CatalogueEntry(
             id="yolox-s-qcs8275-w8a8",
@@ -96,6 +118,8 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             licence="Apache-2.0 (Megvii)",
             family="yolox", file="yolox-s-qcs8275/w8a8/model.onnx", input=640, conf=0.6,
             backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
+            # Held 20 on a Ventuno Q, the most that was tried.
+            max_cameras=20,
         ),
     )
 }
@@ -126,6 +150,53 @@ def hardware_of(env: Mapping[str, str]) -> str:
     """The row of ``PROFILES`` this image belongs to."""
     flavour = (env.get("OPENNVR_ACCEL_FLAVOUR") or "cpu").strip().lower()
     return flavour if flavour in PROFILES else "cpu"
+
+
+def _stock_detector(env: Mapping[str, str]) -> bool:
+    """True while the detector settings are the ones every install starts
+    with. Anything else is an operator's choice, which a default profile
+    must not overrule."""
+    stock = CATALOGUE[STOCK_ID]
+
+    def value(name: str) -> str:
+        return (env.get(name) or "").strip().lower()
+
+    return (
+        value("DETECT_DETECTOR") in ("", "onnx")
+        and (os.path.basename(value("DETECT_ONNX_MODEL")) or stock.file) == stock.file
+        and value("DETECT_ONNX_INPUT") in ("", str(stock.input))
+        # What the hardware overlays pass when .env says nothing. Another
+        # backend, or the NPU provider swapped for its CPU one, is a choice.
+        and value("DETECT_ONNX_BACKEND") in ("", "auto", "ort")
+        and value("DETECT_ONNX_PROVIDERS") in ("", "qnnexecutionprovider:htp")
+    )
+
+
+def selected_profile(env: Mapping[str, str], *, say: bool = False) -> tuple[str, bool]:
+    """``(profile, implicit)``: the profile in effect ("" for manual) and
+    whether it is the hardware's default, not the operator's word. ``say``
+    logs a name that is not a profile (once, by :func:`apply_profile`)."""
+    raw = (env.get("DETECT_PROFILE") or "").strip().lower()
+    if raw in MANUAL_NAMES:
+        return "", False
+    if raw:
+        if raw in PROFILE_NAMES:
+            return raw, False
+        if say:
+            log.error(
+                "DETECT_PROFILE=%r is not one of %s, manual; ignoring it and using the "
+                "DETECT_* settings as they are.", raw, ", ".join(PROFILE_NAMES),
+            )
+        return "", False
+    default = DEFAULT_PROFILE.get(hardware_of(env), "")
+    if default and _stock_detector(env):
+        return default, True
+    return "", False
+
+
+def wants_camera_count(env: Mapping[str, str]) -> bool:
+    """True when the selection depends on how many cameras are analysed."""
+    return selected_profile(env)[0] == "auto"
 
 
 SOC_FILE = "/sys/devices/soc0/machine"
@@ -163,43 +234,57 @@ def _path(entry: CatalogueEntry, env: Mapping[str, str], exists=os.path.exists) 
 
 
 def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
-            ) -> CatalogueEntry | None:
-    """The catalogue entry ``DETECT_PROFILE`` selects, or None when it is
-    unset or not a profile (logged: a typo must not change the detector)."""
-    raw = (env.get("DETECT_PROFILE") or "").strip().lower()
-    if not raw:
-        return None
-    if raw not in PROFILE_NAMES:
-        log.error(
-            "DETECT_PROFILE=%r is not one of %s; ignoring it and using the DETECT_* "
-            "settings as they are.", raw, ", ".join(PROFILE_NAMES),
-        )
+            cameras: int | None = None) -> CatalogueEntry | None:
+    """The catalogue entry the profile in effect selects, or None for manual.
+
+    ``cameras`` is the number of cameras analysed, for ``auto``; None when
+    it is not known, which selects as if every entry held them."""
+    profile, _implicit = selected_profile(env)
+    if not profile:
         return None
     hardware = hardware_of(env)
-    ids = PROFILES[hardware][raw]
-    if raw != "auto":
+    ids = PROFILES[hardware][profile]
+    if profile != "auto":
         return CATALOGUE[ids[0]]
     soc = read_soc() if soc is None else soc
+    usable: list[CatalogueEntry] = []
+    passed_over: dict[str, str] = {}
     for i in ids:
         entry = CATALOGUE[i]
         if wrong_chip(entry, soc):
-            log.info(
-                "detector profile auto (%s): %s is compiled for %s and this chip is %s; "
-                "trying the next", hardware, entry.summary, entry.soc, soc,
-            )
+            passed_over[i] = f"{entry.summary} is compiled for {entry.soc} and this chip is {soc}"
             continue
         path = _path(entry, env, exists)
-        if exists(path):
+        if not exists(path):
+            passed_over[i] = f"{entry.summary} is not installed ({path} missing)"
+            continue
+        usable.append(entry)
+    chosen = _for_fleet(usable, cameras) if usable else CATALOGUE[ids[-1]]
+    # Nothing present: fail on the last, visibly. Only the entries that
+    # ranked above the chosen one are worth a line.
+    for i in ids[: ids.index(chosen.id)]:
+        if i in passed_over:
+            log.info("detector profile auto (%s): %s; trying the next", hardware, passed_over[i])
+    return chosen
+
+
+def _for_fleet(usable: list[CatalogueEntry], cameras: int | None) -> CatalogueEntry:
+    """The first of ``usable`` (best first) measured to hold ``cameras``."""
+    if cameras is None:
+        return usable[0]
+    for entry in usable:
+        if entry.max_cameras is not None and entry.max_cameras >= cameras:
             return entry
-        log.info(
-            "detector profile auto (%s): %s is not installed (%s missing); trying the next",
-            hardware, entry.summary, path,
-        )
-    return CATALOGUE[ids[-1]]       # nothing present: fail on the last, visibly
+    measured = [e for e in usable if e.max_cameras is not None]
+    if not measured:
+        return usable[0]                # no entry here has a measured capacity
+    # More cameras than anything was measured to hold: the entry that holds
+    # the most, never an unmeasured one that may well be slower.
+    return max(measured, key=lambda e: e.max_cameras or 0)
 
 
 def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
-                  ) -> dict[str, str]:
+                  cameras: int | None = None) -> dict[str, str]:
     """``env`` with the detector settings of the selected profile written in.
 
     Returns a copy; the input is never changed. With no profile the copy is
@@ -209,11 +294,24 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
     a floor tuned for one family is wrong for another.
     """
     out = dict(env)
+    profile, implicit = selected_profile(env, say=True)
+    if not profile:
+        return out
     soc = read_soc() if soc is None else soc
-    entry = resolve(env, exists, soc)
+    entry = resolve(env, exists, soc, cameras)
     if entry is None:
         return out
-    profile = (env.get("DETECT_PROFILE") or "").strip().lower()
+    if implicit and entry.id == STOCK_ID:
+        # The hardware's default found nothing better installed than the
+        # model this install already runs: leave every setting as it is,
+        # a hand-tuned DETECT_CONF included.
+        return out
+    if implicit:
+        log.info(
+            "DETECT_PROFILE is not set: this %s image runs the %s profile. "
+            "Set DETECT_PROFILE=manual to use the DETECT_* settings by hand.",
+            hardware_of(env), profile,
+        )
     # A named profile is not swapped for another, so say loudly why it is
     # about to fail: the detector's own message for a missing file is a
     # warning that does not mention the profile.
@@ -251,14 +349,64 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
         if differs:
             log.warning(
                 "DETECT_CONF=%s is ignored: DETECT_PROFILE=%s runs %s at its measured "
-                "floor of %s. Unset DETECT_PROFILE to tune the detector by hand.",
+                "floor of %s. Set DETECT_PROFILE=manual to tune the detector by hand.",
                 previous, profile, entry.summary, entry.conf,
             )
     out.update(wanted)
     if not (env.get("DETECT_MODEL_ID") or "").strip():
         out["DETECT_MODEL_ID"] = entry.id
+    fleet = ""
+    if profile == "auto" and cameras is not None:
+        fleet = f", for {cameras} camera(s)"
+        if entry.max_cameras is not None and cameras > entry.max_cameras:
+            log.warning(
+                "detector profile auto: %d cameras are analysed and %s was measured to "
+                "hold %d busy ones. It is the fastest model installed; expect dropped "
+                "frames when many cameras are busy at once.",
+                cameras, entry.summary, entry.max_cameras,
+            )
     log.info(
-        "detector profile %s on %s: %s (weights %s), floor %s",
-        profile, hardware_of(env), entry.summary, entry.licence, entry.conf,
+        "detector profile %s on %s: %s (weights %s), floor %s%s",
+        profile, hardware_of(env), entry.summary, entry.licence, entry.conf, fleet,
     )
     return out
+
+
+class FleetAdvisor:
+    """Says so when the camera count crosses a line ``auto`` chooses by.
+
+    The model is chosen once, at start. This is called with the number of
+    cameras analysed whenever it changes, and logs (once per change of
+    answer) which model ``auto`` would run for that many and that a restart
+    makes the change. It never changes the running detector.
+    """
+
+    def __init__(self, env: Mapping[str, str], running: CatalogueEntry | None,
+                 exists=os.path.exists, soc: str | None = None) -> None:
+        self._env = dict(env)
+        self._running = running
+        self._exists = exists
+        self._soc = read_soc() if soc is None else soc
+        self._told: str | None = running.id if running else None
+
+    def wanted(self, cameras: int) -> CatalogueEntry | None:
+        """The entry ``auto`` would select for ``cameras`` now."""
+        return resolve(self._env, self._exists, self._soc, cameras)
+
+    def __call__(self, cameras: int) -> None:
+        if self._running is None or cameras <= 0:
+            return
+        wanted = self.wanted(cameras)
+        if wanted is None or wanted.id == self._told:
+            return
+        self._told = wanted.id
+        if wanted.id == self._running.id:
+            log.info("detector profile auto: %d camera(s) analysed; %s still fits.",
+                     cameras, self._running.summary)
+            return
+        log.warning(
+            "detector profile auto: %d camera(s) are analysed now and auto would run %s "
+            "for that many; this detector started with %s and keeps it. Restart the "
+            "detector (opennvr_detect_pipeline) to switch.",
+            cameras, wanted.summary, self._running.summary,
+        )

@@ -455,11 +455,33 @@ provider together, so they cannot disagree:
 
 | `DETECT_PROFILE` | Qualcomm NPU image | CPU and other images |
 | --- | --- | --- |
-| `auto` | YOLOX-m 8-bit, else YOLOX-s 8-bit, else YOLO26n: the first that is installed | YOLO26n |
+| `auto` | YOLOX-m 8-bit up to 12 cameras, YOLOX-s 8-bit beyond; YOLO26n when neither is installed | YOLO26n |
 | `accurate` | YOLOX-m 8-bit | YOLO26n |
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
-| *(empty, the default)* | the `DETECT_*` settings as written | the same |
+| `manual` | the `DETECT_*` settings as written | the same |
+| *(empty)* | `auto`, unless a detector was chosen by hand (below) | `manual` |
+
+**`auto` and the camera count.** When the detector starts it asks core how
+many cameras are analysed and takes the first model measured to hold that
+many. The lines come from a Ventuno Q with every camera busy at once
+(4 frames a second, 3 crops a frame): YOLOX-m held 16 and is used up to 12,
+YOLOX-s held 20, the most that was tried, and is used beyond. Real cameras
+are quiet most of the time, so these are cautious. Past 20 `auto` stays on
+YOLOX-s and says the count is beyond what was measured. The model is chosen
+once, at start, and never swapped under a running system: when cameras are
+added or removed across a line, the log names the model `auto` would now
+run and a restart of the detector makes the change. If core does not answer
+within half a minute, the choice is made without a count.
+
+**The Qualcomm default.** With `DETECT_PROFILE` empty, a Qualcomm image runs
+`auto`. It steps aside for a choice made by hand: with `DETECT_DETECTOR`,
+the model file, its input size, the backend or the provider set to anything
+but what a Qualcomm install starts with, it does nothing, and
+when the stock model is all it would select (another Qualcomm chip, or no
+models folder) every setting, a tuned `DETECT_CONF` included, is left alone.
+`DETECT_PROFILE=manual` turns it off outright.
+
 
 The model files are looked up under `DETECT_WEIGHTS_DIR` (default
 `/app/model_weights`, the weights volume) and then `DETECT_MODELS_DIR`

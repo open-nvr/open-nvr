@@ -40,10 +40,12 @@ Env:
   DETECT_BESTFRAME_PER_CAMERA  best-frame crops retained per camera (default 16)
   DETECT_START_SPREAD_S     window over which a batch of workers opens its
                             streams (default 10; 0 = all at once)
-  DETECT_PROFILE            auto | accurate | fast | classic: one setting that
-                            picks a measured model for this hardware and its
-                            file, input and confidence floor (profiles.py).
-                            Empty (default) = the DETECT_* values as written.
+  DETECT_PROFILE            auto | accurate | fast | classic | manual: one setting
+                            that picks a measured model for this hardware and
+                            its file, input and confidence floor (profiles.py).
+                            auto also goes by the number of cameras analysed.
+                            Empty = manual (the DETECT_* values as written),
+                            except on a Qualcomm image, where it is auto.
   DETECT_DETECTOR_POOL      max resident detector instances (default: auto
                             from CPU count). One per camera was the memory
                             wall; 0 restores that.
@@ -296,13 +298,40 @@ def _evidence_decode_from_env(env: dict) -> str:
     return "nokey"
 
 
-def config_from_env(env: dict) -> ServiceConfig:
+def count_analysed_cameras(provider, *, tries: int = 4, wait_s: float = 5.0,
+                           sleep=None) -> int | None:
+    """How many cameras core lists for analysis, for ``DETECT_PROFILE=auto``.
+
+    Asked once, before the detector is chosen. Compose starts this service
+    after core is healthy, so the first answer is the usual one; a failed
+    listing is retried for under half a minute (well inside the health
+    check's start period). None after that means "not known", and auto then
+    selects as if every model held them.
+    """
+    import time as _time
+
+    sleep = sleep or _time.sleep
+    for attempt in range(max(1, tries)):
+        try:
+            cams = provider.list_cameras()
+        except Exception:  # noqa: BLE001 - not known yet
+            cams = None
+        if cams is not None:
+            return sum(1 for c in cams if c.analyze)
+        if attempt + 1 < tries:
+            sleep(wait_s)
+    log.warning("detector profile auto: core did not list the cameras; choosing the "
+                "model without a camera count")
+    return None
+
+
+def config_from_env(env: dict, *, cameras: int | None = None) -> ServiceConfig:
     # DETECT_PROFILE, when set, writes the detector settings of one
     # catalogue entry over the hand-set ones (profiles.py). Unset, this is
     # a plain copy and nothing changes.
     from .profiles import apply_profile
 
-    env = apply_profile(env)
+    env = apply_profile(env, cameras=cameras)
     return ServiceConfig(
         enabled=_truthy(env.get("DETECT_PIPELINE_ENABLED", "true")),
         core_url=env.get("OPENNVR_INTERNAL_URL", "http://opennvr-core:8000"),
@@ -670,7 +699,7 @@ def _detector_factory(cfg: ServiceConfig):
     return _stub_factory()
 
 
-def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None) -> WorkerManager:
+def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=None) -> WorkerManager:
     # Resolve the decode backend ONCE here and tell core what we can actually
     # do. Core hands out the full-resolution main stream only when the reader
     # really can hardware-decode, so this must be the post-resolution value:
@@ -739,6 +768,7 @@ def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None) -> WorkerManager:
         provider, sink,
         enabled=cfg.enabled,
         detector_factory=_detector_factory(cfg),
+        on_fleet_size=on_fleet_size,
         model_size=model_size,
         model_id=cfg.model_id,
         best_frames=best_frames,
@@ -922,7 +952,20 @@ def _make_publisher(nats_url: str | None, token: str | None = None):  # pragma: 
 
 def main() -> int:  # pragma: no cover - integration entrypoint
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    cfg = config_from_env(os.environ)
+    # DETECT_PROFILE=auto chooses the model by how many cameras are
+    # analysed, so core is asked for the list before the detector is built.
+    from .profiles import FleetAdvisor, resolve as resolve_profile, wants_camera_count
+
+    cameras = None
+    advisor = None
+    if (wants_camera_count(os.environ)
+            and _truthy(os.environ.get("DETECT_PIPELINE_ENABLED", "true"))):
+        cameras = count_analysed_cameras(HttpCameraProvider(
+            os.environ.get("OPENNVR_INTERNAL_URL", "http://opennvr-core:8000"),
+            api_key=os.environ.get("INTERNAL_API_KEY") or None, timeout=3.0,
+        ))
+        advisor = FleetAdvisor(os.environ, resolve_profile(os.environ, cameras=cameras))
+    cfg = config_from_env(os.environ, cameras=cameras)
     # Cap OpenCV's intra-op threads. cv2.dnn defaults to every core, which
     # starves CPU-bound co-tenants (the camera-agent's adapters) far more
     # than it helps a 320px detector. 0 disables the cap.
@@ -955,7 +998,8 @@ def main() -> int:  # pragma: no cover - integration entrypoint
     publish, close, nats_connected = _make_publisher(
         cfg.nats_url, os.environ.get("NATS_TOKEN") or cfg.api_key
     )
-    manager = build_manager(cfg, EventSink(publish), gate_sink=GateEventSink(publish))
+    manager = build_manager(cfg, EventSink(publish), gate_sink=GateEventSink(publish),
+                            on_fleet_size=advisor)
 
     # Probe the detector factory ONCE so /health (and the log) can tell the
     # truth about degradation: requested onnx but got the stub means the model

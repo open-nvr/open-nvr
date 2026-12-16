@@ -1261,3 +1261,24 @@ def test_the_size_question_after_a_drop_waits_three_seconds_not_ten(monkeypatch)
     worker = CameraWorker(CameraSpec("cam-t", "t", "rtsp://m/cam-t?jwt=a"), _FakeSink())
     assert worker._probe_size("rtsp://m/cam-t?jwt=a") == (1280, 720)
     assert seen == {"timeout": 6.0, "rtsp_timeout_s": 3.0}
+
+
+def test_the_manager_reports_the_analysed_camera_count_when_it_changes():
+    told = []
+    cams = [CameraSpec("a", "a", "rtsp://m/a"), CameraSpec("b", "b", "rtsp://m/b", analyze=False)]
+    provider = type("P", (), {"list_cameras": lambda self: list(cams)})()
+    worker = type("W", (), {"start": lambda s: None, "stop": lambda s, timeout=5.0: True,
+                            "is_alive": lambda s: True, "join": lambda s, timeout=None: None})
+    mgr = WorkerManager(provider, _FakeSink(), worker_factory=lambda spec, sink: worker(),
+                        on_fleet_size=told.append)
+    mgr.reconcile(); mgr.reconcile()                 # noqa: E702
+    assert told == [1]
+    cams.append(CameraSpec("c", "c", "rtsp://m/c"))
+    mgr.reconcile()
+    assert told == [1, 2]
+
+    def boom(_n):
+        raise RuntimeError("advice failed")
+
+    WorkerManager(provider, _FakeSink(), worker_factory=lambda spec, sink: worker(),
+                  on_fleet_size=boom).reconcile()    # must not raise
