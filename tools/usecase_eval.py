@@ -171,7 +171,7 @@ def clip_seconds(path: Path) -> float:
     cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)]
     if shutil.which("ffprobe") is None:
         cmd = ["docker", "run", "--rm", "-v", f"{path.parent}:/v:ro", "--entrypoint", "ffprobe",
-               "bluenviron/mediamtx:1.15.4-ffmpeg", "-v", "error", "-show_entries", "format=duration",
+               "bluenviron/mediamtx:1.15.5-ffmpeg", "-v", "error", "-show_entries", "format=duration",
                "-of", "csv=p=0", f"/v/{path.name}"]
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout.strip()
     return float(out or 0) or 30.0

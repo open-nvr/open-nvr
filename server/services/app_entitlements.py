@@ -134,9 +134,12 @@ def _session_of(row, db=None):
     return db or object_session(row)
 
 
-def trial_used_until(row, db=None) -> datetime | None:
-    """Until when this server's trial of ``row`` (an InstalledApp) ran, or
-    None if it never had one. In the row's own session."""
+def _trial_record(row, db=None) -> tuple[datetime, bool] | None:
+    """``(until, built_in)`` of this server's trial of ``row`` (an
+    InstalledApp), or None if it never had one. ``built_in`` is False for an
+    extended trial, which only its own signed key brings back; a record from
+    before core kept the difference counts as built in. In the row's own
+    session."""
     import json
 
     from models import SecuritySetting
@@ -148,13 +151,21 @@ def trial_used_until(row, db=None) -> datetime | None:
     if rec is None:
         return None
     try:
-        until = datetime.fromisoformat(json.loads(rec.json_value)["until"])
+        value = json.loads(rec.json_value)
+        until = datetime.fromisoformat(value["until"])
     except (ValueError, KeyError, TypeError):
         return None
-    return until if until.tzinfo else until.replace(tzinfo=UTC)
+    return (until if until.tzinfo else until.replace(tzinfo=UTC)), value.get("built_in") is not False
 
 
-def _remember_trial(row, until: datetime) -> None:
+def trial_used_until(row, db=None) -> datetime | None:
+    """Until when this server's trial of ``row`` ran, or None if it never
+    had one."""
+    rec = _trial_record(row, db)
+    return rec[0] if rec else None
+
+
+def _remember_trial(row, until: datetime, *, built_in: bool) -> None:
     """Kept, and only ever moved later; committed with the verdict."""
     import json
 
@@ -167,7 +178,7 @@ def _remember_trial(row, until: datetime) -> None:
     if prev is not None and prev >= until:
         return
     rec = sess.query(SecuritySetting).filter(SecuritySetting.key == _trial_key(row.id)).first()
-    value = json.dumps({"until": until.isoformat()})
+    value = json.dumps({"until": until.isoformat(), "built_in": built_in})
     if rec is None:
         sess.add(SecuritySetting(key=_trial_key(row.id), json_value=value))
     else:
@@ -176,18 +187,32 @@ def _remember_trial(row, until: datetime) -> None:
 
 def trial_view(row, db=None) -> dict[str, Any]:
     """The app's own trial terms (its manifest's ``trial``: days, limits),
-    and whether this server has used its trial (a trial verdict now, or
-    core's lasting record of one). Shared by the app and feature views."""
+    whether this server has used its trial (a trial verdict now, or core's
+    lasting record of one), until when it runs or ran, and whether it can be
+    picked up again: removing an app forgets its key, not its trial. Shared
+    by the app and feature views."""
     manifest = row.manifest_json if isinstance(row.manifest_json, dict) else {}
     trial = manifest.get("trial")
     if not requires_license(row):
         # A free app has no trial: no need to look for a record of one
         # (this runs for every app the catalog lists).
-        return {"trial": None, "trial_used": False}
+        return {"trial": None, "trial_used": False, "trial_until": None, "trial_resumable": False}
+    trial = trial if isinstance(trial, dict) else None
+    rec = _trial_record(row, db)
     return {
-        "trial": trial if isinstance(trial, dict) else None,
-        "trial_used": (row.entitlement_plan or "") == "trial" or trial_used_until(row, db) is not None,
+        "trial": trial,
+        "trial_used": (row.entitlement_plan or "") == "trial" or rec is not None,
+        "trial_until": rec[0].isoformat() if rec else None,
+        "trial_resumable": trial is not None and rec is not None and _resumable(row, *rec),
     }
+
+
+def _resumable(row, until: datetime, built_in: bool) -> bool:
+    """Whether storing TRIAL_KEY again carries the trial on: it still runs,
+    and no other key that works (or was not checked yet) would be lost."""
+    if not built_in or until <= datetime.now(UTC):
+        return False
+    return row.entitlement_status not in ("valid", "unverified") or _stored_key(row) == TRIAL_KEY
 
 
 #: The licence key that starts an app's built-in trial (the app decides
@@ -243,6 +268,16 @@ async def verify_soon(app_id: str, session_factory=None,
     return status
 
 
+def _unreachable_message(exc: Exception) -> str:
+    """Why the licence could not be checked, for an administrator. The
+    exception itself is in core's log."""
+    if isinstance(exc, httpx.TimeoutException):
+        return "the licence could not be checked: the app did not answer in time"
+    if isinstance(exc, httpx.TransportError):
+        return "the licence could not be checked: the app is not running"
+    return f"the licence could not be checked: {exc}"[:500]
+
+
 async def verify_with_app(row) -> dict[str, Any]:
     """Ask the app; record and return its verdict.
 
@@ -287,7 +322,7 @@ async def verify_with_app(row) -> dict[str, Any]:
         logger.warning("app %s: licence verification unreachable: %s", row.id, exc)
         if row.entitlement_status in ("none", "unverified"):
             row.entitlement_status = "unverified"
-        row.entitlement_message = f"could not reach the app to verify: {exc}"[:500]
+        row.entitlement_message = _unreachable_message(exc)
         row.entitlement_checked_at = now
         return entitlement_view(row)
 
@@ -306,5 +341,5 @@ async def verify_with_app(row) -> dict[str, Any]:
             pass
     row.entitlement_checked_at = now
     if row.entitlement_plan == "trial" and row.entitlement_expires_at is not None:
-        _remember_trial(row, row.entitlement_expires_at)
+        _remember_trial(row, row.entitlement_expires_at, built_in=key == TRIAL_KEY)
     return entitlement_view(row)

@@ -33,7 +33,7 @@ services:
   fakecams:
     profiles: [fakecams]
     # Same MediaMTX the stack already runs, in the variant that ships ffmpeg.
-    image: bluenviron/mediamtx:1.15.4-ffmpeg
+    image: bluenviron/mediamtx:1.15.5-ffmpeg
     container_name: opennvr_fakecams
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/opt/fakecams/entrypoint.sh"]

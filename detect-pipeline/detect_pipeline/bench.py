@@ -246,6 +246,11 @@ def detector_backend_info(detector) -> dict:
     }
 
 
+#: --detector values that load an ONNX model (and so take --model, --backend,
+#: --providers, --input and --threads).
+ONNX_FAMILIES = ("onnx", "yolox")
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI
     import argparse
     import json
@@ -257,7 +262,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI
 
     p = argparse.ArgumentParser(prog="detect_pipeline.bench", description=__doc__)
     p.add_argument("--source", required=True, help="video file / rtsp url")
-    p.add_argument("--detector", choices=["onnx", "blob", "stub"], default="blob")
+    p.add_argument("--detector", choices=["onnx", "yolox", "blob", "stub"], default="blob",
+                   help="onnx = the YOLO head, yolox = the YOLOX head (both take --model)")
     p.add_argument("--model", default=None, help="onnx model path")
     p.add_argument("--model-id", default=None,
                    help="label for this model in the output (A/B two builds of the same family)")
@@ -297,10 +303,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI
 
     accel_flags = {"--backend": args.backend != "auto", "--providers": args.providers is not None,
                    "--input": args.input is not None, "--threads": args.threads is not None}
-    if args.detector != "onnx" and any(accel_flags.values()):
-        p.error(f"{', '.join(k for k, v in accel_flags.items() if v)} only apply to --detector onnx")
-    if args.detector == "onnx" and not args.model:
-        p.error("--detector onnx needs --model")
+    if args.detector not in ONNX_FAMILIES and any(accel_flags.values()):
+        p.error(f"{', '.join(k for k, v in accel_flags.items() if v)} only apply to --detector onnx / yolox")
+    if args.detector in ONNX_FAMILIES and not args.model:
+        p.error(f"--detector {args.detector} needs --model")
     backend = args.backend
     if backend == "auto":
         backend = "ort" if args.providers else "cvdnn"
@@ -317,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI
             threads = int((os.environ.get("DETECT_CV_THREADS") or "2").strip() or 0)
         if threads == 0:
             threads = os.cpu_count()
-    elif args.detector == "onnx":
+    elif args.detector in ONNX_FAMILIES:
         import cv2
         if threads is not None:
             cv2.setNumThreads(threads)
@@ -328,6 +334,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI
             from .onnx_detector import OnnxYoloDetector
             return OnnxYoloDetector(model_path=args.model, input_size=args.input or 640,
                                     backend=backend, providers=args.providers)
+        if args.detector == "yolox":
+            from .yolox_detector import OnnxYoloxDetector
+            return OnnxYoloxDetector(model_path=args.model, input_size=args.input or 416,
+                                     backend=backend, providers=args.providers)
         if args.detector == "blob":
             from .detectors_local import BrightBlobDetector
             return BrightBlobDetector()
@@ -374,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI
     last = runs[-1]
     out = last.as_dict()
     fell_back = False
-    if args.detector == "onnx":
+    if args.detector in ONNX_FAMILIES:
         out.update(detector_backend_info(det), input=det.input_size, threads=threads)
         fell_back = out["fell_back"]
         if fell_back:

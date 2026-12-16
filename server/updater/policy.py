@@ -14,6 +14,15 @@ back automatically (state migrations); a step no bigger than the policy
 allows (patch, or minor); the site-local maintenance window; and, unless the
 release is urgent, this site's random delay of up to 72 hours since the
 update was first seen, so a bad release does not reach every site at once.
+
+A site that is not running a release (its folder or its core image was
+changed by hand) is still brought to the release by itself, unless the
+policy says to leave it (``off_release = ask``): the release's files, tags
+and images replace what is there, as ``--adopt`` does. It gets a longer
+notice instead of the random delay: ``off_release_days`` (seven unless the
+policy says otherwise) from when the site was first found off its release,
+and at most one day for an urgent release, so whoever set it up by hand
+sees the warning in the app first.
 """
 
 from __future__ import annotations
@@ -30,6 +39,13 @@ MAX_DELAY_H = 72
 #: container with its own backup, and a release can wait three days.
 APP_MAX_DELAY_H = 12
 MODES = ("off", "notify", "manual", "auto")
+#: What an automatic site does when it is not on a release: bring it to the
+#: release by itself after the notice, or wait for Update anyway.
+OFF_RELEASE = ("auto", "ask")
+OFF_RELEASE_DAYS = 7
+OFF_RELEASE_DAYS_MAX = 90
+#: An urgent release does not wait out a long notice.
+OFF_RELEASE_URGENT_DAYS = 1
 _SCOPES = {"patch": {"patch"}, "minor": {"patch", "minor"}}
 
 
@@ -45,6 +61,11 @@ class Policy:
     apps_mode: str = ""
     apps_auto_scope: str = ""
     app_modes: tuple[tuple[str, str], ...] = ()
+    #: A site that is not on a release: "auto" updates it all the same after
+    #: the notice, "ask" leaves it until the operator says Update anyway.
+    off_release: str = "auto"
+    #: Days of notice before that happens (0: at the next window).
+    off_release_days: int = OFF_RELEASE_DAYS
 
     @classmethod
     def from_env(cls, values: dict[str, str]) -> Policy:
@@ -59,7 +80,9 @@ class Policy:
                    window_end=values.get("WINDOW_END", "04:00"),
                    apps_mode=values.get("APPS_MODE", "") if values.get("APPS_MODE", "") in MODES else "",
                    apps_auto_scope=values.get("APPS_AUTO_SCOPE", "") if values.get("APPS_AUTO_SCOPE") in _SCOPES else "",
-                   app_modes=per_app)
+                   app_modes=per_app,
+                   off_release=values.get("OFF_RELEASE", "auto") if values.get("OFF_RELEASE") in OFF_RELEASE else "auto",
+                   off_release_days=_days(values.get("OFF_RELEASE_DAYS")))
 
     def app_mode(self, app_id: str) -> str:
         """This app's mode: its own, else the apps mode, else the release mode."""
@@ -93,11 +116,49 @@ def site_delay(seed: str, version: str) -> timedelta:
     return timedelta(minutes=int.from_bytes(digest[:4], "big") % (MAX_DELAY_H * 60))
 
 
-def due(policy: Policy, candidate: Manifest, installed_version: str, *, local_now: datetime,
-        utc_now: datetime, first_seen: datetime | None, seed: str) -> tuple[bool, str]:
-    """(install now?, why or why not)."""
+def _days(value: str | None) -> int:
+    """The notice in the policy file, or the default when it is not a
+    number of days the app could have saved."""
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        return OFF_RELEASE_DAYS
+    return days if 0 <= days <= OFF_RELEASE_DAYS_MAX else OFF_RELEASE_DAYS
+
+
+def off_release_ready(candidate_urgent: bool, since: datetime, days: int = OFF_RELEASE_DAYS) -> datetime:
+    """When a site first found off its release at *since* may be brought to
+    the release by itself: after the policy's *days*, or one day at most
+    for an urgent release. The host runners do the same sum (adopt.env)."""
+    return since + timedelta(days=min(days, OFF_RELEASE_URGENT_DAYS) if candidate_urgent else days)
+
+
+def auto_step_allowed(policy: Policy, candidate: Manifest, installed_version: str) -> tuple[bool, str]:
+    """May this release ever be installed by itself here? Everything but
+    the clock (window, delay, notice)."""
     if policy.mode != "auto":
         return False, f"updates are {policy.mode}, not automatic"
+    if candidate.channel != "stable":
+        return False, "only releases are installed automatically"
+    if candidate.manual_steps:
+        return False, "the release needs steps on the host first"
+    if candidate.state_migrations:
+        return False, "the release cannot be rolled back automatically"
+    kind = upgrade_kind(installed_version, candidate.version)
+    if kind not in _SCOPES.get(policy.auto_scope, {"patch"}):
+        return False, f"a {kind} update is installed by hand (policy: {policy.auto_scope} updates only)"
+    return True, ""
+
+
+def due(policy: Policy, candidate: Manifest, installed_version: str, *, local_now: datetime,
+        utc_now: datetime, first_seen: datetime | None, seed: str,
+        off_release_since: datetime | None = None) -> tuple[bool, str]:
+    """(install now?, why or why not). *off_release_since*: the site is not
+    on a release, first found so then; the install would adopt it."""
+    if policy.mode != "auto":
+        return False, f"updates are {policy.mode}, not automatic"
+    if off_release_since is not None and policy.off_release != "auto":
+        return False, "this site is not on a release, and the policy leaves it as it is"
     if candidate.channel != "stable":
         return False, "only releases are installed automatically"
     if candidate.manual_steps:
@@ -108,6 +169,11 @@ def due(policy: Policy, candidate: Manifest, installed_version: str, *, local_no
     allowed = _SCOPES.get(policy.auto_scope, {"patch"})
     if kind not in allowed:
         return False, f"a {kind} update is installed by hand (policy: {policy.auto_scope} updates only)"
+    if off_release_since is not None:
+        ready = off_release_ready(candidate.urgent, off_release_since, policy.off_release_days)
+        if utc_now < ready:
+            return False, f"this site is not on a release: left until {ready.strftime('%Y-%m-%d %H:%M')} UTC"
+        return (True, "due") if in_window(policy, local_now) else (False, "outside the maintenance window")
     if not in_window(policy, local_now):
         return False, "outside the maintenance window"
     if not candidate.urgent:

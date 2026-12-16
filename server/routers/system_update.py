@@ -7,7 +7,8 @@
   alive, and the policy. Needs ``settings.view``.
 * ``PUT /system/update/policy`` — off / notify / manual / auto, the window
   and how big an automatic update may be. Needs ``system.update``.
-* ``POST /system/update/request`` — install the update the host found.
+* ``POST /system/update/request`` — install the update the host found
+  (``adopt``: Update anyway, when the site does not match a release).
   ``DELETE`` withdraws it until the runner picks it up. ``system.update``.
 * ``POST /system/update/apps/{id}/request`` — install an app's newest
   release from the registry now; ``DELETE /system/update/apps/request``
@@ -28,7 +29,7 @@ import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -66,6 +67,15 @@ class UpdatePolicy(BaseModel):
     apps_mode: Literal["", "off", "notify", "manual", "auto"] = ""
     apps_auto_scope: Literal["", "patch", "minor"] = ""
     app_modes: dict[str, Literal["off", "notify", "manual", "auto"]] = {}
+    #: A site that is not running a release (its folder or core image was
+    #: changed by hand). auto: with ``mode`` auto it is brought to the
+    #: release by itself after a notice of days, the release replacing what
+    #: is there; ask: it is left until someone says Update anyway.
+    off_release: Literal["auto", "ask"] = "auto"
+    #: Days of notice before that: from when the site was first found off
+    #: its release with an update waiting. An urgent release waits one day
+    #: at most. 0: at the next maintenance window.
+    off_release_days: int = Field(7, ge=0, le=90)
 
     @field_validator("app_modes")
     @classmethod
@@ -97,6 +107,9 @@ class UpdatePolicy(BaseModel):
 
 class UpdateRequestIn(BaseModel):
     version: str
+    #: Update anyway: the site does not match the release it says it runs,
+    #: and the release's files, tags and images replace what is there.
+    adopt: bool = False
 
 
 def _policy(db: Session) -> UpdatePolicy:
@@ -119,7 +132,11 @@ def _installed() -> tuple[str, str | None]:
 async def get_update_status(db: Session = Depends(get_db), current_user: User = Depends(_view)):
     version, commit = _installed()
     out = update_status.status(version, commit)
-    out["policy"] = _policy(db).model_dump()
+    policy = _policy(db)
+    out["policy"] = policy.model_dump()
+    offer = (out["available"] or {}).get("adopt")
+    if offer:
+        offer.update(update_status.off_release_plan(policy.model_dump(), version, out["runner"]))
     return out
 
 
@@ -161,11 +178,18 @@ async def request_update(body: UpdateRequestIn, request: Request, db: Session = 
     if now["available"]["manual_steps"]:
         raise HTTPException(status_code=409, detail="This update needs steps on the host first: "
                             + " ".join(now["available"]["manual_steps"]))
-    rid = update_status.request_update(body.version, current_user.username)
+    offered = now["available"]["adopt"]
+    if offered and not body.adopt:
+        raise HTTPException(status_code=409, detail="This site is not running a release, so the update is only "
+                            "installed with Update anyway: " + offered["reason"])
+    if body.adopt and not offered:
+        raise HTTPException(status_code=409, detail="Update anyway is for a site that does not match a release; "
+                            "the last check did not find that here.")
+    rid = update_status.request_update(body.version, current_user.username, adopt=body.adopt)
     audit_request(db, request, action="system.update_request", user_id=current_user.id,
                   entity_type="system", entity_id=None,
-                  details={"from": version, "to": body.version, "request": rid})
-    return {"request": rid, "to": body.version}
+                  details={"from": version, "to": body.version, "request": rid, "adopt": body.adopt})
+    return {"request": rid, "to": body.version, "adopt": body.adopt}
 
 
 @router.post("/check", status_code=202)

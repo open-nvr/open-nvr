@@ -105,7 +105,7 @@ services:
         # mediamtx binary. If you change the FROM line, re-audit inherited
         # USER/WORKDIR/ENTRYPOINT/CMD/ENV so the boot doesn't silently break.
         FROM postgres:15-alpine AS tz-source
-        FROM bluenviron/mediamtx:1.15.4 AS mediamtx-base
+        FROM bluenviron/mediamtx:1.15.5 AS mediamtx-base
         FROM curlimages/curl:8.10.1
         USER root
         WORKDIR /
@@ -396,6 +396,16 @@ services:
       - NATS_URL=nats://nats:4222
       # Default detector: YOLOv8 ONNX via cv2.dnn (falls back to no-op if the
       # model is missing — the container never crash-loops).
+      # One setting for the whole detector choice: auto | accurate | fast |
+      # classic. Picks a measured model for this hardware and sets its file,
+      # input size and confidence floor together. Empty = the hand-set
+      # DETECT_* values below, as before. See detect-pipeline/README.md.
+      - DETECT_PROFILE=${DETECT_PROFILE:-}
+      # Where a profile looks for its model files (the weights volume).
+      - DETECT_WEIGHTS_DIR=${DETECT_WEIGHTS_DIR:-/app/model_weights}
+      # Second place a profile looks: models that come with the repository
+      # (mounted by the hardware overlay that has some, e.g. Qualcomm).
+      - DETECT_MODELS_DIR=${DETECT_MODELS_DIR:-/app/models}
       - DETECT_DETECTOR=${DETECT_DETECTOR:-onnx}
       - DETECT_ONNX_MODEL=/app/model_weights/yolo26n.onnx
       # Only tunable with a dynamic-axes export; the shipped model is fixed

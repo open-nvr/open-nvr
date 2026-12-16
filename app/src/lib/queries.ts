@@ -292,6 +292,9 @@ export function useSegmentsForCameras(
   })
 }
 
+/** `in_use`: object detection runs on this device. */
+export type HardwareDevice = { name: string; count: number; in_use: boolean }
+
 export type SystemResourcesResp = {
   sampled_at?: string
   scope?: string
@@ -310,6 +313,15 @@ export type SystemResourcesResp = {
    *  time spent computing, from the inference time the detector and the adapters
    *  report (no kernel counter on most boards). [] when nothing runs on one. */
   accelerators?: { kind: string; name: string; busy_percent: number | null; users: { name: string; percent: number }[]; source: string; inflight?: number | null }[]
+  /** What the machine has, whether or not anything uses it. An empty list means
+   *  "not detected": a VM sees only what its hypervisor passes through. */
+  hardware?: {
+    cpu_model: string | null
+    cpu_cores: number | null
+    cpu_threads: number | null
+    gpus: HardwareDevice[]
+    npus: HardwareDevice[]
+  }
   active_alerts?: { alert_type: string; severity: string; description: string; since?: string }[]
   /** Disk rotation in force: core deletes the oldest recordings to keep its headroom (null when not). */
   rotation?: {

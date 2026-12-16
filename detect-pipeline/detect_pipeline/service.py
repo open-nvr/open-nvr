@@ -585,6 +585,9 @@ class CameraWorker:
         if self._frame_source is not None:
             return self._frame_source, self._frame_source.width, self._frame_source.height
         w, h = self.spec.width, self.spec.height
+        # The size came from the camera listing, not from the stream: the
+        # decoder scales to it, so the stream's own size cannot outdate it.
+        size_from_stream = not (w and h)
         url = self.spec.substream_url
         policy = self.spec.tuning.detect_stream or "auto"
         reason = ""
@@ -653,8 +656,17 @@ class CameraWorker:
             rtsp_timeout_s=self.rtsp_timeout_s,
             url_provider=(self.evidence_url_provider if self._detect_on_main
                           else self.url_provider),
+            size_probe=self._probe_size if size_from_stream else None,
         )
         return src, w, h
+
+    def _probe_size(self, url: str) -> tuple[int, int] | None:
+        """The stream's size now, for a source that asks after a drop
+        (FrameSource._stream_resized). None when it cannot be read."""
+        probed = probe_stream(url)
+        if probed is None:
+            return None
+        return probed[0], probed[1]
 
     #: Keyframe-only evidence yields one main frame per GOP (1–4 s on most
     #: cameras), so the skew window must be at least half a typical GOP or

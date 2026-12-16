@@ -19,7 +19,6 @@ import importlib.util
 import os
 import secrets
 import sys
-import time
 import types as _types
 from pathlib import Path
 
@@ -68,8 +67,29 @@ from utils.mfa_guard import require_mfa_code  # noqa: E402
 PASSWORD = "Str0ng!passw0rd"
 
 
+class _Clock:
+    """The time authenticator codes are made and checked at.
+
+    It stands still, 15 s into a 30 s step, until a test moves it: a code
+    can't expire halfway through a test, and nobody waits for the next one.
+    """
+
+    def __init__(self):
+        self.now = 1_800_000_015
+
+    def time(self):
+        return self.now
+
+
+CLOCK = _Clock()
+
+
 @pytest.fixture
 def env(monkeypatch):
+    # Only the clock mfa_service checks codes against. Tokens, lockouts and
+    # database times stay on the real one.
+    monkeypatch.setattr(CLOCK, "now", CLOCK.now)        # each test starts at the same time
+    monkeypatch.setattr(mfa_service, "time", CLOCK)
     monkeypatch.setattr(core_auth, "auth_logger", _L(), raising=False)
     monkeypatch.setattr(auth_router, "auth_logger", _L(), raising=False)
     monkeypatch.setattr(users_router, "main_logger", _L(), raising=False)
@@ -117,18 +137,13 @@ def env(monkeypatch):
         db.close()
 
 
-def _fresh_step():
-    """Codes minted late in a step may verify in the next; start early in one."""
-    if 30 - int(time.time()) % 30 < 4:
-        time.sleep(5)
-
-
 def _next_step():
-    time.sleep(30 - int(time.time()) % 30 + 1)
+    """On to the next 30 s step: the authenticator shows a new code."""
+    CLOCK.now += 30
 
 
 def _code(secret):
-    return pyotp.TOTP(secret).now()
+    return pyotp.TOTP(secret).at(CLOCK.now)
 
 
 def _signin(env, username, secret=None):
@@ -150,7 +165,6 @@ def _row(env, username) -> User:
 
 def _add_app(env, username, label="New phone"):
     """Self-service: begin (password + current code) and confirm a second app."""
-    _fresh_step()
     r = env.client.post("/api/v1/auth/mfa/factors/totp",
                         headers={**_h(env, username), "X-MFA-Code": _code(env.keys[username])},
                         json={"label": label, "current_password": PASSWORD})
@@ -193,7 +207,6 @@ def test_user_switches_apps_end_to_end(env):
     assert _signin(env, "alice", old).status_code == 200
 
     # Remove the old one: password + a code from an app still in use.
-    _fresh_step()
     r = env.client.request("DELETE", f"/api/v1/auth/mfa/factors/{fs[0]['id']}",
                            headers={**_h(env, "alice"), "X-MFA-Code": _code(new["secret"])},
                            json={"current_password": PASSWORD})
@@ -207,7 +220,6 @@ def test_user_switches_apps_end_to_end(env):
 
 def test_adding_an_app_needs_password_and_a_current_code(env):
     url, h = "/api/v1/auth/mfa/factors/totp", _h(env, "alice")
-    _fresh_step()
     assert env.client.post(url, headers=h, json={"current_password": PASSWORD}).status_code == 401
     assert env.client.post(url, headers={**h, "X-MFA-Code": _code(env.keys["alice"])},
                            json={}).status_code == 401
@@ -219,7 +231,6 @@ def test_adding_an_app_needs_password_and_a_current_code(env):
 
 def test_begin_is_idempotent_until_confirmed(env):
     h = {**_h(env, "alice"), "X-MFA-Code": None}
-    _fresh_step()
     first = env.client.post("/api/v1/auth/mfa/factors/totp",
                             headers={**_h(env, "alice"), "X-MFA-Code": _code(env.keys["alice"])},
                             json={"current_password": PASSWORD}).json()
@@ -238,7 +249,6 @@ def test_begin_is_idempotent_until_confirmed(env):
 def test_the_last_working_app_cannot_be_removed_or_turned_off(env):
     fid = _factors(env, "alice")[0]["id"]
     h = {**_h(env, "alice")}
-    _fresh_step()
     r = env.client.request("DELETE", f"/api/v1/auth/mfa/factors/{fid}",
                            headers={**h, "X-MFA-Code": _code(env.keys["alice"])},
                            json={"current_password": PASSWORD})
@@ -254,7 +264,6 @@ def test_a_disabled_app_no_longer_signs_in(env):
     old = env.keys["alice"]
     new = _add_app(env, "alice")
     fid = _factors(env, "alice")[0]["id"]
-    _fresh_step()
     r = env.client.patch(f"/api/v1/auth/mfa/factors/{fid}",
                          headers={**_h(env, "alice"), "X-MFA-Code": _code(new["secret"])},
                          json={"enabled": False, "label": "Old phone", "current_password": PASSWORD})
@@ -266,13 +275,11 @@ def test_a_disabled_app_no_longer_signs_in(env):
 # ── codes ─────────────────────────────────────────────────────────────
 
 def test_a_sign_in_code_works_once(env):
-    _fresh_step()
     assert _signin(env, "alice").status_code == 200
     assert _signin(env, "alice").status_code == 401
 
 
 def test_a_step_up_code_may_confirm_two_actions(env):
-    _fresh_step()
     code = _code(env.keys["root"])
     require_mfa_code(_row(env, "root"), code)
     require_mfa_code(_row(env, "root"), code)
@@ -287,7 +294,6 @@ def test_legacy_column_follows_the_oldest_working_factor(env):
     new = _add_app(env, "alice")
     assert decrypt_value(_row(env, "alice").encrypted_mfa_secret) == old
     fid = _factors(env, "alice")[0]["id"]
-    _fresh_step()
     env.client.request("DELETE", f"/api/v1/auth/mfa/factors/{fid}",
                        headers={**_h(env, "alice"), "X-MFA-Code": _code(new["secret"])},
                        json={"current_password": PASSWORD})
@@ -297,7 +303,6 @@ def test_legacy_column_follows_the_oldest_working_factor(env):
 # ── administrator ─────────────────────────────────────────────────────
 
 def _admin(env, method, path, **kw):
-    _fresh_step()
     return env.client.request(method, f"/api/v1/users/{env.alice.id}/mfa{path}",
                               headers={**_h(env, "root"), "X-MFA-Code": _code(env.keys["root"])}, **kw)
 
@@ -334,7 +339,6 @@ def test_admin_factor_routes_need_the_admins_code_and_not_self(env):
     r = env.client.patch(f"/api/v1/users/{env.alice.id}/mfa/factors/{fid}",
                          headers=_h(env, "root"), json={"enabled": False})
     assert r.status_code == 401
-    _fresh_step()
     r = env.client.request("DELETE", f"/api/v1/users/{env.root.id}/mfa/factors/1",
                            headers={**_h(env, "root"), "X-MFA-Code": _code(env.keys["root"])})
     assert r.status_code == 400
@@ -366,7 +370,6 @@ def test_enrolment_screen_reload_keeps_the_same_qr(env):
     b = env.client.post("/api/v1/auth/mfa/setup", headers=h).json()["secret"]
     assert a == b
     assert env.client.get("/api/v1/auth/mfa/factors", headers=h).status_code == 200
-    _fresh_step()
     assert env.client.post("/api/v1/auth/mfa/verify", headers=h, json={"code": _code(a)}).status_code == 200
     assert env.client.post("/api/v1/auth/mfa/setup", headers=h).status_code == 409
 

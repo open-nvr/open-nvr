@@ -3,14 +3,55 @@
 
 import { useMemo, useState } from 'react'
 import { Gauge } from 'lucide-react'
+import { clsx } from 'clsx'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useTranslation, useDateFormat } from '../../../i18n'
-import { useSystemResources, useSystemResourcesHistory } from '../../../lib/queries'
+import { useSystemResources, useSystemResourcesHistory, type SystemResourcesResp } from '../../../lib/queries'
 import { Skeleton } from '../../../components/ui'
-import { WidgetFrame, MiniSegment, CHART_TOOLTIP_STYLE } from '../WidgetFrame'
+import { coresText, deviceText } from '../hardware'
+import { WidgetFrame, MiniSegment, CHART_TOOLTIP_STYLE, formatBytes } from '../WidgetFrame'
 
 const RANGES = [60, 360, 1440] as const
 type Range = (typeof RANGES)[number]
+
+const DETAILS_KEY = 'opennvr.dashboard.resources.details'
+
+/**
+ * What the machine has and how much of it is left: CPU cores, free memory,
+ * free recordings disk, and the GPU and NPU whether or not detection uses
+ * them. Vitals has the headline sizes, so this shows only when asked for.
+ */
+function HardwareStrip({ res }: { res: SystemResourcesResp }) {
+  const { t } = useTranslation()
+  const { hardware: hw, memory, disk } = res
+  const free = (freeBytes: number, total: number) =>
+    `${formatBytes(freeBytes)} ${t('dashboard.free')} ${t('dashboard.of')} ${formatBytes(total)}`
+  const cpu = coresText(hw, t).join(' / ')
+
+  const items: { label: string; value: string; title?: string }[] = []
+  if (cpu) items.push({ label: 'CPU', value: cpu, title: hw?.cpu_model ?? undefined })
+  if (memory) items.push({ label: t('dashboard.memory'), value: free(memory.total - memory.used, memory.total) })
+  if (disk) items.push({ label: t('dashboard.disk'), value: free(disk.free, disk.total), title: disk.path })
+  if (hw) {
+    for (const [label, devices] of [['GPU', hw.gpus], ['NPU', hw.npus]] as const) {
+      items.push({
+        label,
+        value: devices.length ? deviceText(devices, t('dashboard.hw.idle')) : t('dashboard.hw.notDetected'),
+        title: devices.length ? t('dashboard.hw.idleHint') : t('dashboard.hw.notDetectedHint'),
+      })
+    }
+  }
+  if (!items.length) return null
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-0.5 px-2.5 pt-1 text-[10.5px] shrink-0">
+      {items.map((i) => (
+        <span key={i.label} title={i.title} className="text-[var(--text-dim)]">
+          {i.label} <span className="font-mono tabular-nums text-[var(--text)]">{i.value}</span>
+        </span>
+      ))}
+    </div>
+  )
+}
 
 /**
  * CPU, memory and recordings-disk use over time, on one 0–100% axis (all
@@ -22,6 +63,14 @@ export function ResourceTrendWidget({ editing, onRemove }: { editing?: boolean; 
   const { t } = useTranslation()
   const fmt = useDateFormat()
   const [range, setRange] = useState<Range>(60)
+  const [details, setDetails] = useState(() => {
+    try { return localStorage.getItem(DETAILS_KEY) === '1' } catch { return false }
+  })
+  const toggleDetails = () => {
+    const next = !details
+    setDetails(next)
+    try { localStorage.setItem(DETAILS_KEY, next ? '1' : '0') } catch { /* storage off: lasts until reload */ }
+  }
   const hist = useSystemResourcesHistory(range)
   const res = useSystemResources()
   const cpuThr = res.data?.thresholds?.cpu_percent_threshold
@@ -64,6 +113,16 @@ export function ResourceTrendWidget({ editing, onRemove }: { editing?: boolean; 
       editing={editing}
       onRemove={onRemove}
       actions={
+        <>
+        <button
+          type="button"
+          onClick={toggleDetails}
+          aria-pressed={details}
+          title={t('dashboard.hw.detailsHint')}
+          className={clsx('px-1.5 py-0.5 text-[10.5px] hover:text-[var(--text)]', details ? 'text-[var(--accent)]' : 'text-[var(--text-dim)]')}
+        >
+          {t('dashboard.hw.details')}
+        </button>
         <MiniSegment
           label={t('dashboard.timeRange')}
           value={range}
@@ -74,6 +133,7 @@ export function ResourceTrendWidget({ editing, onRemove }: { editing?: boolean; 
             { value: 1440, label: '24h' },
           ]}
         />
+        </>
       }
       bodyClassName="flex flex-col"
     >
@@ -100,6 +160,7 @@ export function ResourceTrendWidget({ editing, onRemove }: { editing?: boolean; 
           </span>
         )}
       </div>
+      {details && res.data && <HardwareStrip res={res.data} />}
       <div className="flex-1 min-h-0 px-1 pb-1">
         {hist.isPending ? (
           <Skeleton className="h-full m-1" />

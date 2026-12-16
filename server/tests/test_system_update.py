@@ -70,7 +70,8 @@ def test_status_reads_the_host(env, host):  # noqa: F811
     assert s["runner"]["running"] is True and s["connected"] is True
     assert s["policy"] == {"mode": "auto", "channel": "stable", "auto_scope": "minor", "window_days": "mon,tue,wed,thu,fri,sat,sun",
                            "window_start": "02:00", "window_end": "04:00",  # the default: nightly, fixes and features
-                           "apps_mode": "", "apps_auto_scope": "", "app_modes": {}}  # apps: the same
+                           "apps_mode": "", "apps_auto_scope": "", "app_modes": {},  # apps: the same
+                           "off_release": "auto", "off_release_days": 7}  # a site off its release: updated too, after a week
     assert s["pending_request"] is None
 
 
@@ -95,6 +96,7 @@ def test_request_lands_for_the_host_and_is_audited(env, host):  # noqa: F811
     assert r.status_code == 202, r.text
     lines = dict(line.split("=", 1) for line in (req / "request.env").read_text().splitlines())
     assert lines["TO"] == "9.9.9" and lines["ACTION"] == "update" and lines["REQUESTED_BY"] == "admin"
+    assert lines["ADOPT"] == "0"
     assert lines["ID"] == r.json()["request"]
     s = env.client.get(URL, headers=env.jwt("admin")).json()
     assert s["pending_request"]["to"] == "9.9.9"
@@ -121,6 +123,55 @@ def test_requests_that_cannot_go_ahead(env, host, setup, body, words):  # noqa: 
     r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json=body)
     assert r.status_code == 409 and words in r.json()["detail"], r.text
     assert not (host[1] / "request.env").exists()
+
+
+def _off_release(state, version="9.9.9"):
+    """The check found *version* but refused: the site is not on a release.
+    It left what Update anyway would replace (updater/cli.py)."""
+    _found(state, version)
+    (state / "check.env").write_text("CHECKED_AT=2026-10-29T01:00:00Z\nCODE=20\n")
+    (state / "adopt.json").write_text(json.dumps({
+        "version": version, "reason": "This site is not running a release the updater can vouch for.",
+        "replaces": ["CORE_TAG=main is replaced by the release's 9.9.9."]}))
+
+
+def test_update_anyway_on_a_site_that_is_not_on_a_release(env, host):  # noqa: F811
+    state, req = host
+    _off_release(state)
+    _policy(env)
+    s = env.client.get(URL, headers=env.jwt("admin")).json()
+    assert s["last_check"]["result"] == "refused"
+    assert s["available"]["adopt"] == {"reason": "This site is not running a release the updater can vouch for.",
+                                       "replaces": ["CORE_TAG=main is replaced by the release's 9.9.9."],
+                                       "auto": False, "auto_after": None, "since": None}  # no runner here
+    # A plain Update now would only be refused on the host again.
+    r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json={"version": "9.9.9"})
+    assert r.status_code == 409 and "Update anyway" in r.json()["detail"]
+    assert not (req / "request.env").exists()
+    r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json={"version": "9.9.9", "adopt": True})
+    assert r.status_code == 202, r.text
+    lines = dict(line.split("=", 1) for line in (req / "request.env").read_text().splitlines())
+    assert lines["TO"] == "9.9.9" and lines["ADOPT"] == "1"
+    sess = env.Session()
+    details = [d for (d,) in sess.query(env.models.AuditLog.details)
+               .filter(env.models.AuditLog.action == "system.update_request").all()]
+    sess.close()
+    assert len(details) == 1 and "adopt" in str(details[0])
+
+
+def test_update_anyway_is_only_for_a_site_the_check_found_off_its_release(env, host):  # noqa: F811
+    state, req = host
+    _found(state)
+    _policy(env)
+    assert env.client.get(URL, headers=env.jwt("admin")).json()["available"]["adopt"] is None
+    r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json={"version": "9.9.9", "adopt": True})
+    assert r.status_code == 409 and "does not match a release" in r.json()["detail"]
+    assert not (req / "request.env").exists()
+    # A note left by an earlier check for another version does not count.
+    _off_release(state, "9.9.8")
+    _found(state)
+    (state / "check.env").write_text("CHECKED_AT=2026-10-29T01:00:00Z\nCODE=20\n")
+    assert env.client.get(URL, headers=env.jwt("admin")).json()["available"]["adopt"] is None
 
 
 def test_no_request_while_updates_are_off_or_one_is_waiting(env, host):  # noqa: F811
@@ -380,3 +431,42 @@ def test_check_now_needs_system_update(env, host):  # noqa: F811
     _runner_alive(host[0])
     assert env.client.post(f"{URL}/check", headers=env.jwt("vera")).status_code == 403
     assert not (host[1] / "check-request.env").exists()
+
+
+def test_an_off_release_site_is_told_when_it_updates_by_itself(env, host):  # noqa: F811
+    """With updates automatic (the default) and a runner that can, the page
+    is told the site will be brought to the release, and from when: seven
+    days after it was first found off its release. Saying "ask" in the
+    policy stops that and reaches the host."""
+    from main import __version__
+
+    state, req = host
+    major, minor, patch = (int(x) for x in __version__.split("-")[0].split("."))
+    nxt = f"{major}.{minor}.{patch + 1}"
+    _off_release(state, nxt)
+    (state / "off-release.env").write_text("SINCE=2026-10-25T02:00:00Z\n")
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def offer():
+        return env.client.get(URL, headers=env.jwt("admin")).json()["available"]["adopt"]
+
+    (state / "runner.env").write_text(f"LAST_SEEN={now}\n")  # an older host script
+    assert offer()["auto"] is False
+    (state / "runner.env").write_text(f"LAST_SEEN={now}\nOFF_RELEASE=1\n")
+    got = offer()
+    assert got["auto"] is True and got["auto_after"] == "2026-11-01T02:00:00Z" and got["since"] == "2026-10-25T02:00:00Z"
+    assert _policy(env, mode="manual").status_code == 200  # not automatic at all
+    assert offer()["auto"] is False
+    assert _policy(env, mode="auto", off_release="ask").status_code == 200
+    assert offer()["auto"] is False
+    assert "OFF_RELEASE=ask" in (req / "policy.env").read_text()
+    assert _policy(env, mode="auto").status_code == 200
+    assert offer()["auto"] is True and "OFF_RELEASE=auto" in (req / "policy.env").read_text()
+    assert _policy(env, mode="auto", off_release="sometimes").status_code == 422
+    # The days of notice are the policy's.
+    assert _policy(env, mode="auto", off_release_days=2).status_code == 200
+    assert offer()["auto_after"] == "2026-10-27T02:00:00Z" and "OFF_RELEASE_DAYS=2" in (req / "policy.env").read_text()
+    assert _policy(env, mode="auto", off_release_days=0).status_code == 200
+    assert offer()["auto_after"] == "2026-10-25T02:00:00Z"
+    for bad in (-1, 91, "soon"):
+        assert _policy(env, mode="auto", off_release_days=bad).status_code == 422

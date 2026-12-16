@@ -25,7 +25,13 @@ def test_parse_model_spec_full_and_default_input():
     s = parse_model_spec("y8=weights/yolov8n.onnx:yolo:cvdnn")
     assert s.input_size == 640
 
-    for bad in ("noeq", "n=path:yolo", "n=p:family?:ort", "n=p:yolo:tf"):
+    assert s.conf is None                      # the run's --conf applies
+    s = parse_model_spec("yt=weights/yolox_tiny.onnx:yolox:cvdnn:416:0.6")
+    assert (s.family, s.input_size, s.conf) == ("yolox", 416, 0.6)
+    assert parse_model_spec("yt=w.onnx:yolox:ort::0.55").input_size == 640   # input left blank
+
+    for bad in ("noeq", "n=path:yolo", "n=p:family?:ort", "n=p:yolo:tf",
+                "n=p:yolox:ort:416:1.5", "n=p:yolox:ort:416:high"):
         with pytest.raises(ValueError):
             parse_model_spec(bad)
 

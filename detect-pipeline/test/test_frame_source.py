@@ -770,3 +770,119 @@ def test_stall_watchdog_leaves_a_flowing_decoder_alone():
                       drop_late_frames=False,     # count exact frames
                       max_restarts=0, backoff_seconds=0, _sleep=lambda s: None)
     assert [f.seq for f in src.stream()] == [0, 1, 2]
+
+
+# ── a camera whose resolution changes while the service runs ───────
+
+class _FramesProc:
+    """A decoder that writes ``n`` frames of ``w``x``h`` and exits."""
+    def __init__(self, w, h, n=1):
+        import io
+        from detect_pipeline.frame_source import frame_size_bytes
+        self.stdout = io.BytesIO(b"\x00" * frame_size_bytes(w, h) * n)
+    def poll(self): return 0
+    def wait(self, timeout=None): return 0
+    def terminate(self): pass
+    def kill(self): pass
+
+
+def _resize_source(sizes, *, spawns, **kw):
+    """A source built for 8x4 whose stream drops after every frame; the
+    size probe answers from ``sizes`` in turn."""
+    from detect_pipeline.frame_source import FrameSource
+
+    answers = iter(sizes)
+    asked = []
+
+    def probe(url):
+        asked.append(url)
+        return next(answers)
+
+    src = FrameSource(
+        "rtsp://cam/main", width=8, height=4, fps=5,
+        spawn=lambda cmd: (spawns.append(1), _FramesProc(8, 4))[1],
+        size_probe=probe, min_healthy_seconds=0, _sleep=lambda s: None,
+        drop_late_frames=False, **kw,
+    )
+    return src, asked
+
+
+def test_a_resized_stream_ends_the_source_after_the_drop():
+    spawns = []
+    src, asked = _resize_source([(16, 8)], spawns=spawns, max_restarts=5)
+    frames = list(src.stream())
+    # One session at the old size, then the probe says 16x8: no respawn at
+    # a size the reader was not built for (the worker ends and the manager
+    # rebuilds it from a fresh probe).
+    assert len(frames) == 1
+    assert len(spawns) == 1
+    assert asked == ["rtsp://cam/main"]
+
+
+def test_the_same_size_after_a_drop_carries_on():
+    spawns = []
+    src, asked = _resize_source([(8, 4), (8, 4)], spawns=spawns, max_restarts=2)
+    frames = list(src.stream())
+    assert len(frames) == 3 and len(spawns) == 3
+    assert len(asked) == 2          # once per drop, never before the first session
+
+
+def test_a_failed_size_probe_decides_nothing_and_is_asked_again():
+    spawns = []
+    # The camera is still coming back (None), then answers with a new size.
+    src, asked = _resize_source([None, (16, 8)], spawns=spawns, max_restarts=5)
+    frames = list(src.stream())
+    assert len(frames) == 2 and len(spawns) == 2
+    assert len(asked) == 2
+
+
+def test_a_size_probe_that_raises_is_not_a_crash():
+    from detect_pipeline.frame_source import FrameSource
+
+    def probe(url):
+        raise OSError("ffprobe is not there")
+
+    spawns = []
+    src = FrameSource(
+        "rtsp://cam/main", width=8, height=4, fps=5,
+        spawn=lambda cmd: (spawns.append(1), _FramesProc(8, 4))[1],
+        size_probe=probe, min_healthy_seconds=0, _sleep=lambda s: None,
+        drop_late_frames=False, max_restarts=1,
+    )
+    assert len(list(src.stream())) == 2 and len(spawns) == 2
+
+
+def test_a_decode_flip_does_not_ask_for_the_size():
+    """Adaptive decode respawns the decoder on purpose; the stream did not
+    drop, so nothing is asked (an ffprobe per flip would cost seconds)."""
+    from detect_pipeline.frame_source import FrameSource
+
+    asked = []
+    box = {}
+
+    def spawn(cmd):
+        # Each session asks for a flip before it ends, as the worker does.
+        box["src"]._skip_backoff_once = True
+        return _FramesProc(8, 4)
+
+    src = FrameSource(
+        "rtsp://cam/main", width=8, height=4, fps=5, spawn=spawn,
+        size_probe=lambda url: asked.append(url) or (16, 8),
+        _sleep=lambda s: None, drop_late_frames=False, max_restarts=2,
+    )
+    box["src"] = src
+    assert len(list(src.stream())) == 3
+    assert asked == []
+
+
+def test_no_size_probe_means_no_check():
+    from detect_pipeline.frame_source import FrameSource
+
+    spawns = []
+    src = FrameSource(
+        "rtsp://cam/main", width=8, height=4, fps=5,
+        spawn=lambda cmd: (spawns.append(1), _FramesProc(8, 4))[1],
+        min_healthy_seconds=0, _sleep=lambda s: None,
+        drop_late_frames=False, max_restarts=2,
+    )
+    assert len(list(src.stream())) == 3 and len(spawns) == 3

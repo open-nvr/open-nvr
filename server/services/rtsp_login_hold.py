@@ -1,0 +1,335 @@
+# Copyright (c) 2026 OpenNVR
+# This file is part of OpenNVR.
+#
+# OpenNVR is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# OpenNVR is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
+
+"""Stop MediaMTX from pulling a camera whose RTSP login is refused.
+
+MediaMTX retries a failed source every few seconds, forever. With a wrong
+password in the camera's stream URL that is a wrong login every ~5 s (twice
+with a substream), and a Hikvision device locks the account after a handful:
+the camera's own web page and every other client are then locked out too,
+and stay locked while OpenNVR keeps trying (Discord report, 2026-11-27).
+
+MediaMTX does not report why a source fails (its path API has no error), so
+OpenNVR asks the camera itself, with one DESCRIBE whose Digest/Basic login
+is answered on the same connection as its challenge:
+
+* **Gate** (``gate``): ``provision_path``/``replace_path`` call it before
+  creating a pulled path. A refused login is never handed to MediaMTX.
+* **Detection** (``check_offline_camera``): when a camera goes or stays
+  offline, its stored login is probed once (at most every
+  ``CHECK_INTERVAL_S``). Refused: the camera's paths (main and sub) are
+  removed from MediaMTX, which stops its retries.
+* **Retry** (``retry_due``): a held camera is provisioned again every
+  ``HOLD_S`` through the gate, so a still-wrong password costs one wrong
+  login per ``HOLD_S`` instead of ~12 a minute. Saving a different password
+  is tried at once (a different credential is a different key).
+
+Only a definite refusal holds a camera: a 401 to a login we actually sent.
+Anything this probe cannot read (RTSPS, an unknown auth scheme, a timeout,
+a non-RTSP answer) is "unknown" and changes nothing, so a camera this probe
+misunderstands still streams exactly as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import time
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from core.logging_config import main_logger
+from services import camera_auth_guard as guard
+
+#: How long a refused RTSP login is held before one more try.
+HOLD_S = 600.0
+#: How often an offline camera's login is probed at most.
+CHECK_INTERVAL_S = 60.0
+#: An accepted login is not probed again within this window (provisioning
+#: runs for every camera at startup and on every edit).
+ACCEPTED_TTL_S = 600.0
+PROBE_TIMEOUT_S = 2.0
+
+REFUSED = "refused"
+ACCEPTED = "accepted"
+UNKNOWN = "unknown"
+
+#: camera_id -> True while its paths are withheld for a refused login.
+_held: dict[int, bool] = {}
+#: camera_id -> monotonic time of its last offline check.
+_last_check: dict[int, float] = {}
+#: credential key -> monotonic time the login was last accepted.
+_accepted: dict[tuple, float] = {}
+_tasks: set[asyncio.Task] = set()
+#: Off only in tests that provision made-up camera URLs (tests/conftest.py).
+_enabled = True
+
+
+def _parts(url: str | None) -> tuple[str, int, str, str, str] | None:
+    """(host, port, uri-without-login, user, password) for a plain rtsp://
+    URL that carries a login; None for anything this probe does not judge."""
+    if not url:
+        return None
+    try:
+        u = urlsplit(url)
+        port = u.port or 554
+    except ValueError:
+        return None
+    if u.scheme.lower() != "rtsp" or not u.hostname or u.username is None:
+        return None
+    host = u.hostname
+    netloc = f"[{host}]" if ":" in host else host
+    uri = f"rtsp://{netloc}:{port}{u.path or '/'}"
+    if u.query:
+        uri += f"?{u.query}"
+    return host, port, uri, unquote(u.username), unquote(u.password or "")
+
+
+def _key(host: str, user: str, pw: str) -> tuple:
+    return guard._key(guard.RTSP, host, user, pw)
+
+
+def refused_detail(left_s: float | None = None) -> str:
+    text = (
+        "The camera refused the RTSP username or password, so OpenNVR stopped "
+        "connecting to it: every retry is another wrong login, and cameras "
+        "such as Hikvision lock the account after a few."
+    )
+    minutes = max(1, round((left_s if left_s is not None else HOLD_S) / 60))
+    return text + (
+        f" It tries once more in about {minutes} min, or as soon as a different "
+        "password is saved for the camera."
+    )
+
+
+# --- the probe ---------------------------------------------------------------
+
+
+async def _read_response(reader: asyncio.StreamReader, timeout: float):
+    status = await asyncio.wait_for(reader.readline(), timeout)
+    parts = status.decode("latin-1", "replace").split()
+    if len(parts) < 2 or not parts[0].upper().startswith("RTSP/") or not parts[1].isdigit():
+        return None, []
+    challenges: list[str] = []
+    length = 0
+    while True:
+        line = await asyncio.wait_for(reader.readline(), timeout)
+        if not line or line in (b"\r\n", b"\n"):
+            break
+        name, _, value = line.decode("latin-1", "replace").partition(":")
+        name = name.strip().lower()
+        if name == "www-authenticate":
+            challenges.append(value.strip())
+        elif name == "content-length" and value.strip().isdigit():
+            length = int(value.strip())
+    if length:
+        await asyncio.wait_for(reader.readexactly(length), timeout)
+    return int(parts[1]), challenges
+
+
+async def probe_login(url: str | None, timeout: float = PROBE_TIMEOUT_S) -> str:
+    """REFUSED, ACCEPTED or UNKNOWN for the login in an rtsp:// URL.
+
+    One DESCRIBE; if challenged, the answer is sent on the same connection
+    (some cameras bind the Digest nonce to it). REFUSED only for a 401 to a
+    login that was sent.
+    """
+    from services.camera_source_resolver import _build_rtsp_auth
+
+    parts = _parts(url)
+    if parts is None:
+        return UNKNOWN
+    host, port, uri, user, pw = parts
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout
+        )
+    except (TimeoutError, OSError):
+        return UNKNOWN
+
+    def _send(cseq: int, auth: str | None) -> None:
+        lines = [f"DESCRIBE {uri} RTSP/1.0", f"CSeq: {cseq}",
+                 "Accept: application/sdp", "User-Agent: OpenNVR"]
+        if auth:
+            lines.append(f"Authorization: {auth}")
+        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+
+    try:
+        _send(1, None)
+        await asyncio.wait_for(writer.drain(), timeout)
+        code, challenges = await _read_response(reader, timeout)
+        if code == 200:
+            return ACCEPTED
+        if code != 401:
+            return UNKNOWN
+        # Prefer Digest when the camera offers both.
+        challenges.sort(key=lambda c: not c.lower().startswith("digest"))
+        auth = next(
+            (a for a in (_build_rtsp_auth("DESCRIBE", uri, user, pw, c) for c in challenges) if a),
+            None,
+        )
+        if auth is None:
+            return UNKNOWN
+        _send(2, auth)
+        await asyncio.wait_for(writer.drain(), timeout)
+        code, _ = await _read_response(reader, timeout)
+        if code == 401:
+            return REFUSED
+        return ACCEPTED if code == 200 else UNKNOWN
+    except (TimeoutError, OSError, ValueError, asyncio.IncompleteReadError):
+        return UNKNOWN
+    finally:
+        writer.close()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(writer.wait_closed(), timeout)
+
+
+async def _verdict(url: str) -> tuple[str, float | None]:
+    """(verdict, seconds left on a hold), using and updating the memory."""
+    parts = _parts(url)
+    if parts is None:
+        return UNKNOWN, None
+    host, _port, _uri, user, pw = parts
+    left = guard.refused_for(guard.RTSP, host, user, pw)
+    if left is not None:
+        return REFUSED, left
+    key = _key(host, user, pw)
+    seen = _accepted.get(key)
+    if seen is not None and time.monotonic() - seen < ACCEPTED_TTL_S:
+        return ACCEPTED, None
+    verdict = await probe_login(url)
+    if verdict == REFUSED:
+        guard.note_refused(guard.RTSP, host, user, pw, hold_s=HOLD_S)
+        _accepted.pop(key, None)
+        return REFUSED, HOLD_S
+    if verdict == ACCEPTED:
+        _accepted[key] = time.monotonic()
+    return verdict, None
+
+
+# --- gate / detection / retry ----------------------------------------------
+
+
+async def gate(camera_id: int, path_name: str, config: dict[str, Any]) -> dict[str, Any] | None:
+    """None to go ahead; a provisioning error result to withhold the path."""
+    if not _enabled:
+        return None
+    url = config.get("source_url") if isinstance(config, dict) else None
+    verdict, left = await _verdict(url)
+    if verdict != REFUSED:
+        _held.pop(camera_id, None)
+        return None
+    _held[camera_id] = True
+    main_logger.warning(
+        "Camera %s: RTSP login refused by the camera; path %s not provisioned "
+        "(held %.0f s so the camera does not lock the account)",
+        camera_id, path_name, left or HOLD_S,
+    )
+    return {
+        "status": "error",
+        "path": path_name,
+        "action": "rtsp_login_refused",
+        "details": {"error": refused_detail(left)},
+    }
+
+
+def is_held(camera_id: int) -> bool:
+    return camera_id in _held
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+def schedule_offline_check(camera_id: int) -> None:
+    """Fire-and-forget ``check_offline_camera`` (from the status service)."""
+    if not _enabled or camera_id in _held:
+        return
+    now = time.monotonic()
+    last = _last_check.get(camera_id)
+    if last is not None and now - last < CHECK_INTERVAL_S:
+        return
+    _last_check[camera_id] = now
+    _spawn(check_offline_camera(camera_id))
+
+
+async def check_offline_camera(camera_id: int) -> str:
+    """Probe an offline camera's stored login; withhold its paths if refused."""
+    from core.database import SessionLocal
+    from models import Camera
+    from core.camera_source import is_publisher
+
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter(Camera.id == camera_id).first()
+        if camera is None or not camera.is_active or is_publisher(camera):
+            return UNKNOWN
+        url, ip = camera.rtsp_url, camera.ip_address
+    verdict, _left = await _verdict(url)
+    if verdict != REFUSED or camera_id in _held:
+        return verdict
+    _held[camera_id] = True
+    main_logger.warning(
+        "Camera %s: RTSP login refused by the camera; removing its MediaMTX "
+        "paths so retries stop locking the account (retry in %.0f s)",
+        camera_id, HOLD_S,
+    )
+    from services.mediamtx_admin_service import MediaMtxAdminService
+
+    with contextlib.suppress(Exception):
+        await MediaMtxAdminService.unprovision_path(camera_id, ip)
+    return verdict
+
+
+def retry_due() -> None:
+    """Provision again every held camera whose hold ran out (one login each);
+    the gate holds it again if the camera still refuses."""
+    if not _enabled or not _held:
+        return
+    from core.database import SessionLocal
+    from models import Camera
+
+    due: list[int] = []
+    with SessionLocal() as db:
+        for camera_id in list(_held):
+            camera = db.query(Camera).filter(Camera.id == camera_id).first()
+            parts = _parts(camera.rtsp_url) if camera is not None else None
+            if parts is None or not camera.is_active:
+                _held.pop(camera_id, None)
+                continue
+            host, _port, _uri, user, pw = parts
+            if guard.refused_for(guard.RTSP, host, user, pw) is None:
+                due.append(camera_id)
+    for camera_id in due:
+        _held.pop(camera_id, None)
+        _spawn(_reprovision(camera_id))
+
+
+async def _reprovision(camera_id: int) -> None:
+    from services.mediamtx_startup_service import MediaMtxStartupService
+
+    try:
+        await MediaMtxStartupService.provision_camera_by_id(camera_id)
+    except Exception:  # noqa: BLE001 - the next reconcile pass tries again
+        main_logger.exception("Camera %s: re-provision after RTSP login hold failed", camera_id)
+
+
+def reset() -> None:
+    """Forget every hold and check (tests)."""
+    _held.clear()
+    _last_check.clear()
+    _accepted.clear()

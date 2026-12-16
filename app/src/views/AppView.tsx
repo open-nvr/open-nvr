@@ -44,6 +44,7 @@ import {
   type AppStatusResp,
   type ManifestAction,
   UninstalledAppPage,
+  uninstallLicenceWarning,
   RemoveByHand,
   isForbidden,
   isNotFound,
@@ -314,7 +315,12 @@ export function AppView() {
             title="Uninstall"
             aria-label={`Uninstall ${app.name}`}
             onClick={async () => {
-              if (await confirm({ title: `Uninstall ${app.name}?`, confirmLabel: 'Uninstall', danger: true })) uninstall.mutate()
+              if (await confirm({
+                title: `Uninstall ${app.name}?`,
+                message: `Removes the app from this host, with its settings and camera selection.${uninstallLicenceWarning(app)}`,
+                confirmLabel: 'Uninstall',
+                danger: true,
+              })) uninstall.mutate()
             }}
             disabled={uninstall.isPending}
           >

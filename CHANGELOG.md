@@ -8,6 +8,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The YOLOX detector decodes a two-output head directly.** It used to
+  rebuild one large array from the two outputs and scan all of it; it now
+  reads the scores as the model lays them out and decodes boxes only for
+  the cells above the confidence floor. The detections are the same.
+  Measured on a Ventuno Q: 0.3 ms a crop against 2.6 ms, and with simulated
+  busy cameras at 4 fps the board held full rate with 16 cameras on YOLOX-m
+  and 20 on YOLOX-s, where both had started dropping frames between 12 and
+  16.
+
 - **Attendly recognises faces with SFace, not InsightFace.** The
   `attendly` profile now starts `sface-attendly-adapter` (KAI-C name
   `sface_attendly`): YuNet and SFace from the OpenCV Zoo, which may be
@@ -35,10 +44,98 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   existing `X-Auth-Token` is unchanged. `docs/WEBHOOKS.md` has receiver
   examples in Python and Node, both tested against real deliveries.
 
+- **`DETECT_PROFILE`: choose the detector with one setting.** `auto`,
+  `accurate`, `fast` or `classic` picks a measured model for the hardware
+  (on the Qualcomm NPU image: YOLOX-m, YOLOX-s or YOLO26n) and sets its
+  file, input size, confidence floor, backend and provider together. Empty,
+  the default, leaves the `DETECT_*` settings exactly as they are. The table
+  is in `detect-pipeline/README.md`. The Qualcomm overlay mounts the YOLOX
+  builds from the checkout into the detector container, so on a Ventuno Q
+  the profile is the only setting needed.
+
+- **The dashboard shows what the machine has.** The Vitals tiles now give
+  the CPU cores, the free and total memory and the total recordings disk
+  beside each figure, and a GPU or NPU has its own tile, marked idle when
+  object detection does not run on it. Before, a laptop-sized screen showed
+  percentages only, and a GPU or NPU nobody used did not appear at all. A
+  **Details** button on Host resources lists the same hardware there.
+  `GET /system/resources` carries it as `hardware`.
 - **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
   beside InsightFace.
+- **YOLOX as a selectable Tier-0 detector (`DETECT_DETECTOR=yolox`), off by
+  default.** YOLOX is Apache-2.0 for code and COCO weights. The detector
+  reads the official ONNX exports, runs on cv2.dnn and on ONNX Runtime
+  (OpenVINO, QNN), and takes its own confidence floor of 0.6 when
+  `DETECT_CONF` is empty, because it scores differently from the default
+  detector. Weights are not shipped; `detect-pipeline/README.md` has the
+  download line, the settings and the measurements. `bench` takes
+  `--detector yolox`, and `evalcmp` takes the `yolox` family and a per-model
+  confidence floor.
+- **YOLOX for the Qualcomm NPU.** The `yolox` detector reads a two-output
+  head (boxes and scores apart), which is what lets an 8-bit model keep its
+  accuracy, and the `ort` backend loads a model precompiled for one chip as
+  it is, without compiling on first start. Such a model that cannot run on
+  its accelerator now fails with a message saying so; it does not fall back
+  to the CPU. `detect-pipeline/models` holds YOLOX-m and YOLOX-s builds for
+  the QCS8275 (Arduino Ventuno Q), not included in the image, with two
+  scripts that reproduce them. Measured there against the default detector
+  at the same number of false alarms: YOLOX-m finds 72 % of labelled people
+  against 64 % and as many vehicles, in the same NPU time (6.5–7.0 ms per
+  crop against 7.5 ms); YOLOX-s takes 4.1–4.7 ms. An unknown
+  `DETECT_DETECTOR` value now logs an error; it used to run the stub
+  detector without a word.
 ### Fixed
 
+- **Detection notices a camera whose resolution was changed while it
+  runs.** The detect pipeline read a stream's size once, when the camera's
+  worker started. A camera set to another resolution dropped its stream
+  and came back, and the reader kept decoding to the old size until the
+  service was restarted. On a Qualcomm board that also kept the old choice
+  between the video hardware and software: a 1114x720 stream the hardware
+  refuses stayed on software after it became 1280x720 (Ventuno Q,
+  2026-12-14). After a stream drop the reader now asks for the size again,
+  and a changed size ends it, so the worker is rebuilt for the new size on
+  the next reconcile tick. A camera whose size comes from the camera
+  listing is not asked.
+
+- **A camera that stays connected but stops sending video is reconnected
+  (#1279).** After packet loss a camera can keep its connection open and send
+  only audio. The media server never timed it out, so the camera read Online
+  while nothing was recorded until someone switched it off and on. When the
+  recording watchdog finds such a camera, core now reconnects it, about four
+  to six minutes after its last recording with one-minute segments, then
+  waits 5, 10 and 30 minutes between further attempts. Cameras that still
+  close segments, are offline, are paused or are webcams are left alone. Each
+  attempt is stored as a `recording_reconnect` camera event and listed with
+  the system alerts.
+- **A trial that still runs can be resumed after a reinstall.** Removing
+  an app or plugin forgets its licence key, and the page then hid the trial
+  button because the trial had been used, so it asked for a licence with
+  days of the trial left. It now offers **Resume trial** with the days left
+  and keeps the original end date, or says when the trial ended.
+  Uninstalling a licensed app warns that its key has to be entered again.
+- **The API reference says which routes an API token can call (#1293).**
+  A token reaches only a fixed list of routes, but `/docs` named only the
+  permission a person needs, so a token with every scope got 403 "This
+  endpoint is not available to API tokens" on `POST /cameras/` with
+  nothing to explain it. Each signed-in operation now ends with whether a
+  token may call it and with which permission (`x-api-token` in
+  `/openapi.json`). `docs/PLATFORM_API.md` explains token limits and how to
+  script with a user sign-in instead, and the token scope `cameras.manage`
+  now reads "Turn detection on or off", which is all it allows.
+- **Installing Docker no longer looks frozen on a slow connection.** The
+  installer ran `apt-get update` silently, so a slow mirror left an
+  unmoving screen for minutes. Every apt step now shows apt's own
+  progress, says it can take a few minutes, and moves on from a server
+  that does not answer within 20 seconds.
+- **A removed app or plugin no longer comes back as installed.** Removing
+  one deletes its registration at once, but its container runs for a few
+  more seconds, and an app that registered again in that gap stayed listed
+  with nothing running. Core now refuses a new registration until the
+  removal is done. A plugin whose container is not running now says so, on
+  its page and in Settings → Plugins, and offers to install it again;
+  before, its page asked for a licence and answered a key with `[Errno -3]
+  Temporary failure in name resolution`.
 - **Snapshots after a long gap are live, not minutes old (#796).** A camera
   polled only every few minutes queues every frame that arrived while nobody
   read it. The drain to the live edge is capped at 151 grabs per call, so a
