@@ -155,3 +155,37 @@ def test_the_catalogue_files_for_qualcomm_exist_in_the_repository():
             entry = CATALOGUE[entry_id]
             assert (models / entry.file).is_file(), entry.file
             assert (models / entry.file).with_name("model.bin").is_file(), entry.file
+
+
+def test_auto_skips_a_build_compiled_for_another_chip(caplog):
+    env = dict(QC, DETECT_PROFILE="auto")
+    with caplog.at_level(logging.INFO):
+        assert resolve(env, everything, soc="QCS6490").id == "yolo26n"
+    assert "compiled for QCS8275" in caplog.text
+    assert resolve(env, everything, soc="qcs8275").id == "yolox-m-qcs8275-w8a8"
+    # A chip the kernel does not name rules nothing out.
+    assert resolve(env, everything, soc="").id == "yolox-m-qcs8275-w8a8"
+
+
+def test_a_named_profile_on_the_wrong_chip_is_kept_and_reported(caplog):
+    env = dict(QC, DETECT_PROFILE="accurate")
+    with caplog.at_level(logging.ERROR):
+        out = apply_profile(env, everything, soc="QCS6490")
+    assert out["DETECT_MODEL_ID"] == "yolox-m-qcs8275-w8a8"
+    assert "DETECTION WILL BE OFF" in caplog.text and "QCS6490" in caplog.text
+
+
+def test_a_named_profile_with_no_file_says_detection_will_be_off(caplog):
+    with caplog.at_level(logging.ERROR):
+        out = apply_profile({"DETECT_PROFILE": "fast"}, nothing, soc="")
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox_tiny.onnx"
+    assert "yolox_tiny.onnx" in caplog.text and "DETECTION WILL BE OFF" in caplog.text
+
+
+def test_read_soc_reads_the_kernel_name_and_tolerates_its_absence(tmp_path):
+    from detect_pipeline.profiles import read_soc
+
+    f = tmp_path / "machine"
+    f.write_text("qcs8275\n")
+    assert read_soc(str(f)) == "QCS8275"
+    assert read_soc(str(tmp_path / "none")) == ""

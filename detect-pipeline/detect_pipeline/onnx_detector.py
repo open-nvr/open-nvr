@@ -34,6 +34,7 @@ a different decode; that's a tracked follow-up, independent of the backend here.
 from __future__ import annotations
 
 import logging
+import threading
 
 import cv2
 import numpy as np
@@ -236,7 +237,7 @@ def plugin_device_missing(name: str, entry) -> str | None:
     return None
 
 
-_plugin_registration_lock = __import__("threading").Lock()
+_plugin_registration_lock = threading.Lock()
 
 
 def register_plugin_providers(ort, requested) -> set[str]:

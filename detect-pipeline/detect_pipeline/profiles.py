@@ -31,8 +31,9 @@ Model files are looked up in two places, in this order: ``DETECT_WEIGHTS_DIR``
 ``detect-pipeline/models`` read-only). The volume comes first so a file an
 operator put there wins over the one that came with the checkout.
 
-``auto`` skips an entry whose file is missing and
-says so, ending at ``classic``. A profile named outright is not second-
+``auto`` skips an entry whose file is missing, or that was compiled for
+another chip than this one (``/sys/devices/soc0/machine``), and says so,
+ending at ``classic``. A profile named outright is not second-
 guessed: if its file is missing the detector fails the usual way (stub, and
 the health check reports it), because quietly running a different model
 than the one asked for is the failure this module exists to prevent.
@@ -64,6 +65,7 @@ class CatalogueEntry:
     conf: float              # the floor this model was measured at
     backend: str | None = None      # DETECT_ONNX_BACKEND; None = leave as configured
     providers: str | None = None    # DETECT_ONNX_PROVIDERS; None = leave as configured
+    soc: str | None = None          # the one chip a precompiled build runs on
 
 
 CATALOGUE: dict[str, CatalogueEntry] = {
@@ -86,14 +88,14 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             summary="YOLOX-m, 8-bit, compiled for the QCS8275 NPU",
             licence="Apache-2.0 (Megvii)",
             family="yolox", file="yolox-m-qcs8275/w8a8/model.onnx", input=640, conf=0.6,
-            backend="ort", providers="QNNExecutionProvider:htp",
+            backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
         ),
         CatalogueEntry(
             id="yolox-s-qcs8275-w8a8",
             summary="YOLOX-s, 8-bit, compiled for the QCS8275 NPU",
             licence="Apache-2.0 (Megvii)",
             family="yolox", file="yolox-s-qcs8275/w8a8/model.onnx", input=640, conf=0.6,
-            backend="ort", providers="QNNExecutionProvider:htp",
+            backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
         ),
     )
 }
@@ -126,6 +128,25 @@ def hardware_of(env: Mapping[str, str]) -> str:
     return flavour if flavour in PROFILES else "cpu"
 
 
+SOC_FILE = "/sys/devices/soc0/machine"
+
+
+def read_soc(path: str = SOC_FILE) -> str:
+    """The chip's name as the kernel reports it ("QCS8275"), or "" when it
+    does not say (not a Qualcomm board, or the file is hidden)."""
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            return f.read().strip().upper()
+    except OSError:
+        return ""
+
+
+def wrong_chip(entry: CatalogueEntry, soc: str) -> bool:
+    """True when the entry was compiled for a chip and this is known to be
+    another. An unknown chip is not "wrong": nothing is ruled out on a guess."""
+    return bool(entry.soc and soc and entry.soc.upper() != soc.upper())
+
+
 def _path(entry: CatalogueEntry, env: Mapping[str, str], exists=os.path.exists) -> str:
     """Where the entry's file is: the first search directory that has it,
     or its place in the weights directory when none does (so the "not found"
@@ -141,7 +162,8 @@ def _path(entry: CatalogueEntry, env: Mapping[str, str], exists=os.path.exists) 
     return os.path.join(dirs[0], entry.file)
 
 
-def resolve(env: Mapping[str, str], exists=os.path.exists) -> CatalogueEntry | None:
+def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
+            ) -> CatalogueEntry | None:
     """The catalogue entry ``DETECT_PROFILE`` selects, or None when it is
     unset or not a profile (logged: a typo must not change the detector)."""
     raw = (env.get("DETECT_PROFILE") or "").strip().lower()
@@ -157,8 +179,15 @@ def resolve(env: Mapping[str, str], exists=os.path.exists) -> CatalogueEntry | N
     ids = PROFILES[hardware][raw]
     if raw != "auto":
         return CATALOGUE[ids[0]]
+    soc = read_soc() if soc is None else soc
     for i in ids:
         entry = CATALOGUE[i]
+        if wrong_chip(entry, soc):
+            log.info(
+                "detector profile auto (%s): %s is compiled for %s and this chip is %s; "
+                "trying the next", hardware, entry.summary, entry.soc, soc,
+            )
+            continue
         path = _path(entry, env, exists)
         if exists(path):
             return entry
@@ -169,7 +198,8 @@ def resolve(env: Mapping[str, str], exists=os.path.exists) -> CatalogueEntry | N
     return CATALOGUE[ids[-1]]       # nothing present: fail on the last, visibly
 
 
-def apply_profile(env: Mapping[str, str], exists=os.path.exists) -> dict[str, str]:
+def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
+                  ) -> dict[str, str]:
     """``env`` with the detector settings of the selected profile written in.
 
     Returns a copy; the input is never changed. With no profile the copy is
@@ -179,13 +209,32 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists) -> dict[str, st
     a floor tuned for one family is wrong for another.
     """
     out = dict(env)
-    entry = resolve(env, exists)
+    soc = read_soc() if soc is None else soc
+    entry = resolve(env, exists, soc)
     if entry is None:
         return out
     profile = (env.get("DETECT_PROFILE") or "").strip().lower()
+    # A named profile is not swapped for another, so say loudly why it is
+    # about to fail: the detector's own message for a missing file is a
+    # warning that does not mention the profile.
+    path = _path(entry, env, exists)
+    if not exists(path):
+        log.error(
+            "DETECT_PROFILE=%s needs %s, which is not installed: no %s under %s or %s. "
+            "DETECTION WILL BE OFF until the file is there or the profile is changed.",
+            profile, entry.summary, entry.file,
+            (env.get("DETECT_WEIGHTS_DIR") or DEFAULT_WEIGHTS_DIR).strip(),
+            (env.get("DETECT_MODELS_DIR") or DEFAULT_MODELS_DIR).strip(),
+        )
+    elif wrong_chip(entry, soc):
+        log.error(
+            "DETECT_PROFILE=%s runs %s, compiled for %s, and this chip is %s: it will "
+            "not load and DETECTION WILL BE OFF. Use DETECT_PROFILE=classic here.",
+            profile, entry.summary, entry.soc, soc,
+        )
     wanted = {
         "DETECT_DETECTOR": entry.family,
-        "DETECT_ONNX_MODEL": _path(entry, env, exists),
+        "DETECT_ONNX_MODEL": path,
         "DETECT_ONNX_INPUT": str(entry.input),
         "DETECT_CONF": str(entry.conf),
     }
