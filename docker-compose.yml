@@ -401,6 +401,8 @@ services:
       # input size and confidence floor together. Empty = the hand-set
       # DETECT_* values below, as before. See detect-pipeline/README.md.
       - DETECT_PROFILE=${DETECT_PROFILE:-}
+      # Where a profile looks for its model files (the weights volume).
+      - DETECT_WEIGHTS_DIR=${DETECT_WEIGHTS_DIR:-/app/model_weights}
       - DETECT_DETECTOR=${DETECT_DETECTOR:-onnx}
       - DETECT_ONNX_MODEL=/app/model_weights/yolo26n.onnx
       # Only tunable with a dynamic-axes export; the shipped model is fixed
