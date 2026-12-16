@@ -236,6 +236,9 @@ def plugin_device_missing(name: str, entry) -> str | None:
     return None
 
 
+_plugin_registration_lock = __import__("threading").Lock()
+
+
 def register_plugin_providers(ort, requested) -> set[str]:
     """Register the plugin EP libraries named in ``requested`` and return the
     provider names that are now usable (the already-registered ones included).
@@ -245,6 +248,16 @@ def register_plugin_providers(ort, requested) -> set[str]:
     built-in provider the wheel does not carry. ``requested`` takes whatever
     :func:`parse_provider_specs` takes.
     """
+    # One registration at a time. The detector pool builds its sessions from
+    # several camera threads at once; unguarded, two of them both saw the
+    # library as unregistered, the second call was refused ("already
+    # registered"), and that session was told the provider was unusable and
+    # went to the CPU, or failed outright for a precompiled model.
+    with _plugin_registration_lock:
+        return _register_plugin_providers_locked(ort, requested)
+
+
+def _register_plugin_providers_locked(ort, requested) -> set[str]:
     usable: set[str] = set()
     for name, _device in parse_provider_specs(requested):
         if name not in _PLUGIN_EPS:

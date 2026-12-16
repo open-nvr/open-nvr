@@ -25,6 +25,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`DETECT_PROFILE`: choose the detector with one setting.** `auto`,
+  `accurate`, `fast` or `classic` picks a measured model for the hardware
+  (on the Qualcomm NPU image: YOLOX-m, YOLOX-s or YOLO26n) and sets its
+  file, input size, confidence floor, backend and provider together. Empty,
+  the default, leaves the `DETECT_*` settings exactly as they are. The table
+  is in `detect-pipeline/README.md`.
+
 - **The dashboard shows what the machine has.** The Vitals tiles now give
   the CPU cores, the free and total memory and the total recordings disk
   beside each figure, and a GPU or NPU has its own tile, marked idle when

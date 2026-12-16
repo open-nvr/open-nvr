@@ -40,6 +40,10 @@ Env:
   DETECT_BESTFRAME_PER_CAMERA  best-frame crops retained per camera (default 16)
   DETECT_START_SPREAD_S     window over which a batch of workers opens its
                             streams (default 10; 0 = all at once)
+  DETECT_PROFILE            auto | accurate | fast | classic: one setting that
+                            picks a measured model for this hardware and its
+                            file, input and confidence floor (profiles.py).
+                            Empty (default) = the DETECT_* values as written.
   DETECT_DETECTOR_POOL      max resident detector instances (default: auto
                             from CPU count). One per camera was the memory
                             wall; 0 restores that.
@@ -293,6 +297,12 @@ def _evidence_decode_from_env(env: dict) -> str:
 
 
 def config_from_env(env: dict) -> ServiceConfig:
+    # DETECT_PROFILE, when set, writes the detector settings of one
+    # catalogue entry over the hand-set ones (profiles.py). Unset, this is
+    # a plain copy and nothing changes.
+    from .profiles import apply_profile
+
+    env = apply_profile(env)
     return ServiceConfig(
         enabled=_truthy(env.get("DETECT_PIPELINE_ENABLED", "true")),
         core_url=env.get("OPENNVR_INTERNAL_URL", "http://opennvr-core:8000"),

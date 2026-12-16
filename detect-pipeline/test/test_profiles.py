@@ -1,0 +1,127 @@
+# Copyright (c) 2026 OpenNVR
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""DETECT_PROFILE: one setting selects a measured model and all its settings."""
+import logging
+
+import pytest
+
+from detect_pipeline.profiles import (
+    CATALOGUE,
+    PROFILE_NAMES,
+    PROFILES,
+    apply_profile,
+    hardware_of,
+    resolve,
+)
+from detect_pipeline.run import config_from_env
+
+QC = {"OPENNVR_ACCEL_FLAVOUR": "qualcomm"}
+everything = lambda _p: True       # noqa: E731
+nothing = lambda _p: False         # noqa: E731
+
+
+def test_no_profile_changes_nothing():
+    env = {"DETECT_DETECTOR": "onnx", "DETECT_CONF": "0.4", "DETECT_ONNX_INPUT": "640"}
+    assert apply_profile(env) == env
+    assert resolve(env) is None
+
+
+def test_apply_returns_a_copy_and_leaves_the_input_alone():
+    env = dict(QC, DETECT_PROFILE="fast")
+    before = dict(env)
+    out = apply_profile(env, everything)
+    assert env == before and out is not env
+
+
+def test_every_profile_of_every_hardware_names_catalogue_entries():
+    for hardware, rows in PROFILES.items():
+        assert set(rows) == set(PROFILE_NAMES), hardware
+        for ids in rows.values():
+            assert ids and all(i in CATALOGUE for i in ids)
+        assert rows["classic"] == ("yolo26n",)
+
+
+def test_unknown_hardware_is_treated_as_cpu():
+    assert hardware_of({}) == "cpu"
+    assert hardware_of({"OPENNVR_ACCEL_FLAVOUR": "intel"}) == "cpu"
+    assert hardware_of({"OPENNVR_ACCEL_FLAVOUR": " Qualcomm "}) == "qualcomm"
+
+
+def test_accurate_on_qualcomm_sets_the_whole_detector():
+    out = apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_DETECTOR="onnx",
+                             DETECT_ONNX_BACKEND="auto"), everything)
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox-m-qcs8275/w8a8/model.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "640"
+    assert out["DETECT_CONF"] == "0.6"
+    assert out["DETECT_ONNX_BACKEND"] == "ort"
+    assert out["DETECT_ONNX_PROVIDERS"] == "QNNExecutionProvider:htp"
+    assert out["DETECT_MODEL_ID"] == "yolox-m-qcs8275-w8a8"
+
+
+def test_fast_differs_by_hardware():
+    assert apply_profile(dict(QC, DETECT_PROFILE="fast"), everything)["DETECT_ONNX_MODEL"].endswith(
+        "yolox-s-qcs8275/w8a8/model.onnx")
+    cpu = apply_profile({"DETECT_PROFILE": "fast"}, everything)
+    assert cpu["DETECT_ONNX_MODEL"].endswith("yolox_tiny.onnx")
+    assert cpu["DETECT_ONNX_INPUT"] == "416" and cpu["DETECT_CONF"] == "0.6"
+    # a CPU entry leaves the backend and providers as the operator set them
+    assert "DETECT_ONNX_BACKEND" not in cpu and "DETECT_ONNX_PROVIDERS" not in cpu
+
+
+def test_classic_is_yolo26n_at_its_own_floor():
+    out = apply_profile(dict(QC, DETECT_PROFILE="classic"), everything)
+    assert out["DETECT_DETECTOR"] == "onnx"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolo26n.onnx"
+    assert out["DETECT_CONF"] == "0.4"
+
+
+def test_auto_takes_the_best_model_that_is_installed(caplog):
+    only_s = lambda p: "yolox-s-qcs8275" in p or p.endswith("yolo26n.onnx")   # noqa: E731
+    with caplog.at_level(logging.INFO, logger="detect_pipeline.profiles"):
+        entry = resolve(dict(QC, DETECT_PROFILE="auto"), only_s)
+    assert entry.id == "yolox-s-qcs8275-w8a8"
+    assert "YOLOX-m" in caplog.text and "not installed" in caplog.text
+    assert resolve(dict(QC, DETECT_PROFILE="auto"), everything).id == "yolox-m-qcs8275-w8a8"
+    assert resolve(dict(QC, DETECT_PROFILE="auto"), nothing).id == "yolo26n"
+
+
+def test_a_named_profile_is_not_swapped_for_another_when_its_file_is_missing():
+    assert resolve(dict(QC, DETECT_PROFILE="accurate"), nothing).id == "yolox-m-qcs8275-w8a8"
+
+
+def test_a_typo_is_ignored_and_said(caplog):
+    env = {"DETECT_PROFILE": "acurate", "DETECT_DETECTOR": "onnx"}
+    with caplog.at_level(logging.ERROR, logger="detect_pipeline.profiles"):
+        assert apply_profile(env) == env
+    assert "acurate" in caplog.text
+
+
+def test_a_leftover_conf_is_replaced_and_named(caplog):
+    with caplog.at_level(logging.WARNING, logger="detect_pipeline.profiles"):
+        out = apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_CONF="0.4"), everything)
+    assert out["DETECT_CONF"] == "0.6"
+    assert "DETECT_CONF=0.4 is ignored" in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="detect_pipeline.profiles"):
+        apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_CONF="0.6"), everything)
+    assert "ignored" not in caplog.text
+
+
+def test_weights_dir_and_an_explicit_model_id_are_respected():
+    out = apply_profile(dict(QC, DETECT_PROFILE="fast", DETECT_WEIGHTS_DIR="/w", DETECT_MODEL_ID="mine"), everything)
+    assert out["DETECT_ONNX_MODEL"] == "/w/yolox-s-qcs8275/w8a8/model.onnx"
+    assert out["DETECT_MODEL_ID"] == "mine"
+
+
+@pytest.mark.parametrize("profile,detector,conf,model_id", [
+    ("accurate", "yolox", 0.6, "yolox-m-qcs8275-w8a8"),
+    ("classic", "onnx", 0.4, "yolo26n"),
+])
+def test_the_service_config_follows_the_profile(profile, detector, conf, model_id):
+    cfg = config_from_env(dict(QC, DETECT_PROFILE=profile, DETECT_DETECTOR="onnx", DETECT_CONF="0.4",
+                               DETECT_ONNX_MODEL="/app/model_weights/yolo26n.onnx"))
+    assert cfg.detector == detector
+    assert cfg.detect_conf == pytest.approx(conf)
+    assert cfg.model_id == model_id
+    assert cfg.onnx_input == 640
