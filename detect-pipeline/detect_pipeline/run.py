@@ -17,8 +17,8 @@ Env:
   NATS_TOKEN                bus auth token; defaults to INTERNAL_API_KEY (the
                             compose broker runs with --auth $INTERNAL_API_KEY)
   DETECT_CV_THREADS         cv2 intra-op thread cap (default 2; 0 = uncapped)
-  DETECT_DETECTOR           onnx (YOLO) | rfdetr (DETR) | hog | blob | stub
-  DETECT_ONNX_BACKEND       auto (default: cvdnn for onnx, ort for rfdetr)
+  DETECT_DETECTOR           onnx (YOLO) | yolox (YOLOX) | rfdetr (DETR) | hog | blob | stub
+  DETECT_ONNX_BACKEND       auto (default: cvdnn for onnx and yolox, ort for rfdetr)
                             | cvdnn | ort
   DETECT_ONNX_PROVIDERS     ort execution providers, comma-separated, each with an
                             optional ":device" (OpenVINOExecutionProvider:NPU,
@@ -228,12 +228,24 @@ def _derive_model_id(env: dict) -> str:
     if explicit:
         return explicit
     detector = env.get("DETECT_DETECTOR", "onnx")
-    if detector == "onnx":
+    if detector in ("onnx", "yolox"):
         model_path = env.get("DETECT_ONNX_MODEL", "/app/model_weights/yolo26n.onnx")
         base = os.path.basename(model_path)
         stem = base.rsplit(".", 1)[0] if "." in base else base
         return stem or "onnx"
     return detector
+
+
+def _default_conf(env: dict) -> float:
+    """The confidence floor when DETECT_CONF is not set. Per family, because
+    the families score differently: YOLOX multiplies objectness into the class
+    score, and matched the default detector's 0.4 only at 0.6 on real footage
+    (lower floors report more boxes that larger models do not confirm).
+    """
+    if (env.get("DETECT_DETECTOR") or "onnx").strip().lower() == "yolox":
+        from .yolox_detector import DEFAULT_CONF
+        return DEFAULT_CONF
+    return 0.4
 
 
 def _detector_pool_from_env(env: dict) -> int:
@@ -330,7 +342,7 @@ def config_from_env(env: dict) -> ServiceConfig:
         dispatch_kaic_url=_env_url(env, "DETECT_DISPATCH_KAIC_URL"),
         dispatch_task=env.get("DETECT_DISPATCH_TASK", "caption"),
         face_kaic_url=_env_url(env, "DETECT_FACE_KAIC_URL"),
-        detect_conf=_env_float(env, "DETECT_CONF", 0.4),
+        detect_conf=_env_float(env, "DETECT_CONF", _default_conf(env)),
     )
 
 
@@ -527,6 +539,60 @@ def _detector_factory(cfg: ServiceConfig):
                 return StubDetector()
 
         return make_onnx
+    if name == "yolox":
+        # YOLOX family (Apache-2.0). Reuses DETECT_ONNX_MODEL / DETECT_ONNX_INPUT
+        # / DETECT_ONNX_BACKEND / DETECT_ONNX_PROVIDERS — point the model path
+        # at an official YOLOX ONNX export and set the input to the variant's
+        # square (tiny/nano 416, s and up 640). The export loads in cv2.dnn,
+        # so the backend default is cvdnn, as for the YOLO head.
+        if not cfg.onnx_model or not os.path.exists(cfg.onnx_model):
+            log.warning("YOLOX model not found at %s; using stub detector", cfg.onnx_model)
+            return _stub_factory()
+        from .yolox_detector import OnnxYoloxDetector
+
+        providers = [p.strip() for p in cfg.onnx_providers.split(",") if p.strip()] or None
+        backend = _resolve_onnx_backend(cfg.onnx_backend, "cvdnn", providers)
+        if providers and backend != "ort":
+            log.warning(
+                "DETECT_ONNX_PROVIDERS is set but backend=%s ignores it "
+                "(set DETECT_ONNX_BACKEND=ort to use execution providers)", backend,
+            )
+
+        if cfg.detect_conf < 0.5:
+            log.warning(
+                "DETECT_DETECTOR=yolox with DETECT_CONF=%.2f: YOLOX scores "
+                "objectness x class, so this floor lets through more weak "
+                "boxes than it does for the default detector. 0.6 matched the "
+                "default's 0.4 on recorded footage; leave DETECT_CONF empty to "
+                "get it.", cfg.detect_conf,
+            )
+
+        def make_yolox():
+            try:
+                det = OnnxYoloxDetector(
+                    model_path=cfg.onnx_model, input_size=cfg.onnx_input,
+                    backend=backend, providers=providers,
+                    conf_threshold=cfg.detect_conf,
+                )
+                log.info(
+                    "tier0 detector loaded: family=yolox model=%s backend=%s input=%d",
+                    os.path.basename(cfg.onnx_model), det.backend_name, det.input_size,
+                )
+                _export_detector_backend(det)
+                return det
+            except Exception:
+                log.warning(
+                    "failed to load YOLOX model %s (backend=%s)",
+                    cfg.onnx_model, cfg.onnx_backend, exc_info=True,
+                )
+                log.error(
+                    "DETECTION IS OFF for this worker: running the STUB detector "
+                    "(motion/tracking only, no objects). Fix the model/backend."
+                )
+                from .detector import StubDetector
+                return StubDetector()
+
+        return make_yolox
     if name == "rfdetr":
         # RF-DETR family (NMS-free DETR head). Reuses DETECT_ONNX_MODEL /
         # DETECT_ONNX_INPUT / DETECT_ONNX_BACKEND — point the model path at an
@@ -584,6 +650,13 @@ def _detector_factory(cfg: ServiceConfig):
     if name == "blob":
         from .detectors_local import BrightBlobDetector
         return BrightBlobDetector
+    if name != "stub":
+        # A typo, or a detector this build does not have (an older image under
+        # a newer .env): say it, because the stub detects nothing.
+        log.error(
+            "DETECT_DETECTOR=%r is not a detector this build knows; DETECTION IS "
+            "OFF (stub detector: motion and tracking only, no objects).", name,
+        )
     return _stub_factory()
 
 
@@ -611,7 +684,7 @@ def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None) -> WorkerManager:
     # detail, throwing away the small-object recall the region sizing exists
     # to protect.
     model_size = (
-        cfg.onnx_input if cfg.detector in ("onnx", "rfdetr") else cfg.model_size
+        cfg.onnx_input if cfg.detector in ("onnx", "yolox", "rfdetr") else cfg.model_size
     )
     # #10 Tier-1 dispatch: built only when a KAI-C URL is configured (off by
     # default); see _build_dispatch for what runs in which gate mode.

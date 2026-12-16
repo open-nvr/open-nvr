@@ -14,11 +14,14 @@ between two candidates it reads as behavioral drift to investigate.
     python -m detect_pipeline.evalcmp --source clip.mp4 \
         --model yolov8n=weights/yolov8n.onnx:yolo:cvdnn:640 \
         --model rfdetr=weights/rfdetr-nano.onnx:detr:ort:384 \
+        --model yoloxt=weights/yolox_tiny.onnx:yolox:cvdnn:416:0.6 \
         [--reference yolov8m=weights/yolov8m.onnx:yolo:cvdnn:640] \
         [--conf 0.4] [--every 12] [--max-frames 500] [--json out.json]
 
-Spec grammar: ``name=path:family:backend[:input]`` — family ``yolo`` | ``detr``,
-backend ``cvdnn`` | ``ort``. Frames are read with OpenCV, sampled every
+Spec grammar: ``name=path:family:backend[:input[:conf]]`` — family ``yolo`` |
+``yolox`` | ``detr``, backend ``cvdnn`` | ``ort``. The optional per-model ``conf``
+overrides ``--conf`` for that model: the families score differently (YOLOX
+multiplies objectness in), so one floor for all is not a like-for-like run. Frames are read with OpenCV, sampled every
 ``--every``-th frame (≈ DETECT_FPS against a 25 fps clip at the default 12),
 and each detector sees the SAME full frame resized to its own input square —
 deliberately simpler than the production motion→region path so the comparison
@@ -44,13 +47,14 @@ IOU_MATCH = 0.5
 class ModelSpec:
     name: str
     path: str
-    family: str        # yolo | detr
+    family: str        # yolo | yolox | detr
     backend: str       # cvdnn | ort
     input_size: int
+    conf: float | None = None   # per-model confidence floor; None = the run's --conf
 
 
 def parse_model_spec(text: str, *, default_input: int = 640) -> ModelSpec:
-    """``name=path:family:backend[:input]`` → ModelSpec (raises ValueError)."""
+    """``name=path:family:backend[:input[:conf]]`` → ModelSpec (raises ValueError)."""
     name, eq, rest = text.partition("=")
     if not eq or not name or not rest:
         raise ValueError(f"model spec needs name=path:family:backend, got {text!r}")
@@ -58,12 +62,15 @@ def parse_model_spec(text: str, *, default_input: int = 640) -> ModelSpec:
     if len(parts) < 3:
         raise ValueError(f"model spec needs path:family:backend, got {rest!r}")
     path, family, backend = parts[0], parts[1].lower(), parts[2].lower()
-    if family not in ("yolo", "detr"):
-        raise ValueError(f"unknown family {family!r} (yolo | detr)")
+    if family not in ("yolo", "yolox", "detr"):
+        raise ValueError(f"unknown family {family!r} (yolo | yolox | detr)")
     if backend not in ("cvdnn", "ort"):
         raise ValueError(f"unknown backend {backend!r} (cvdnn | ort)")
     input_size = int(parts[3]) if len(parts) > 3 and parts[3] else default_input
-    return ModelSpec(name, path, family, backend, input_size)
+    conf = float(parts[4]) if len(parts) > 4 and parts[4] else None
+    if conf is not None and not 0.0 < conf < 1.0:
+        raise ValueError(f"model conf must be between 0 and 1, got {parts[4]!r}")
+    return ModelSpec(name, path, family, backend, input_size, conf)
 
 
 def iou(a: tuple, b: tuple) -> float:
@@ -147,9 +154,16 @@ class ModelStats:
 
 
 def build_detector(spec: ModelSpec, conf: float):
+    conf = spec.conf if spec.conf is not None else conf
     if spec.family == "yolo":
         from .onnx_detector import OnnxYoloDetector
         return OnnxYoloDetector(
+            model_path=spec.path, input_size=spec.input_size,
+            backend=spec.backend, conf_threshold=conf,
+        )
+    if spec.family == "yolox":
+        from .yolox_detector import OnnxYoloxDetector
+        return OnnxYoloxDetector(
             model_path=spec.path, input_size=spec.input_size,
             backend=spec.backend, conf_threshold=conf,
         )
@@ -230,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Compare detectors on a clip.")
     ap.add_argument("--source", required=True, help="video file / clip to replay")
     ap.add_argument("--model", action="append", required=True,
-                    help="name=path:family:backend[:input] (repeatable)")
+                    help="name=path:family:backend[:input[:conf]] (repeatable)")
     ap.add_argument("--reference", default=None,
                     help="optional reference spec (else the first --model)")
     ap.add_argument("--conf", type=float, default=0.4)

@@ -34,6 +34,28 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `GET /system/resources` carries it as `hardware`.
 - **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
   beside InsightFace.
+- **YOLOX as a selectable Tier-0 detector (`DETECT_DETECTOR=yolox`), off by
+  default.** YOLOX is Apache-2.0 for code and COCO weights. The detector
+  reads the official ONNX exports, runs on cv2.dnn and on ONNX Runtime
+  (OpenVINO, QNN), and takes its own confidence floor of 0.6 when
+  `DETECT_CONF` is empty, because it scores differently from the default
+  detector. Weights are not shipped; `detect-pipeline/README.md` has the
+  download line, the settings and the measurements. `bench` takes
+  `--detector yolox`, and `evalcmp` takes the `yolox` family and a per-model
+  confidence floor.
+- **YOLOX for the Qualcomm NPU.** The `yolox` detector reads a two-output
+  head (boxes and scores apart), which is what lets an 8-bit model keep its
+  accuracy, and the `ort` backend loads a model precompiled for one chip as
+  it is, without compiling on first start. Such a model that cannot run on
+  its accelerator now fails with a message saying so; it does not fall back
+  to the CPU. `detect-pipeline/models` holds YOLOX-m and YOLOX-s builds for
+  the QCS8275 (Arduino Ventuno Q), not included in the image, with two
+  scripts that reproduce them. Measured there against the default detector
+  at the same number of false alarms: YOLOX-m finds 72 % of labelled people
+  against 64 % and as many vehicles, in the same NPU time (6.5–7.0 ms per
+  crop against 7.5 ms); YOLOX-s takes 4.1–4.7 ms. An unknown
+  `DETECT_DETECTOR` value now logs an error; it used to run the stub
+  detector without a word.
 ### Fixed
 
 - **The API reference says which routes an API token can call (#1293).**
@@ -45,6 +67,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `/openapi.json`). `docs/PLATFORM_API.md` explains token limits and how to
   script with a user sign-in instead, and the token scope `cameras.manage`
   now reads "Turn detection on or off", which is all it allows.
+- **Installing Docker no longer looks frozen on a slow connection.** The
+  installer ran `apt-get update` silently, so a slow mirror left an
+  unmoving screen for minutes. Every apt step now shows apt's own
+  progress, says it can take a few minutes, and moves on from a server
+  that does not answer within 20 seconds.
 - **A removed app or plugin no longer comes back as installed.** Removing
   one deletes its registration at once, but its container runs for a few
   more seconds, and an app that registered again in that gap stayed listed
