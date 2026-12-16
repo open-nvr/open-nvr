@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { capacityText, profileCards, profileInEffect, runningLine, speedText } from '../src/lib/detectorProfiles.ts'
+
+const NPU = 'Ventuno Q (QCS8275 NPU, shared with a running stack)'
+const entry = (id, summary, extra = {}) => ({
+  id, summary, licence: 'Apache-2.0 (Megvii)', chip: 'QCS8275', max_cameras: 12, installed: true,
+  verified: true, problem: null,
+  measured: { people_found_pct: 72, vehicles_found_pct: 59, false_alarms: 4, ms_per_crop: [6.5, 7.0], timed_on: NPU },
+  ...extra,
+})
+const M = entry('yolox-m', 'YOLOX-m, 8-bit')
+const S = entry('yolox-s', 'YOLOX-s, 8-bit', { max_cameras: 20 })
+const Y = entry('yolo26n', 'YOLO26n', { chip: null, max_cameras: null, licence: 'AGPL-3.0 (Ultralytics)', verified: null })
+const doc = (extra = {}) => ({
+  available: true, hardware: 'qualcomm', chip: 'QCS8275', cameras: 3, profile: 'auto', implicit: true,
+  selected: 'yolox-m', running: 'yolox-m', managed: null, override: null, pending: false,
+  would_run: { auto: 'yolox-m', accurate: 'yolox-m', fast: 'yolox-s', classic: 'yolo26n' },
+  entries: [M, S, Y], ...extra,
+})
+
+test('one card per profile, with the model each would run here', () => {
+  const cards = profileCards(doc())
+  assert.deepEqual(cards.map((c) => [c.name, c.entry?.id]),
+    [['auto', 'yolox-m'], ['accurate', 'yolox-m'], ['fast', 'yolox-s'], ['classic', 'yolo26n']])
+  assert.deepEqual(cards.map((c) => c.active), [true, false, false, false])
+  assert.ok(cards.every((c) => !c.chosen && c.blocked === null))
+})
+
+test('a choice made here is marked, and is in effect once the detector runs it', () => {
+  const waiting = profileCards(doc({ override: 'fast', pending: true }))
+  assert.equal(waiting[2].chosen, true)
+  assert.equal(waiting[2].active, false)
+  assert.equal(waiting[0].active, true)
+  const applied = profileCards(doc({ override: 'fast', managed: 'fast', profile: 'fast', implicit: false, running: 'yolox-s' }))
+  assert.deepEqual(applied.map((c) => c.active), [false, false, true, false])
+})
+
+test('a model that is missing or failed its check cannot be chosen', () => {
+  const cards = profileCards(doc({ entries: [M, { ...S, problem: 'model.bin is not the build this version was measured with' }, { ...Y, installed: false }] }))
+  assert.match(cards[2].blocked, /not the build/)
+  assert.match(cards[3].blocked, /not installed/)
+  assert.match(profileCards(doc({ would_run: {} }))[0].blocked, /Not offered/)
+})
+
+test('capacity and speed are only claimed for the board they were measured on', () => {
+  assert.equal(capacityText(M, 'QCS8275'), 'Measured to hold 12 busy cameras on this board')
+  assert.match(capacityText(M, 'QCS6490'), /not measured/)
+  assert.match(capacityText(Y, 'QCS8275'), /not measured/)
+  assert.equal(speedText(M, 'QCS8275'), '6.5–7 ms per crop')
+  assert.equal(speedText({ ...Y, measured: { ...M.measured, ms_per_crop: [7.5, 7.5] } }, 'QCS8275'), '7.5 ms per crop')
+  assert.equal(speedText(M, ''), null)
+  assert.equal(speedText({ ...M, measured: null }, 'QCS8275'), null)
+})
+
+test('nothing is in effect for hand settings or a default that stepped aside', () => {
+  assert.equal(profileInEffect(doc({ profile: 'manual', implicit: false, running: null })), null)
+  assert.equal(profileInEffect(doc({ running: null })), null)
+  assert.equal(profileInEffect(doc({ managed: 'classic', running: 'yolo26n' })), 'classic')
+})
+
+test('the running line names the model, who chose it and the cameras', () => {
+  assert.equal(runningLine(doc()), 'YOLOX-m, 8-bit (Auto, the default for this hardware) · 3 cameras analysed')
+  assert.equal(runningLine(doc({ implicit: false, cameras: 1 })), 'YOLOX-m, 8-bit (Auto, set in the install) · 1 camera analysed')
+  assert.equal(runningLine(doc({ managed: 'fast', profile: 'fast', running: 'yolox-s', cameras: null })), 'YOLOX-s, 8-bit (Fast, chosen here)')
+  assert.equal(runningLine(doc({ profile: 'manual', implicit: false, running: null, running_model_id: 'my_model', cameras: null })),
+    'my_model (the settings of this install)')
+})
+
+test('auto that would now pick another model says it applies after a restart', () => {
+  const cards = profileCards(doc({ cameras: 14, would_run: { auto: 'yolox-s', accurate: 'yolox-m', fast: 'yolox-s', classic: 'yolo26n' } }))
+  assert.equal(cards[0].afterRestart, true)
+  assert.equal(cards[2].afterRestart, false)
+  assert.equal(profileCards(doc())[0].afterRestart, false)
+})

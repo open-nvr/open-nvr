@@ -430,6 +430,7 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert by_id[M]["measured"]["people_found_pct"] == 72 and by_id[M]["max_cameras"] == 12
     assert by_id["yolo26n"]["installed"] is False and by_id["yolo26n"]["verified"] is None
     assert d["profiles"]["fast"] == [S]
+    assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n"}
     other = describe(env, soc="QCS6490")
     assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
     cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
@@ -465,3 +466,92 @@ def test_describing_and_advising_write_no_log_lines(tmp_path, caplog):
         describe(env, soc="QCS8275", cameras=3)
         FleetAdvisor(env, CATALOGUE["yolo26n"], soc="QCS8275").wanted(3)
     assert caplog.text == ""
+
+
+# ── the administrator's choice and the status document ──────────────
+
+@pytest.mark.parametrize("conf, want", [
+    (None, None), ({}, None), ({"profile": None}, None), ({"profile": ""}, None),
+    ({"profile": "Fast"}, "fast"), ({"profile": "manual"}, "manual"),
+    ({"profile": "turbo"}, None), ({"gate_mode": "shadow"}, None),
+])
+def test_the_managed_profile_is_read_from_cores_answer(conf, want):
+    from detect_pipeline.profiles import managed_profile
+
+    assert managed_profile(conf) == want
+
+
+def test_a_changed_choice_is_seen_and_an_older_core_changes_nothing():
+    from detect_pipeline.run import profile_changed
+
+    assert not profile_changed(None, "fast")
+    assert not profile_changed({"gate_mode": "off"}, "fast")       # core without the field
+    assert not profile_changed({"profile": "fast"}, "fast")
+    assert not profile_changed({"profile": None}, None)
+    assert profile_changed({"profile": "accurate"}, "fast")
+    assert profile_changed({"profile": None}, "fast")              # choice cleared
+    assert profile_changed({"profile": "fast"}, None)
+    assert not profile_changed({"profile": "turbo"}, None)         # unknown = no choice
+
+
+def test_the_status_document_says_what_runs_and_what_a_restart_would_run(tmp_path):
+    import json
+
+    from detect_pipeline.profiles import DetectorStatus
+
+    env = dict(QC, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    told = []
+    st = DetectorStatus(env, cameras=3, managed=None, detector="yolox", model_id=M,
+                        advisor=told.append, soc="QCS8275")
+    d = st.document()
+    json.dumps(d)
+    assert (d["running"], d["selected"], d["restart_would_switch"]) == (M, M, False)
+    assert (d["profile"], d["implicit"], d["managed"], d["cameras"]) == ("auto", True, None, 3)
+    st.on_fleet_size(15)
+    d = st.document()
+    assert told == [15]
+    assert (d["running"], d["selected"], d["restart_would_switch"]) == (M, S, True)
+    assert (d["cameras"], d["cameras_at_start"]) == (15, 3)
+
+
+def test_the_status_document_for_a_managed_choice_and_for_hand_settings(tmp_path):
+    from detect_pipeline.profiles import DetectorStatus
+
+    env = dict(QC, DETECT_PROFILE="fast", DETECT_MODELS_DIR=REPO_MODELS,
+               DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    d = DetectorStatus(env, cameras=None, managed="fast", soc="QCS8275").document()
+    assert (d["running"], d["profile"], d["implicit"], d["managed"]) == (S, "fast", False, "fast")
+    # Hand settings: nothing from the catalogue is "running".
+    d = DetectorStatus({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, cameras=None, managed=None,
+                       detector="onnx", model_id="yolo26n", soc="").document()
+    assert (d["running"], d["profile"], d["running_model_id"]) == (None, "manual", "yolo26n")
+    # The Qualcomm default that stepped aside (another chip) also runs the hand settings.
+    d = DetectorStatus(dict(QC, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none")),
+                       cameras=1, managed=None, soc="QCS6490").document()
+    assert d["running"] is None
+
+
+def test_the_choice_is_asked_at_start_with_a_short_retry():
+    from detect_pipeline.run import read_managed_profile
+
+    answers = iter([None, {"gate_mode": None, "profile": "fast"}])
+    slept = []
+    assert read_managed_profile(lambda: next(answers), sleep=slept.append) == "fast"
+    assert slept == [2.0]
+    assert read_managed_profile(lambda: None, sleep=slept.append) is None      # core never answered
+    assert read_managed_profile(lambda: {"gate_mode": "off"}, sleep=slept.append) is None   # older core
+    assert len(slept) == 3
+
+
+def test_the_status_document_says_when_the_model_did_not_load(tmp_path):
+    from detect_pipeline.profiles import DetectorStatus
+
+    env = dict(QC, DETECT_PROFILE="accurate", DETECT_MODELS_DIR=REPO_MODELS,
+               DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    st = DetectorStatus(env, cameras=1, managed=None, detector="yolox", model_id=M, soc="QCS8275")
+    assert st.document()["detection_off"] is False
+    st.loaded = "OnnxYoloxDetector"
+    assert st.document()["detection_off"] is False
+    st.loaded = "StubDetector"
+    d = st.document()
+    assert d["detection_off"] is True and d["loaded"] == "StubDetector"

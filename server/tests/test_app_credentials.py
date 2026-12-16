@@ -388,6 +388,26 @@ def test_pipeline_write_routes_refuse_app_keys(env):
     assert tc.get("/internal/camera-agent/detect-config", headers=_app(key)).status_code == 403
 
 
+def test_detect_config_carries_the_chosen_detector_profile(env):
+    """What the detect-pipeline polls: null until an administrator chooses
+    a profile on the AI page, and never a value the pipeline does not know."""
+    from models import SecuritySetting
+    from routers.internal_camera_agent import DETECT_PROFILE_KEY
+
+    tc, _, Session = env
+    path = "/internal/camera-agent/detect-config"
+    assert tc.get(path, headers=_site()).json() == {"gate_mode": None, "profile": None}
+    for stored, want in (("fast", "fast"), ("Manual", "manual"), ("turbo", None), ("", None)):
+        with Session() as db:
+            row = db.query(SecuritySetting).filter(SecuritySetting.key == DETECT_PROFILE_KEY).first()
+            if row is None:
+                row = SecuritySetting(key=DETECT_PROFILE_KEY, json_value="")
+                db.add(row)
+            row.json_value = stored
+            db.commit()
+        assert tc.get(path, headers=_site()).json()["profile"] == want, stored
+
+
 def test_app_roster_resolution_unit():
     """The skill names an app answers to: `provides` + its id both ways."""
     row = _types.SimpleNamespace(id="license-plate-recognition",

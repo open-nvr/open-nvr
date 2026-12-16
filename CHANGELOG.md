@@ -8,6 +8,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Detection model on the AI page.** A new panel shows which detector the
+  pipeline runs and offers the measured profiles as cards: Auto, Accurate,
+  Fast and Classic, each with the model it would run on this box, the
+  people and vehicles it found on our labelled footage, its false alarms,
+  its licence and the number of busy cameras it was measured to hold.
+  Choosing one needs `ai.manage` and is confirmed first: the detector
+  restarts itself to load the model, so detection pauses on every camera
+  for up to a minute. A choice made here is kept by core and wins over
+  `DETECT_PROFILE` in `.env`; "Use the install setting" clears it. The
+  detect-pipeline serves the catalogue at `/detector` on its metrics port,
+  core serves it at `GET /api/v1/ai-models/detector` and takes the choice at
+  `PUT /api/v1/ai-models/detector`.
+
 - **Detector profiles check a compiled model's files before using it.** The
   catalogue now lists the SHA-256 of each file of the YOLOX builds for the
   QCS8275. `auto` passes over a model whose files are missing, changed or

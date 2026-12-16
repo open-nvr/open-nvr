@@ -1055,6 +1055,10 @@ async def internal_event_plate_evidence(
 GATE_MODE_KEY = "detect_gate_mode"
 SHADOW_SINCE_KEY = "detect_shadow_since"
 _VALID_GATE_MODES = ("off", "shadow", "enforce")
+DETECT_PROFILE_KEY = "detect_profile"
+# detect-pipeline profiles.py: PROFILE_NAMES and "manual" (the DETECT_*
+# values of the install, as written).
+VALID_DETECT_PROFILES = ("auto", "accurate", "fast", "classic", "manual")
 
 
 @router.get("/detect-config")
@@ -1075,7 +1079,20 @@ async def get_detect_config(
         .first()
     )
     mode = (row.json_value or "").strip().lower() if row else ""
-    return {"gate_mode": mode if mode in _VALID_GATE_MODES else None}
+    # The detector profile an administrator chose on the AI page; null =
+    # none, the install's DETECT_PROFILE applies. The pipeline reads it at
+    # start and restarts itself when it changes (a model is never swapped
+    # under a running detector).
+    prow = (
+        db.query(SecuritySetting)
+        .filter(SecuritySetting.key == DETECT_PROFILE_KEY)
+        .first()
+    )
+    profile = (prow.json_value or "").strip().lower() if prow else ""
+    return {
+        "gate_mode": mode if mode in _VALID_GATE_MODES else None,
+        "profile": profile if profile in VALID_DETECT_PROFILES else None,
+    }
 
 
 _PLAYBACK_TOKEN_TTL_MIN = 60

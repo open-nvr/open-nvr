@@ -325,6 +325,41 @@ def count_analysed_cameras(provider, *, tries: int = 4, wait_s: float = 5.0,
     return None
 
 
+def read_managed_profile(fetch, *, tries: int = 3, wait_s: float = 2.0, sleep=None) -> str | None:
+    """The profile chosen in the web interface, asked of core once at start.
+
+    ``fetch`` returns core's detect-config answer or None on failure. A
+    failure is retried briefly: starting on the install's setting while a
+    choice exists means a second start a tick later, when the poll sees it.
+    Asked whether or not the pipeline is enabled, so the poll always
+    compares against what this process really started with (comparing
+    against "nothing" restarted a disabled pipeline on every tick).
+    """
+    import time as _time
+
+    from .profiles import managed_profile
+
+    sleep = sleep or _time.sleep
+    for attempt in range(max(1, tries)):
+        conf = fetch()
+        if conf is not None:
+            return managed_profile(conf)
+        if attempt + 1 < tries:
+            sleep(wait_s)
+    return None
+
+
+def profile_changed(conf: dict | None, started_with: str | None) -> bool:
+    """True when core's detect-config names another managed profile than the
+    one this process started with. An answer without the field (an older
+    core) changes nothing."""
+    if not conf or "profile" not in conf:
+        return False
+    from .profiles import managed_profile
+
+    return managed_profile(conf) != started_with
+
+
 def config_from_env(env: dict, *, cameras: int | None = None) -> ServiceConfig:
     # DETECT_PROFILE, when set, writes the detector settings of one
     # catalogue entry over the hand-set ones (profiles.py). Unset, this is
@@ -952,20 +987,37 @@ def _make_publisher(nats_url: str | None, token: str | None = None):  # pragma: 
 
 def main() -> int:  # pragma: no cover - integration entrypoint
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    # DETECT_PROFILE=auto chooses the model by how many cameras are
-    # analysed, so core is asked for the list before the detector is built.
-    from .profiles import FleetAdvisor, resolve as resolve_profile, wants_camera_count
+    # The detector choice. An administrator's pick in the web interface is
+    # kept by core and wins over this install's DETECT_PROFILE; it is read
+    # once here, and a later change restarts this process (see the poll
+    # below), because a model is never swapped under a running system.
+    # DETECT_PROFILE=auto chooses by how many cameras are analysed, so core
+    # is also asked for the list before the detector is built.
+    from .profiles import (
+        DetectorStatus, FleetAdvisor, managed_profile, resolve as resolve_profile,
+        wants_camera_count,
+    )
+    from .providers import fetch_detect_config
 
+    env = dict(os.environ)
+    core_url = env.get("OPENNVR_INTERNAL_URL", "http://opennvr-core:8000")
+    core_key = env.get("INTERNAL_API_KEY") or None
+    enabled = _truthy(env.get("DETECT_PIPELINE_ENABLED", "true"))
+    managed = read_managed_profile(lambda: fetch_detect_config(core_url, core_key))
+    if managed:
+        log.info("detector profile %s was chosen in the web interface; it replaces "
+                 "DETECT_PROFILE=%r from the environment", managed, env.get("DETECT_PROFILE") or "")
+        env["DETECT_PROFILE"] = managed
     cameras = None
     advisor = None
-    if (wants_camera_count(os.environ)
-            and _truthy(os.environ.get("DETECT_PIPELINE_ENABLED", "true"))):
-        cameras = count_analysed_cameras(HttpCameraProvider(
-            os.environ.get("OPENNVR_INTERNAL_URL", "http://opennvr-core:8000"),
-            api_key=os.environ.get("INTERNAL_API_KEY") or None, timeout=3.0,
-        ))
-        advisor = FleetAdvisor(os.environ, resolve_profile(os.environ, cameras=cameras))
-    cfg = config_from_env(os.environ, cameras=cameras)
+    if wants_camera_count(env) and enabled:
+        cameras = count_analysed_cameras(HttpCameraProvider(core_url, api_key=core_key, timeout=3.0))
+        advisor = FleetAdvisor(env, resolve_profile(env, cameras=cameras, say=False))
+    cfg = config_from_env(env, cameras=cameras)
+    detector_status = DetectorStatus(
+        env, cameras=cameras, managed=managed, detector=cfg.detector,
+        model_id=cfg.model_id or "", advisor=advisor,
+    )
     # Cap OpenCV's intra-op threads. cv2.dnn defaults to every core, which
     # starves CPU-bound co-tenants (the camera-agent's adapters) far more
     # than it helps a 320px detector. 0 disables the cap.
@@ -999,13 +1051,14 @@ def main() -> int:  # pragma: no cover - integration entrypoint
         cfg.nats_url, os.environ.get("NATS_TOKEN") or cfg.api_key
     )
     manager = build_manager(cfg, EventSink(publish), gate_sink=GateEventSink(publish),
-                            on_fleet_size=advisor)
+                            on_fleet_size=detector_status.on_fleet_size)
 
     # Probe the detector factory ONCE so /health (and the log) can tell the
     # truth about degradation: requested onnx but got the stub means the model
     # is missing/broken — the container would otherwise sit "healthy" while
     # detecting nothing (the exact zombie QA found).
     detector_actual = type(_detector_factory(cfg)()).__name__
+    detector_status.loaded = detector_actual
     from .health import HealthState, evaluate as health_evaluate
     from .metrics import newest_frame_age_s, stale_cameras
     hstate = HealthState(
@@ -1056,8 +1109,9 @@ def main() -> int:  # pragma: no cover - integration entrypoint
             best_frames=getattr(manager, "best_frames", None),
             latest_frames=getattr(manager, "latest_frames", None),
             health_fn=lambda: health_evaluate(hstate),
+            detector_fn=detector_status.document,
         )
-        log.info("tier0 metrics on :%d/metrics (+ /health, /best_frame, /latest_frame)", cfg.metrics_port)
+        log.info("tier0 metrics on :%d/metrics (+ /health, /detector, /best_frame, /latest_frame)", cfg.metrics_port)
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -1073,10 +1127,19 @@ def main() -> int:  # pragma: no cover - integration entrypoint
         nonlocal effective_mode, cfg
         from dataclasses import replace
 
-        from .providers import fetch_detect_config
-
         conf = fetch_detect_config(cfg.core_url, cfg.api_key)
         if not conf:
+            return
+        if profile_changed(conf, managed):
+            # Chosen (or cleared) in the web interface since this process
+            # started. Leave cleanly; the supervisor (Docker's restart
+            # policy) starts it again and the new choice is read above.
+            log.warning(
+                "detector profile changed in the web interface (%s -> %s): restarting "
+                "the detector to apply it", managed or "install setting",
+                managed_profile(conf) or "install setting",
+            )
+            stop.set()
             return
         override = (conf.get("gate_mode") or "").strip().lower()
         if not override or override == effective_mode:

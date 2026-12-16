@@ -619,7 +619,8 @@ def sample_process_metrics(registry: Metrics | None = None) -> None:
 
 
 def serve_metrics(port: int = 9109, *, registry: Metrics | None = None,
-                  best_frames=None, health_fn=None, latest_frames=None):  # pragma: no cover
+                  best_frames=None, health_fn=None, latest_frames=None,
+                  detector_fn=None):  # pragma: no cover
     """Start a background HTTP server exposing ``/metrics`` (and, when a
     ``BestFrameStore`` is given, ``/best_frame?camera=&track=``; when a
     ``LatestFrameStore`` is given, ``/latest_frame?camera=&max_age=`` — the
@@ -657,6 +658,16 @@ def serve_metrics(port: int = 9109, *, registry: Metrics | None = None,
                 ok, detail = health_fn()
                 body = _json.dumps(detail, indent=1).encode("utf-8")
                 self._send(200 if ok else 503, body, "application/json")
+                return
+            if path == "/detector" and detector_fn is not None:
+                # The detector catalogue as this box sees it (profiles.py).
+                import json as _json
+                try:
+                    body = _json.dumps(detector_fn()).encode("utf-8")
+                except Exception:  # noqa: BLE001 - a page must not take the server down
+                    self._send(500, b'{"error":"detector status unavailable"}', "application/json")
+                    return
+                self._send(200, body, "application/json")
                 return
             if path == "/best_frame" and best_frames is not None:
                 q = parse_qs(parsed.query)
