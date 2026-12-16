@@ -459,6 +459,12 @@ removes it like any other app. One-click *removal* accepts it when it is
 registered on the box (`OFFICIAL_OVERLAY_APPS` in `routers/apps.py`;
 teardown only selects a service by id, and the id is pinned there).
 
+**Registering while being removed:** the request deletes the app's
+registration at once; the container stops at the reconciler's next
+sweep. Until the removal is `applied`, core answers a new registration
+of that app with 409, so it cannot put itself back in the list. Asking
+to install it again lifts that.
+
 **What a restart brings back:** `rm` removes the container, but
 `./start.sh up` replays the picks in `.env`. An app named in
 `OPENNVR_EXAMPLE_PROFILE`, or one of the two default apps unless

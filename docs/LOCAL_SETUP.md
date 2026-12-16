@@ -29,7 +29,7 @@ Complete guide for setting up OpenNVR for local development without Docker.
 - **uv** (Python package manager) ([docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/))
 - **Node.js 18+** and npm ([nodejs.org](https://nodejs.org/))
 - **PostgreSQL 13+** ([postgresql.org](https://www.postgresql.org/download/))
-- **MediaMTX v1.15.4+** ([github.com/bluenviron/mediamtx](https://github.com/bluenviron/mediamtx/releases))
+- **MediaMTX v1.15.5+** ([github.com/bluenviron/mediamtx](https://github.com/bluenviron/mediamtx/releases))
 - **Git** ([git-scm.com](https://git-scm.com/))
 
 ### System Requirements
@@ -179,9 +179,9 @@ cp env.example .env
 
 **Download MediaMTX:**
 
-- Windows: Download `mediamtx_v1.15.4_windows_amd64.zip`
-- Linux: Download `mediamtx_v1.15.4_linux_amd64.tar.gz`
-- macOS: Download `mediamtx_v1.15.4_darwin_amd64.tar.gz`
+- Windows: Download `mediamtx_v1.15.5_windows_amd64.zip`
+- Linux: Download `mediamtx_v1.15.5_linux_amd64.tar.gz`
+- macOS: Download `mediamtx_v1.15.5_darwin_amd64.tar.gz`
 
 From: https://github.com/bluenviron/mediamtx/releases
 
@@ -189,9 +189,9 @@ From: https://github.com/bluenviron/mediamtx/releases
 
 ```bash
 # Extract to opennvr/mediamtx directory
-unzip mediamtx_v1.15.4_windows_amd64.zip -d mediamtx/  # Windows
+unzip mediamtx_v1.15.5_windows_amd64.zip -d mediamtx/  # Windows
 # or
-tar -xzf mediamtx_v1.15.4_linux_amd64.tar.gz -C mediamtx/  # Linux/Mac
+tar -xzf mediamtx_v1.15.5_linux_amd64.tar.gz -C mediamtx/  # Linux/Mac
 ```
 
 **⚠️ IMPORTANT: Use mediamtx.local.yml for local development**

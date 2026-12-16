@@ -17,6 +17,7 @@ healthy core of that version and commit.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -306,6 +307,61 @@ def test_cli_check_without_a_record_of_the_installed_release(tmp_path, monkeypat
     code, work = run_check(tmp_path, monkeypatch, {None: new}, "--adopt")
     assert code == check.READY
     assert envfile.read_env(work / "plan.env")["ADOPTED"] == "1"  # the host skips the post-rollback verify
+
+
+def test_a_refused_check_says_what_update_anyway_would_replace(tmp_path, monkeypatch, signed, capsys):
+    """A site moved off its release by hand: the check still refuses, and
+    leaves the candidate and what --adopt would replace for the app's
+    Update anyway."""
+    old, new = signed(release("0.1.8", OLD_C, "aaa")), signed(release("0.1.9", NEW_C, "bbb"))
+    code, work = run_check(tmp_path, monkeypatch, {None: new, "0.1.8": old}, "--head", "3" * 40)
+    assert code == check.REFUSED and "can vouch for" in capsys.readouterr().out
+    assert not (work / "plan.env").exists()  # nothing an automatic install could act on
+    offer = json.loads((work / "adopt.json").read_text())
+    assert offer["version"] == "0.1.9" and "can vouch for" in offer["reason"]
+    assert "CORE_TAG=0.1.8 is replaced by the release's 0.1.9." in offer["replaces"]
+    assert (work / "candidate" / "release-manifest.json").read_bytes() == new[0]
+    # For the host runner: the version and when the notice began (it adds the policy's days).
+    since = envfile.read_env(work / "off-release.env")["SINCE"]
+    runner = envfile.read_env(work / "adopt.env")
+    started = datetime.fromisoformat(since.replace("Z", "+00:00"))
+    assert runner == {"VERSION": "0.1.9", "SINCE_EPOCH": str(int(started.timestamp())), "URGENT": "0"}
+    # A later check of the same site does not start the notice again.
+    (work / "off-release.env").write_text("SINCE=2026-10-01T00:00:00Z\n")
+    run_check(tmp_path, monkeypatch, {None: new, "0.1.8": old}, "--head", "3" * 40)
+    assert envfile.read_env(work / "off-release.env")["SINCE"] == "2026-10-01T00:00:00Z"
+    assert envfile.read_env(work / "adopt.env")["SINCE_EPOCH"] == str(
+        int(datetime(2026, 10, 1, tzinfo=UTC).timestamp()))
+    # `due` sees the site is off its release and applies the notice, long over here.
+    policy = tmp_path / "policy.env"
+    policy.write_text("MODE=auto\n")
+    due = ["due", "--work", str(work), "--policy-file", str(policy), "--local-time", "2026-11-01T03:00",
+           "--installed-version", "0.1.8"]
+    capsys.readouterr()
+    assert cli.main(due) == 0, capsys.readouterr()
+    policy.write_text("MODE=auto\nOFF_RELEASE=ask\n")
+    assert cli.main(due) != 0 and "leaves it as it is" in capsys.readouterr().out
+    # The policy's days of notice count from when the site was found: just now, here.
+    (work / "off-release.env").write_text(f"SINCE={datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
+    policy.write_text("MODE=auto\nOFF_RELEASE_DAYS=60\n")
+    assert cli.main(due) != 0 and "not on a release: left until" in capsys.readouterr().out
+    policy.write_text("MODE=auto\nOFF_RELEASE_DAYS=0\n")
+    assert cli.main(due) == 0
+    # A check that could not tell (the release server is down) keeps the notice.
+    code, work = run_check(tmp_path, monkeypatch, {"0.1.8": old}, "--head", "3" * 40)
+    assert code == 1 and (work / "off-release.env").exists() and not (work / "adopt.env").exists()
+    # The next check that goes through clears it all.
+    code, work = run_check(tmp_path, monkeypatch, {None: new, "0.1.8": old})
+    assert code == check.READY and not (work / "adopt.json").exists()
+    assert not (work / "adopt.env").exists() and not (work / "off-release.env").exists()
+
+
+def test_no_update_anyway_when_adopting_would_stop_too(tmp_path, monkeypatch, signed, capsys):
+    old = signed(release("0.1.8", OLD_C, "aaa"))
+    new = signed(release("0.1.9", NEW_C, "bbb", manual_steps=[{"id": "x", "text": "Add NATS_APPS_TOKEN"}]))
+    code, work = run_check(tmp_path, monkeypatch, {None: new, "0.1.8": old}, "--head", "3" * 40)
+    assert code == check.REFUSED and "Even with --adopt it would stop" in capsys.readouterr().out
+    assert not (work / "adopt.json").exists()
 
 
 def test_cli_check_from_a_bundle_needs_no_network(tmp_path, monkeypatch, signed):

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import importlib.util
 
-import pyotp
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -28,7 +27,6 @@ from tests.test_mfa_factors import (  # noqa: F401 - shared fixture and helpers
     PASSWORD,
     SERVER,
     _code,
-    _fresh_step,
     _h,
     _row,
     _run,
@@ -47,13 +45,11 @@ def _login(env, username, code):
 
 
 def test_first_enrolment_comes_with_ten_codes(env):
-    _fresh_step()
     env.client.post(f"/api/v1/users/{env.alice.id}/mfa/reset",
                     headers={**_h(env, "root"), "X-MFA-Code": _code(env.keys["root"])})
     h = {"Authorization": f"Bearer {__import__('core.auth', fromlist=['x']).create_access_token({'sub': 'alice', 'ver': 1})}"}
     secret = env.client.post("/api/v1/auth/mfa/setup", headers=h).json()["secret"]
-    _fresh_step()
-    r = env.client.post("/api/v1/auth/mfa/verify", headers=h, json={"code": pyotp.TOTP(secret).now()})
+    r = env.client.post("/api/v1/auth/mfa/verify", headers=h, json={"code": _code(secret)})
     codes = r.json()["recovery_codes"]
     assert len(codes) == 10 and len(set(codes)) == 10
     assert all(len(c) == 19 and c.count("-") == 3 for c in codes)
@@ -62,7 +58,6 @@ def test_first_enrolment_comes_with_ten_codes(env):
 
 def test_a_second_app_does_not_issue_new_codes(env):
     _codes(env)
-    _fresh_step()
     r = env.client.post("/api/v1/auth/mfa/factors/totp",
                         headers={**_h(env, "alice"), "X-MFA-Code": _code(env.keys["alice"])},
                         json={"current_password": PASSWORD})
@@ -111,7 +106,6 @@ def test_a_lost_phone_is_replaced_with_a_recovery_code(env):
                         json={"label": "Replacement", "current_password": PASSWORD})
     assert r.status_code == 200, r.text
     new = r.json()
-    _fresh_step()
     r = env.client.post(f"/api/v1/auth/mfa/factors/{new['factor_id']}/confirm",
                         headers=_h(env, "alice"), json={"code": _code(new["secret"])})
     assert r.status_code == 200
@@ -142,7 +136,6 @@ def test_a_recovery_code_never_confirms_a_destructive_action(env):
 
 def test_a_new_set_replaces_the_old_one(env):
     old = _codes(env)
-    _fresh_step()
     r = env.client.post("/api/v1/auth/mfa/recovery-codes",
                         headers={**_h(env, "alice"), "X-MFA-Code": _code(env.keys["alice"])},
                         json={"current_password": PASSWORD})
@@ -159,7 +152,6 @@ def test_new_codes_need_password_and_code(env):
 
 def test_a_reset_removes_the_codes(env):
     _codes(env)
-    _fresh_step()
     r = env.client.post(f"/api/v1/users/{env.alice.id}/mfa/reset",
                         headers={**_h(env, "root"), "X-MFA-Code": _code(env.keys["root"])})
     assert r.status_code == 200

@@ -19,6 +19,7 @@ import { useSnackbar } from '../../components/Snackbar'
 import { HostCommand, PluginInstall } from '../../components/PluginInstall'
 import { usePermissions } from '../../hooks/usePermissions'
 import { extractApiError } from '../../lib/apiError'
+import { pluginNotRunning } from '../../lib/featureLinks'
 import { featureService, type FeatureState, type FeatureView } from '../../services/featureService'
 
 const STATE: Record<FeatureState, [string, BadgeVariant]> = {
@@ -57,7 +58,8 @@ function PluginRow({ view, canInstall, onChanged }: { view: FeatureView; canInst
   const { showSuccess, showError } = useSnackbar()
   const [removeCommand, setRemoveCommand] = useState<string | null>(null)
   const info = view.install
-  const [label, variant] = view.state === 'ready' && view.running === false
+  const notRunning = pluginNotRunning(view)
+  const [label, variant] = notRunning
     ? ['Not running', 'destructive' as BadgeVariant]
     : STATE[view.state]
   const installed = view.state !== 'not_installed'
@@ -66,7 +68,7 @@ function PluginRow({ view, canInstall, onChanged }: { view: FeatureView; canInst
   const remove = async () => {
     const ok = await confirm({
       title: `Remove ${view.title}?`,
-      message: 'Its container stops and it is removed from this server. Its data is kept, so installing it again carries on where it left off, but a licence key has to be entered again. A used trial stays used.',
+      message: 'Its container stops and it is removed from this server. Its data is kept, so installing it again carries on where it left off, but a licence key has to be entered again, so keep a copy. A trial keeps running: it can be resumed until it ends, not started over.',
       confirmLabel: 'Remove',
       danger: true,
     })
@@ -104,7 +106,7 @@ function PluginRow({ view, canInstall, onChanged }: { view: FeatureView; canInst
         </div>
       </div>
       {view.summary && <p className="text-sm text-[var(--text-dim)]">{view.summary}</p>}
-      {!installed && canInstall && <PluginInstall view={view} onChanged={onChanged} />}
+      {(!installed || notRunning) && canInstall && <PluginInstall view={view} onChanged={onChanged} again={notRunning} />}
       {!installed && !canInstall && (
         <p className="text-sm text-[var(--text-dim)]">Ask an administrator of this server to install it.</p>
       )}

@@ -1147,6 +1147,26 @@ async def get_apps_index(
     return {"apps": apps}
 
 
+def _removal_under_way(db: Session, app_id: str) -> bool:
+    """Whether an administrator asked to remove ``app_id`` and the
+    installer has not finished.
+
+    Uninstall deletes the registration at once, but the container runs
+    until the installer's next sweep stops it. An app that registers again
+    in between would leave a row for a container that is about to go, shown
+    as installed for good. Once the removal is ``applied`` the container is
+    gone, so a registration after that is an app somebody started again by
+    hand. With one-click install off nothing carries a removal out, so a
+    request left from before holds nothing back.
+    """
+    from core.config import settings
+
+    if not settings.apps_install_enabled:
+        return False
+    intent = db.query(AppInstallIntent).filter(AppInstallIntent.id == app_id).first()
+    return intent is not None and intent.desired == "absent" and intent.status != "applied"
+
+
 @router.post("/register")
 async def register_app(
     request: AppRegisterRequest,
@@ -1221,6 +1241,11 @@ async def register_app(
     app_id = str(manifest["id"])
     row = db.query(InstalledApp).filter(InstalledApp.id == app_id).first()
     created = row is None
+    if created and _removal_under_way(db, app_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"App '{app_id}' is being removed from this server; install it again to register it",
+        )
     if created:
         row = InstalledApp(id=app_id, enabled=False, config_json={})
         db.add(row)
@@ -2451,9 +2476,9 @@ async def uninstall_app(
     # the card back to "Available to install" immediately instead of
     # showing an immortal zombie "installed" card drifting to
     # unreachable — nothing else ever deletes installed_apps rows on
-    # uninstall (the reconciler only stops the container). If the
-    # teardown fails and the app restarts, its boot-time re-register
-    # simply recreates the row.
+    # uninstall (the reconciler only stops the container). The app is
+    # still running at this point: register_app refuses it until the
+    # teardown is done (_removal_under_way), or it would put the row back.
     reg = db.query(InstalledApp).filter(InstalledApp.id == app_id).first()
     if reg is not None:
         db.delete(reg)

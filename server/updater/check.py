@@ -92,6 +92,9 @@ class Refusal:
     reason: str
     #: What the operator can do about it, one line each.
     advice: tuple[str, ...] = ()
+    #: The only thing in the way is that the site does not match a release:
+    #: ``--adopt`` (Update anyway in the app) would waive it.
+    adoptable: bool = False
 
 
 def repository(ref: str) -> str:
@@ -162,12 +165,13 @@ def decide(site: Site, candidate: Manifest) -> Plan | Refusal:
             return Refusal(REFUSED, "This site is not running a release the updater can vouch for: "
                                     + "; ".join(problems) + ".",
                            (f"To move it to {candidate.version} anyway, run the update with --adopt: "
-                            "the release's files and images replace what is there now.",))
+                            "the release's files and images replace what is there now.",),
+                           adoptable=True)
     if installed is None and not site.adopt:
         return Refusal(REFUSED, f"There is no signed record of the installed release ({site.installed_version}), "
                                 "so the updater cannot tell what it would be replacing.",
                        (f"Run the update with --adopt to treat this site as {site.installed_version} "
-                        f"and move it to {candidate.version}.",))
+                        f"and move it to {candidate.version}.",), adoptable=True)
 
     # ── Would the new release understand this database? ─────────────
     if candidate.alembic_revisions is not None and site.db_revision and site.db_revision not in candidate.alembic_revisions:

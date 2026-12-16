@@ -41,6 +41,7 @@ from core.logging_config import main_logger
 from models import SecuritySetting
 from schemas import SystemMonitoringSettings
 from services.accelerator_usage import AcceleratorUsage, fetch_text
+from services.host_hardware import describe as describe_hardware
 from services.storage_service import get_effective_recordings_base_path
 from services.system_events import latest_event_state, record_system_event
 
@@ -296,6 +297,9 @@ class SystemMonitorService:
         return {
             **base,
             "monitoring_available": psutil is not None,
+            # What the machine has, used or not (``accelerators`` lists only
+            # the device detection runs on).
+            "hardware": describe_hardware(base),
             "active_alerts": [
                 {"alert_type": k, **v}
                 for k, v in sorted(self._active_info.items())

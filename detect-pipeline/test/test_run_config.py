@@ -285,6 +285,69 @@ def test_detector_factory_rfdetr(tmp_path, monkeypatch):
     assert built["backend"] == "ort"          # family default via 'auto'
 
 
+def test_detector_factory_yolox(tmp_path, monkeypatch):
+    """DETECT_DETECTOR=yolox builds the YOLOX detector on the cvdnn default
+    (ort once providers are asked for), crops at the model's own input, and
+    takes its own confidence floor unless DETECT_CONF says otherwise."""
+    from detect_pipeline.run import _detector_factory, config_from_env
+
+    cfg = config_from_env({"DETECT_DETECTOR": "yolox",
+                           "DETECT_ONNX_MODEL": str(tmp_path / "nope.onnx")})
+    assert type(_detector_factory(cfg)()).__name__ == "StubDetector"
+
+    model = tmp_path / "yolox_tiny.onnx"
+    model.write_bytes(b"stub")
+    import detect_pipeline.yolox_detector as yd
+
+    class _Built:
+        backend_name, input_size, _backend = "cvdnn", 416, None
+
+    built = {}
+    monkeypatch.setattr(yd, "OnnxYoloxDetector",
+                        lambda **kw: built.update(kw) or _Built())
+    env = {"DETECT_DETECTOR": "yolox", "DETECT_ONNX_MODEL": str(model),
+           "DETECT_ONNX_INPUT": "416"}
+    cfg = config_from_env(env)
+    assert cfg.model_id == "yolox_tiny"
+    _detector_factory(cfg)()
+    assert built["model_path"] == str(model) and built["input_size"] == 416
+    assert built["backend"] == "cvdnn" and built["providers"] is None
+    assert built["conf_threshold"] == 0.6           # the family's own default
+
+    cfg = config_from_env({**env, "DETECT_CONF": "0.5",
+                           "DETECT_ONNX_PROVIDERS": "QNNExecutionProvider:htp"})
+    _detector_factory(cfg)()
+    assert built["conf_threshold"] == 0.5           # an explicit floor wins
+    assert built["backend"] == "ort"                # an accelerator needs ort
+    assert built["providers"] == ["QNNExecutionProvider:htp"]
+
+
+def test_yolox_with_the_default_detectors_floor_is_called_out(tmp_path, monkeypatch, caplog):
+    """.env.example ships DETECT_CONF=0.4, so a site that only switches the
+    detector keeps a floor that is too low for YOLOX: say so once at start."""
+    from detect_pipeline.run import _detector_factory, config_from_env
+
+    model = tmp_path / "yolox_tiny.onnx"
+    model.write_bytes(b"stub")
+    env = {"DETECT_DETECTOR": "yolox", "DETECT_ONNX_MODEL": str(model)}
+    with caplog.at_level("WARNING", logger="detect_pipeline.run"):
+        _detector_factory(config_from_env({**env, "DETECT_CONF": "0.4"}))
+    assert "DETECT_CONF=0.40" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="detect_pipeline.run"):
+        _detector_factory(config_from_env(env))
+    assert "DETECT_CONF" not in caplog.text
+
+
+def test_default_conf_is_per_family():
+    from detect_pipeline.run import config_from_env
+
+    assert config_from_env({}).detect_conf == 0.4
+    assert config_from_env({"DETECT_DETECTOR": "rfdetr"}).detect_conf == 0.4
+    assert config_from_env({"DETECT_DETECTOR": "yolox"}).detect_conf == 0.6
+    assert config_from_env({"DETECT_DETECTOR": "yolox", "DETECT_CONF": ""}).detect_conf == 0.6
+
+
 def test_resolve_onnx_backend_auto_and_explicit():
     from detect_pipeline.run import _resolve_onnx_backend
 

@@ -619,3 +619,50 @@ def invalidate_caches() -> None:
     """Drop cached validity after a revoke or mint, so it takes effect at once."""
     global _live_loaded_at
     _live_loaded_at = None
+
+
+# ── the OpenAPI document ──────────────────────────────────────────────────
+
+#: Extra word on a token route whose body a token may only partly use.
+TOKEN_ROUTE_NOTES: dict[tuple[str, str], str] = {
+    ("PUT", f"{_A}/cameras/{{camera_id}}"): (
+        "a token may change only "
+        + ", ".join(f"`{f}`" for f in sorted(TOKEN_CAMERA_FIELDS))
+        + " (and `is_active` where the site lets recording be paused)"),
+}
+
+_OPENAPI_METHODS = ("get", "put", "post", "delete", "patch")
+
+
+def annotate_openapi(schema: dict) -> dict:
+    """Say on every signed-in operation whether an API token can call it.
+
+    A route's own description names the permission a *person* needs; a token
+    is held to :data:`TOKEN_ROUTES` first, so without this note a token with
+    every scope still meets a 403 nothing in the reference explains (#1293).
+    Each operation that needs a sign-in, or is a token route, gets an
+    ``x-api-token`` extension (``{"allowed": bool, "permission": ...}``) and a
+    closing line in its description. Sign-in, internal-key and public routes
+    are left alone: a token is not how anyone calls them.
+    """
+    for path, item in (schema.get("paths") or {}).items():
+        for method in _OPENAPI_METHODS:
+            op = item.get(method)
+            if not isinstance(op, dict):
+                continue
+            key = (method.upper(), path)
+            permission = TOKEN_ROUTES.get(key)
+            if permission is None and not op.get("security"):
+                continue
+            if permission is None:
+                op["x-api-token"] = {"allowed": False}
+                line = ("**API tokens:** not available. Sign in as a user "
+                        "(`POST /api/v1/auth/login-json`) to call this.")
+            else:
+                op["x-api-token"] = {"allowed": True, "permission": permission}
+                line = f"**API tokens:** allowed with the `{permission}` permission"
+                note = TOKEN_ROUTE_NOTES.get(key)
+                line += f"; {note}." if note else "."
+            text = (op.get("description") or "").rstrip()
+            op["description"] = f"{text}\n\n{line}" if text else line
+    return schema

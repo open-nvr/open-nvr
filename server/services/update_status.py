@@ -86,6 +86,15 @@ def status(installed_version: str, installed_commit: str | None, *, now: datetim
         }
 
     check = _kv_last(STATE_DIR / "check.env")
+    # Refused only because the site is not on a release (a hand-moved folder,
+    # a core image that is not the release's): the check left what Update
+    # anyway (--adopt) would replace. None when the update can go in as usual.
+    if available:
+        adopt = _json(STATE_DIR / "adopt.json") if check.get("CODE") == "20" else {}
+        available["adopt"] = {
+            "reason": str(adopt.get("reason") or ""),
+            "replaces": [w for w in adopt.get("replaces") or [] if isinstance(w, str)],
+        } if adopt.get("version") == candidate["version"] else None
     message_file = STATE_DIR / "check.log"
     last_check = None
     if check:
@@ -131,7 +140,9 @@ def status(installed_version: str, installed_commit: str | None, *, now: datetim
         "last_check": last_check,
         "run": run,
         "history": history,
-        "runner": {"last_seen": seen, "running": age is not None and age < RUNNER_STALE_S},
+        "runner": {"last_seen": seen, "running": age is not None and age < RUNNER_STALE_S,
+                   # This host's runner brings an off-release site to the release by itself.
+                   "off_release": _kv_last(STATE_DIR / "runner.env").get("OFF_RELEASE") == "1"},
         "pending_request": {"to": pending.get("TO"), "requested_by": pending.get("REQUESTED_BY"),
                             "requested_at": pending.get("REQUESTED_AT")}
         if pending.get("ID") and pending.get("ID") != done else None,
@@ -139,6 +150,33 @@ def status(installed_version: str, installed_commit: str | None, *, now: datetim
         "pending_check": pending_check(),
         "apps": apps_status(),
     }
+
+
+def off_release_plan(policy: dict, installed_version: str, runner: dict) -> dict:
+    """For a site that is not on a release: will the host bring it to the
+    release by itself (the policy, and updater/policy.py's rules), and from
+    when. ``{"auto": bool, "auto_after": ISO time or None, "since": …}``."""
+    from updater import policy as pol
+
+    since = _kv_last(STATE_DIR / "off-release.env").get("SINCE")
+    out = {"auto": False, "auto_after": None, "since": since or None}
+    try:
+        import json
+
+        candidate = parse(json.loads((STATE_DIR / "candidate" / "release-manifest.json").read_text(encoding="utf-8")))
+        started = datetime.fromisoformat(since.replace("Z", "+00:00")) if since else None
+    except (OSError, ValueError, ManifestError):
+        return out
+    p = pol.Policy(mode=policy.get("mode", "auto"), auto_scope=policy.get("auto_scope", "minor"),
+                   off_release=policy.get("off_release", "auto"),
+                   off_release_days=int(policy.get("off_release_days", pol.OFF_RELEASE_DAYS)))
+    if (started is None or p.off_release != "auto" or not runner.get("off_release")
+            or not pol.auto_step_allowed(p, candidate, installed_version)[0]):
+        return out
+    out["auto"] = True
+    out["auto_after"] = pol.off_release_ready(candidate.urgent, started,
+                                              p.off_release_days).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return out
 
 
 def _json(path: Path) -> dict:
@@ -293,12 +331,14 @@ def request_check(username: str) -> str:
     return rid
 
 
-def request_update(version: str, username: str) -> str:
-    """Ask the host runner to update to *version*; returns the request id."""
+def request_update(version: str, username: str, *, adopt: bool = False) -> str:
+    """Ask the host runner to update to *version*; returns the request id.
+    *adopt*: Update anyway, on a site that does not match a release (the
+    runner passes ``--adopt``)."""
     REQUEST_DIR.mkdir(parents=True, exist_ok=True)
     rid = uuid.uuid4().hex
     tmp = REQUEST_DIR / "request.env.tmp"
-    envfile.write_kv(tmp, {"ID": rid, "ACTION": "update", "TO": version,
+    envfile.write_kv(tmp, {"ID": rid, "ACTION": "update", "TO": version, "ADOPT": "1" if adopt else "0",
                            "REQUESTED_BY": _token(username),
                            "REQUESTED_AT": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")})
     tmp.replace(REQUEST_DIR / "request.env")  # the runner never sees half a file

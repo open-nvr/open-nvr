@@ -224,7 +224,8 @@ on up to 4 cameras.
 
 - **Start the trial** on Attendly's card under Applications: *Start a 14-day
   trial*. It runs once per server; reinstalling Attendly doesn't start it
-  again.
+  again. While it still runs, a reinstalled Attendly shows *Resume trial*
+  with the days left.
 - **Updating from an earlier Attendly** starts the trial by itself, so
   attendance carries on. The 4-camera limit applies from that moment.
 - **For longer, or more cameras**, the card's *Request an extended trial*

@@ -66,6 +66,20 @@ white-label tier is purchased.
 **Contact:** open a "Commercial license" issue on GitHub or email the
 maintainers (see repository profile).
 
+## Third-party model weights
+
+Model weights keep their own authors' licences. The OpenNVR licences, AGPL
+or Commercial, cover OpenNVR's code and cannot change them.
+
+- **The default detector (YOLO26n)** uses weights from Ultralytics under
+  AGPL-3.0. A deployment that cannot meet the AGPL for those weights needs a
+  licence from Ultralytics, or a different detector.
+- **The YOLOX detector** (`DETECT_DETECTOR=yolox`) uses weights from Megvii
+  under Apache-2.0, which allows closed and commercial use. Builds for the
+  Qualcomm QCS8275 are in `detect-pipeline/models`; see its README.
+
+Commercial License deployments should run the YOLOX detector.
+
 ## Contributor License Agreement (CLA)
 
 Dual licensing requires that the project can license every contributed
