@@ -477,7 +477,9 @@ within half a minute, the choice is made without a count.
 **Checked before use.** The catalogue lists the SHA-256 of each file of a
 compiled model. Before a profile uses one, the files are checked against
 it, so a half-finished checkout, a file replaced by hand or models from
-another release are caught before the detector starts. `auto` passes over
+another release are caught before the detector starts. Where both the
+weights volume and the checkout hold a copy, the one that passes is used.
+`auto` passes over
 such a model and logs why. A profile named outright keeps it, logs an error
 with the reason, and lets the detector try. A build of your own belongs
 under `DETECT_PROFILE=manual`. The stock YOLO26n file is not checked,

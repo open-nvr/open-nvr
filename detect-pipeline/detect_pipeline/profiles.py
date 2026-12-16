@@ -43,8 +43,9 @@ this file with measured numbers behind it; ``models/README.md`` has them.
 Model files are looked up in two places, in this order: ``DETECT_WEIGHTS_DIR``
 (default ``/app/model_weights``, the weights volume) and ``DETECT_MODELS_DIR``
 (default ``/app/models``, where the Qualcomm overlay mounts the repository's
-``detect-pipeline/models`` read-only). The volume comes first so a file an
-operator put there wins over the one that came with the checkout.
+``detect-pipeline/models`` read-only). Of two copies, the one whose files
+pass the checksums below is used; a copy in the volume that does not pass
+never hides a good one from the checkout.
 
 ``auto`` skips an entry whose file is missing, that was compiled for
 another chip than this one (``/sys/devices/soc0/machine``), or whose files
@@ -261,19 +262,26 @@ def wrong_chip(entry: CatalogueEntry, soc: str) -> bool:
     return bool(entry.soc and soc and entry.soc.upper() != soc.upper())
 
 
-def _path(entry: CatalogueEntry, env: Mapping[str, str], exists=os.path.exists) -> str:
-    """Where the entry's file is: the first search directory that has it,
-    or its place in the weights directory when none does (so the "not found"
-    message names the place an operator would put it)."""
+def _locate(entry: CatalogueEntry, env: Mapping[str, str], exists, check
+            ) -> tuple[str, str | None]:
+    """``(path, problem)`` for the entry: the first copy that passes its
+    checksums, else the first copy there is with what is wrong with it,
+    else the place an operator would put it (problem None; the caller sees
+    that it does not exist)."""
     dirs = [
         (env.get("DETECT_WEIGHTS_DIR") or DEFAULT_WEIGHTS_DIR).strip(),
         (env.get("DETECT_MODELS_DIR") or DEFAULT_MODELS_DIR).strip(),
     ]
-    for d in dirs:
+    first: tuple[str, str | None] | None = None
+    for d in dict.fromkeys(dirs):
         candidate = os.path.join(d, entry.file)
-        if exists(candidate):
-            return candidate
-    return os.path.join(dirs[0], entry.file)
+        if not exists(candidate):
+            continue
+        problem = integrity(entry, candidate, check) if check else None
+        if problem is None:
+            return candidate, None
+        first = first or (candidate, problem)
+    return first or (os.path.join(dirs[0], entry.file), None)
 
 
 _digest_cache: dict[tuple[str, int, int], str] = {}
@@ -320,11 +328,14 @@ def integrity(entry: CatalogueEntry, path: str, digest=sha256_file) -> str | Non
 
 
 def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
-            cameras: int | None = None, digest=None) -> CatalogueEntry | None:
+            cameras: int | None = None, digest=None, *, say: bool = True,
+            ) -> CatalogueEntry | None:
     """The catalogue entry the profile in effect selects, or None for manual.
 
     ``cameras`` is the number of cameras analysed, for ``auto``; None when
-    it is not known, which selects as if every entry held them."""
+    it is not known, which selects as if every entry held them. ``say``
+    logs the entries ``auto`` passed over; a caller that asks often (the
+    fleet advisor, a settings page) turns it off."""
     profile, _implicit = selected_profile(env)
     if not profile:
         return None
@@ -340,12 +351,10 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
         if wrong_chip(entry, soc):
             passed_over[i] = f"{entry.summary} is compiled for {entry.soc} and this chip is {soc}"
             continue
-        path = _path(entry, env, exists)
+        path, problem = _locate(entry, env, exists, _digest_for(exists, digest))
         if not exists(path):
             passed_over[i] = f"{entry.summary} is not installed ({path} missing)"
             continue
-        check = _digest_for(exists, digest)
-        problem = integrity(entry, path, check) if check else None
         if problem:
             passed_over[i] = f"{entry.summary}: {problem}"
             continue
@@ -354,7 +363,7 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
     # Nothing present: fail on the last, visibly. Only the entries that
     # ranked above the chosen one are worth a line.
     for i in ids[: ids.index(chosen.id)]:
-        if i in passed_over:
+        if say and i in passed_over:
             log.info("detector profile auto (%s): %s; trying the next", hardware, passed_over[i])
     return chosen
 
@@ -406,7 +415,7 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
     # A named profile is not swapped for another, so say loudly why it is
     # about to fail: the detector's own message for a missing file is a
     # warning that does not mention the profile.
-    path = _path(entry, env, exists)
+    path, problem = _locate(entry, env, exists, _digest_for(exists, digest))
     if not exists(path):
         log.error(
             "DETECT_PROFILE=%s needs %s, which is not installed: no %s under %s or %s. "
@@ -422,8 +431,6 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
             profile, entry.summary, entry.soc, soc,
         )
     else:
-        check = _digest_for(exists, digest)
-        problem = integrity(entry, path, check) if check else None
         if problem:
             # Not swapped for another model (a named profile never is), but
             # said: it may fail to load, and its numbers are not these files'.
@@ -495,7 +502,7 @@ class FleetAdvisor:
 
     def wanted(self, cameras: int) -> CatalogueEntry | None:
         """The entry ``auto`` would select for ``cameras`` now."""
-        return resolve(self._env, self._exists, self._soc, cameras, self._digest)
+        return resolve(self._env, self._exists, self._soc, cameras, self._digest, say=False)
 
     def __call__(self, cameras: int) -> None:
         if self._running is None or cameras <= 0:
@@ -525,18 +532,15 @@ def describe(env: Mapping[str, str], exists=os.path.exists, soc: str | None = No
     soc = read_soc() if soc is None else soc
     hardware = hardware_of(env)
     profile, implicit = selected_profile(env)
-    chosen = resolve(env, exists, soc, cameras, digest)
+    chosen = resolve(env, exists, soc, cameras, digest, say=False)
     check = _digest_for(exists, digest)
     entries = []
     for i in dict.fromkeys(x for ids in PROFILES[hardware].values() for x in ids):
         e = CATALOGUE[i]
-        path = _path(e, env, exists)
+        path, problem = _locate(e, env, exists, check)
         installed = bool(exists(path))
-        problem = None
         if wrong_chip(e, soc):
             problem = f"compiled for {e.soc}; this chip is {soc}"
-        elif installed and check:
-            problem = integrity(e, path, check)
         m = e.measured
         entries.append({
             "id": e.id, "summary": e.summary, "licence": e.licence, "family": e.family,

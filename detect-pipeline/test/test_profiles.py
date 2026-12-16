@@ -357,7 +357,8 @@ def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
         assert integrity(e, path) is None, e.id
         # and they agree with the SHA256SUMS file kept beside the models
         folder = os.path.dirname(os.path.dirname(path))
-        sums = dict(reversed(line.split()) for line in open(os.path.join(folder, "SHA256SUMS")))
+        with open(os.path.join(folder, "SHA256SUMS")) as f:
+            sums = dict(reversed(line.split()) for line in f)
         variant = os.path.basename(os.path.dirname(path))
         for name, want in e.checksums:
             assert sums[f"{variant}/{name}"] == want == sha256_file(os.path.join(os.path.dirname(path), name))
@@ -434,3 +435,33 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
     assert cpu["profile"] == "manual" and cpu["selected"] is None
     assert [e["id"] for e in cpu["entries"]] == ["yolo26n", "yolox-tiny"]
+
+
+def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
+    import shutil
+
+    volume = tmp_path / "volume"
+    shutil.copytree(os.path.join(REPO_MODELS, "yolox-m-qcs8275"), volume / "yolox-m-qcs8275")
+    with open(volume / "yolox-m-qcs8275" / "w8a8" / "model.bin", "ab") as f:
+        f.write(b"x")
+    env = dict(DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(volume), **QC)
+    for profile in ("auto", "accurate"):
+        with caplog.at_level(logging.ERROR):
+            out = apply_profile(dict(env, DETECT_PROFILE=profile), soc="QCS8275", cameras=2)
+        assert out["DETECT_ONNX_MODEL"] == os.path.join(REPO_MODELS, "yolox-m-qcs8275/w8a8/model.onnx")
+    assert caplog.text == ""
+    # and a good copy in the volume is still the one used
+    good = tmp_path / "good"
+    shutil.copytree(os.path.join(REPO_MODELS, "yolox-m-qcs8275"), good / "yolox-m-qcs8275")
+    out = apply_profile(dict(env, DETECT_PROFILE="accurate", DETECT_WEIGHTS_DIR=str(good)), soc="QCS8275")
+    assert out["DETECT_ONNX_MODEL"].startswith(str(good))
+
+
+def test_describing_and_advising_write_no_log_lines(tmp_path, caplog):
+    from detect_pipeline.profiles import FleetAdvisor, describe
+
+    env = dict(AUTO, DETECT_MODELS_DIR=str(tmp_path / "empty"), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    with caplog.at_level(logging.INFO):
+        describe(env, soc="QCS8275", cameras=3)
+        FleetAdvisor(env, CATALOGUE["yolo26n"], soc="QCS8275").wanted(3)
+    assert caplog.text == ""
