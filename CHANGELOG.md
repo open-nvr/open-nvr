@@ -8,6 +8,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The YOLOX detector decodes a two-output head directly.** It used to
+  rebuild one large array from the two outputs and scan all of it; it now
+  reads the scores as the model lays them out and decodes boxes only for
+  the cells above the confidence floor. The detections are the same.
+  Measured on a Ventuno Q: 0.3 ms a crop against 2.6 ms, and with simulated
+  busy cameras at 4 fps the board held full rate with 16 cameras on YOLOX-m
+  and 20 on YOLOX-s, where both had started dropping frames between 12 and
+  16.
+
 - **Attendly recognises faces with SFace, not InsightFace.** The
   `attendly` profile now starts `sface-attendly-adapter` (KAI-C name
   `sface_attendly`): YuNet and SFace from the OpenCV Zoo, which may be
