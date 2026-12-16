@@ -62,6 +62,11 @@ does not fall back to the CPU. Compile again with the recipe below.
 The float and quantised-but-uncompiled models are not kept here; the two
 scripts reproduce them.
 
+The checksums in `SHA256SUMS` are also in the detector's catalogue
+(`detect_pipeline/profiles.py`), which checks the files before a profile
+uses them. A new build therefore needs both updated, and a test fails
+until they agree.
+
 ## Measured
 
 Labels: 570 objects (445 people, 125 vehicles) on 125 frames of three clips,
