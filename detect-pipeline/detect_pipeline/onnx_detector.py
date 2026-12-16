@@ -466,6 +466,30 @@ def _ort_session_options(ort):
     return opts
 
 
+#: A precompiled model is a few hundred bytes of ONNX naming a ``.bin`` beside
+#: it. Anything this large is a real graph and is not read to find out.
+_PRECOMPILED_MAX_BYTES = 1 << 20
+
+
+def is_precompiled_context_model(model_path: str) -> bool:
+    """True when ``model_path`` is itself an EP-context model: a graph a
+    vendor toolchain already compiled for one accelerator (Qualcomm AI Hub's
+    ``precompiled_qnn_onnx`` target writes a small ``model.onnx`` holding one
+    ``EPContext`` node and the compiled ``model.bin`` next to it).
+
+    Such a file can only be loaded by its provider. It cannot be compiled
+    again (there is no graph in it) and it cannot run on CPU."""
+    import os as _os
+
+    try:
+        if _os.path.getsize(model_path) > _PRECOMPILED_MAX_BYTES:
+            return False
+        with open(model_path, "rb") as fh:
+            return b"EPContext" in fh.read()
+    except OSError:
+        return False
+
+
 def _build_plugin_session(ort, opts, model_path: str, provider: str):
     """Build a session whose graph a plugin provider compiles, through the
     provider's compiled-graph cache. Returns ``(session, compiled)``.
@@ -482,6 +506,13 @@ def _build_plugin_session(ort, opts, model_path: str, provider: str):
     import os as _os
     import threading
 
+    if is_precompiled_context_model(model_path):
+        # Already compiled, somewhere else, for this accelerator: load it as
+        # it is. Asking the runtime to dump a context for it (below) fails,
+        # because there is no graph left to compile.
+        sess = ort.InferenceSession(model_path, sess_options=opts)
+        log.info("%s: loaded the precompiled graph %s", provider, model_path)
+        return sess, True
     ctx = plugin_context_path(model_path, provider)
     if _os.path.exists(ctx):
         try:
@@ -600,6 +631,17 @@ class OrtBackend:
                 )
                 provs = [_CPU_EP]
                 self._plugin_compiled = None
+                if is_precompiled_context_model(model_path):
+                    # No CPU to fall back to: the file holds a graph compiled
+                    # for one accelerator and nothing else. Say that, instead
+                    # of ORT's "EPContext node ... not compatible".
+                    raise RuntimeError(
+                        f"{model_path} is a model precompiled for "
+                        f"{describe_providers(asked[:1]) or 'an accelerator'} and "
+                        f"that provider did not start ({self.fallback_error}). A "
+                        "precompiled model cannot run on CPU: it is tied to the "
+                        "chip and the vendor runtime version it was compiled for."
+                    ) from exc
                 self._sess = ort.InferenceSession(
                     model_path, sess_options=_ort_session_options(ort), providers=provs
                 )

@@ -34,6 +34,28 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `GET /system/resources` carries it as `hardware`.
 - **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
   beside InsightFace.
+- **YOLOX as a selectable Tier-0 detector (`DETECT_DETECTOR=yolox`), off by
+  default.** YOLOX is Apache-2.0 for code and COCO weights. The detector
+  reads the official ONNX exports, runs on cv2.dnn and on ONNX Runtime
+  (OpenVINO, QNN), and takes its own confidence floor of 0.6 when
+  `DETECT_CONF` is empty, because it scores differently from the default
+  detector. Weights are not shipped; `detect-pipeline/README.md` has the
+  download line, the settings and the measurements. `bench` takes
+  `--detector yolox`, and `evalcmp` takes the `yolox` family and a per-model
+  confidence floor.
+- **YOLOX for the Qualcomm NPU.** The `yolox` detector reads a two-output
+  head (boxes and scores apart), which is what lets an 8-bit model keep its
+  accuracy, and the `ort` backend loads a model precompiled for one chip as
+  it is, without compiling on first start. Such a model that cannot run on
+  its accelerator now fails with a message saying so; it does not fall back
+  to the CPU. `detect-pipeline/models` holds YOLOX-m and YOLOX-s builds for
+  the QCS8275 (Arduino Ventuno Q), not included in the image, with two
+  scripts that reproduce them. Measured there against the default detector
+  at the same number of false alarms: YOLOX-m finds 72 % of labelled people
+  against 64 % and as many vehicles, in the same NPU time (6.5–7.0 ms per
+  crop against 7.5 ms); YOLOX-s takes 4.1–4.7 ms. An unknown
+  `DETECT_DETECTOR` value now logs an error; it used to run the stub
+  detector without a word.
 ### Fixed
 
 - **A removed app or plugin no longer comes back as installed.** Removing
