@@ -96,7 +96,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   2026-12-14). After a stream drop the reader now asks for the size again,
   and a changed size ends it, so the worker is rebuilt for the new size on
   the next reconcile tick. A camera whose size comes from the camera
-  listing is not asked.
+  listing is not asked. The question waits 3 seconds at most, so a camera
+  that is switched off is retried about as often as before.
 
 - **A camera that stays connected but stops sending video is reconnected
   (#1279).** After packet loss a camera can keep its connection open and send

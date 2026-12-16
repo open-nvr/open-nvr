@@ -1245,3 +1245,19 @@ def test_a_camera_held_awake_never_idles_and_a_lease_change_restarts_it():
     assert normal._make_adaptive() is not None
     assert (WorkerManager._baked(_spec("cam9", stay_active=True))
             != WorkerManager._baked(_spec("cam9")))
+
+
+def test_the_size_question_after_a_drop_waits_three_seconds_not_ten(monkeypatch):
+    """Asked before every respawn while a camera is away, so it must not
+    double the retry time the way the stream's own timeout did."""
+    import detect_pipeline.service as svc
+    seen = {}
+
+    def probe(url, **kw):
+        seen.update(kw)
+        return (1280, 720, 15.0)
+
+    monkeypatch.setattr(svc, "probe_stream", probe)
+    worker = CameraWorker(CameraSpec("cam-t", "t", "rtsp://m/cam-t?jwt=a"), _FakeSink())
+    assert worker._probe_size("rtsp://m/cam-t?jwt=a") == (1280, 720)
+    assert seen == {"timeout": 6.0, "rtsp_timeout_s": 3.0}
