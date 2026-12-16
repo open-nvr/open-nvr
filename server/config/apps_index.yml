@@ -378,14 +378,10 @@
   summary: Checks that the guard wands every person entering — left arm, right arm, front, back — flags what the scanner finds, and keeps every screening for review on its Entry Screening page (opens in a new tab, OpenNVR login).
   category: safety
   version: "1.6.0"
-  # Not released yet: this is the build of the private repository's main
-  # branch, pinned by its digest, so the one-click installer checks the
-  # signature of exactly this image. At its first release the tag becomes
-  # the version and the entry gains `updates: registry` and `signing`, as
-  # Attendly's has. The package is guard-scan-pro: guard-scan-compliance
-  # holds the earlier open-source example's images.
-  image: ghcr.io/open-nvr/guard-scan-pro:main
-  image_digest: sha256:bd0045e7bb35d436bc756b062f61bbf6f07a517e900efd6823822e6839644adf
+  # The package is guard-scan-pro: guard-scan-compliance holds the earlier
+  # open-source example's images.
+  image: ghcr.io/open-nvr/guard-scan-pro:1.6.0
+  image_digest: sha256:89311f2b35fd955a667bdff4af0e150c6cd281d0c1d470c204a8b7a56eadb7cf
   # First-party, closed source (docs/APP_LISTING_TERMS.md §1), like
   # attendly: no build_context and no source — the image is built and
   # signed by OpenNVR's CI in a private open-nvr repository.
@@ -397,6 +393,13 @@
   price_note: 14-day trial built in; a licence per server
   entitlement: license_key
   trial_request_url: https://opennvr.org/trial
+  # Released by that repository on its own tag, guard-scan-compliance-vX.Y.Z:
+  # each release reaches every site through the update runner, with no
+  # change to this file (docs/design/app-updates-from-registry.md).
+  updates: registry
+  signing:
+    identity: '^https://github\.com/open-nvr/opennvr-pro-apps/\.github/workflows/publish-images\.yml@refs/tags/guard-scan-compliance-v[0-9]+\.[0-9]+\.[0-9]+$'
+    revocations_identity: '^https://github\.com/open-nvr/opennvr-pro-apps/\.github/workflows/revocations\.yml@refs/heads/main$'
   requires_tasks: [pose_estimation]
   # Provisioned with the app and refcounted on uninstall (RFC-0002
   # decision 7). yolo-pose is not part of the standard stack.
@@ -420,7 +423,7 @@
       services:
         guard-scan-compliance:
           profiles: [apps]
-          image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-ghcr.io/open-nvr/guard-scan-pro:main}
+          image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-ghcr.io/open-nvr/guard-scan-pro:1.6.0}
           restart: unless-stopped
           environment:
             - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}

@@ -2484,10 +2484,11 @@ services:
 
   guard-scan-compliance:
     profiles: [apps, guard-scan-compliance]
-    # No build: section: there is no source here to build. The default is
-    # only where a site starts; GUARD_SCAN_COMPLIANCE_IMAGE in .env pins
-    # another image.
-    image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-ghcr.io/open-nvr/guard-scan-pro:main}
+    # No build: section: there is no source here to build. The version is
+    # only where a site starts: the app releases on its own, and the update
+    # runner moves a site on by writing
+    # GUARD_SCAN_COMPLIANCE_IMAGE=<image>@<digest> into .env.
+    image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-ghcr.io/open-nvr/guard-scan-pro:1.6.0}
     pull_policy: missing
     container_name: opennvr_guard_scan_compliance
     logging: *svc-logs

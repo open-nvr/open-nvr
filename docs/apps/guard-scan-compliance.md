@@ -79,7 +79,7 @@ still serves them. On the old release:
    ```yaml
    services:
      guard-scan-compliance:
-       image: ghcr.io/open-nvr/guard-scan-pro:main
+       image: ghcr.io/open-nvr/guard-scan-pro:1.6.0
        pull_policy: missing
        command: ["--config", "/app/config.docker.yml"]
        volumes:
@@ -105,6 +105,19 @@ still serves them. On the old release:
 It asks for the password, and for the authenticator code when the account
 has one. Then delete the extra file and upgrade OpenNVR; the copied screenings stay on the volume. OpenNVR's `guard_screenings` table is left
 in place and is no longer written.
+
+## Updates
+
+The app is released on its own, not with OpenNVR. A site checks for a new
+release every few hours and installs it the same way it installs OpenNVR
+releases: by itself in the maintenance window when updates are automatic
+(the default). Only a release signed by the app's own release workflow is
+installed.
+
+```
+./start.sh update --apps                                 # what is available
+./start.sh update --apps --app guard-scan-compliance     # install it (.\start.ps1 on Windows)
+```
 
 ## Licence and trial
 
