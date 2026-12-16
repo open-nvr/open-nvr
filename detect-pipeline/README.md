@@ -474,6 +474,19 @@ added or removed across a line, the log names the model `auto` would now
 run and a restart of the detector makes the change. If core does not answer
 within half a minute, the choice is made without a count.
 
+**Checked before use.** The catalogue lists the SHA-256 of each file of a
+compiled model. Before a profile uses one, the files are checked against
+it, so a half-finished checkout, a file replaced by hand or models from
+another release are caught before the detector starts. Where both the
+weights volume and the checkout hold a copy, the one that passes is used.
+`auto` passes over
+such a model and logs why. A profile named outright keeps it, logs an error
+with the reason, and lets the detector try. A build of your own belongs
+under `DETECT_PROFILE=manual`. The stock YOLO26n file is not checked,
+because operators re-export it. The catalogue also carries each model's
+measured numbers (people and vehicles found, false alarms, time per crop)
+for the settings page to show.
+
 **The Qualcomm default.** With `DETECT_PROFILE` empty, a Qualcomm image runs
 `auto`. It steps aside for a choice made by hand: with `DETECT_DETECTOR`,
 the model file, its input size, the backend or the provider set to anything

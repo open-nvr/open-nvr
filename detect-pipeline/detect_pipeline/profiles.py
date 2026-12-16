@@ -43,18 +43,28 @@ this file with measured numbers behind it; ``models/README.md`` has them.
 Model files are looked up in two places, in this order: ``DETECT_WEIGHTS_DIR``
 (default ``/app/model_weights``, the weights volume) and ``DETECT_MODELS_DIR``
 (default ``/app/models``, where the Qualcomm overlay mounts the repository's
-``detect-pipeline/models`` read-only). The volume comes first so a file an
-operator put there wins over the one that came with the checkout.
+``detect-pipeline/models`` read-only). Of two copies, the one whose files
+pass the checksums below is used; a copy in the volume that does not pass
+never hides a good one from the checkout.
 
-``auto`` skips an entry whose file is missing, or that was compiled for
-another chip than this one (``/sys/devices/soc0/machine``), and says so,
-ending at ``classic``. A profile named outright is not second-
+``auto`` skips an entry whose file is missing, that was compiled for
+another chip than this one (``/sys/devices/soc0/machine``), or whose files
+are not the build this version was measured with (``checksums``), and says
+so, ending at ``classic``.
+
+Checksums. A compiled entry lists the SHA-256 of each of its files. The
+catalogue is in the image and the files come with the checkout, so the
+check is that the two belong together: a half-finished checkout, a file
+replaced by hand, or models from another release are caught before the
+detector starts, with the reason in the log. An entry without checksums
+(the stock model, which operators re-export) is not checked. A profile named outright is not second-
 guessed: if its file is missing the detector fails the usual way (stub, and
 the health check reports it), because quietly running a different model
 than the one asked for is the failure this module exists to prevent.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from collections.abc import Mapping
@@ -72,6 +82,26 @@ DEFAULT_PROFILE: dict[str, str] = {"qualcomm": "auto"}
 
 
 @dataclass(frozen=True)
+class Measured:
+    """What an entry scored, for a person choosing between entries.
+
+    Found = share of the labelled objects detected at IoU 0.5 through this
+    pipeline (motion crops, 2 fps) on our label set: 445 people and 125
+    vehicles on 125 frames of three clips. ``models/README.md`` has the
+    method and the full table.
+    """
+
+    people_found: int                # percent
+    vehicles_found: int              # percent
+    false_alarms: int                # on the 125 frames
+    ms_per_crop: tuple[float, float]  # lowest and highest seen, on ``timed_on``
+    timed_on: str
+
+
+QCS8275_NPU = "Ventuno Q (QCS8275 NPU, shared with a running stack)"
+
+
+@dataclass(frozen=True)
 class CatalogueEntry:
     """Everything needed to run one model correctly."""
 
@@ -86,6 +116,9 @@ class CatalogueEntry:
     providers: str | None = None    # DETECT_ONNX_PROVIDERS; None = leave as configured
     soc: str | None = None          # the one chip a precompiled build runs on
     max_cameras: int | None = None  # busy cameras it was measured to hold; None = not measured
+    measured: Measured | None = None
+    # (file name beside ``file``, SHA-256): the build the numbers belong to.
+    checksums: tuple[tuple[str, str], ...] = ()
 
 
 CATALOGUE: dict[str, CatalogueEntry] = {
@@ -96,6 +129,7 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             summary="YOLO26n",
             licence="AGPL-3.0 (Ultralytics)",
             family="onnx", file="yolo26n.onnx", input=640, conf=0.4,
+            measured=Measured(64, 58, 4, (7.5, 7.5), QCS8275_NPU),
         ),
         CatalogueEntry(
             id="yolox-tiny",
@@ -111,6 +145,11 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
             # Held 16 on a Ventuno Q, 3.26 of 4 fps at 20: 12 leaves a margin.
             max_cameras=12,
+            measured=Measured(72, 59, 4, (6.5, 7.0), QCS8275_NPU),
+            checksums=(
+                ("model.onnx", "b237a4ce50f4203cf96755b3148dbffc76f4280ef26ede885c81d24e8d6909e1"),
+                ("model.bin", "c9653729ecd0d89c902fb6cde0eb0e8448d898160e5c4f27b0d04ab15552f141"),
+            ),
         ),
         CatalogueEntry(
             id="yolox-s-qcs8275-w8a8",
@@ -120,6 +159,11 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
             # Held 20 on a Ventuno Q, the most that was tried.
             max_cameras=20,
+            measured=Measured(67, 50, 2, (4.1, 4.7), QCS8275_NPU),
+            checksums=(
+                ("model.onnx", "b237a4ce50f4203cf96755b3148dbffc76f4280ef26ede885c81d24e8d6909e1"),
+                ("model.bin", "4d89f134df0ed3b1a50fdd4f684b4563ac18e1717c8424c7a35669a661b7294a"),
+            ),
         ),
     )
 }
@@ -218,27 +262,80 @@ def wrong_chip(entry: CatalogueEntry, soc: str) -> bool:
     return bool(entry.soc and soc and entry.soc.upper() != soc.upper())
 
 
-def _path(entry: CatalogueEntry, env: Mapping[str, str], exists=os.path.exists) -> str:
-    """Where the entry's file is: the first search directory that has it,
-    or its place in the weights directory when none does (so the "not found"
-    message names the place an operator would put it)."""
+def _locate(entry: CatalogueEntry, env: Mapping[str, str], exists, check
+            ) -> tuple[str, str | None]:
+    """``(path, problem)`` for the entry: the first copy that passes its
+    checksums, else the first copy there is with what is wrong with it,
+    else the place an operator would put it (problem None; the caller sees
+    that it does not exist)."""
     dirs = [
         (env.get("DETECT_WEIGHTS_DIR") or DEFAULT_WEIGHTS_DIR).strip(),
         (env.get("DETECT_MODELS_DIR") or DEFAULT_MODELS_DIR).strip(),
     ]
-    for d in dirs:
+    first: tuple[str, str | None] | None = None
+    for d in dict.fromkeys(dirs):
         candidate = os.path.join(d, entry.file)
-        if exists(candidate):
-            return candidate
-    return os.path.join(dirs[0], entry.file)
+        if not exists(candidate):
+            continue
+        problem = integrity(entry, candidate, check) if check else None
+        if problem is None:
+            return candidate, None
+        first = first or (candidate, problem)
+    return first or (os.path.join(dirs[0], entry.file), None)
+
+
+_digest_cache: dict[tuple[str, int, int], str] = {}
+
+
+def sha256_file(path: str) -> str:
+    """SHA-256 of a file, remembered until the file changes (the selection
+    is worked out more than once in a run, and a model is tens of MB)."""
+    st = os.stat(path)
+    key = (path, st.st_size, st.st_mtime_ns)
+    known = _digest_cache.get(key)
+    if known is None:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        known = _digest_cache[key] = h.hexdigest()
+    return known
+
+
+def _digest_for(exists, digest):
+    """The digest to check with. A caller that brings its own view of the
+    filesystem (a test, a dry run) gets no hashing unless it brings a
+    digest too: there is nothing real to read."""
+    if digest is not None:
+        return digest
+    return sha256_file if exists is os.path.exists else None
+
+
+def integrity(entry: CatalogueEntry, path: str, digest=sha256_file) -> str | None:
+    """Why the files at ``path`` are not the build this entry was measured
+    with, or None when they are (or the entry lists no checksums)."""
+    folder = os.path.dirname(path)
+    for name, want in entry.checksums:
+        target = os.path.join(folder, name)
+        try:
+            got = digest(target)
+        except OSError:
+            return f"{target} is missing or unreadable"
+        if got != want:
+            return (f"{target} is not the build this version was measured with "
+                    f"(sha256 {got[:12]}…, expected {want[:12]}…)")
+    return None
 
 
 def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
-            cameras: int | None = None) -> CatalogueEntry | None:
+            cameras: int | None = None, digest=None, *, say: bool = True,
+            ) -> CatalogueEntry | None:
     """The catalogue entry the profile in effect selects, or None for manual.
 
     ``cameras`` is the number of cameras analysed, for ``auto``; None when
-    it is not known, which selects as if every entry held them."""
+    it is not known, which selects as if every entry held them. ``say``
+    logs the entries ``auto`` passed over; a caller that asks often (the
+    fleet advisor, a settings page) turns it off."""
     profile, _implicit = selected_profile(env)
     if not profile:
         return None
@@ -254,16 +351,19 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
         if wrong_chip(entry, soc):
             passed_over[i] = f"{entry.summary} is compiled for {entry.soc} and this chip is {soc}"
             continue
-        path = _path(entry, env, exists)
+        path, problem = _locate(entry, env, exists, _digest_for(exists, digest))
         if not exists(path):
             passed_over[i] = f"{entry.summary} is not installed ({path} missing)"
+            continue
+        if problem:
+            passed_over[i] = f"{entry.summary}: {problem}"
             continue
         usable.append(entry)
     chosen = _for_fleet(usable, cameras) if usable else CATALOGUE[ids[-1]]
     # Nothing present: fail on the last, visibly. Only the entries that
     # ranked above the chosen one are worth a line.
     for i in ids[: ids.index(chosen.id)]:
-        if i in passed_over:
+        if say and i in passed_over:
             log.info("detector profile auto (%s): %s; trying the next", hardware, passed_over[i])
     return chosen
 
@@ -284,7 +384,7 @@ def _for_fleet(usable: list[CatalogueEntry], cameras: int | None) -> CatalogueEn
 
 
 def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
-                  cameras: int | None = None) -> dict[str, str]:
+                  cameras: int | None = None, digest=None) -> dict[str, str]:
     """``env`` with the detector settings of the selected profile written in.
 
     Returns a copy; the input is never changed. With no profile the copy is
@@ -298,7 +398,7 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
     if not profile:
         return out
     soc = read_soc() if soc is None else soc
-    entry = resolve(env, exists, soc, cameras)
+    entry = resolve(env, exists, soc, cameras, digest)
     if entry is None:
         return out
     if implicit and entry.id == STOCK_ID:
@@ -315,7 +415,7 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
     # A named profile is not swapped for another, so say loudly why it is
     # about to fail: the detector's own message for a missing file is a
     # warning that does not mention the profile.
-    path = _path(entry, env, exists)
+    path, problem = _locate(entry, env, exists, _digest_for(exists, digest))
     if not exists(path):
         log.error(
             "DETECT_PROFILE=%s needs %s, which is not installed: no %s under %s or %s. "
@@ -330,6 +430,16 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
             "not load and DETECTION WILL BE OFF. Use DETECT_PROFILE=classic here.",
             profile, entry.summary, entry.soc, soc,
         )
+    else:
+        if problem:
+            # Not swapped for another model (a named profile never is), but
+            # said: it may fail to load, and its numbers are not these files'.
+            log.error(
+                "DETECT_PROFILE=%s: %s. The detector will try to load it; if this is a "
+                "half-finished checkout, run `git checkout -- detect-pipeline/models`. "
+                "For a build of your own use DETECT_PROFILE=manual.",
+                profile, problem,
+            )
     wanted = {
         "DETECT_DETECTOR": entry.family,
         "DETECT_ONNX_MODEL": path,
@@ -382,16 +492,17 @@ class FleetAdvisor:
     """
 
     def __init__(self, env: Mapping[str, str], running: CatalogueEntry | None,
-                 exists=os.path.exists, soc: str | None = None) -> None:
+                 exists=os.path.exists, soc: str | None = None, digest=None) -> None:
         self._env = dict(env)
         self._running = running
         self._exists = exists
+        self._digest = digest
         self._soc = read_soc() if soc is None else soc
         self._told: str | None = running.id if running else None
 
     def wanted(self, cameras: int) -> CatalogueEntry | None:
         """The entry ``auto`` would select for ``cameras`` now."""
-        return resolve(self._env, self._exists, self._soc, cameras)
+        return resolve(self._env, self._exists, self._soc, cameras, self._digest, say=False)
 
     def __call__(self, cameras: int) -> None:
         if self._running is None or cameras <= 0:
@@ -410,3 +521,44 @@ class FleetAdvisor:
             "detector (opennvr_detect_pipeline) to switch.",
             cameras, wanted.summary, self._running.summary,
         )
+
+
+def describe(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
+             cameras: int | None = None, digest=None) -> dict:
+    """The catalogue as this box sees it, as plain data: what a settings
+    page needs to show the choice (which profile is in effect, what each
+    profile would run here, and each entry's numbers, licence and state).
+    """
+    soc = read_soc() if soc is None else soc
+    hardware = hardware_of(env)
+    profile, implicit = selected_profile(env)
+    chosen = resolve(env, exists, soc, cameras, digest, say=False)
+    check = _digest_for(exists, digest)
+    entries = []
+    for i in dict.fromkeys(x for ids in PROFILES[hardware].values() for x in ids):
+        e = CATALOGUE[i]
+        path, problem = _locate(e, env, exists, check)
+        installed = bool(exists(path))
+        if wrong_chip(e, soc):
+            problem = f"compiled for {e.soc}; this chip is {soc}"
+        m = e.measured
+        entries.append({
+            "id": e.id, "summary": e.summary, "licence": e.licence, "family": e.family,
+            "input": e.input, "conf": e.conf, "chip": e.soc, "max_cameras": e.max_cameras,
+            "installed": installed,
+            # None = nothing to check it against (no checksums listed).
+            "verified": (problem is None) if (installed and e.checksums and check) else None,
+            "problem": problem,
+            "measured": None if m is None else {
+                "people_found_pct": m.people_found, "vehicles_found_pct": m.vehicles_found,
+                "false_alarms": m.false_alarms, "ms_per_crop": list(m.ms_per_crop),
+                "timed_on": m.timed_on,
+            },
+        })
+    return {
+        "hardware": hardware, "chip": soc or None, "cameras": cameras,
+        "profile": profile or "manual", "implicit": implicit,
+        "selected": chosen.id if chosen else None,
+        "profiles": {name: list(ids) for name, ids in PROFILES[hardware].items()},
+        "entries": entries,
+    }

@@ -15,6 +15,9 @@ from detect_pipeline.profiles import (
 )
 from detect_pipeline.run import config_from_env
 
+import os
+
+REPO_MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
 QC = {"OPENNVR_ACCEL_FLAVOUR": "qualcomm"}
 everything = lambda _p: True       # noqa: E731
 nothing = lambda _p: False         # noqa: E731
@@ -311,10 +314,8 @@ def test_counting_cameras_retries_and_gives_up_as_unknown():
 
 
 def test_config_from_env_takes_the_camera_count(tmp_path):
-    for sub in ("yolox-m-qcs8275/w8a8", "yolox-s-qcs8275/w8a8"):
-        (tmp_path / sub).mkdir(parents=True)
-        (tmp_path / sub / "model.onnx").write_bytes(b"x")
-    env = dict(AUTO, DETECT_MODELS_DIR=str(tmp_path), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    # The real files of the repository, so the checksums are checked too.
+    env = dict(AUTO, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
     assert config_from_env(env, cameras=4).model_id == M
     assert config_from_env(env, cameras=16).model_id == S
 
@@ -333,3 +334,134 @@ def test_a_mistyped_profile_is_reported_once(caplog):
         assert not wants_camera_count(env) and resolve(env) is None
         assert apply_profile(env) == env
     assert caplog.text.count("is not one of") == 1
+
+
+# ── checksums and measured numbers ──────────────────────────────────
+
+def _copy_models(tmp_path):
+    import shutil
+
+    dst = tmp_path / "models"
+    shutil.copytree(REPO_MODELS, dst)
+    return dst
+
+
+def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
+    from detect_pipeline.profiles import integrity, sha256_file
+
+    checked = 0
+    for e in CATALOGUE.values():
+        if not e.checksums:
+            continue
+        path = os.path.join(REPO_MODELS, e.file)
+        assert integrity(e, path) is None, e.id
+        # and they agree with the SHA256SUMS file kept beside the models
+        folder = os.path.dirname(os.path.dirname(path))
+        with open(os.path.join(folder, "SHA256SUMS")) as f:
+            sums = dict(reversed(line.split()) for line in f)
+        variant = os.path.basename(os.path.dirname(path))
+        for name, want in e.checksums:
+            assert sums[f"{variant}/{name}"] == want == sha256_file(os.path.join(os.path.dirname(path), name))
+            checked += 1
+    assert checked >= 4
+
+
+def test_every_compiled_entry_lists_checksums_and_every_measured_claim_has_numbers():
+    for e in CATALOGUE.values():
+        if e.soc:
+            assert e.checksums and e.measured and e.max_cameras, e.id
+        if e.measured:
+            lo, hi = e.measured.ms_per_crop
+            assert 0 < lo <= hi and 0 <= e.measured.people_found <= 100
+
+
+def test_auto_passes_over_a_model_whose_file_was_changed(tmp_path, caplog):
+    models = _copy_models(tmp_path)
+    with open(models / "yolox-m-qcs8275" / "w8a8" / "model.bin", "ab") as f:
+        f.write(b"x")
+    env = dict(AUTO, DETECT_MODELS_DIR=str(models), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    with caplog.at_level(logging.INFO):
+        assert resolve(env, soc="QCS8275", cameras=3).id == S
+    assert "not the build this version was measured with" in caplog.text
+
+
+def test_auto_passes_over_a_model_with_a_file_missing(tmp_path):
+    models = _copy_models(tmp_path)
+    os.remove(models / "yolox-m-qcs8275" / "w8a8" / "model.bin")
+    env = dict(AUTO, DETECT_MODELS_DIR=str(models), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    assert resolve(env, soc="QCS8275", cameras=3).id == S
+
+
+def test_a_named_profile_with_a_changed_file_is_kept_and_reported(tmp_path, caplog):
+    models = _copy_models(tmp_path)
+    with open(models / "yolox-m-qcs8275" / "w8a8" / "model.bin", "ab") as f:
+        f.write(b"x")
+    env = dict(QC, DETECT_PROFILE="accurate", DETECT_MODELS_DIR=str(models),
+               DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    with caplog.at_level(logging.ERROR):
+        out = apply_profile(env, soc="QCS8275")
+    assert out["DETECT_MODEL_ID"] == M
+    assert "not the build" in caplog.text and "DETECT_PROFILE=manual" in caplog.text
+
+
+def test_the_digest_is_remembered_until_the_file_changes(tmp_path):
+    from detect_pipeline import profiles
+
+    f = tmp_path / "m.bin"
+    f.write_bytes(b"abc")
+    first = profiles.sha256_file(str(f))
+    assert first == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert profiles.sha256_file(str(f)) == first
+    f.write_bytes(b"abcd")
+    assert profiles.sha256_file(str(f)) != first
+
+
+def test_describe_is_what_a_settings_page_needs(tmp_path):
+    import json
+
+    from detect_pipeline.profiles import describe
+
+    env = dict(QC, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    d = describe(env, soc="QCS8275", cameras=14)
+    json.dumps(d)                                   # plain data
+    assert (d["hardware"], d["profile"], d["implicit"], d["selected"]) == ("qualcomm", "auto", True, S)
+    by_id = {e["id"]: e for e in d["entries"]}
+    assert by_id[M]["installed"] and by_id[M]["verified"] is True
+    assert by_id[M]["measured"]["people_found_pct"] == 72 and by_id[M]["max_cameras"] == 12
+    assert by_id["yolo26n"]["installed"] is False and by_id["yolo26n"]["verified"] is None
+    assert d["profiles"]["fast"] == [S]
+    other = describe(env, soc="QCS6490")
+    assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
+    cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
+    assert cpu["profile"] == "manual" and cpu["selected"] is None
+    assert [e["id"] for e in cpu["entries"]] == ["yolo26n", "yolox-tiny"]
+
+
+def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
+    import shutil
+
+    volume = tmp_path / "volume"
+    shutil.copytree(os.path.join(REPO_MODELS, "yolox-m-qcs8275"), volume / "yolox-m-qcs8275")
+    with open(volume / "yolox-m-qcs8275" / "w8a8" / "model.bin", "ab") as f:
+        f.write(b"x")
+    env = dict(DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(volume), **QC)
+    for profile in ("auto", "accurate"):
+        with caplog.at_level(logging.ERROR):
+            out = apply_profile(dict(env, DETECT_PROFILE=profile), soc="QCS8275", cameras=2)
+        assert out["DETECT_ONNX_MODEL"] == os.path.join(REPO_MODELS, "yolox-m-qcs8275/w8a8/model.onnx")
+    assert caplog.text == ""
+    # and a good copy in the volume is still the one used
+    good = tmp_path / "good"
+    shutil.copytree(os.path.join(REPO_MODELS, "yolox-m-qcs8275"), good / "yolox-m-qcs8275")
+    out = apply_profile(dict(env, DETECT_PROFILE="accurate", DETECT_WEIGHTS_DIR=str(good)), soc="QCS8275")
+    assert out["DETECT_ONNX_MODEL"].startswith(str(good))
+
+
+def test_describing_and_advising_write_no_log_lines(tmp_path, caplog):
+    from detect_pipeline.profiles import FleetAdvisor, describe
+
+    env = dict(AUTO, DETECT_MODELS_DIR=str(tmp_path / "empty"), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    with caplog.at_level(logging.INFO):
+        describe(env, soc="QCS8275", cameras=3)
+        FleetAdvisor(env, CATALOGUE["yolo26n"], soc="QCS8275").wanted(3)
+    assert caplog.text == ""

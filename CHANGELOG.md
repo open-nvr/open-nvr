@@ -6,6 +6,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Detector profiles check a compiled model's files before using it.** The
+  catalogue now lists the SHA-256 of each file of the YOLOX builds for the
+  QCS8275. `auto` passes over a model whose files are missing, changed or
+  from another release, and logs the reason; a profile named outright logs
+  an error and still lets the detector try. The catalogue also carries each
+  model's measured numbers, and `profiles.describe()` returns the whole
+  picture for one box as plain data, for a settings page to come.
+
 ### Changed
 
 - **A Qualcomm install now runs the `auto` detector profile, and `auto`
