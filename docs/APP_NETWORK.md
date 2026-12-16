@@ -103,7 +103,7 @@ forwarder publishes the port:
                  + opennvr_apps
 ```
 
-`attendly-edge` / `stockwise-edge` (`nginx/app-edge`, stock
+`attendly-edge` / `stockwise-edge` / `guard-scan-compliance-edge` (`nginx/app-edge`, stock
 `nginx:1.27-alpine`) is a TCP forward and nothing else: it never sees
 plaintext, holds no key, and has no other listener. The app sees every
 connection come from the forwarder's address, which neither app uses.

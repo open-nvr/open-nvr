@@ -71,7 +71,6 @@ const Deliveries = lazy(reloadOnStale(() => import('./views/Deliveries').then((m
 const Gates = lazy(reloadOnStale(() => import('./views/Gates').then((m) => ({ default: m.Gates }))))
 const Notifications = lazy(reloadOnStale(() => import('./views/Notifications').then((m) => ({ default: m.Notifications }))))
 const Search =lazy(reloadOnStale(() => import('./views/Search').then((m) => ({ default: m.Search }))))
-const GuardCompliance = lazy(reloadOnStale(() => import('./views/GuardCompliance')))
 const Settings = lazy(reloadOnStale(() => import('./views/Settings').then((m) => ({ default: m.Settings }))))
 const Events = lazy(reloadOnStale(() => import('./views/Events').then((m) => ({ default: m.Events }))))
 const Updates = lazy(reloadOnStale(() => import('./views/Updates').then((m) => ({ default: m.Updates }))))
@@ -181,7 +180,6 @@ const router = createBrowserRouter([
           { path: 'deliveries', element: gated('/deliveries', <Deliveries />) },
           { path: 'gates', element: gated('/gates', <Gates />) },
           { path: 'notifications', element: gated('/notifications', <Notifications />) },
-          { path: 'guard-compliance', element: gated('/guard-compliance', <GuardCompliance />) },
           { path: 'rbac/*', element: <AccessControl /> },
           // Hidden for now (lib/hiddenFeatures.ts): old links land on the dashboard.
           { path: 'footage-approvals', element: <Navigate to="/" replace /> },
