@@ -58,6 +58,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **A trial that still runs can be resumed after a reinstall.** Removing
+  an app or plugin forgets its licence key, and the page then hid the trial
+  button because the trial had been used, so it asked for a licence with
+  days of the trial left. It now offers **Resume trial** with the days left
+  and keeps the original end date, or says when the trial ended.
+  Uninstalling a licensed app warns that its key has to be entered again.
 - **The API reference says which routes an API token can call (#1293).**
   A token reaches only a fixed list of routes, but `/docs` named only the
   permission a person needs, so a token with every scope got 403 "This
