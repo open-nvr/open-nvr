@@ -462,7 +462,10 @@ provider together, so they cannot disagree:
 | *(empty, the default)* | the `DETECT_*` settings as written | the same |
 
 The model files are looked up under `DETECT_WEIGHTS_DIR` (default
-`/app/model_weights`); `models/README.md` says where the Qualcomm builds go.
+`/app/model_weights`, the weights volume) and then `DETECT_MODELS_DIR`
+(default `/app/models`). The Qualcomm overlay mounts this repository's
+`detect-pipeline/models` there read-only, so on a Qualcomm install the
+YOLOX builds need no copying: set the profile and restart the detector.
 `auto` skips a model that is not installed and logs it. A profile named
 outright is never swapped for another: if its file is missing the detector
 fails the usual way and the health check reports it. While a profile is set

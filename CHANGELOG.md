@@ -30,7 +30,9 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (on the Qualcomm NPU image: YOLOX-m, YOLOX-s or YOLO26n) and sets its
   file, input size, confidence floor, backend and provider together. Empty,
   the default, leaves the `DETECT_*` settings exactly as they are. The table
-  is in `detect-pipeline/README.md`.
+  is in `detect-pipeline/README.md`. The Qualcomm overlay mounts the YOLOX
+  builds from the checkout into the detector container, so on a Ventuno Q
+  the profile is the only setting needed.
 
 - **The dashboard shows what the machine has.** The Vitals tiles now give
   the CPU cores, the free and total memory and the total recordings disk

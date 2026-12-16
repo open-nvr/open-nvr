@@ -25,8 +25,13 @@ The hardware is the image flavour (``OPENNVR_ACCEL_FLAVOUR``: ``qualcomm``,
 ``intel``, …; anything without its own row is ``cpu``). An entry only enters
 this file with measured numbers behind it; ``models/README.md`` has them.
 
-Model files are looked up under ``DETECT_WEIGHTS_DIR`` (default
-``/app/model_weights``). ``auto`` skips an entry whose file is missing and
+Model files are looked up in two places, in this order: ``DETECT_WEIGHTS_DIR``
+(default ``/app/model_weights``, the weights volume) and ``DETECT_MODELS_DIR``
+(default ``/app/models``, where the Qualcomm overlay mounts the repository's
+``detect-pipeline/models`` read-only). The volume comes first so a file an
+operator put there wins over the one that came with the checkout.
+
+``auto`` skips an entry whose file is missing and
 says so, ending at ``classic``. A profile named outright is not second-
 guessed: if its file is missing the detector fails the usual way (stub, and
 the health check reports it), because quietly running a different model
@@ -42,6 +47,7 @@ from dataclasses import dataclass
 log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
+DEFAULT_MODELS_DIR = "/app/models"
 PROFILE_NAMES = ("auto", "accurate", "fast", "classic")
 
 
@@ -120,8 +126,19 @@ def hardware_of(env: Mapping[str, str]) -> str:
     return flavour if flavour in PROFILES else "cpu"
 
 
-def _path(entry: CatalogueEntry, env: Mapping[str, str]) -> str:
-    return os.path.join((env.get("DETECT_WEIGHTS_DIR") or DEFAULT_WEIGHTS_DIR).strip(), entry.file)
+def _path(entry: CatalogueEntry, env: Mapping[str, str], exists=os.path.exists) -> str:
+    """Where the entry's file is: the first search directory that has it,
+    or its place in the weights directory when none does (so the "not found"
+    message names the place an operator would put it)."""
+    dirs = [
+        (env.get("DETECT_WEIGHTS_DIR") or DEFAULT_WEIGHTS_DIR).strip(),
+        (env.get("DETECT_MODELS_DIR") or DEFAULT_MODELS_DIR).strip(),
+    ]
+    for d in dirs:
+        candidate = os.path.join(d, entry.file)
+        if exists(candidate):
+            return candidate
+    return os.path.join(dirs[0], entry.file)
 
 
 def resolve(env: Mapping[str, str], exists=os.path.exists) -> CatalogueEntry | None:
@@ -142,11 +159,12 @@ def resolve(env: Mapping[str, str], exists=os.path.exists) -> CatalogueEntry | N
         return CATALOGUE[ids[0]]
     for i in ids:
         entry = CATALOGUE[i]
-        if exists(_path(entry, env)):
+        path = _path(entry, env, exists)
+        if exists(path):
             return entry
         log.info(
             "detector profile auto (%s): %s is not installed (%s missing); trying the next",
-            hardware, entry.summary, _path(entry, env),
+            hardware, entry.summary, path,
         )
     return CATALOGUE[ids[-1]]       # nothing present: fail on the last, visibly
 
@@ -167,7 +185,7 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists) -> dict[str, st
     profile = (env.get("DETECT_PROFILE") or "").strip().lower()
     wanted = {
         "DETECT_DETECTOR": entry.family,
-        "DETECT_ONNX_MODEL": _path(entry, env),
+        "DETECT_ONNX_MODEL": _path(entry, env, exists),
         "DETECT_ONNX_INPUT": str(entry.input),
         "DETECT_CONF": str(entry.conf),
     }

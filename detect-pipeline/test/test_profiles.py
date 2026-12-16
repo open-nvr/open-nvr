@@ -125,3 +125,33 @@ def test_the_service_config_follows_the_profile(profile, detector, conf, model_i
     assert cfg.detect_conf == pytest.approx(conf)
     assert cfg.model_id == model_id
     assert cfg.onnx_input == 640
+
+
+def test_a_model_is_found_in_the_repository_mount_when_the_volume_lacks_it():
+    in_repo = lambda p: p.startswith("/app/models/")          # noqa: E731
+    out = apply_profile(dict(QC, DETECT_PROFILE="auto"), in_repo)
+    assert out["DETECT_ONNX_MODEL"] == "/app/models/yolox-m-qcs8275/w8a8/model.onnx"
+
+
+def test_the_weights_volume_wins_over_the_repository_mount():
+    out = apply_profile(dict(QC, DETECT_PROFILE="accurate"), everything)
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox-m-qcs8275/w8a8/model.onnx"
+
+
+def test_a_missing_model_is_named_at_its_place_in_the_weights_volume():
+    out = apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_MODELS_DIR="/elsewhere"), nothing)
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox-m-qcs8275/w8a8/model.onnx"
+
+
+def test_the_catalogue_files_for_qualcomm_exist_in_the_repository():
+    """The overlay mounts detect-pipeline/models at /app/models; a catalogue
+    entry that names a file the repository does not have would make
+    ``accurate`` fail on every fresh install."""
+    import pathlib
+
+    models = pathlib.Path(__file__).resolve().parents[1] / "models"
+    for profile in ("accurate", "fast"):
+        for entry_id in PROFILES["qualcomm"][profile]:
+            entry = CATALOGUE[entry_id]
+            assert (models / entry.file).is_file(), entry.file
+            assert (models / entry.file).with_name("model.bin").is_file(), entry.file
