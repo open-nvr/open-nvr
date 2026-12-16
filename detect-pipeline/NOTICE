@@ -21,6 +21,20 @@ Derived portions and their Frigate sources:
 The MIT License permits this reuse provided the copyright and permission
 notice are retained; both are reproduced below.
 
+detect_pipeline/yolox_detector.py decodes the output of YOLOX models
+(https://github.com/Megvii-BaseDetection/YOLOX, Apache License 2.0,
+Copyright (c) 2021-2022 Megvii Inc.). The grid and stride decode follows the
+method of that project's ONNX Runtime demo; the code here is written for
+this pipeline.
+
+models/yolox-s-qcs8275 and models/yolox-m-qcs8275 hold YOLOX-s and YOLOX-m
+weights derived from that project's COCO-trained yolox_s.onnx and
+yolox_m.onnx (release 0.1.1rc0, Apache License 2.0, Copyright (c) 2021-2022
+Megvii Inc.). Changes: the output head was split into two tensors, the
+models were quantised to 8 bits and compiled for the Qualcomm QCS8275 with
+Qualcomm AI Hub. models/README.md records each step. These
+files are not part of the container image.
+
 ------------------------------------------------------------------------
 MIT License (Frigate)
 
