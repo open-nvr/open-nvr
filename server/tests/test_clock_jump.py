@@ -185,6 +185,9 @@ def mediamtx(monkeypatch):
             return httpx.Response(200, json={
                 "pageCount": 1, "items": list(state["paths"].values())})
         name = path.rsplit("/", 1)[-1]
+        if req.method == "GET" and path.startswith("/config/paths/get/"):
+            conf = state["paths"].get(name)
+            return httpx.Response(200, json=conf) if conf else httpx.Response(404)
         if req.method == "DELETE" and path.startswith("/config/paths/delete/"):
             if state["paths"].pop(name, None) is None:
                 return httpx.Response(404, json={"error": "path not found"})
@@ -245,6 +248,24 @@ def test_restart_reports_a_path_it_could_not_put_back(mediamtx):
     assert result == {"restarted": ["cam-1"], "failed": ["cam-2"]}
     adds = [c for c in mediamtx["calls"] if c == ("POST", "/config/paths/add/cam-2")]
     assert len(adds) == 3
+
+
+@pytest.mark.parametrize(("name", "outcome"), [
+    ("cam-2", "restarted"),
+    ("cam-1-sub", "skipped"),  # not recording
+    ("cam-9", "skipped"),      # no such path
+])
+def test_restarting_one_path_touches_only_that_path(mediamtx, name, outcome):
+    """The single-path form the stalled-camera reconnect uses (#1279)."""
+    from services.mediamtx_admin_service import MediaMtxAdminService
+
+    before = {k: dict(v) for k, v in mediamtx["paths"].items()}
+    assert asyncio.run(MediaMtxAdminService.restart_recording_path(name)) == outcome
+    assert mediamtx["paths"] == before
+    touched = [c for c in mediamtx["calls"] if c[0] != "GET"]
+    assert touched == ([
+        ("DELETE", f"/config/paths/delete/{name}"), ("POST", f"/config/paths/add/{name}"),
+    ] if outcome == "restarted" else [])
 
 
 def test_handle_clock_jump_restarts_and_audits(monkeypatch, mediamtx):

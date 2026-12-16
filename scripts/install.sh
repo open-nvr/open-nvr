@@ -485,8 +485,14 @@ install_docker_or_die() {
             local distro codename arch
             distro="${DOCKER_INSTALL_METHOD#apt:}"; distro="${distro%%/*}"; codename="${DOCKER_INSTALL_METHOD##*/}"
             arch=$(dpkg --print-architecture)
-            elevated apt-get update -qq
-            elevated apt-get install -y -qq ca-certificates curl
+            # Never -qq: a quiet apt prints nothing until it is over, and on a
+            # slow link that is minutes of a screen that looks hung. The
+            # timeout is per connection, so a mirror address that does not
+            # answer is given up on and the next one tried.
+            local apt_net=(-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3)
+            info "  Refreshing the package lists; on a slow connection this can take a few minutes."
+            elevated apt-get update "${apt_net[@]}"
+            elevated apt-get install -y ca-certificates curl "${apt_net[@]}"
             elevated install -m 0755 -d /etc/apt/keyrings
             elevated curl --proto '=https' --tlsv1.2 -fsSL "https://download.docker.com/linux/${distro}/gpg" -o /etc/apt/keyrings/docker.asc
             elevated chmod a+r /etc/apt/keyrings/docker.asc
@@ -494,12 +500,9 @@ install_docker_or_die() {
             printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
                 "$arch" "$distro" "$codename" | ${SUDO} tee /etc/apt/sources.list.d/docker.list >/dev/null \
                 || docker_install_failed "${SUDO:+$SUDO }tee /etc/apt/sources.list.d/docker.list"
-            elevated apt-get update -qq
-            # Not -qq: this is a download of about 100 MB, and a quiet apt
-            # prints nothing until it is over — on a slow link that is minutes
-            # of a screen that looks hung. apt's own progress says it is not.
+            elevated apt-get update "${apt_net[@]}"
             info "  Downloading about 100 MB from download.docker.com; apt shows its progress."
-            elevated apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin ;;
+            elevated apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin "${apt_net[@]}" ;;
         *)
             local tmp
             tmp=$(mktemp "${TMPDIR:-/tmp}/get-docker.XXXXXX.sh")

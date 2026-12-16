@@ -73,7 +73,8 @@ detector runs on regions (not the whole frame), track IDs stay stable as objects
 move, and the banner shows the detector standing down during lighting changes.
 
 Detectors: `onnx` (YOLOv8/YOLO11 via cv2.dnn — the production default; pass
-`--model yolov8n.onnx`), `rfdetr` (RF-DETR family via ONNX Runtime — see
+`--model yolov8n.onnx`), `yolox` (YOLOX family, Apache-2.0, via cv2.dnn or
+ONNX Runtime), `rfdetr` (RF-DETR family via ONNX Runtime — see
 "Candidate detectors & the eval harness" below), `hog` (people, no model
 download; the CLI default for a zero-asset demo), `blob` (deterministic, for
 smoke checks), `stub` (motion + regions only).
@@ -447,6 +448,99 @@ DETECT_ONNX_MODEL=/app/model_weights/rfdetr-nano.onnx   # mount it into the volu
 DETECT_ONNX_INPUT=384                                   # the variant's resolution
 ```
 
+**Detector profiles.** `DETECT_PROFILE` chooses the detector with one
+setting. It picks a measured model for the hardware the image was built for
+and sets that model's file, input size, confidence floor, backend and
+provider together, so they cannot disagree:
+
+| `DETECT_PROFILE` | Qualcomm NPU image | CPU and other images |
+| --- | --- | --- |
+| `auto` | YOLOX-m 8-bit, else YOLOX-s 8-bit, else YOLO26n: the first that is installed | YOLO26n |
+| `accurate` | YOLOX-m 8-bit | YOLO26n |
+| `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
+| `classic` | YOLO26n | YOLO26n |
+| *(empty, the default)* | the `DETECT_*` settings as written | the same |
+
+The model files are looked up under `DETECT_WEIGHTS_DIR` (default
+`/app/model_weights`, the weights volume) and then `DETECT_MODELS_DIR`
+(default `/app/models`). The Qualcomm overlay mounts this repository's
+`detect-pipeline/models` there read-only, so on a Qualcomm install the
+YOLOX builds need no copying: set the profile and restart the detector.
+`auto` skips a model that is not installed, or that was compiled for another
+chip than the board's (the builds here run on the QCS8275 only), and logs it. A profile named
+outright is never swapped for another: if its file is missing the detector
+fails the usual way and the health check reports it. While a profile is set
+it owns the confidence floor: a `DETECT_CONF` left in `.env` is ignored with
+a warning, because a floor tuned for one family is wrong for another. The
+metrics label becomes the catalogue id (`yolox-m-qcs8275-w8a8`) unless
+`DETECT_MODEL_ID` is set. On CPU no Apache-2.0 model has yet beaten YOLO26n
+at its cost on our labels, so `auto` and `accurate` stay on it there; `fast`
+there needs `yolox_tiny.onnx` in the weights volume (download below), and
+says so in the log when it is missing. The
+catalogue is `detect_pipeline/profiles.py`.
+
+**The `yolox` detector.** YOLOX (Megvii) is Apache-2.0 for both the code and
+the COCO weights, which the default detector's weights are not. It is
+implemented behind `DETECT_DETECTOR=yolox` for the official ONNX exports:
+BGR input in the raw 0–255 range, an undecoded `(1, N, 85)` head (grid
+offsets and log sizes per stride), objectness × class score, per-class NMS.
+Unlike the DETR family the export loads in cv2.dnn, so it runs on the
+default backend, and on `ort` with OpenVINO or QNN. Off by default; weights
+are never vendored:
+
+```bash
+curl -LO https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
+# .env
+DETECT_DETECTOR=yolox
+DETECT_ONNX_MODEL=/app/model_weights/yolox_tiny.onnx    # mount it into the volume
+DETECT_ONNX_INPUT=416                                   # tiny/nano 416; s and up 640
+DETECT_CONF=0.6                                         # see below
+```
+
+Two things differ from the default detector and both matter:
+
+- **The confidence floor is higher.** YOLOX multiplies objectness into the
+  class score. On 13 recorded clips run through this pipeline (1,791 frames
+  at 2 fps, scored against two large reference models, no hand labels),
+  YOLOX-tiny at 0.6 matched YOLO26n at 0.4 on people and vehicles. At 0.5
+  it reported 16 % more people boxes than YOLO26n and at 0.3 65 % more, with
+  the share the larger reference confirmed falling from 83 % (at 0.6) to
+  75 % and 60 %. `DETECT_CONF` left empty resolves to 0.6 for this detector;
+  a `.env` that still says 0.4 gets a warning in the log.
+- **The input square is the variant's own.** The stock exports are fixed
+  shape. On `ort` a wrong `DETECT_ONNX_INPUT` is corrected with a warning;
+  cv2.dnn will run a 416 model at 640 without complaint, slower and outside
+  what it was trained for, so set it.
+
+Measured for YOLOX-tiny against YOLO26n, detector only: the same time per
+crop on CPU (ONNX Runtime, 4 threads: 37 ms against 39 ms on an Apple M1
+Pro, 85 ms against 85 ms on a Qualcomm QCS8275) and 4.4 ms against 7.4 ms on
+the QCS8275's Hexagon NPU through QNN, sharing the NPU with a live stack. It
+opened about 13 % more visits on the same clips, all of the excess seen on
+one or two frames. Not measured: Intel hardware, and accuracy against hand
+labels. YOLOX-s costs about three times YOLOX-tiny on CPU for no gain on
+that footage.
+
+**YOLOX on the Qualcomm NPU.** `models/` holds YOLOX-m and YOLOX-s
+quantised to 8 bits with our own calibration frames and compiled for the
+QCS8275 (Arduino Ventuno Q). Against checked labels, in this pipeline and at
+the same number of false alarms, YOLOX-m found 72 % of people and 59 % of
+vehicles (YOLO26n: 64 % and 58 %) at 6.5–7.0 ms per crop on the NPU
+(YOLO26n: 7.5 ms). YOLOX-s found 67 % and 50 % at 4.1–4.7 ms.
+`models/README.md` has the settings, the provenance, the full table and one
+known difference for number plates. Two things make it work:
+
+- **A split head.** The stock head puts boxes and scores in one tensor; at
+  8 bits the scores are crushed and half the detections go. The detector
+  also reads a two-output layout, `(1, 4, N)` boxes and `(1, C, N)` scores,
+  and `scripts/yolox_split_head.py` rewrites a stock export into it.
+  `scripts/yolox_aihub_qcs8275.py` is the quantise-and-compile recipe.
+- **Precompiled models load as they are.** A model compiled ahead of time
+  for one chip (a small `model.onnx` that points at a `model.bin`) is handed
+  to the accelerator directly, with no compile on first start. It runs only
+  on that chip and that runtime version: anywhere else the detector fails
+  with that message and does not fall back to the CPU.
+
 **The eval harness.** Replays a clip (or recorded site footage) through two
 or more detectors and prints per-frame latency, per-label volume, and
 agreement vs a reference (matched / missed / extra at IoU ≥ 0.5, same
@@ -457,9 +551,14 @@ proxy; between peers it is drift to eyeball:
 python -m detect_pipeline.evalcmp --source footage.mp4 \
   --model yolov8n=weights/yolov8n.onnx:yolo:cvdnn:640 \
   --model rfdetr=weights/rfdetr-nano.onnx:detr:ort:384 \
+  --model yoloxt=weights/yolox_tiny.onnx:yolox:cvdnn:416:0.6 \
   --reference yolov8m=weights/yolov8m.onnx:yolo:cvdnn:640 \
   --json eval.json
 ```
+
+The optional fifth field of a spec is that model's own confidence floor
+(`…:416:0.6`), overriding `--conf`: the families score differently, so one
+floor for every model is not a like-for-like run.
 
 The swap rule stays the same as every default in
 [`docs/DETECT_CPU.md`](../docs/DETECT_CPU.md): a candidate becomes the

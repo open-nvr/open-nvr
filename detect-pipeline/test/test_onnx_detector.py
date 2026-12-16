@@ -679,3 +679,107 @@ def test_ort_backend_falls_back_to_the_providers_list_when_the_plugin_has_no_dev
     assert b.requested[0] == ("QNNExecutionProvider", {"backend_type": "htp"})
     assert b.effective == ["CPUExecutionProvider"]
     assert "reports no device" in caplog.text and "could not use QNNExecutionProvider(htp)" in caplog.text
+
+# ── a model precompiled for the accelerator (Qualcomm AI Hub) ──────
+
+def test_is_precompiled_context_model(tmp_path):
+    from detect_pipeline.onnx_detector import is_precompiled_context_model
+    pre = tmp_path / "model.onnx"; pre.write_bytes(b"\x08\x0aQNNContext\"\tEPContext*\x0a./model.bin")
+    plain = tmp_path / "plain.onnx"; plain.write_bytes(b"\x08\x0aConv Relu")
+    big = tmp_path / "big.onnx"; big.write_bytes(b"EPContext" + b"\0" * (1 << 20))
+    assert is_precompiled_context_model(str(pre))
+    assert not is_precompiled_context_model(str(plain))
+    assert not is_precompiled_context_model(str(big)), "a real graph is never read to find out"
+    assert not is_precompiled_context_model(str(tmp_path / "missing.onnx"))
+
+
+def _plugin_ort(monkeypatch, calls, *, session_fails=False):
+    import sys, types
+    od = _reset_plugin_registry(monkeypatch)
+
+    class _Opts:
+        def __init__(self):
+            self.config = {}
+        def add_provider_for_devices(self, devices, opts):
+            pass
+        def add_session_config_entry(self, k, v):
+            self.config[k] = v
+
+    class _Dev:
+        ep_name = "QNNExecutionProvider"
+
+    class _Session(_FakeSession):
+        def __init__(self, model_path, sess_options=None, providers="UNSET"):
+            calls.append((model_path, dict(getattr(sess_options, "config", {})), providers))
+            if session_fails:
+                raise RuntimeError("QNN device creation failed")
+            super().__init__(_output([]))
+        def get_providers(self):
+            return ["QNNExecutionProvider", "CPUExecutionProvider"]
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", types.SimpleNamespace(
+        get_available_providers=lambda: ["CPUExecutionProvider"],
+        register_execution_provider_library=lambda name, path: None,
+        get_ep_devices=lambda: [_Dev()], SessionOptions=_Opts, InferenceSession=_Session))
+    monkeypatch.setitem(sys.modules, "onnxruntime_qnn", types.SimpleNamespace(
+        get_library_path=lambda: "/x.so", get_qnn_htp_path=lambda: "/x/libQnnHtp.so"))
+    monkeypatch.setattr(od, "plugin_device_missing", lambda name, entry: None)
+    monkeypatch.setenv("DETECT_CV_THREADS", "0")
+    return od
+
+
+def test_a_precompiled_model_is_loaded_as_it_is_and_never_compiled_again(monkeypatch, tmp_path):
+    """Asking the runtime to dump a context for a file that is already one
+    fails (there is no graph in it), and the session then fell to CPU, which
+    cannot run it either (Ventuno Q, 2026-12-14)."""
+    calls = []
+    _plugin_ort(monkeypatch, calls)
+    model = tmp_path / "model.onnx"; model.write_bytes(b"QNNContext EPContext ./model.bin")
+    b = OrtBackend(str(model), providers="QNNExecutionProvider:htp")
+    assert len(calls) == 1 and calls[0][0] == str(model)
+    assert "ep.context_enable" not in calls[0][1]
+    assert b.effective[0] == "QNNExecutionProvider" and b.fallback_error is None
+    assert not (tmp_path / ".opennvr-accel").exists(), "nothing to cache: the file is the compiled graph"
+
+
+def test_a_precompiled_model_whose_accelerator_fails_says_it_cannot_run_on_cpu(monkeypatch, tmp_path):
+    calls = []
+    _plugin_ort(monkeypatch, calls, session_fails=True)
+    model = tmp_path / "model.onnx"; model.write_bytes(b"QNNContext EPContext ./model.bin")
+    with pytest.raises(RuntimeError, match="precompiled.*cannot run on CPU"):
+        OrtBackend(str(model), providers="QNNExecutionProvider:htp")
+    assert len(calls) == 1, "no CPU session is attempted for a file CPU cannot read"
+
+
+def test_plugin_registration_from_many_threads_registers_once(monkeypatch):
+    """The detector pool builds sessions from several threads at once. The
+    runtime refuses a second registration of one library, and a refused
+    thread used to be told the provider was unusable."""
+    import sys
+    import threading
+    import time
+    import types
+
+    from detect_pipeline import onnx_detector as od
+
+    monkeypatch.setattr(od, "_registered_plugin_eps", set())
+    monkeypatch.setitem(sys.modules, "onnxruntime_qnn",
+                        types.SimpleNamespace(get_library_path=lambda: "/lib/qnn.so"))
+    calls = []
+
+    class Ort:
+        def register_execution_provider_library(self, name, path):
+            if calls:
+                raise RuntimeError("EP library is already registered under " + name)
+            time.sleep(0.05)            # hold the window open for the other threads
+            calls.append(name)
+
+    ort, results = Ort(), []
+    threads = [threading.Thread(target=lambda: results.append(
+        od.register_plugin_providers(ort, ["QNNExecutionProvider:htp"]))) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls == ["QNNExecutionProvider"]
+    assert results == [{"QNNExecutionProvider"}] * 6

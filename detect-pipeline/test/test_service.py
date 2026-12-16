@@ -1134,6 +1134,28 @@ def test_a_tall_enough_sub_stream_stays_and_a_pinned_sub_is_never_moved(monkeypa
     assert height == 288, "the operator pinned the sub: the floor does not move it"
 
 
+def test_a_source_sized_from_the_stream_asks_for_the_size_again_after_a_drop(monkeypatch):
+    """A camera whose resolution is changed while the service runs: the
+    source was sized from a probe, so it is given the means to ask again
+    (and ends itself when the answer differs — test_frame_source). A size
+    that came from the camera listing is ours and is never asked about."""
+    import detect_pipeline.service as svc
+    sizes = {"/cam-rs?": (1114, 720, 15.0)}
+    monkeypatch.setattr(svc, "probe_stream", _probe_for(sizes))
+    spec = CameraSpec("cam-rs", "rs", "rtsp://m/cam-rs?jwt=a")
+    src, width, height = CameraWorker(spec, _FakeSink())._make_source()
+    assert (width, height) == (1114, 720)
+    assert src._size_probe("rtsp://m/cam-rs?jwt=b") == (1114, 720)
+    sizes["/cam-rs?"] = (1280, 720, 15.0)
+    assert src._size_probe("rtsp://m/cam-rs?jwt=b") == (1280, 720)
+    sizes.clear()
+    assert src._size_probe("rtsp://m/cam-rs?jwt=b") is None      # camera not back yet
+
+    listed = CameraSpec("cam-ls", "ls", "rtsp://m/cam-ls?jwt=a", width=640, height=360)
+    src, _, _ = CameraWorker(listed, _FakeSink())._make_source()
+    assert src._size_probe is None
+
+
 def test_the_main_policy_detects_on_the_main_even_if_core_still_hands_the_sub(monkeypatch):
     import detect_pipeline.service as svc
     from detect_pipeline.metrics import metrics

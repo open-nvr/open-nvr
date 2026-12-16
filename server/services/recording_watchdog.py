@@ -26,6 +26,9 @@ stall threshold (a few missed 1-minute segments) gets a ``recording_stalled``
 CameraEvent (state ``active``); recovery writes state ``inactive``. Events
 land in the existing camera_events store, so they show up wherever camera
 events do and are pruned by the normal retention housekeeping.
+
+Each pass also returns every camera stalled right now; main.py hands those to
+``services.stall_reconnect``, which reconnects the ones still connected.
 """
 
 from __future__ import annotations
@@ -36,10 +39,12 @@ from pathlib import Path
 from sqlalchemy import func
 
 from core.camera_source import is_publisher
+from core.config import settings
 from core.database import SessionLocal
 from core.logging_config import recording_logger
 from models import Camera, CameraEvent, Recording
 from services.recording_paths import find_latest_recording_file
+from services.segment_health import segment_seconds_for
 from services.storage_service import get_effective_recordings_base_path
 
 EVENT_TYPE = "recording_stalled"
@@ -100,7 +105,9 @@ def _webcam_publishing_ids(cameras, now: datetime) -> set[int]:
 def check_recording_health() -> dict:
     """One watchdog pass. Runs in a worker thread (own DB session).
 
-    Returns counts plus the per-camera state transitions of this pass, so the
+    Returns counts, the cameras stalled right now (``stalled_cameras``, input
+    of ``stall_reconnect.run_pass``; webcams left out, there is no source to
+    reconnect), plus the per-camera state transitions of this pass, so the
     async caller (main.py) can publish them on the live event bus — a thread
     can't publish, and without the bus copy a stall only surfaces on the next
     manual page load.
@@ -108,6 +115,7 @@ def check_recording_health() -> dict:
     stalled = 0
     recovered = 0
     transitions: list[dict] = []
+    stalled_cameras: list[dict] = []
     now = datetime.now(UTC)
     threshold = now - timedelta(seconds=STALL_THRESHOLD_SECONDS)
 
@@ -181,6 +189,18 @@ def check_recording_health() -> dict:
                     })
                 continue
 
+            if is_stalled and not is_publisher(cam):
+                stalled_cameras.append({
+                    "camera_id": cam.id,
+                    "camera_name": cam.name,
+                    "ip_address": cam.ip_address,
+                    # The pause/resume path writes the global length, so the
+                    # running recorder may use either.
+                    "segment_seconds": max(
+                        segment_seconds_for(cam), settings.recording_segment_seconds or 60
+                    ),
+                })
+
             if is_stalled and not alarm_active:
                 last_str = latest.isoformat() if latest else "never"
                 description = f"No new recording segment since {last_str}"
@@ -234,4 +254,9 @@ def check_recording_health() -> dict:
         recording_logger.error(f"Recording watchdog pass failed: {e}", exc_info=True)
     finally:
         db.close()
-    return {"stalled": stalled, "recovered": recovered, "transitions": transitions}
+    return {
+        "stalled": stalled,
+        "recovered": recovered,
+        "transitions": transitions,
+        "stalled_cameras": stalled_cameras,
+    }

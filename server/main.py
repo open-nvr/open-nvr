@@ -687,6 +687,7 @@ async def lifespan(app: FastAPI):
                 EVENT_TYPE as STALL_EVENT_TYPE,
                 check_recording_health,
             )
+            from services.stall_reconnect import run_pass as reconnect_stalled
 
             await asyncio.sleep(180)  # let cameras provision + first segments land
             while True:
@@ -704,6 +705,8 @@ async def lifespan(app: FastAPI):
                                 "camera_name": t.get("camera_name"),
                             },
                         )
+                    # Connected but sending no video: dial the camera again.
+                    await reconnect_stalled(result.get("stalled_cameras", []))
                 except Exception as e:
                     main_logger.error(f"Recording watchdog failed: {e}", exc_info=True)
                 await asyncio.sleep(CHECK_INTERVAL_SECONDS)
@@ -1094,6 +1097,20 @@ app = FastAPI(
     redoc_url="/redoc",
     lifespan=lifespan,
 )
+
+_build_openapi = app.openapi
+
+
+def _openapi_with_token_access() -> dict:
+    """FastAPI's schema, plus whether an API token can call each operation."""
+    from services.api_tokens import annotate_openapi
+
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+    return annotate_openapi(_build_openapi())
+
+
+app.openapi = _openapi_with_token_access
 
 # Configure CORS middleware with security-hardened settings
 # Parse comma-separated origins from config
