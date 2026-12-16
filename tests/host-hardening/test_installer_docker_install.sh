@@ -159,6 +159,20 @@ else
 $out"
 fi
 
+start_test "no apt step is silent, and each one has a network timeout"
+apt_calls=$(calls | grep "^sudo apt-get ")
+if [ "$(echo "$apt_calls" | wc -l)" -eq 4 ] \
+   && ! echo "$apt_calls" | grep -qE " -q+( |$)" \
+   && ! echo "$apt_calls" | grep -v "Acquire::http::Timeout=.*Acquire::https::Timeout=" | grep -q . \
+   && echo "$out" | grep -q "this can take a few minutes"; then
+    pass
+else
+    fail "apt calls:
+$apt_calls
+output:
+$out"
+fi
+
 # ── 2. derivatives follow their parent ───────────────────────────────
 start_test "Linux Mint uses Ubuntu's repository under the Ubuntu codename"
 out=$(run_installer mint "" OPENNVR_INSTALL_DOCKER=1); rc=$?
