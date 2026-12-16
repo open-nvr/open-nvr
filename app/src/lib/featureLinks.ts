@@ -39,6 +39,22 @@ export function pluginNotRunning(view: { state: string; running?: boolean | null
   return view.state !== 'not_installed' && view.running === false
 }
 
+type TrialTerms = {
+  trial?: { days?: number } | null
+  trial_used?: boolean
+  trial_until?: string | null
+  trial_resumable?: boolean
+}
+
+/** What to offer of a built-in trial while there is no working licence:
+ *  start it, resume the one still running, say it ended, or nothing. */
+export function trialOffer(view: TrialTerms, now = Date.now()): 'start' | 'resume' | 'ended' | null {
+  if (!view.trial?.days) return null
+  if (!view.trial_used) return 'start'
+  if (view.trial_resumable) return 'resume'
+  return view.trial_until && Date.parse(view.trial_until) <= now ? 'ended' : null
+}
+
 /** Whole days left before ``iso`` (0 when past; null when unknown). */
 export function daysLeft(iso: string | null | undefined, now = Date.now()): number | null {
   if (!iso) return null
