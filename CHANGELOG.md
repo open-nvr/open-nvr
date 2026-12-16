@@ -34,6 +34,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Signed webhooks.** A webhook integration with a signing secret
+  (Settings > Integrations; *Generate* makes one) signs every delivery:
+  `X-OpenNVR-Signature: v1=<HMAC-SHA256 of "<timestamp>.<body>">` with
+  `X-OpenNVR-Timestamp`, so a receiver can check it came from this OpenNVR,
+  unchanged and recent. Every delivery also carries `X-OpenNVR-Delivery`,
+  an id to de-duplicate on. The body is serialised once and those exact
+  bytes sent. The secret is sealed and masked like the others; the
+  existing `X-Auth-Token` is unchanged. `docs/WEBHOOKS.md` has receiver
+  examples in Python and Node, both tested against real deliveries.
+
 - **`DETECT_PROFILE`: choose the detector with one setting.** `auto`,
   `accurate`, `fast` or `classic` picks a measured model for the hardware
   (on the Qualcomm NPU image: YOLOX-m, YOLOX-s or YOLO26n) and sets its

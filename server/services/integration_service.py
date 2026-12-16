@@ -14,8 +14,13 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
 
+import hashlib
+import hmac
+import json
 import logging
 import smtplib
+import time
+import uuid
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -36,6 +41,41 @@ def _bridge_offer(integration_id: int, suffix: str, body: dict) -> bool:
         return manager.offer(integration_id, suffix, _json.dumps(body, default=str))
     except Exception:  # noqa: BLE001 — aiomqtt missing, or no bridge
         return False
+
+
+#: Signed webhook deliveries (docs/WEBHOOKS.md). The signature covers the
+#: timestamp and the exact body bytes sent, so a receiver that checks it
+#: knows the delivery came from this OpenNVR, unchanged, and recently.
+SIGNATURE_HEADER = "X-OpenNVR-Signature"
+TIMESTAMP_HEADER = "X-OpenNVR-Timestamp"
+DELIVERY_HEADER = "X-OpenNVR-Delivery"
+#: How old a signed delivery a receiver should still accept (replay window).
+SIGNATURE_TOLERANCE_S = 300
+
+
+def sign_webhook(secret: str, body: bytes, timestamp: int) -> str:
+    """``v1=`` and the hex HMAC-SHA256 of ``"<timestamp>.<body>"`` under
+    ``secret``. ``v1`` names the scheme, so it can change without breaking
+    receivers that check the prefix."""
+    mac = hmac.new(secret.encode(), f"{timestamp}.".encode() + body, hashlib.sha256)
+    return "v1=" + mac.hexdigest()
+
+
+def verify_webhook(secret: str, body: bytes, timestamp: str | None, signature: str | None,
+                   *, now: float | None = None,
+                   tolerance_s: int = SIGNATURE_TOLERANCE_S) -> bool:
+    """What a receiver does (docs/WEBHOOKS.md): the timestamp is recent and
+    the signature matches, compared in constant time. False on anything
+    missing or malformed."""
+    if not secret or not timestamp or not signature:
+        return False
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        return False
+    if abs((time.time() if now is None else now) - ts) > tolerance_s:
+        return False
+    return hmac.compare_digest(sign_webhook(secret, body, ts), signature)
 
 
 def _webhook_target_refusal(url: str) -> str | None:
@@ -176,8 +216,15 @@ class IntegrationService:
         )
 
     @staticmethod
-    async def _send_webhook(integration: Integration, payload: dict) -> dict:
-        """POST a payload to the integration's webhook URL (webhook/slack/teams)."""
+    async def _send_webhook(integration: Integration, payload: dict,
+                            *, transport: httpx.AsyncBaseTransport | None = None) -> dict:
+        """POST a payload to the integration's webhook URL (webhook/slack/teams).
+
+        A webhook integration with a ``webhook_secret`` signs every delivery
+        (``X-OpenNVR-Signature`` over ``X-OpenNVR-Timestamp`` and the body,
+        docs/WEBHOOKS.md). The body is serialised once and those exact bytes
+        are sent, so what was signed is what arrives. Every delivery carries
+        ``X-OpenNVR-Delivery``, a fresh id a receiver can de-duplicate on."""
         config = integration.config
         url = ""
 
@@ -193,16 +240,21 @@ class IntegrationService:
         if refusal:
             return {"success": False, "message": refusal}
 
-        async with httpx.AsyncClient() as client:
-            try:
-                # Some webhooks need headers
-                headers = {}
-                if integration.type == "webhook" and config.get("secret"):
-                    headers["X-Auth-Token"] = config.get("secret")
+        body = json.dumps(payload, separators=(",", ":"), default=str).encode()
+        headers = {"Content-Type": "application/json", DELIVERY_HEADER: uuid.uuid4().hex}
+        if integration.type == "webhook":
+            # A shared token, for receivers that only compare a header.
+            if config.get("secret"):
+                headers["X-Auth-Token"] = config.get("secret")
+            # A signature, for receivers that verify (the stronger choice).
+            if config.get("webhook_secret"):
+                ts = int(time.time())
+                headers[TIMESTAMP_HEADER] = str(ts)
+                headers[SIGNATURE_HEADER] = sign_webhook(config["webhook_secret"], body, ts)
 
-                resp = await client.post(
-                    url, json=payload, headers=headers, timeout=10.0
-                )
+        async with httpx.AsyncClient(transport=transport) as client:
+            try:
+                resp = await client.post(url, content=body, headers=headers, timeout=10.0)
                 resp.raise_for_status()
                 return {
                     "success": True,
