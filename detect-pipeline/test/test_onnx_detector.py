@@ -749,3 +749,37 @@ def test_a_precompiled_model_whose_accelerator_fails_says_it_cannot_run_on_cpu(m
     with pytest.raises(RuntimeError, match="precompiled.*cannot run on CPU"):
         OrtBackend(str(model), providers="QNNExecutionProvider:htp")
     assert len(calls) == 1, "no CPU session is attempted for a file CPU cannot read"
+
+
+def test_plugin_registration_from_many_threads_registers_once(monkeypatch):
+    """The detector pool builds sessions from several threads at once. The
+    runtime refuses a second registration of one library, and a refused
+    thread used to be told the provider was unusable."""
+    import sys
+    import threading
+    import time
+    import types
+
+    from detect_pipeline import onnx_detector as od
+
+    monkeypatch.setattr(od, "_registered_plugin_eps", set())
+    monkeypatch.setitem(sys.modules, "onnxruntime_qnn",
+                        types.SimpleNamespace(get_library_path=lambda: "/lib/qnn.so"))
+    calls = []
+
+    class Ort:
+        def register_execution_provider_library(self, name, path):
+            if calls:
+                raise RuntimeError("EP library is already registered under " + name)
+            time.sleep(0.05)            # hold the window open for the other threads
+            calls.append(name)
+
+    ort, results = Ort(), []
+    threads = [threading.Thread(target=lambda: results.append(
+        od.register_plugin_providers(ort, ["QNNExecutionProvider:htp"]))) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls == ["QNNExecutionProvider"]
+    assert results == [{"QNNExecutionProvider"}] * 6

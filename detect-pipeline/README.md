@@ -448,6 +448,37 @@ DETECT_ONNX_MODEL=/app/model_weights/rfdetr-nano.onnx   # mount it into the volu
 DETECT_ONNX_INPUT=384                                   # the variant's resolution
 ```
 
+**Detector profiles.** `DETECT_PROFILE` chooses the detector with one
+setting. It picks a measured model for the hardware the image was built for
+and sets that model's file, input size, confidence floor, backend and
+provider together, so they cannot disagree:
+
+| `DETECT_PROFILE` | Qualcomm NPU image | CPU and other images |
+| --- | --- | --- |
+| `auto` | YOLOX-m 8-bit, else YOLOX-s 8-bit, else YOLO26n: the first that is installed | YOLO26n |
+| `accurate` | YOLOX-m 8-bit | YOLO26n |
+| `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
+| `classic` | YOLO26n | YOLO26n |
+| *(empty, the default)* | the `DETECT_*` settings as written | the same |
+
+The model files are looked up under `DETECT_WEIGHTS_DIR` (default
+`/app/model_weights`, the weights volume) and then `DETECT_MODELS_DIR`
+(default `/app/models`). The Qualcomm overlay mounts this repository's
+`detect-pipeline/models` there read-only, so on a Qualcomm install the
+YOLOX builds need no copying: set the profile and restart the detector.
+`auto` skips a model that is not installed, or that was compiled for another
+chip than the board's (the builds here run on the QCS8275 only), and logs it. A profile named
+outright is never swapped for another: if its file is missing the detector
+fails the usual way and the health check reports it. While a profile is set
+it owns the confidence floor: a `DETECT_CONF` left in `.env` is ignored with
+a warning, because a floor tuned for one family is wrong for another. The
+metrics label becomes the catalogue id (`yolox-m-qcs8275-w8a8`) unless
+`DETECT_MODEL_ID` is set. On CPU no Apache-2.0 model has yet beaten YOLO26n
+at its cost on our labels, so `auto` and `accurate` stay on it there; `fast`
+there needs `yolox_tiny.onnx` in the weights volume (download below), and
+says so in the log when it is missing. The
+catalogue is `detect_pipeline/profiles.py`.
+
 **The `yolox` detector.** YOLOX (Megvii) is Apache-2.0 for both the code and
 the COCO weights, which the default detector's weights are not. It is
 implemented behind `DETECT_DETECTOR=yolox` for the official ONNX exports:

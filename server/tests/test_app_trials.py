@@ -217,6 +217,66 @@ def test_the_catalogs_request_page_must_be_https():
     assert apps_router.IndexEntry(**base).trial_request_url is None
 
 
+# ── a trial still running after a reinstall ──────────────────────────────
+
+
+def _listed(tc):
+    body = tc.get("/apps", headers={"X-Internal-Api-Key": SITE_KEY}).json()
+    return [a for a in (body["apps"] if isinstance(body, dict) else body) if a["id"] == "attendly"][0]
+
+
+@pytest.mark.parametrize("key,days,resumable", [
+    ("trial", 13, True),            # the built-in trial, still running
+    ("trial", -1, False),           # ended
+    ("onvl1.x.y", 25, False),       # extended: only its own key brings it back
+])
+def test_a_reinstalled_app_can_resume_a_trial_that_still_runs(env, monkeypatch, key, days, resumable):
+    tc, sf, _ = env
+    _register(tc, _manifest())
+    until = datetime.now(UTC) + timedelta(days=days)
+
+    class _Answer:
+        status_code = 200
+
+        def json(self):
+            return {"valid": days > 0, "plan": "trial", "expires_at": until.isoformat()}
+
+    async def fake_post(self, url, **kw):
+        return _Answer()
+
+    monkeypatch.setattr(ent.httpx.AsyncClient, "post", fake_post)
+    with sf() as s:
+        row = s.get(InstalledApp, "attendly")
+        ent.store_license_key(row, key)
+        asyncio.run(ent.verify_with_app(row))
+        s.commit()
+        s.delete(row)               # uninstalled: the key goes with the row
+        s.commit()
+    _register(tc, _manifest())
+    app = _listed(tc)
+    assert app["entitlement"]["has_license_key"] is False
+    assert app["trial_used"] is True and app["trial_until"] == until.isoformat()
+    assert app["trial_resumable"] is resumable
+
+
+def test_resuming_never_replaces_a_licence_that_works(env):
+    tc, sf, _ = env
+    _register(tc, _manifest())
+    with sf() as s:
+        # A record from before core kept which kind of trial it was.
+        s.add(SecuritySetting(key="trial_used:attendly",
+                              json_value=json.dumps({"until": (datetime.now(UTC) + timedelta(days=5)).isoformat()})))
+        s.commit()
+    assert _listed(tc)["trial_resumable"] is True
+    for status in ("unverified", "valid"):
+        with sf() as s:
+            row = s.get(InstalledApp, "attendly")
+            ent.store_license_key(row, "onvl1.x.y")
+            row.entitlement_status = status
+            s.commit()
+        assert _listed(tc)["trial_resumable"] is False
+
+
 # ── asking once the app answers ──────────────────────────────────────────
 
 

@@ -12,15 +12,22 @@ ahead of time for that chip.
 | `yolox-s-qcs8275/w8a16/` | YOLOX-s, 16-bit activations | Kept for comparison; slower for little gain. |
 
 Each folder has a `SHA256SUMS`. These files are not in the container image
-(`.dockerignore` leaves `models/` out); copy or mount the folder you want
-into the weights volume.
+(`.dockerignore` leaves `models/` out). The Qualcomm compose overlay mounts
+this folder into the detector container at `/app/models`, read-only, so an
+install from a checkout has them without copying.
 
 ## Use
 
 ```bash
 # .env, on a Ventuno Q with the Qualcomm NPU overlay
+DETECT_PROFILE=accurate     # YOLOX-m; fast = YOLOX-s; auto = the best one present
+```
+
+That one line sets everything below. By hand, without a profile:
+
+```bash
 DETECT_DETECTOR=yolox
-DETECT_ONNX_MODEL=/app/model_weights/yolox-m-qcs8275/w8a8/model.onnx
+DETECT_ONNX_MODEL=/app/models/yolox-m-qcs8275/w8a8/model.onnx
 DETECT_ONNX_INPUT=640
 DETECT_ONNX_BACKEND=ort
 DETECT_ONNX_PROVIDERS=QNNExecutionProvider:htp

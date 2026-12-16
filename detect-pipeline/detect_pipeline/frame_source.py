@@ -332,6 +332,7 @@ class FrameSource:
         stall_seconds: float | None = DEFAULT_STALL_SECONDS,
         drop_late_frames: bool = True,
         hw_sessions: "qualcomm_decode.SessionBudget | None" = None,
+        size_probe: Callable[[str], tuple[int, int] | None] | None = None,
         _probe_codec: Callable[[str], str | None] | None = None,
         _sleep: Callable[[float], None] | None = None,
         _rand: Callable[[], float] | None = None,
@@ -347,6 +348,12 @@ class FrameSource:
         self._hw_slot = False
         self._hw_lock = threading.Lock()
         self._hw_fruitless = 0
+        # "What size is this stream now?", asked before a respawn that
+        # follows a stream drop (see _stream_resized). Given by a caller
+        # that took width and height from the stream itself; None when the
+        # size was chosen by the caller, which a camera cannot outdate.
+        self._size_probe = size_probe
+        self._size_check_due = False
         # The decoder is drained on its own thread and the consumer takes the
         # newest frame; a frame the consumer did not get to is dropped — the
         # worker counts those exactly from the gaps in Frame.seq (see
@@ -465,6 +472,46 @@ class FrameSource:
         log.warning("frame source for %s: software decode — %s",
                     redact_url(self.rtsp_url), reason)
         self.hwaccel = HwAccel.CPU
+
+    def _stream_resized(self) -> bool:
+        """True when the stream no longer has the size this source was
+        built for, which ends the source.
+
+        Width and height are read once, by whoever builds the source, and
+        everything downstream is sized from them: the frames on the pipe,
+        the motion model, and on the Qualcomm backend the choice between
+        the hardware and software. A camera whose resolution is changed
+        while the service runs drops its stream and comes back at the new
+        size; the decoder would scale that to the old size and the old
+        choices would stand until the service restarted (seen on a Ventuno
+        Q, 2026-12-14: a 1114x720 stream refused by the hardware stayed on
+        software after it became 1280x720). So the size is asked again
+        after a drop, and a changed answer ends the stream: the worker
+        exits and the next reconcile builds a new one from a fresh probe,
+        the same way a dead tap URL heals.
+
+        A probe that fails (the camera is still coming back) decides
+        nothing and the question stays open for the next respawn."""
+        if self._size_probe is None:
+            self._size_check_due = False
+            return False
+        try:
+            size = self._size_probe(self.rtsp_url)
+        except Exception as exc:  # noqa: BLE001 — a failed probe is "not known yet"
+            log.debug("frame source: size probe failed: %s", scrub_secrets(str(exc)))
+            size = None
+        if not size or not (size[0] and size[1]):
+            return False
+        self._size_check_due = False
+        if (size[0], size[1]) == (self.width, self.height):
+            return False
+        log.warning(
+            "frame source for %s: the stream is now %dx%d and this reader was "
+            "built for %dx%d — ending it so the camera's worker is rebuilt "
+            "for the new size",
+            redact_url(self.rtsp_url), size[0], size[1], self.width, self.height,
+        )
+        return True
 
     def _release_hardware(self) -> None:
         """Give the session back. From the stream's own end, and from
@@ -632,6 +679,8 @@ class FrameSource:
             self._refresh_url()
             was_deliberate = flipped or self._skip_backoff_once
             flipped = False
+            if self._size_check_due and not self._closing and self._stream_resized():
+                return
             self._prepare_hardware()
             # The probe in there can take seconds; a close() that arrived
             # meanwhile found no process to end, so look again before
@@ -700,6 +749,9 @@ class FrameSource:
             # waking it would be killed as though its feed were dead.
             deliberate = self._skip_backoff_once
             if not deliberate:
+                # The stream dropped: its size is asked again before the
+                # next session (a decode flip is ours and changes nothing).
+                self._size_check_due = True
                 # A session only clears the give-up counter if it actually
                 # STAYED up. Counting any single frame as healthy (the old
                 # rule) let a stream that connects, emits one frame and drops
