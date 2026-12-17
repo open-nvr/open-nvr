@@ -76,6 +76,9 @@ export function UserRolesField({ roles, value, onChange, ssoSetsMain, checkOverl
         emptyText={t('userRoles.none')}
         removeLabel={(role) => t('userRoles.remove', { role })}
         testId="user-roles-picker"
+        // At the foot of the user dialog: a list left open after a pick
+        // covered the buttons. A click or typing opens it; a pick closes it.
+        closeOnPick
         chipTag={(_id, i) => (i === 0 && value.length > 1
           ? <span className="text-[10px] px-1 border border-[var(--accent)]/40 text-[var(--text-dim)]" data-testid="user-roles-main">{t('userRoles.main')}</span>
           : null)}
