@@ -73,7 +73,8 @@ export const tourService = {
   // carry the bearer token, so it is fetched as a blob).
   getCameraThumbnail: (cameraId: number) =>
     api.get(`/api/v1/tours/thumbnails/${cameraId}`, { responseType: 'blob' }),
-  // Stream info that also carries the low-res substream URL (webrtc_sub);
+  // Stream info that also carries the low-res substream URL (webrtc_sub),
+  // for tours, peek and Live View's small tiles;
   // the plain getStreamInfo call is left exactly as it was.
   getTourStreamInfo: (cameraId: number) =>
     api.get(`/api/v1/streams/${cameraId}/info`, { params: { include_sub: true } }),

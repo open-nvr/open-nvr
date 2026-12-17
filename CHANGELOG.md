@@ -116,6 +116,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and 20 on YOLOX-s, where both had started dropping frames between 12 and
   16.
 
+- **Live View plays the substream in small tiles (#1297).** With more than
+  9 cameras on screen, tiles up to 640 pixels wide play the camera's
+  low-resolution substream, as camera tours already did. Before, a 4x4 or
+  8x8 wall decoded every camera's main stream. A tile changes to the main
+  stream while it is fullscreen, zoomed in or unmuted, and its picture stays
+  up during the change. Layouts of up to 9 cameras are unchanged. The new
+  **HD** button plays the main stream in every tile. With 16 cameras (720p
+  main, 360p sub) the browser received 6 Mbit/s where it had received 36,
+  and used about a third less CPU.
+
+- **Tours no longer give up on a substream that is only slow to start.** A
+  tile of a large page could be put on the main stream for ten minutes
+  because it was still waiting for its turn to connect.
+
 - **Attendly recognises faces with SFace, not InsightFace.** The
   `attendly` profile now starts `sface-attendly-adapter` (KAI-C name
   `sface_attendly`): YuNet and SFace from the OpenCV Zoo, which may be

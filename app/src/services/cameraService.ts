@@ -163,8 +163,8 @@ export const cameraService = {
   getCamera: (cameraId: number) => api.get(`/api/v1/cameras/${cameraId}`),
   // A single JPEG still of the camera's current view — backs the App
   // Catalog geometry editors (draw a zone/tripwire on the real scene).
-  getCameraSnapshot: (cameraId: number) =>
-    api.get(`/api/v1/cameras/${cameraId}/snapshot`, { responseType: 'blob' }),
+  getCameraSnapshot: (cameraId: number, opts: { timeout?: number } = {}) =>
+    api.get(`/api/v1/cameras/${cameraId}/snapshot`, { responseType: 'blob', ...opts }),
   createCamera: (payload: any, opts: { force?: boolean } = {}) =>
     api.post('/api/v1/cameras/', payload, opts.force ? { params: { force: true } } : undefined),
   updateCamera: (cameraId: number, payload: any) => api.put(`/api/v1/cameras/${cameraId}`, payload),
