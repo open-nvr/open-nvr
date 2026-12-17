@@ -64,6 +64,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A user's roles are one set (#1334).** The Roles field no longer marks
+  a "main" role or asks which role comes first: the user holds every role
+  together, as before, and the stored main role stays put while it is
+  still chosen. Roles single sign-on gave are marked **SSO**. The users
+  list marks **Administrator** anyone given full access by a role other
+  than the built-in admin one, whose name already says so. Any role can now
+  have an end date, the main one included: when it ends, another of the
+  user's roles takes its place, and a user left with no role is
+  deactivated. Changing which role is main never drops an end date. The
+  sign-in log names every role the user holds.
+
 - **The CPU detector is now YOLOX-tiny (Apache-2.0) by default.** A CPU
   install with `DETECT_PROFILE` empty and the stock detector settings runs
   the `auto` profile, which on a CPU is YOLOX-tiny at a confidence floor of

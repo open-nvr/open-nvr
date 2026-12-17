@@ -929,6 +929,13 @@ class UserResponse(UserBase):
     auth_provider: str | None = None
     # Linked to the site's identity provider (models.User.sso_linked).
     sso_linked: bool = False
+    # The roles single sign-on gave at the last sign-in (#1334): it takes
+    # them back when the provider's groups stop mapping them.
+    sso_role_ids: list[int] | None = None
+    # When the main role ends, if it does (#1334).
+    role_expires_at: datetime | None = None
+    # Holds every permission (models.User.full_access): an administrator.
+    full_access: bool = False
     # Whether this account's dashboard plays alarm sounds (visual alerts
     # always show): the account holds alerts.sound.
     alarm_sound_enabled: bool = True

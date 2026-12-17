@@ -199,6 +199,11 @@ class UserService:
                     )
                     password_lifecycle.set_password(db, db_user, new_password)
                     db_user.token_version = int(db_user.token_version or 0) + 1   # old sessions end
+                if update_data.get("role_id") and update_data["role_id"] != db_user.role_id:
+                    # End dates follow the roles, whichever one is main (#1334).
+                    from services.access_expiry import carry_role_end_dates
+
+                    carry_role_end_dates(db, db_user, update_data["role_id"])
                 for field, value in update_data.items():
                     setattr(db_user, field, value)
                 db.flush()

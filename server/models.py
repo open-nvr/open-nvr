@@ -250,6 +250,19 @@ class User(Base):
     # administrator added by hand are never in it. NULL until a sign-in
     # after the upgrade records it.
     sso_role_ids = Column(JSON, nullable=True)
+    # When the main role ends (#1334), as UserExtraRole.expires_at does for
+    # the others: services.access_expiry then puts another of the user's
+    # roles in its place, or deactivates a user with no other role.
+    role_expires_at = Column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def full_access(self) -> bool:
+        """Holds every permission: a superuser, or a role giving
+        ``full_access`` that no deny override cancels. The users list marks
+        these accounts as administrators (#1334)."""
+        from core.permission_rule import WILDCARD, holds
+
+        return holds(self, WILDCARD)
 
     @property
     def sso_linked(self) -> bool:

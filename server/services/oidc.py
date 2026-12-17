@@ -405,6 +405,9 @@ def _sync_sso_roles(db, user, mapped_role, claims: dict[str, Any], cfg: dict[str
             taken.append(row.role_id)
             db.delete(row)
     if mapped_role is not None:
+        if user.role_id != mapped_role.id:
+            # The provider's role holds while the groups map it: no end date.
+            user.role_expires_at = None
         user.role_id = mapped_role.id
     elif user.role_id in gone:
         # What someone in no mapped group gets, as at their first sign-in.
@@ -415,7 +418,7 @@ def _sync_sso_roles(db, user, mapped_role, claims: dict[str, Any], cfg: dict[str
                              "default role is set; ask an administrator")
         if fallback != user.role_id:
             taken.append(user.role_id)
-            user.role_id = fallback
+            user.role_id, user.role_expires_at = fallback, None
     user.sso_role_ids = now
     if not taken:
         return

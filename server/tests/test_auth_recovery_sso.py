@@ -663,3 +663,13 @@ def test_an_account_linked_before_the_upgrade_loses_nothing_at_its_first_sign_in
 def test_sso_role_ids_migration_chains_off_one_superuser():
     text = (_HERE / "migrations" / "versions" / "d4f6a8c0e2b4_sso_role_ids.py").read_text()
     assert 'revision = "d4f6a8c0e2b4"' in text and 'down_revision = "c3e5a7b9d1f2"' in text
+
+
+def test_a_role_the_provider_gives_has_no_end_date(env, idp):
+    from datetime import UTC, datetime, timedelta
+
+    user = _sso_user(env, idp, {"groups": []})            # the default role
+    user.role_expires_at = datetime.now(UTC) + timedelta(days=1)
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    assert user.role_id == env.admin_role.id and user.role_expires_at is None
