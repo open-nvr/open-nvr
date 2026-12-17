@@ -21,6 +21,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   core serves it at `GET /api/v1/ai-models/detector` and takes the choice at
   `PUT /api/v1/ai-models/detector`.
 
+- **The detector says when the box does not keep up, and Auto steps down.**
+  When a quarter of the decoded frames, across all cameras, were never
+  detected on in 8 of the last 10 minutes, the Detection model panel shows
+  a notice. On a fixed profile nothing is changed: the notice names the
+  profile that runs a model measured faster, if one is installed, with a
+  button to choose it. On Auto the detector switches to that faster model
+  by restarting, records the switch in the audit log
+  (`tier0.detector_step_down`) and shows it on the panel with its date and
+  reason; "Go back to the more accurate model" (`ai.manage`) takes it back,
+  and choosing any profile clears it. A faster model is only offered or
+  switched to when the detector is at least half of the time spent on
+  frames. New: `DELETE /api/v1/ai-models/detector/step-down`, an `overload`
+  and a `stepped_down` section in the `/detector` document.
+
 - **Detector profiles check a compiled model's files before using it.** The
   catalogue now lists the SHA-256 of each file of the YOLOX builds for the
   QCS8275. `auto` passes over a model whose files are missing, changed or

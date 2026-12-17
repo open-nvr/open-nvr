@@ -19,7 +19,7 @@ import { Check, ScanSearch } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import {
-  profileCards, runningLine, type DetectorDoc, type DetectorProfileName, type ProfileCard,
+  overloadNotice, profileCards, runningLine, stepNotice, type DetectorDoc, type DetectorProfileName, type ProfileCard,
 } from '../lib/detectorProfiles'
 import { usePermissions } from '../hooks/usePermissions'
 import { useConfirm } from './ui/ConfirmDialog'
@@ -124,6 +124,15 @@ export function DetectorPanel() {
     onError: (e) => showError(extractApiError(e, 'Failed to change the detection model')),
   })
 
+  const takeBack = useMutation({
+    mutationFn: async () => { await apiService.clearDetectorStepDown() },
+    onSuccess: () => {
+      showSuccess('Taken back. The detector restarts within about a minute on the model Auto chooses.')
+      queryClient.invalidateQueries({ queryKey: ['detector'] })
+    },
+    onError: (e) => showError(extractApiError(e, 'Failed to take the switch back')),
+  })
+
   const header = (badge?: ReactNode) => (
     <CardHeader className="flex-wrap">
       <ScanSearch size={16} className="text-[var(--text-dim)]" />
@@ -162,6 +171,19 @@ export function DetectorPanel() {
     if (ok) choose.mutate(profile)
   }
 
+  const overload = overloadNotice(d)
+  const stepped = stepNotice(d)
+  const askTakeBack = async () => {
+    const ok = await confirm({
+      title: 'Go back to the more accurate model?',
+      message: 'The detector restarts on the model Auto chooses for the cameras analysed, so detection '
+        + 'pauses on every camera for up to a minute. If the box still does not keep up, Auto switches '
+        + 'to the faster model again after about ten minutes and says so here.',
+      confirmLabel: 'Go back',
+    })
+    if (ok) takeBack.mutate()
+  }
+
   return (
     <Card>
       {header(d.pending ? <Badge variant="info">Restarting to apply</Badge> : undefined)}
@@ -172,6 +194,28 @@ export function DetectorPanel() {
             <div className="border border-[var(--danger,#e5484d)]/60 bg-[var(--danger,#e5484d)]/10 p-3 text-sm">
               Detection is off: the model did not load, so nothing is being detected. Choose another
               profile here, or check the detector's log.
+            </div>
+          )}
+          {overload && !d.pending && (
+            <div className="border border-[var(--warn,#d9a441)]/60 bg-[var(--warn,#d9a441)]/10 p-3 text-sm flex items-center gap-3 flex-wrap">
+              <span className="flex-1 min-w-[16rem]">{overload.text}</span>
+              {overload.suggest && (
+                <Button size="sm" variant="outline" className="shrink-0"
+                  disabled={!canChoose || choose.isPending} onClick={() => ask(overload.suggest)}>
+                  Use {cards.find((c) => c.name === overload.suggest)?.title}
+                </Button>
+              )}
+            </div>
+          )}
+          {stepped && (
+            <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 text-sm flex items-center gap-3 flex-wrap">
+              <span className="flex-1 min-w-[16rem]">{stepped}</span>
+              {d.step_down && (
+                <Button size="sm" variant="outline" className="shrink-0"
+                  disabled={!canChoose || takeBack.isPending} onClick={askTakeBack}>
+                  Go back to the more accurate model
+                </Button>
+              )}
             </div>
           )}
           {d.restart_would_switch && !d.pending && (

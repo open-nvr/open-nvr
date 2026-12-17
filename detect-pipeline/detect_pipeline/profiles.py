@@ -75,6 +75,9 @@ log = logging.getLogger("detect_pipeline.profiles")
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
 PROFILE_NAMES = ("auto", "accurate", "fast", "classic")
+#: Set by the service, not by hand: the entry ``auto`` stepped down to after
+#: sustained overload (overload.py). ``auto`` starts from it.
+STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
 MANUAL_NAMES = ("manual", "off", "none")
 STOCK_ID = "yolo26n"
 #: hardware -> the profile an unset DETECT_PROFILE means there.
@@ -344,21 +347,13 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
     if profile != "auto":
         return CATALOGUE[ids[0]]
     soc = read_soc() if soc is None else soc
-    usable: list[CatalogueEntry] = []
-    passed_over: dict[str, str] = {}
-    for i in ids:
-        entry = CATALOGUE[i]
-        if wrong_chip(entry, soc):
-            passed_over[i] = f"{entry.summary} is compiled for {entry.soc} and this chip is {soc}"
-            continue
-        path, problem = _locate(entry, env, exists, _digest_for(exists, digest))
-        if not exists(path):
-            passed_over[i] = f"{entry.summary} is not installed ({path} missing)"
-            continue
-        if problem:
-            passed_over[i] = f"{entry.summary}: {problem}"
-            continue
-        usable.append(entry)
+    usable, passed_over = _usable(ids, env, exists, soc, digest)
+    # A step down made earlier (see overload.py): auto starts from that
+    # entry instead of the best one. Ignored when the entry is not one auto
+    # can run here, so a stale record never turns detection off.
+    stepped = (env.get(STEPPED_KEY) or "").strip()
+    at = next((n for n, e in enumerate(usable) if e.id == stepped), 0)
+    usable = usable[at:]
     chosen = _for_fleet(usable, cameras) if usable else CATALOGUE[ids[-1]]
     # Nothing present: fail on the last, visibly. Only the entries that
     # ranked above the chosen one are worth a line.
@@ -366,6 +361,64 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
         if say and i in passed_over:
             log.info("detector profile auto (%s): %s; trying the next", hardware, passed_over[i])
     return chosen
+
+
+def _usable(ids, env: Mapping[str, str], exists, soc: str, digest,
+            ) -> tuple[list[CatalogueEntry], dict[str, str]]:
+    """The entries of ``ids`` this box can run, in order, and why each of
+    the others cannot."""
+    usable: list[CatalogueEntry] = []
+    passed_over: dict[str, str] = {}
+    check = _digest_for(exists, digest)
+    for i in ids:
+        entry = CATALOGUE[i]
+        if wrong_chip(entry, soc):
+            passed_over[i] = f"{entry.summary} is compiled for {entry.soc} and this chip is {soc}"
+            continue
+        path, problem = _locate(entry, env, exists, check)
+        if not exists(path):
+            passed_over[i] = f"{entry.summary} is not installed ({path} missing)"
+            continue
+        if problem:
+            passed_over[i] = f"{entry.summary}: {problem}"
+            continue
+        usable.append(entry)
+    return usable, passed_over
+
+
+def faster_entry(running: CatalogueEntry | None, env: Mapping[str, str],
+                 exists=os.path.exists, soc: str | None = None, digest=None,
+                 ) -> CatalogueEntry | None:
+    """The usable entry of this hardware's ``auto`` list that was MEASURED
+    faster than ``running``, or None.
+
+    Only numbers decide: both entries must have been timed on the same
+    hardware, and the candidate's slowest time must beat the running
+    entry's fastest. An entry with no numbers is never offered as faster.
+    """
+    if running is None or running.measured is None:
+        return None
+    soc = read_soc() if soc is None else soc
+    usable, _ = _usable(PROFILES[hardware_of(env)]["auto"], env, exists, soc, digest)
+    best = None
+    for e in usable:
+        m = e.measured
+        if e.id == running.id or m is None or m.timed_on != running.measured.timed_on:
+            continue
+        if m.ms_per_crop[1] < running.measured.ms_per_crop[0] and (
+                best is None or m.ms_per_crop[1] < best.measured.ms_per_crop[1]):
+            best = e
+    return best
+
+
+def profile_running(entry: CatalogueEntry | None, env: Mapping[str, str]) -> str | None:
+    """The fixed profile (not ``auto``) that runs ``entry`` on this hardware."""
+    if entry is None:
+        return None
+    for name, ids in PROFILES[hardware_of(env)].items():
+        if name != "auto" and ids[0] == entry.id:
+            return name
+    return None
 
 
 def _for_fleet(usable: list[CatalogueEntry], cameras: int | None) -> CatalogueEntry:
@@ -543,9 +596,14 @@ class DetectorStatus:
 
     def __init__(self, env: Mapping[str, str], *, cameras: int | None, managed: str | None,
                  detector: str = "", model_id: str = "", advisor=None,
-                 exists=os.path.exists, soc: str | None = None, digest=None) -> None:
+                 exists=os.path.exists, soc: str | None = None, digest=None,
+                 overload=None, stepped: Mapping | None = None) -> None:
         self._env = dict(env)
         self._exists, self._digest = exists, digest
+        # The load monitor (overload.OverloadMonitor), and the record of the
+        # step down this start applied, if any.
+        self._overload = overload
+        self.stepped = dict(stepped) if stepped else None
         self._soc = read_soc() if soc is None else soc
         self.managed = managed
         self.cameras_at_start = cameras
@@ -567,8 +625,22 @@ class DetectorStatus:
         if self._advisor is not None:
             self._advisor(cameras)
 
+    def advice(self) -> dict:
+        """What the load monitor says and what follows from it here."""
+        from .overload import advise
+
+        state = self._overload.state() if self._overload is not None else {"overloaded": False}
+        profile, _ = selected_profile(self._env)
+        faster = faster_entry(self.running, self._env, self._exists, self._soc, self._digest)
+        return advise(state, profile=profile, running=self.running, faster=faster,
+                      faster_profile=profile_running(faster, self._env))
+
     def document(self) -> dict:
         d = describe(self._env, self._exists, self._soc, self.cameras, self._digest)
+        d["overload"] = self.advice()
+        # The step down in effect: auto runs ``to`` because ``from`` did not
+        # keep up. Cleared in the web interface.
+        d["stepped_down"] = self.stepped
         running = self.running.id if self.running else None
         d.update({
             # What the detector process loaded when it started.

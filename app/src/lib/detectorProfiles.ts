@@ -28,6 +28,31 @@ export type DetectorEntry = {
   measured: DetectorMeasured | null
 }
 
+/** The load verdict (detect-pipeline overload.py). */
+export type DetectorOverload = {
+  overloaded: boolean
+  since?: string | null
+  missed_pct?: number
+  /** Analysed, but with regions left out because of load. */
+  shed_pct?: number
+  window_minutes?: number
+  detector_share_pct?: number | null
+  /** step_down: Auto is about to switch. suggest: a fixed profile, offer only. */
+  action?: 'step_down' | 'suggest' | 'none'
+  reason?: 'fastest' | 'not_detector' | 'manual' | null
+  suggest_profile?: string | null
+  faster?: string | null
+}
+
+/** Auto runs `to` because `from` did not keep up. */
+export type DetectorStep = {
+  from: string
+  to: string
+  at?: string | null
+  missed_pct?: number
+  cameras?: number | null
+}
+
 export type DetectorProfileName = 'auto' | 'accurate' | 'fast' | 'classic'
 
 export type DetectorDoc = {
@@ -52,6 +77,11 @@ export type DetectorDoc = {
   override?: string | null
   /** Chosen here and not yet picked up by the detector. */
   pending?: boolean
+  overload?: DetectorOverload
+  /** The step down in effect in the running detector. */
+  stepped_down?: DetectorStep | null
+  /** The step down core holds (null once taken back). */
+  step_down?: DetectorStep | null
 }
 
 export const PROFILE_ORDER: DetectorProfileName[] = ['auto', 'accurate', 'fast', 'classic']
@@ -142,4 +172,61 @@ export function runningLine(doc: DetectorDoc): string {
   else if (p) who = doc.implicit ? `${PROFILE_TEXT[p].title}, the default for this hardware` : `${PROFILE_TEXT[p].title}, set in the install`
   const cams = doc.cameras == null ? '' : ` · ${doc.cameras} camera${doc.cameras === 1 ? '' : 's'} analysed`
   return `${what} (${who})${cams}`
+}
+
+function summaryOf(doc: DetectorDoc, id: string | null | undefined): string {
+  return (doc.entries ?? []).find((e) => e.id === id)?.summary ?? id ?? 'another model'
+}
+
+export type OverloadNotice = {
+  text: string
+  /** A fixed profile to offer with one click, or null. Never set on Auto. */
+  suggest: DetectorProfileName | null
+}
+
+/** What to say when the box has not kept up for some time, or null. */
+export function overloadNotice(doc: DetectorDoc): OverloadNotice | null {
+  const o = doc.overload
+  if (!o?.overloaded) return null
+  const shed = o.shed_pct ? ` and ${o.shed_pct}% were analysed only in part` : ''
+  const base = `This box is not keeping up: ${o.missed_pct ?? 0}% of frames were not analysed${shed} `
+    + `over the last ${o.window_minutes ?? 10} minutes.`
+  if (o.action === 'step_down') {
+    return { text: `${base} Auto is switching to ${summaryOf(doc, o.faster)}, which is faster.`, suggest: null }
+  }
+  if (o.action === 'suggest' && o.suggest_profile && PROFILE_ORDER.includes(o.suggest_profile as DetectorProfileName)) {
+    const name = o.suggest_profile as DetectorProfileName
+    return {
+      text: `${base} ${summaryOf(doc, o.faster)} is installed and measured faster. `
+        + `${PROFILE_TEXT[name].title} runs it; nothing is changed until you choose.`,
+      suggest: name,
+    }
+  }
+  if (o.reason === 'not_detector') {
+    return {
+      text: `${base} The detection model is only ${o.detector_share_pct ?? 0}% of the time spent on each frame, `
+        + 'so a faster model would not fix it. Fewer cameras or a lower analysis rate would.',
+      suggest: null,
+    }
+  }
+  if (o.reason === 'manual') {
+    return { text: `${base} The detector runs on settings made by hand, so no other model is offered here.`, suggest: null }
+  }
+  return {
+    text: `${base} No installed model is measured faster than the one running. `
+      + 'Fewer cameras or a lower analysis rate would help.',
+    suggest: null,
+  }
+}
+
+/** The line for a step down Auto made, or null when none is in effect. */
+export function stepNotice(doc: DetectorDoc): string | null {
+  const s = doc.stepped_down
+  if (!s) return null
+  const when = s.at ? ` on ${s.at.slice(0, 10)}` : ''
+  const why = s.missed_pct != null
+    ? ` (${s.missed_pct}% of frames were not analysed${s.cameras != null ? ` with ${s.cameras} ${s.cameras === 1 ? 'camera' : 'cameras'}` : ''})`
+    : ''
+  return `Auto switched from ${summaryOf(doc, s.from)} to ${summaryOf(doc, s.to)}${when} because this box `
+    + `did not keep up${why}. It stays on the faster model until you take this back.`
 }

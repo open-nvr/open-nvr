@@ -557,6 +557,26 @@ def record_frames_dropped(camera_id: str, n: int) -> None:
         metrics.inc("tier0_frames_dropped_total", {"camera": camera_id}, float(n))
 
 
+#: Called with every camera's reporting window (overload.OverloadMonitor
+#: sets it); None = nobody listens.
+load_listener = None
+
+
+def record_load_window(camera_id: str, dropped: int, seen: int,
+                       detect_s: float, busy_s: float, shed: int = 0) -> None:
+    """One camera's drop-reporting window, handed to the load monitor: the
+    frames never detected on, the frames detected on, of the time spent on
+    those how much was the detector, and how many of them lost a region to
+    a budget cut for load. Never raises into the worker."""
+    listener = load_listener
+    if listener is None:
+        return
+    try:
+        listener(camera_id, dropped, seen, detect_s, busy_s, shed)
+    except Exception:
+        log.debug("load listener failed", exc_info=True)
+
+
 def record_worker_restart(camera_id: str) -> None:
     """A source (ffmpeg) restart for this camera — repeated restarts = an unhealthy feed."""
     metrics.inc("tier0_worker_restarts_total", {"camera": camera_id})
