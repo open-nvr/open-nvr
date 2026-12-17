@@ -118,6 +118,30 @@ def test_a_second_dispatch_announces_only_its_own_events(rig):
     assert [a.alert_type for a in alerts.fired[first:]] == ["drone_arming"]
 
 
+def test_what_went_wrong_is_a_loud_alert_and_the_rest_are_quiet(rig):
+    app, link, clock, alerts, vehicle, _ = rig
+    assert parse_config({**CONFIG, "limits": {"max_range_m": 5000, "enroute_timeout_s": 1000}}).limits.max_range_m == 5000
+    app.on_action("dispatch", {"camera": "3", "_actor": "asha"})
+    for now, kw in ((1.0, dict(armed=True, mode=GUIDED, rel=30)), (2.0, dict(armed=True, mode=GUIDED, at=POOL.at, rel=30))):
+        clock.t = now
+        feed(app.tel, vehicle, now, **kw)
+        app.tick(link)
+    app.on_action("recall", {"_actor": "asha"})
+    for now in (3.0, 10.0, 20.0, 30.0):                      # RTL asked for; the drone stays in GUIDED
+        clock.t = now
+        feed(app.tel, vehicle, now, armed=True, mode=GUIDED, at=POOL.at, rel=30)
+        app.tick(link)
+    loud = [a for a in alerts.fired if a.severity == "high"]
+    assert [a.alert_type for a in loud] == ["drone_problem"] and "has not taken up the return" in loud[0].title
+    assert {a.severity for a in alerts.fired if a is not loud[0]} == {"low"}
+    assert app.state_snapshot()["dispatch"]["return_not_taken_up"] is True
+    assert link.commands()[-1][0] == m.MAV_CMD_DO_SET_MODE   # and it is still being asked
+    clock.t = 40.0
+    feed(app.tel, vehicle, 40.0, armed=True, mode=6, at=POOL.at, rel=30)
+    app.tick(link)
+    assert app.state_snapshot()["dispatch"]["return_not_taken_up"] is False
+
+
 def test_what_cannot_be_done_says_why(rig):
     app, link, clock, *_ = rig
     out = app.on_action("dispatch", {"camera": "12"})
@@ -155,6 +179,7 @@ def test_dry_run_decides_everything_and_sends_nothing(vehicle):
     ({"limits": {"min_battery_pct": 30, "rtl_battery_pct": 40}}, "must be below"),
     ({"payload": {"type": "servo", "channel": 9}}, "switches no output"),
     ({"limits": {"enroute_timeout_s": 5}}, "enroute_timeout_s is between"),
+    ({"limits": {"max_range_m": 5000}}, "needs enroute_timeout_s of at least 1000"),
 ])
 def test_a_config_that_cannot_fly_is_refused(change, words):
     with pytest.raises(ValueError, match=words):

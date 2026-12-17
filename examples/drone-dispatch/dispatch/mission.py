@@ -18,7 +18,12 @@ What ends a dispatch early, always toward home:
 * the time on scene reaching ``on_scene_max_s``;
 * a step not happening in its time (cannot arm, does not climb, does
   not reach the point within ``enroute_timeout_s``);
-* the position no longer arriving, though the heartbeat is.
+* the position or the battery level no longer arriving, though the
+  heartbeat is.
+
+An event a person must hear about (anything that went wrong, a pilot
+taking over, a return the autopilot has not taken up after
+``RETURN_GRACE_S``) is marked in ``bad``; the app raises those loudly.
 
 **A pilot outranks the app.** When the flight mode changes to anything
 the app did not ask for (a pilot's switch, a ground station, a
@@ -44,6 +49,8 @@ GUIDED = "GUIDED"
 #: After a dispatch is cancelled before take-off, how long a late "armed"
 #: is still answered with a disarm: the arm command may already be on its way.
 CANCEL_WATCH_S = 10.0
+#: A return the autopilot has not taken up after this long is said out loud.
+RETURN_GRACE_S = 15.0
 
 
 class Refused(ValueError):
@@ -110,6 +117,8 @@ class Mission:
     started_at: float | None = None
     phase_at: float = 0.0
     events: list[tuple[float, str, str]] = field(default_factory=list)   # (t, phase, note)
+    bad: set[int] = field(default_factory=set)       # which events (by index) a person must hear about
+    return_stuck: bool = False                       # asked to come home and has not taken it up
     _sent_at: float = -1e9
     _cancel_until: float | None = None                 # a dispatch cancelled before take-off: disarm until then
     _homeward_seen: bool = False                       # the autopilot has taken up the return
@@ -159,7 +168,7 @@ class Mission:
             return "retargeted"
         self.target, self.by, self.reason = point, by, ""
         self._cancel_until = None
-        self.home, self.started_at, self.events = tel.at, now, []
+        self.home, self.started_at, self.events, self.bad = tel.at, now, [], set()
         self._enter(ARMING, now, f"dispatch to {point.name} approved by {by}")
         return "dispatched"
 
@@ -206,13 +215,18 @@ class Mission:
                 self._enter(IDLE, now, "landed")
                 return []
             if tel.mode in HOMEWARD_MODES:
-                self._homeward_seen = True
+                self._homeward_seen, self.return_stuck = True, False
                 return []
             if tel.mode == GUIDED and not self._homeward_seen:
+                if not self.return_stuck and now - self.phase_at > RETURN_GRACE_S:
+                    # Still asked for, every few seconds; but a person must know it is not coming.
+                    self.return_stuck = True
+                    self._note(now, "the drone has not taken up the return and is still "
+                                    "where it was; a pilot is needed", bad=True)
                 return self._resend(now, [SetMode("RTL")])     # not taken up yet: asked again
             # Neither the mode it was steering in nor a way home: a person chose it.
-            self.reason = f"a pilot took over on the way home ({tel.mode})"
-            self._enter(PILOT, now, self.reason)
+            self.reason, self.return_stuck = f"a pilot took over on the way home ({tel.mode})", False
+            self._enter(PILOT, now, self.reason, bad=True)
             return []
 
         if not tel.fresh(now, lim.link_timeout_s):
@@ -222,7 +236,8 @@ class Mission:
             if now - self.phase_at > lim.arm_timeout_s:
                 why = tel.texts[-1] if tel.texts else "no reason given"
                 self.reason = f"could not arm: {why}"
-                self._enter(IDLE, now, self.reason)
+                self._enter(IDLE, now, self.reason, bad=True)
+                self._cancel_until = now + CANCEL_WATCH_S       # the last arm command may still land
                 return [Disarm()] if tel.armed else []
             if tel.mode != GUIDED:
                 return self._resend(now, [SetMode(GUIDED)])
@@ -233,18 +248,20 @@ class Mission:
         # From here the vehicle is armed and the app is steering it.
         if not tel.armed:
             self.reason = "disarmed"
-            self._enter(IDLE, now, "the drone disarmed")
+            self._enter(IDLE, now, "the drone disarmed", bad=True)
             return []
         if tel.mode in HOMEWARD_MODES:
             self.reason = self.reason or f"the autopilot went to {tel.mode}"
             self._homeward_seen = True
-            self._enter(RETURNING, now, self.reason)
+            self._enter(RETURNING, now, self.reason, bad=True)
             return []
         if tel.mode != GUIDED:
             self.reason = f"a pilot took over ({tel.mode})"
-            self._enter(PILOT, now, self.reason)
+            self._enter(PILOT, now, self.reason, bad=True)
             return []
-        if tel.battery_pct is not None and tel.battery_pct <= lim.rtl_battery_pct:
+        if tel.battery_pct is None:
+            return self._go_home(now, "the drone stopped reporting its battery")
+        if tel.battery_pct <= lim.rtl_battery_pct:
             return self._go_home(now, f"battery at {tel.battery_pct} %")
         if not tel.position_fresh(now, lim.position_timeout_s):
             return self._go_home(now, "the drone stopped reporting its position")
@@ -268,7 +285,7 @@ class Mission:
                 return self._resend(now, [Goto(self.target.lat, self.target.lon, alt)])
         if self.phase in (ON_SCENE, HOLDING):
             if now - self.phase_at >= lim.on_scene_max_s:
-                return self._go_home(now, "time on scene is up")
+                return self._go_home(now, "time on scene is up", bad=False)
             if self.phase == HOLDING:
                 return self._resend(now, [Goto(*self._hold_at)])
         return []
@@ -282,16 +299,25 @@ class Mission:
 
     # ── inside ────────────────────────────────────────────────────
 
-    def _enter(self, phase: str, now: float, note: str) -> None:
+    def _note(self, now: float, note: str, *, bad: bool = False) -> None:
+        if bad:
+            self.bad.add(len(self.events))
+        self.events.append((now, self.phase, note))
+
+    def _enter(self, phase: str, now: float, note: str, *, bad: bool = False) -> None:
         self.phase, self.phase_at, self._sent_at = phase, now, -1e9
-        self.events.append((now, phase, note))
+        if phase != RETURNING:
+            self.return_stuck = False
+        self._note(now, note, bad=bad)
 
-    def _head_home(self, now: float, why: str) -> None:
-        self.reason, self._homeward_seen = why, False
-        self._enter(RETURNING, now, why)
+    def _head_home(self, now: float, why: str, *, bad: bool = False) -> None:
+        self.reason, self._homeward_seen, self.return_stuck = why, False, False
+        self._enter(RETURNING, now, why, bad=bad)
 
-    def _go_home(self, now: float, why: str) -> list[Command]:
-        self._head_home(now, why)
+    def _go_home(self, now: float, why: str, *, bad: bool = True) -> list[Command]:
+        """Home, for a reason the app found. Anything but the planned end of
+        the time on scene is something a person must hear about."""
+        self._head_home(now, why, bad=bad)
         return self._resend(now, [SetMode("RTL")])
 
     def _resend(self, now: float, commands: list[Command]) -> list[Command]:

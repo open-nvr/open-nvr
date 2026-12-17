@@ -26,7 +26,7 @@ as different modes.
 |---|---|
 | Change the flight mode, arm, take off, fly to a point, return | Send velocity, attitude or motor commands, or switch any output: the autopilot flies, and nothing is dropped |
 | Start a flight after a person's yes (`dispatch` is `confirm=True`) | Start a flight on an alert or an AI result alone |
-| Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, when the point is not reached within `enroute_timeout_s`, when a step does not happen in time, or when the position stops arriving | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch, on the way home too |
+| Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, when the point is not reached within `enroute_timeout_s`, when a step does not happen in time, or when the position or the battery level stops arriving | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch, on the way home too |
 | Refuse a dispatch with no contact, no GPS fix, no recent position, no battery reading or a low one, a point beyond `max_range_m` from home, an autopilot that is not ArduPilot, or several vehicles on the link and no `system_id` | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle |
 
 ## Actions
@@ -39,13 +39,25 @@ as different modes.
 
 Stopping never waits for a confirmation.
 
+## What it tells people
+
+Every step of a dispatch is an alert on the camera the dispatch was for:
+armed, on its way, on scene, returning, landed. Those are low severity.
+Anything that went wrong is a **high** alert of type `drone_problem`:
+it could not arm, it disarmed, a pilot took over, the autopilot turned
+for home by itself, the battery fell or stopped reporting, the position
+stopped arriving, the point was not reached in time, or the drone has
+not taken up a return 15 seconds after it was asked for. In that last
+case the app keeps asking and `/state` shows `return_not_taken_up`; the
+drone is still where it was and needs a pilot.
+
 ## Try it on the simulator
 
 Needs Docker and `uv`. No OpenNVR stack.
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev
-uv run pytest -q                                   # 38 tests, no simulator needed
+uv run pytest -q                                   # 41 tests, no simulator needed
 docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
 uv run python demo/run_demo.py                     # one dispatch, start to landed
 uv run python demo/run_demo.py --scenario retarget # a second alert while it is out
@@ -94,4 +106,4 @@ out (the retarget path), so the app follows a subject who moves.
 | | |
 |---|---|
 | Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py` |
-| Tests | 38: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
+| Tests | 41: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |

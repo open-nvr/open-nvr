@@ -196,6 +196,25 @@ def test_a_drone_that_does_not_reach_its_point_or_loses_its_position_is_sent_hom
     assert mission.reason == "the drone stopped reporting its position"
 
 
+def test_a_battery_reading_lost_in_flight_sends_it_home_and_a_late_arm_after_the_timeout_is_disarmed(vehicle):
+    mission, tel = Mission(), ready(vehicle)
+    t = fly_to_scene(mission, tel, vehicle)
+    feed(tel, vehicle, t + 1, armed=True, mode=GUIDED, at=POOL.at, rel=30, pct=-1)
+    assert tel.battery_pct is None
+    assert mission.step(tel, t + 1) == [SetMode("RTL")]
+    assert mission.reason == "the drone stopped reporting its battery" and len(mission.events) - 1 in mission.bad
+
+    mission, tel = Mission(), ready(vehicle, mode=GUIDED)
+    mission.dispatch(tel, POOL, "asha", 0.0)
+    for now in (1.0, 45.0, 89.0):
+        feed(tel, vehicle, now, armed=False, mode=GUIDED)
+        mission.step(tel, now)
+    feed(tel, vehicle, 91.0, armed=False, mode=GUIDED)
+    assert mission.step(tel, 91.0) == [] and mission.phase == IDLE and mission.reason.startswith("could not arm")
+    feed(tel, vehicle, 92.0, armed=True, mode=GUIDED)        # the last arm command lands after all
+    assert mission.step(tel, 92.0) == [Disarm()]
+
+
 def test_refused_for_px4_no_battery_reading_a_stale_position_or_an_unnamed_vehicle_among_several(vehicle):
     px4 = Telemetry()
     px4.update(vehicle.heartbeat(autopilot=m.MAV_AUTOPILOT_PX4, mode=4 << 16), 0.0)

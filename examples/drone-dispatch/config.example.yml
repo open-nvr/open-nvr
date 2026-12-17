@@ -23,7 +23,8 @@ limits:
   rtl_battery_pct: 30     # the drone is sent home at this
   arrive_radius_m: 5
   on_scene_max_s: 300     # then home, unless recalled sooner
-  enroute_timeout_s: 300  # not at the point after this long on the way: home
+  enroute_timeout_s: 300  # not at the point after this long on the way: home.
+                          # Must cover max_range_m at 5 m/s (1000 m: 200 s)
 
 # dry_run: true           # decide and log every command, send none
 

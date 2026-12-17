@@ -61,6 +61,8 @@ logger = logging.getLogger("drone-dispatch")
 STREAMED = (33, 24, 1)                  # GLOBAL_POSITION_INT, GPS_RAW_INT, SYS_STATUS
 STREAM_REQUEST_EVERY_S = 30.0
 STEP_EVERY_S = 0.5
+#: A slow multicopter cruise. The leg's time limit must cover the range at this speed.
+SLOW_CRUISE_MPS = 5.0
 
 MANIFEST = AppManifest(
     id="drone-dispatch",
@@ -170,7 +172,7 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
     ranges = {"cruise_alt_m": (2, 120), "max_range_m": (10, 20_000),
               "min_battery_pct": (0, 100), "rtl_battery_pct": (0, 100),
               "arrive_radius_m": (1, 100), "on_scene_max_s": (10, 3600),
-              "enroute_timeout_s": (30, 3600)}
+              "enroute_timeout_s": (30, 7200)}
     for key in given:
         if key not in ranges:
             raise ValueError(f"config: limits.{key} is not a limit ({', '.join(ranges)})")
@@ -178,6 +180,11 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
         setattr(lim, key, int(value) if key.endswith("_pct") else value)
     if lim.rtl_battery_pct >= lim.min_battery_pct:
         raise ValueError("config: limits.rtl_battery_pct must be below min_battery_pct")
+    needed = lim.max_range_m / SLOW_CRUISE_MPS
+    if lim.enroute_timeout_s < needed:
+        raise ValueError(f"config: limits.max_range_m of {lim.max_range_m:g} m needs "
+                         f"enroute_timeout_s of at least {needed:.0f} (the leg out at "
+                         f"{SLOW_CRUISE_MPS:g} m/s); every dispatch that far would turn back")
 
     if raw.get("payload"):
         raise ValueError("config: 'payload' is not supported: this app switches no output")
@@ -263,7 +270,8 @@ class DroneDispatch(ContractApp):
                         for msg in commands.encode(link.mav, c, self.tel)]
             for c in cmds:
                 self.sent = [*self.sent[-19:], f"{c}"]
-            news, self._told = self.mission.events[self._told:], len(self.mission.events)
+            news = [(*e, i in self.mission.bad) for i, e in enumerate(self.mission.events)][self._told:]
+            self._told = len(self.mission.events)
             finished = bool(news) and self.mission.phase == IDLE
             summary = self._summary() if finished else None
         for label, msg in messages:
@@ -271,8 +279,8 @@ class DroneDispatch(ContractApp):
                 logger.info("dry run: would send %s", label)
             else:
                 link.mav.send(msg)
-        for _, phase, note in news:
-            self._announce(phase, note)
+        for _, phase, note, bad in news:
+            self._announce(phase, note, bad)
         if summary is not None:
             self.history = [*self.history[-19:], summary]
             self._write_log(summary)
@@ -345,8 +353,9 @@ class DroneDispatch(ContractApp):
                 "events": [{"t_s": round(t - t0, 1), "phase": p, "note": n}
                            for t, p, n in m.events]}
 
-    def _announce(self, phase: str, note: str) -> None:
-        logger.info("%s: %s", phase, note)
+    def _announce(self, phase: str, note: str, bad: bool = False) -> None:
+        """Every step of a dispatch is an alert; one that went wrong is a loud one."""
+        logger.log(logging.WARNING if bad else logging.INFO, "%s: %s", phase, note)
         if self._alerts is None:
             return
         from opennvr_app_sdk.alerts import Alert
@@ -354,8 +363,8 @@ class DroneDispatch(ContractApp):
         target = self.mission.target
         self._alerts.fire(Alert(
             title=f"Drone: {note}", description=f"{self.cfg.vehicle.name}: {note}.",
-            camera_id=target.camera if target else "", severity="low",
-            alert_type=f"drone_{phase}", tags=["drone-dispatch"],
+            camera_id=target.camera if target else "", severity="high" if bad else "low",
+            alert_type="drone_problem" if bad else f"drone_{phase}", tags=["drone-dispatch"],
             evidence={"vehicle": self.cfg.vehicle.name, "phase": phase,
                       "point": target.name if target else None}))
 
@@ -418,6 +427,7 @@ class DroneDispatch(ContractApp):
                     "by": m.by if m.phase != IDLE else None,
                     "distance_m": None if far is None else round(far, 1),
                     "reason": m.reason or None,
+                    "return_not_taken_up": m.return_stuck,
                     "events": [{"phase": p, "note": n} for _, p, n in m.events[-10:]]},
                 "points": [{"camera": p.camera, "name": p.name} for p in self.cfg.points],
                 "dry_run": self.cfg.dry_run,
