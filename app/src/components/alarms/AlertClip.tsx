@@ -5,10 +5,9 @@
 // should have one answer, not a still in one place and the footage in
 // Recordings, to be found by hand at the right minute.
 //
-// The same mechanics as guard scan's screening clip (views/guardscan/
-// ScreeningClip.tsx): an HLS playback session for a time window, deleted
-// on close because sessions are capped per user, and a download of the
-// same window.
+// The mechanics: an HLS playback session for a time window, deleted on
+// close because sessions are capped per user, and a download of the same
+// window.
 
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'

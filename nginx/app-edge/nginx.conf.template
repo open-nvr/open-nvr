@@ -1,5 +1,5 @@
 # The LAN door of an app with its own web page (docker-compose.apps.yml,
-# attendly-edge / stockwise-edge). Rendered by the nginx image's
+# attendly-edge / stockwise-edge / guard-scan-compliance-edge). Rendered by the nginx image's
 # entrypoint (NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx), so it replaces
 # nginx.conf whole: no http server, one TCP forward.
 #

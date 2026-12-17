@@ -140,7 +140,7 @@ PER_CAMERA_KEYS: tuple[str, ...] = ("scan_area",)
 
 
 class _NoPollSource:
-    """The base class polls; this app streams. See guard-scan-compliance."""
+    """The base class polls; this app streams (the same shape as gold-bar-desk)."""
 
     def get_frame(self, camera_id: str) -> bytes | None:
         return None
@@ -236,7 +236,7 @@ class CameraWorker:
         while not self._stop.is_set():
             try:
                 self._session()
-            except BaseException as exc:  # noqa: BLE001 — see guard-scan
+            except BaseException as exc:  # noqa: BLE001
                 self.last_error = str(exc) or exc.__class__.__name__
                 log.warning("%s: worker failed (%s), retrying", self.handle, exc,
                             exc_info=True)
@@ -283,7 +283,7 @@ class CameraWorker:
 
 
 class XrayApp(FrameApp):
-    """Roster, config, and where scans go. Shaped like guard-scan."""
+    """Roster, config, and where scans go. Shaped like gold-bar-desk."""
 
     def __init__(self, config) -> None:
         self.config = config
@@ -306,7 +306,7 @@ class XrayApp(FrameApp):
                          cameras=[], poll_interval_seconds=30.0)
 
     # Built on first use, after registration has minted this app's key:
-    # see GuardScanApp.nvr for why that matters.
+    # a client built before that would start without the app's own key.
     @property
     def nvr(self) -> OpenNVR:
         if self._nvr is None:
@@ -401,7 +401,7 @@ class XrayApp(FrameApp):
         sid = scan_id(image)
         self.dispatcher.fire(Alert(
             # Named explicitly: the bus only lets an app publish under its
-            # own id, and these fire on worker threads (see guard-scan).
+            # own id, and these fire on worker threads.
             source=AlertSource(kind="app", name=APP_ID, version=MANIFEST.version),
             title=scan.flags[0]["title"],
             description=" ".join(f["detail"] for f in scan.flags),
@@ -456,7 +456,7 @@ class XrayApp(FrameApp):
             return "Cannot read the scanner screen: %s" % workers[0][1].last_error
         return None
 
-    # ── roster: identical in shape to guard-scan's ──
+    # ── roster: identical in shape to gold-bar-desk's ──
 
     def setup(self) -> None:
         if not self._reconcile_roster():

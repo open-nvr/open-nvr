@@ -2482,58 +2482,27 @@ services:
     networks:
       - opennvr_apps
 
-  guard-scan-compliance-config-init:
-    profiles: [apps, guard-scan-compliance]
-    build:
-      context: .
-      dockerfile: examples/guard-scan-compliance/Dockerfile
-    image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-opennvr/guard-scan-compliance:local-build}
-    pull_policy: ${APPS_PULL_POLICY:-build}
-    container_name: opennvr_guard_scan_config_init
-    logging: *svc-logs
-    restart: "no"
-    # The app image bakes config.docker.yml, so an install that pulls
-    # images without the source checkout still renders its config; a
-    # mounted examples/<app> folder overrides it (edit the template, re-up).
-    entrypoint:
-      - sh
-      - -c
-      - |
-        set -e
-        tpl=/template/config.docker.yml
-        [ -f "$$tpl" ] || tpl=/app/config.docker.yml
-        [ -f "$$tpl" ] || { echo "ERROR: no config template for guard-scan-compliance: mount examples/guard-scan-compliance at /template or use an image that bakes config.docker.yml" >&2; exit 1; }
-        sed_esc() { printf '%s' "$$1" | sed -e 's/\\/\\\\/g; s/&/\\&/g; s/\//\\\//g'; }
-        ikey=$$(sed_esc "$${INTERNAL_API_KEY}")
-        sed -e "s/[$$][{]INTERNAL_API_KEY[}]/$$ikey/g" \
-            < "$$tpl" > /generated/config.yml
-        echo "Wrote /generated/config.yml (guard-scan-compliance) from $$tpl."
-    command: []
-    environment:
-      - INTERNAL_API_KEY=${INTERNAL_API_KEY}
-    volumes:
-      - ./examples/guard-scan-compliance:/template:ro
-      - opennvr_guard_scan_config:/generated
   guard-scan-compliance:
     profiles: [apps, guard-scan-compliance]
-    build:
-      context: .
-      dockerfile: examples/guard-scan-compliance/Dockerfile
-    # Digest pin slot — see docs/APPS_INSTALL.md → Digest pinning.
-    image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-opennvr/guard-scan-compliance:local-build}
-    pull_policy: ${APPS_PULL_POLICY:-build}
+    # No build: section: there is no source here to build. The version is
+    # only where a site starts: the app releases on its own, and the update
+    # runner moves a site on by writing
+    # GUARD_SCAN_COMPLIANCE_IMAGE=<image>@<digest> into .env.
+    image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-ghcr.io/open-nvr/guard-scan-pro:1.6.0}
+    pull_policy: missing
     container_name: opennvr_guard_scan_compliance
     logging: *svc-logs
     restart: unless-stopped
     depends_on:
-      guard-scan-compliance-config-init:
-        condition: service_completed_successfully
       nats-apps:
         condition: service_healthy
       opennvr-core:
         condition: service_healthy
       egress-proxy:
         condition: service_started
+      # The certificate the page is served with: OpenNVR's own.
+      nginx-certs-init:
+        condition: service_completed_successfully
       # RFC-0002 decision 7, the same as license-plate-recognition and
       # its OCR adapter: the app starts only once the adapter it cannot
       # work without is up, and its (best-effort) registration has run.
@@ -2554,19 +2523,54 @@ services:
       - HTTP_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
       - HTTPS_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
       - NO_PROXY=opennvr-core,nats,nats-apps,egress-proxy,mediamtx,detect-pipeline,ollama,localhost,127.0.0.1
+      - TLS_CERT_FILE=/certs/server.crt
+      - TLS_KEY_FILE=/certs/server.key
+    # 9210: the app contract. 9310: Entry Screening, the app's page, which
+    # reaches the LAN through guard-scan-compliance-edge.
     expose:
       - "9210"
+      - "9310"
     volumes:
-      - opennvr_guard_scan_config:/app/config:ro
+      # The screenings, their photos and reviews, and the licence verdict.
+      - opennvr_guard_scan_data:/data
+      - ./nginx-certs:/certs:ro
       # The per-frame keypoint logs this collects as it runs — the
       # training set for a learned model later. Its own volume so a
       # prune can find it: the evidence store's sweep only deletes JPEGs.
       - opennvr_guard_scan_sessions:/data/sessions
       - ./data/plugin-keys/guard-scan-compliance:/run/opennvr-plugin:ro
+    # The image's own config: ${INTERNAL_API_KEY} in it is filled from
+    # the environment above. Per-site settings live in the App Catalog.
     command:
       - --config
-      - /app/config/config.yml
+      - /app/config.docker.yml
+    # opennvr_apps only, as for Attendly.
     networks:
+      - opennvr_apps
+
+  # The LAN door of Entry Screening (nginx/app-edge): a TCP forward from
+  # host :9310 to the app, as stockwise-edge is for Stockwise. The app
+  # serves https there and redirects plain http itself.
+  guard-scan-compliance-edge:
+    profiles: [apps, guard-scan-compliance]
+    image: nginx:1.27-alpine
+    container_name: opennvr_guard_scan_compliance_edge
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      guard-scan-compliance:
+        condition: service_started
+    ports:
+      # LAN edge — bind host follows nginx; auth: OpenNVR login.
+      - "${NGINX_BIND_HOST:-0.0.0.0}:9310:9310"
+    environment:
+      - NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx
+      - APP_EDGE_LISTEN=9310
+      - APP_EDGE_UPSTREAM=guard-scan-compliance:9310
+    volumes:
+      - ./nginx/app-edge:/etc/nginx/templates:ro
+    networks:
+      - opennvr_apps_edge
       - opennvr_apps
 
   # X-ray screening: reads a baggage scanner's screen, captured as a
@@ -3145,7 +3149,7 @@ volumes:
   # operator to remove rather than pruned here: deleting somebody's data
   # during an upgrade is not this file's business.
   opennvr_home_assistant_relay_config:
-  opennvr_guard_scan_config:
+  opennvr_guard_scan_data:
   opennvr_guard_scan_sessions:
   opennvr_yolo_pose_cache:
   opennvr_yolo_pose_weights:

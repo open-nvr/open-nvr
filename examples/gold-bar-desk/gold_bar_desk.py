@@ -223,7 +223,7 @@ ZONE_KEYS = {"tray_zone": "tray", "balance_zone": "balance",
 
 
 class _NoPollSource:
-    """The base class polls; this app streams. See guard-scan-compliance."""
+    """The base class polls; this app streams."""
 
     def get_frame(self, camera_id: str) -> bytes | None:
         return None
@@ -324,7 +324,7 @@ class CameraWorker:
         while not self._stop.is_set():
             try:
                 self._session()
-            except BaseException as exc:  # noqa: BLE001 — see guard-scan
+            except BaseException as exc:  # noqa: BLE001
                 self.last_error = str(exc) or exc.__class__.__name__
                 log.warning("%s: worker failed (%s), retrying", self.handle, exc,
                             exc_info=True)
@@ -421,8 +421,8 @@ class DeskApp(FrameApp):
 
     @property
     def nvr(self) -> OpenNVR:
-        # Built on first use, after registration minted this app's key:
-        # see GuardScanApp.nvr for why that matters.
+        # Built on first use, after registration minted this app's key: a
+        # client built before that would start without the app's own key.
         if self._nvr is None:
             self._nvr = OpenNVR()
         return self._nvr
@@ -508,7 +508,7 @@ class DeskApp(FrameApp):
         mon = worker.monitor
         alert = Alert(
             # Named explicitly: the bus only lets an app publish under its
-            # own id, and these fire on worker threads (see guard-scan).
+            # own id, and these fire on worker threads.
             source=AlertSource(kind="app", name=APP_ID, version=MANIFEST.version),
             title=event["title"],
             description=event["detail"],
@@ -781,7 +781,7 @@ class DeskApp(FrameApp):
                                   for w in slow)))
         return None
 
-    # ── roster: the same shape as guard-scan's ──
+    # ── roster ──
 
     def setup(self) -> None:
         if not self._reconcile_roster():

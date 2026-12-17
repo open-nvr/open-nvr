@@ -280,8 +280,6 @@ bus, starts the bus side with `start_in_thread()`, and reads
 (consumes `plate.recognized.v1`, publishes `access.decided.v1`).
 [`examples/gate-controller`](../examples/gate-controller/) (acts on
 `access.decided.v1`, and only on a literal `allow`).
-[`examples/guard-scan-compliance`](../examples/guard-scan-compliance/)
-(publishes `screening.completed.v1`).
 
 **Check.** Review.
 
@@ -304,7 +302,7 @@ be asked, so keep what is running. Override `on_cameras_update` to
 react when the selection changes. An app that reads no camera data
 declares `camera_picker=False`.
 
-**Reference.** [`examples/guard-scan-compliance`](../examples/guard-scan-compliance/)
+**Reference.** [`examples/gold-bar-desk`](../examples/gold-bar-desk/)
 (`_reconcile_roster`: `None` keeps the workers, `[]` stops them).
 [`examples/license-plate-recognition`](../examples/license-plate-recognition/)
 (`camera_picked()` fails closed until the selection has arrived).
@@ -357,9 +355,8 @@ instead of failing silently. Drop work that is no longer useful: a
 check for a track that has left, a second request for the answer
 already on its way.
 
-**Reference.** [`examples/guard-scan-compliance`](../examples/guard-scan-compliance/)
-(back-off after repeated failures, and `not_ready_reason` on the
-status page). [`examples/ppe-check`](../examples/ppe-check/) (one check
+**Reference.** [`examples/gold-bar-desk`](../examples/gold-bar-desk/)
+(`not_ready_reason` on the status page). [`examples/ppe-check`](../examples/ppe-check/) (one check
 at a time; a queued check for a track that has gone is skipped).
 
 **Check.** Review.
