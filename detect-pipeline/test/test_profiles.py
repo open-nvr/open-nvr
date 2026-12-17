@@ -1,0 +1,557 @@
+# Copyright (c) 2026 OpenNVR
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""DETECT_PROFILE: one setting selects a measured model and all its settings."""
+import logging
+
+import pytest
+
+from detect_pipeline.profiles import (
+    CATALOGUE,
+    PROFILE_NAMES,
+    PROFILES,
+    apply_profile,
+    hardware_of,
+    resolve,
+)
+from detect_pipeline.run import config_from_env
+
+import os
+
+REPO_MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+QC = {"OPENNVR_ACCEL_FLAVOUR": "qualcomm"}
+everything = lambda _p: True       # noqa: E731
+nothing = lambda _p: False         # noqa: E731
+
+
+def test_no_profile_changes_nothing():
+    env = {"DETECT_DETECTOR": "onnx", "DETECT_CONF": "0.4", "DETECT_ONNX_INPUT": "640"}
+    assert apply_profile(env) == env
+    assert resolve(env) is None
+
+
+def test_apply_returns_a_copy_and_leaves_the_input_alone():
+    env = dict(QC, DETECT_PROFILE="fast")
+    before = dict(env)
+    out = apply_profile(env, everything)
+    assert env == before and out is not env
+
+
+def test_every_profile_of_every_hardware_names_catalogue_entries():
+    for hardware, rows in PROFILES.items():
+        assert set(rows) == set(PROFILE_NAMES), hardware
+        for ids in rows.values():
+            assert ids and all(i in CATALOGUE for i in ids)
+        assert rows["classic"] == ("yolo26n",)
+
+
+def test_unknown_hardware_is_treated_as_cpu():
+    assert hardware_of({}) == "cpu"
+    assert hardware_of({"OPENNVR_ACCEL_FLAVOUR": "intel"}) == "cpu"
+    assert hardware_of({"OPENNVR_ACCEL_FLAVOUR": " Qualcomm "}) == "qualcomm"
+
+
+def test_accurate_on_qualcomm_sets_the_whole_detector():
+    out = apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_DETECTOR="onnx",
+                             DETECT_ONNX_BACKEND="auto"), everything)
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox-m-qcs8275/w8a8/model.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "640"
+    assert out["DETECT_CONF"] == "0.6"
+    assert out["DETECT_ONNX_BACKEND"] == "ort"
+    assert out["DETECT_ONNX_PROVIDERS"] == "QNNExecutionProvider:htp"
+    assert out["DETECT_MODEL_ID"] == "yolox-m-qcs8275-w8a8"
+
+
+def test_fast_differs_by_hardware():
+    assert apply_profile(dict(QC, DETECT_PROFILE="fast"), everything)["DETECT_ONNX_MODEL"].endswith(
+        "yolox-s-qcs8275/w8a8/model.onnx")
+    cpu = apply_profile({"DETECT_PROFILE": "fast"}, everything)
+    assert cpu["DETECT_ONNX_MODEL"].endswith("yolox_tiny.onnx")
+    assert cpu["DETECT_ONNX_INPUT"] == "416" and cpu["DETECT_CONF"] == "0.6"
+    # a CPU entry leaves the backend and providers as the operator set them
+    assert "DETECT_ONNX_BACKEND" not in cpu and "DETECT_ONNX_PROVIDERS" not in cpu
+
+
+def test_classic_is_yolo26n_at_its_own_floor():
+    out = apply_profile(dict(QC, DETECT_PROFILE="classic"), everything)
+    assert out["DETECT_DETECTOR"] == "onnx"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolo26n.onnx"
+    assert out["DETECT_CONF"] == "0.4"
+
+
+def test_auto_takes_the_best_model_that_is_installed(caplog):
+    only_s = lambda p: "yolox-s-qcs8275" in p or p.endswith("yolo26n.onnx")   # noqa: E731
+    with caplog.at_level(logging.INFO, logger="detect_pipeline.profiles"):
+        entry = resolve(dict(QC, DETECT_PROFILE="auto"), only_s)
+    assert entry.id == "yolox-s-qcs8275-w8a8"
+    assert "YOLOX-m" in caplog.text and "not installed" in caplog.text
+    assert resolve(dict(QC, DETECT_PROFILE="auto"), everything).id == "yolox-m-qcs8275-w8a8"
+    assert resolve(dict(QC, DETECT_PROFILE="auto"), nothing).id == "yolo26n"
+
+
+def test_a_named_profile_is_not_swapped_for_another_when_its_file_is_missing():
+    assert resolve(dict(QC, DETECT_PROFILE="accurate"), nothing).id == "yolox-m-qcs8275-w8a8"
+
+
+def test_a_typo_is_ignored_and_said(caplog):
+    env = {"DETECT_PROFILE": "acurate", "DETECT_DETECTOR": "onnx"}
+    with caplog.at_level(logging.ERROR, logger="detect_pipeline.profiles"):
+        assert apply_profile(env) == env
+    assert "acurate" in caplog.text
+
+
+def test_a_leftover_conf_is_replaced_and_named(caplog):
+    with caplog.at_level(logging.WARNING, logger="detect_pipeline.profiles"):
+        out = apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_CONF="0.4"), everything)
+    assert out["DETECT_CONF"] == "0.6"
+    assert "DETECT_CONF=0.4 is ignored" in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="detect_pipeline.profiles"):
+        apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_CONF="0.6"), everything)
+    assert "ignored" not in caplog.text
+
+
+def test_weights_dir_and_an_explicit_model_id_are_respected():
+    out = apply_profile(dict(QC, DETECT_PROFILE="fast", DETECT_WEIGHTS_DIR="/w", DETECT_MODEL_ID="mine"), everything)
+    assert out["DETECT_ONNX_MODEL"] == "/w/yolox-s-qcs8275/w8a8/model.onnx"
+    assert out["DETECT_MODEL_ID"] == "mine"
+
+
+@pytest.mark.parametrize("profile,detector,conf,model_id", [
+    ("accurate", "yolox", 0.6, "yolox-m-qcs8275-w8a8"),
+    ("classic", "onnx", 0.4, "yolo26n"),
+])
+def test_the_service_config_follows_the_profile(profile, detector, conf, model_id):
+    cfg = config_from_env(dict(QC, DETECT_PROFILE=profile, DETECT_DETECTOR="onnx", DETECT_CONF="0.4",
+                               DETECT_ONNX_MODEL="/app/model_weights/yolo26n.onnx"))
+    assert cfg.detector == detector
+    assert cfg.detect_conf == pytest.approx(conf)
+    assert cfg.model_id == model_id
+    assert cfg.onnx_input == 640
+
+
+def test_a_model_is_found_in_the_repository_mount_when_the_volume_lacks_it():
+    in_repo = lambda p: p.startswith("/app/models/")          # noqa: E731
+    out = apply_profile(dict(QC, DETECT_PROFILE="auto"), in_repo)
+    assert out["DETECT_ONNX_MODEL"] == "/app/models/yolox-m-qcs8275/w8a8/model.onnx"
+
+
+def test_the_weights_volume_wins_over_the_repository_mount():
+    out = apply_profile(dict(QC, DETECT_PROFILE="accurate"), everything)
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox-m-qcs8275/w8a8/model.onnx"
+
+
+def test_a_missing_model_is_named_at_its_place_in_the_weights_volume():
+    out = apply_profile(dict(QC, DETECT_PROFILE="accurate", DETECT_MODELS_DIR="/elsewhere"), nothing)
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox-m-qcs8275/w8a8/model.onnx"
+
+
+def test_the_catalogue_files_for_qualcomm_exist_in_the_repository():
+    """The overlay mounts detect-pipeline/models at /app/models; a catalogue
+    entry that names a file the repository does not have would make
+    ``accurate`` fail on every fresh install."""
+    import pathlib
+
+    models = pathlib.Path(__file__).resolve().parents[1] / "models"
+    for profile in ("accurate", "fast"):
+        for entry_id in PROFILES["qualcomm"][profile]:
+            entry = CATALOGUE[entry_id]
+            assert (models / entry.file).is_file(), entry.file
+            assert (models / entry.file).with_name("model.bin").is_file(), entry.file
+
+
+def test_auto_skips_a_build_compiled_for_another_chip(caplog):
+    env = dict(QC, DETECT_PROFILE="auto")
+    with caplog.at_level(logging.INFO):
+        assert resolve(env, everything, soc="QCS6490").id == "yolo26n"
+    assert "compiled for QCS8275" in caplog.text
+    assert resolve(env, everything, soc="qcs8275").id == "yolox-m-qcs8275-w8a8"
+    # A chip the kernel does not name rules nothing out.
+    assert resolve(env, everything, soc="").id == "yolox-m-qcs8275-w8a8"
+
+
+def test_a_named_profile_on_the_wrong_chip_is_kept_and_reported(caplog):
+    env = dict(QC, DETECT_PROFILE="accurate")
+    with caplog.at_level(logging.ERROR):
+        out = apply_profile(env, everything, soc="QCS6490")
+    assert out["DETECT_MODEL_ID"] == "yolox-m-qcs8275-w8a8"
+    assert "DETECTION WILL BE OFF" in caplog.text and "QCS6490" in caplog.text
+
+
+def test_a_named_profile_with_no_file_says_detection_will_be_off(caplog):
+    with caplog.at_level(logging.ERROR):
+        out = apply_profile({"DETECT_PROFILE": "fast"}, nothing, soc="")
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox_tiny.onnx"
+    assert "yolox_tiny.onnx" in caplog.text and "DETECTION WILL BE OFF" in caplog.text
+
+
+def test_read_soc_reads_the_kernel_name_and_tolerates_its_absence(tmp_path):
+    from detect_pipeline.profiles import read_soc
+
+    f = tmp_path / "machine"
+    f.write_text("qcs8275\n")
+    assert read_soc(str(f)) == "QCS8275"
+    assert read_soc(str(tmp_path / "none")) == ""
+
+
+# ── auto by camera count, the hardware default, the crossing notice ──
+
+M, S = "yolox-m-qcs8275-w8a8", "yolox-s-qcs8275-w8a8"
+AUTO = dict(QC, DETECT_PROFILE="auto")
+
+
+@pytest.mark.parametrize("cameras, want", [
+    (None, M), (0, M), (1, M), (12, M), (13, S), (20, S),
+    (21, S),            # past everything measured: the one that holds the most
+])
+def test_auto_picks_by_the_number_of_cameras(cameras, want):
+    assert resolve(AUTO, everything, soc="QCS8275", cameras=cameras).id == want
+
+
+def test_auto_past_the_measured_range_never_falls_to_an_unmeasured_model(caplog):
+    with caplog.at_level(logging.WARNING):
+        out = apply_profile(AUTO, everything, soc="QCS8275", cameras=40)
+    assert out["DETECT_MODEL_ID"] == S
+    assert "measured to hold 20" in caplog.text
+
+
+def test_auto_with_only_the_larger_model_installed_keeps_it_for_many_cameras():
+    only_m = lambda p: "yolox-m" in p or "yolo26n" in p      # noqa: E731
+    assert resolve(AUTO, only_m, soc="QCS8275", cameras=18).id == M
+
+
+def test_the_count_does_not_move_a_named_profile():
+    env = dict(QC, DETECT_PROFILE="accurate")
+    assert resolve(env, everything, soc="QCS8275", cameras=50).id == M
+
+
+def test_a_qualcomm_image_defaults_to_auto(caplog):
+    from detect_pipeline.profiles import selected_profile, wants_camera_count
+
+    assert selected_profile(QC) == ("auto", True)
+    assert wants_camera_count(QC)
+    with caplog.at_level(logging.INFO):
+        out = apply_profile(dict(QC, DETECT_CONF="0.4"), everything, soc="QCS8275", cameras=3)
+    assert out["DETECT_MODEL_ID"] == M and out["DETECT_CONF"] == "0.6"
+    assert "DETECT_PROFILE=manual" in caplog.text
+
+
+def test_other_images_have_no_default_profile():
+    from detect_pipeline.profiles import selected_profile
+
+    assert selected_profile({}) == ("", False)
+    assert selected_profile({"OPENNVR_ACCEL_FLAVOUR": "intel"}) == ("", False)
+    assert apply_profile({"DETECT_CONF": "0.35"}) == {"DETECT_CONF": "0.35"}
+
+
+@pytest.mark.parametrize("word", ["manual", "off", "none", "MANUAL"])
+def test_manual_keeps_the_hand_settings_on_a_qualcomm_image(word):
+    env = dict(QC, DETECT_PROFILE=word, DETECT_CONF="0.35")
+    assert apply_profile(env, everything, soc="QCS8275") == env
+
+
+@pytest.mark.parametrize("hand", [
+    {"DETECT_DETECTOR": "yolox"},
+    {"DETECT_DETECTOR": "rfdetr"},
+    {"DETECT_ONNX_MODEL": "/app/model_weights/my_model.onnx"},
+    {"DETECT_ONNX_PROVIDERS": "QNNExecutionProvider:cpu"},
+    {"DETECT_ONNX_BACKEND": "cvdnn"},
+    {"DETECT_ONNX_INPUT": "960"},
+])
+def test_the_default_steps_aside_for_a_detector_chosen_by_hand(hand):
+    env = dict(QC, **hand)
+    assert apply_profile(env, everything, soc="QCS8275") == env
+
+
+def test_the_default_changes_nothing_when_only_the_stock_model_is_usable():
+    # Another Qualcomm chip, or an install without the models folder: the
+    # tuned DETECT_CONF of a YOLO26n install must survive the upgrade.
+    env = dict(QC, DETECT_CONF="0.35", DETECT_ONNX_MODEL="/app/model_weights/yolo26n.onnx")
+    assert apply_profile(env, everything, soc="QCS6490") == env
+    assert apply_profile(env, nothing, soc="QCS8275") == env
+
+
+def test_the_advisor_speaks_once_per_crossing_and_never_for_a_fit(caplog):
+    from detect_pipeline.profiles import FleetAdvisor
+
+    adv = FleetAdvisor(AUTO, CATALOGUE[M], everything, soc="QCS8275")
+    with caplog.at_level(logging.WARNING):
+        adv(5); adv(12)                      # noqa: E702
+        assert caplog.text == ""
+        adv(14)
+        assert "auto would run YOLOX-s" in caplog.text and "Restart" in caplog.text
+        caplog.clear()
+        adv(15); adv(16)                     # noqa: E702
+        assert caplog.text == ""
+        adv(8)                               # back under the line: no warning
+        assert caplog.text == ""
+        adv(13)
+        assert "auto would run YOLOX-s" in caplog.text
+
+
+def test_the_advisor_is_silent_without_a_running_entry_or_cameras():
+    from detect_pipeline.profiles import FleetAdvisor
+
+    FleetAdvisor(AUTO, None, everything, soc="QCS8275")(30)
+    FleetAdvisor(AUTO, CATALOGUE[M], everything, soc="QCS8275")(0)
+
+
+def test_counting_cameras_retries_and_gives_up_as_unknown():
+    from types import SimpleNamespace as NS
+
+    from detect_pipeline.run import count_analysed_cameras
+
+    answers = iter([None, [NS(analyze=True), NS(analyze=False), NS(analyze=True)]])
+    slept = []
+    provider = NS(list_cameras=lambda: next(answers))
+    assert count_analysed_cameras(provider, sleep=slept.append) == 2
+    assert slept == [5.0]
+
+    def boom():
+        raise OSError("core is down")
+
+    assert count_analysed_cameras(NS(list_cameras=boom), tries=3, sleep=slept.append) is None
+
+
+def test_config_from_env_takes_the_camera_count(tmp_path):
+    # The real files of the repository, so the checksums are checked too.
+    env = dict(AUTO, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    assert config_from_env(env, cameras=4).model_id == M
+    assert config_from_env(env, cameras=16).model_id == S
+
+
+def test_what_the_qualcomm_overlay_passes_is_still_stock():
+    env = dict(QC, DETECT_DETECTOR="onnx", DETECT_ONNX_MODEL="/app/model_weights/yolo26n.onnx",
+               DETECT_ONNX_INPUT="640", DETECT_ONNX_BACKEND="ort",
+               DETECT_ONNX_PROVIDERS="QNNExecutionProvider:htp", DETECT_PROFILE="")
+    assert apply_profile(env, everything, soc="QCS8275", cameras=2)["DETECT_MODEL_ID"] == M
+
+
+def test_a_mistyped_profile_is_reported_once(caplog):
+    env = dict(QC, DETECT_PROFILE="acurate")
+    with caplog.at_level(logging.ERROR):
+        from detect_pipeline.profiles import wants_camera_count
+        assert not wants_camera_count(env) and resolve(env) is None
+        assert apply_profile(env) == env
+    assert caplog.text.count("is not one of") == 1
+
+
+# ── checksums and measured numbers ──────────────────────────────────
+
+def _copy_models(tmp_path):
+    import shutil
+
+    dst = tmp_path / "models"
+    shutil.copytree(REPO_MODELS, dst)
+    return dst
+
+
+def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
+    from detect_pipeline.profiles import integrity, sha256_file
+
+    checked = 0
+    for e in CATALOGUE.values():
+        if not e.checksums:
+            continue
+        path = os.path.join(REPO_MODELS, e.file)
+        assert integrity(e, path) is None, e.id
+        # and they agree with the SHA256SUMS file kept beside the models
+        folder = os.path.dirname(os.path.dirname(path))
+        with open(os.path.join(folder, "SHA256SUMS")) as f:
+            sums = dict(reversed(line.split()) for line in f)
+        variant = os.path.basename(os.path.dirname(path))
+        for name, want in e.checksums:
+            assert sums[f"{variant}/{name}"] == want == sha256_file(os.path.join(os.path.dirname(path), name))
+            checked += 1
+    assert checked >= 4
+
+
+def test_every_compiled_entry_lists_checksums_and_every_measured_claim_has_numbers():
+    for e in CATALOGUE.values():
+        if e.soc:
+            assert e.checksums and e.measured and e.max_cameras, e.id
+        if e.measured:
+            lo, hi = e.measured.ms_per_crop
+            assert 0 < lo <= hi and 0 <= e.measured.people_found <= 100
+
+
+def test_auto_passes_over_a_model_whose_file_was_changed(tmp_path, caplog):
+    models = _copy_models(tmp_path)
+    with open(models / "yolox-m-qcs8275" / "w8a8" / "model.bin", "ab") as f:
+        f.write(b"x")
+    env = dict(AUTO, DETECT_MODELS_DIR=str(models), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    with caplog.at_level(logging.INFO):
+        assert resolve(env, soc="QCS8275", cameras=3).id == S
+    assert "not the build this version was measured with" in caplog.text
+
+
+def test_auto_passes_over_a_model_with_a_file_missing(tmp_path):
+    models = _copy_models(tmp_path)
+    os.remove(models / "yolox-m-qcs8275" / "w8a8" / "model.bin")
+    env = dict(AUTO, DETECT_MODELS_DIR=str(models), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    assert resolve(env, soc="QCS8275", cameras=3).id == S
+
+
+def test_a_named_profile_with_a_changed_file_is_kept_and_reported(tmp_path, caplog):
+    models = _copy_models(tmp_path)
+    with open(models / "yolox-m-qcs8275" / "w8a8" / "model.bin", "ab") as f:
+        f.write(b"x")
+    env = dict(QC, DETECT_PROFILE="accurate", DETECT_MODELS_DIR=str(models),
+               DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    with caplog.at_level(logging.ERROR):
+        out = apply_profile(env, soc="QCS8275")
+    assert out["DETECT_MODEL_ID"] == M
+    assert "not the build" in caplog.text and "DETECT_PROFILE=manual" in caplog.text
+
+
+def test_the_digest_is_remembered_until_the_file_changes(tmp_path):
+    from detect_pipeline import profiles
+
+    f = tmp_path / "m.bin"
+    f.write_bytes(b"abc")
+    first = profiles.sha256_file(str(f))
+    assert first == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert profiles.sha256_file(str(f)) == first
+    f.write_bytes(b"abcd")
+    assert profiles.sha256_file(str(f)) != first
+
+
+def test_describe_is_what_a_settings_page_needs(tmp_path):
+    import json
+
+    from detect_pipeline.profiles import describe
+
+    env = dict(QC, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    d = describe(env, soc="QCS8275", cameras=14)
+    json.dumps(d)                                   # plain data
+    assert (d["hardware"], d["profile"], d["implicit"], d["selected"]) == ("qualcomm", "auto", True, S)
+    by_id = {e["id"]: e for e in d["entries"]}
+    assert by_id[M]["installed"] and by_id[M]["verified"] is True
+    assert by_id[M]["measured"]["people_found_pct"] == 72 and by_id[M]["max_cameras"] == 12
+    assert by_id["yolo26n"]["installed"] is False and by_id["yolo26n"]["verified"] is None
+    assert d["profiles"]["fast"] == [S]
+    assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n"}
+    other = describe(env, soc="QCS6490")
+    assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
+    cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
+    assert cpu["profile"] == "manual" and cpu["selected"] is None
+    assert [e["id"] for e in cpu["entries"]] == ["yolo26n", "yolox-tiny"]
+
+
+def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
+    import shutil
+
+    volume = tmp_path / "volume"
+    shutil.copytree(os.path.join(REPO_MODELS, "yolox-m-qcs8275"), volume / "yolox-m-qcs8275")
+    with open(volume / "yolox-m-qcs8275" / "w8a8" / "model.bin", "ab") as f:
+        f.write(b"x")
+    env = dict(DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(volume), **QC)
+    for profile in ("auto", "accurate"):
+        with caplog.at_level(logging.ERROR):
+            out = apply_profile(dict(env, DETECT_PROFILE=profile), soc="QCS8275", cameras=2)
+        assert out["DETECT_ONNX_MODEL"] == os.path.join(REPO_MODELS, "yolox-m-qcs8275/w8a8/model.onnx")
+    assert caplog.text == ""
+    # and a good copy in the volume is still the one used
+    good = tmp_path / "good"
+    shutil.copytree(os.path.join(REPO_MODELS, "yolox-m-qcs8275"), good / "yolox-m-qcs8275")
+    out = apply_profile(dict(env, DETECT_PROFILE="accurate", DETECT_WEIGHTS_DIR=str(good)), soc="QCS8275")
+    assert out["DETECT_ONNX_MODEL"].startswith(str(good))
+
+
+def test_describing_and_advising_write_no_log_lines(tmp_path, caplog):
+    from detect_pipeline.profiles import FleetAdvisor, describe
+
+    env = dict(AUTO, DETECT_MODELS_DIR=str(tmp_path / "empty"), DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    with caplog.at_level(logging.INFO):
+        describe(env, soc="QCS8275", cameras=3)
+        FleetAdvisor(env, CATALOGUE["yolo26n"], soc="QCS8275").wanted(3)
+    assert caplog.text == ""
+
+
+# ── the administrator's choice and the status document ──────────────
+
+@pytest.mark.parametrize("conf, want", [
+    (None, None), ({}, None), ({"profile": None}, None), ({"profile": ""}, None),
+    ({"profile": "Fast"}, "fast"), ({"profile": "manual"}, "manual"),
+    ({"profile": "turbo"}, None), ({"gate_mode": "shadow"}, None),
+])
+def test_the_managed_profile_is_read_from_cores_answer(conf, want):
+    from detect_pipeline.profiles import managed_profile
+
+    assert managed_profile(conf) == want
+
+
+def test_a_changed_choice_is_seen_and_an_older_core_changes_nothing():
+    from detect_pipeline.run import profile_changed
+
+    assert not profile_changed(None, "fast")
+    assert not profile_changed({"gate_mode": "off"}, "fast")       # core without the field
+    assert not profile_changed({"profile": "fast"}, "fast")
+    assert not profile_changed({"profile": None}, None)
+    assert profile_changed({"profile": "accurate"}, "fast")
+    assert profile_changed({"profile": None}, "fast")              # choice cleared
+    assert profile_changed({"profile": "fast"}, None)
+    assert not profile_changed({"profile": "turbo"}, None)         # unknown = no choice
+
+
+def test_the_status_document_says_what_runs_and_what_a_restart_would_run(tmp_path):
+    import json
+
+    from detect_pipeline.profiles import DetectorStatus
+
+    env = dict(QC, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    told = []
+    st = DetectorStatus(env, cameras=3, managed=None, detector="yolox", model_id=M,
+                        advisor=told.append, soc="QCS8275")
+    d = st.document()
+    json.dumps(d)
+    assert (d["running"], d["selected"], d["restart_would_switch"]) == (M, M, False)
+    assert (d["profile"], d["implicit"], d["managed"], d["cameras"]) == ("auto", True, None, 3)
+    st.on_fleet_size(15)
+    d = st.document()
+    assert told == [15]
+    assert (d["running"], d["selected"], d["restart_would_switch"]) == (M, S, True)
+    assert (d["cameras"], d["cameras_at_start"]) == (15, 3)
+
+
+def test_the_status_document_for_a_managed_choice_and_for_hand_settings(tmp_path):
+    from detect_pipeline.profiles import DetectorStatus
+
+    env = dict(QC, DETECT_PROFILE="fast", DETECT_MODELS_DIR=REPO_MODELS,
+               DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    d = DetectorStatus(env, cameras=None, managed="fast", soc="QCS8275").document()
+    assert (d["running"], d["profile"], d["implicit"], d["managed"]) == (S, "fast", False, "fast")
+    # Hand settings: nothing from the catalogue is "running".
+    d = DetectorStatus({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, cameras=None, managed=None,
+                       detector="onnx", model_id="yolo26n", soc="").document()
+    assert (d["running"], d["profile"], d["running_model_id"]) == (None, "manual", "yolo26n")
+    # The Qualcomm default that stepped aside (another chip) also runs the hand settings.
+    d = DetectorStatus(dict(QC, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none")),
+                       cameras=1, managed=None, soc="QCS6490").document()
+    assert d["running"] is None
+
+
+def test_the_choice_is_asked_at_start_with_a_short_retry():
+    from detect_pipeline.run import read_managed_profile
+
+    answers = iter([None, {"gate_mode": None, "profile": "fast"}])
+    slept = []
+    assert read_managed_profile(lambda: next(answers), sleep=slept.append) == "fast"
+    assert slept == [2.0]
+    assert read_managed_profile(lambda: None, sleep=slept.append) is None      # core never answered
+    assert read_managed_profile(lambda: {"gate_mode": "off"}, sleep=slept.append) is None   # older core
+    assert len(slept) == 3
+
+
+def test_the_status_document_says_when_the_model_did_not_load(tmp_path):
+    from detect_pipeline.profiles import DetectorStatus
+
+    env = dict(QC, DETECT_PROFILE="accurate", DETECT_MODELS_DIR=REPO_MODELS,
+               DETECT_WEIGHTS_DIR=str(tmp_path / "none"))
+    st = DetectorStatus(env, cameras=1, managed=None, detector="yolox", model_id=M, soc="QCS8275")
+    assert st.document()["detection_off"] is False
+    st.loaded = "OnnxYoloxDetector"
+    assert st.document()["detection_off"] is False
+    st.loaded = "StubDetector"
+    d = st.document()
+    assert d["detection_off"] is True and d["loaded"] == "StubDetector"

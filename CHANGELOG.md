@@ -6,6 +6,43 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Detection model on the AI page.** A new panel shows which detector the
+  pipeline runs and offers the measured profiles as cards: Auto, Accurate,
+  Fast and Classic, each with the model it would run on this box, the
+  people and vehicles it found on our labelled footage, its false alarms,
+  its licence and the number of busy cameras it was measured to hold.
+  Choosing one needs `ai.manage` and is confirmed first: the detector
+  restarts itself to load the model, so detection pauses on every camera
+  for up to a minute. A choice made here is kept by core and wins over
+  `DETECT_PROFILE` in `.env`; "Use the install setting" clears it. The
+  detect-pipeline serves the catalogue at `/detector` on its metrics port,
+  core serves it at `GET /api/v1/ai-models/detector` and takes the choice at
+  `PUT /api/v1/ai-models/detector`.
+
+- **The detector says when the box does not keep up, and Auto steps down.**
+  When a quarter of the decoded frames, across all cameras, were never
+  detected on in 8 of the last 10 minutes, the Detection model panel shows
+  a notice. On a fixed profile nothing is changed: the notice names the
+  profile that runs a model measured faster, if one is installed, with a
+  button to choose it. On Auto the detector switches to that faster model
+  by restarting, records the switch in the audit log
+  (`tier0.detector_step_down`) and shows it on the panel with its date and
+  reason; "Go back to the more accurate model" (`ai.manage`) takes it back,
+  and choosing any profile clears it. A faster model is only offered or
+  switched to when the detector is at least half of the time spent on
+  frames. New: `DELETE /api/v1/ai-models/detector/step-down`, an `overload`
+  and a `stepped_down` section in the `/detector` document.
+
+- **Detector profiles check a compiled model's files before using it.** The
+  catalogue now lists the SHA-256 of each file of the YOLOX builds for the
+  QCS8275. `auto` passes over a model whose files are missing, changed or
+  from another release, and logs the reason; a profile named outright logs
+  an error and still lets the detector try. The catalogue also carries each
+  model's measured numbers, and `profiles.describe()` returns the whole
+  picture for one box as plain data, for a settings page to come.
+
 ### Changed
 
 - **Guard Scan Compliance in the App Catalog is now the licensed app.** It
@@ -17,6 +54,31 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   **Before upgrading a server that uses Entry Screening,** copy its
   screenings into the app while OpenNVR still serves them (the doc has the
   steps). OpenNVR's `guard_screenings` table is left in place.
+
+- **A Qualcomm install now runs the `auto` detector profile, and `auto`
+  goes by the number of cameras.** With `DETECT_PROFILE` empty, the Qualcomm
+  image selects the licence-free YOLOX builds that come with the checkout
+  in place of YOLO26n: YOLOX-m 8-bit up to 12 analysed cameras and YOLOX-s
+  8-bit beyond, the lines measured on a Ventuno Q with every camera busy at
+  once. The detector asks core for the camera count when it starts, chooses
+  once, and never swaps the model while running; when the count later
+  crosses a line the log names the model `auto` would run and a restart of
+  the detector applies it. **On upgrade** a Qualcomm QCS8275 install that
+  never chose a detector moves from YOLO26n at a floor of 0.4 to YOLOX-m at
+  0.6, and a `DETECT_CONF` in `.env` is then ignored with a warning. Nothing
+  changes where a detector was chosen by hand (`DETECT_DETECTOR` or the
+  model file set), on another Qualcomm chip, or without the
+  `detect-pipeline/models` folder. `DETECT_PROFILE=manual` keeps the
+  hand-set `DETECT_*` values; `DETECT_PROFILE=classic` keeps YOLO26n.
+
+- **The YOLOX detector decodes a two-output head directly.** It used to
+  rebuild one large array from the two outputs and scan all of it; it now
+  reads the scores as the model lays them out and decodes boxes only for
+  the cells above the confidence floor. The detections are the same.
+  Measured on a Ventuno Q: 0.3 ms a crop against 2.6 ms, and with simulated
+  busy cameras at 4 fps the board held full rate with 16 cameras on YOLOX-m
+  and 20 on YOLOX-s, where both had started dropping frames between 12 and
+  16.
 
 - **Attendly recognises faces with SFace, not InsightFace.** The
   `attendly` profile now starts `sface-attendly-adapter` (KAI-C name
@@ -34,6 +96,25 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   still uses the InsightFace adapter.
 
 ### Added
+
+- **Signed webhooks.** A webhook integration with a signing secret
+  (Settings > Integrations; *Generate* makes one) signs every delivery:
+  `X-OpenNVR-Signature: v1=<HMAC-SHA256 of "<timestamp>.<body>">` with
+  `X-OpenNVR-Timestamp`, so a receiver can check it came from this OpenNVR,
+  unchanged and recent. Every delivery also carries `X-OpenNVR-Delivery`,
+  an id to de-duplicate on. The body is serialised once and those exact
+  bytes sent. The secret is sealed and masked like the others; the
+  existing `X-Auth-Token` is unchanged. `docs/WEBHOOKS.md` has receiver
+  examples in Python and Node, both tested against real deliveries.
+
+- **`DETECT_PROFILE`: choose the detector with one setting.** `auto`,
+  `accurate`, `fast` or `classic` picks a measured model for the hardware
+  (on the Qualcomm NPU image: YOLOX-m, YOLOX-s or YOLO26n) and sets its
+  file, input size, confidence floor, backend and provider together. Empty,
+  the default, leaves the `DETECT_*` settings exactly as they are. The table
+  is in `detect-pipeline/README.md`. The Qualcomm overlay mounts the YOLOX
+  builds from the checkout into the detector container, so on a Ventuno Q
+  the profile is the only setting needed.
 
 - **The dashboard shows what the machine has.** The Vitals tiles now give
   the CPU cores, the free and total memory and the total recordings disk
@@ -67,6 +148,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `DETECT_DETECTOR` value now logs an error; it used to run the stub
   detector without a word.
 ### Fixed
+
+- **Detection notices a camera whose resolution was changed while it
+  runs.** The detect pipeline read a stream's size once, when the camera's
+  worker started. A camera set to another resolution dropped its stream
+  and came back, and the reader kept decoding to the old size until the
+  service was restarted. On a Qualcomm board that also kept the old choice
+  between the video hardware and software: a 1114x720 stream the hardware
+  refuses stayed on software after it became 1280x720 (Ventuno Q,
+  2026-12-14). After a stream drop the reader now asks for the size again,
+  and a changed size ends it, so the worker is rebuilt for the new size on
+  the next reconcile tick. A camera whose size comes from the camera
+  listing is not asked. The question waits 3 seconds at most, so a camera
+  that is switched off is retried about as often as before.
 
 - **A camera that stays connected but stops sending video is reconnected
   (#1279).** After packet loss a camera can keep its connection open and send

@@ -545,6 +545,34 @@ async def get_tier0_metrics() -> dict[str, Any]:
         return {"available": False, "reason": "parse_error"}
 
 
+async def get_detector_status() -> dict[str, Any]:
+    """The detect-pipeline's ``/detector`` document: its catalogue of
+    detector models as that box sees it, what runs and what each profile
+    would run (detect-pipeline ``profiles.py``).
+
+    ``{available: False, reason}`` when the pipeline is disabled, not
+    reachable, or older than the endpoint (404): a normal state, never an
+    error to the caller.
+    """
+    base = (settings.detect_pipeline_metrics_url or "").rstrip("/")
+    if not base or base.endswith(":0"):
+        return {"available": False, "reason": "disabled"}
+    url = f"{base}/detector"
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(url)
+            if resp.status_code == 404:
+                return {"available": False, "reason": "unsupported"}
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as e:  # connect/timeout/HTTP error/not JSON: all "not reachable"
+        main_logger.debug("detector status unreachable at %s: %s", url, e)
+        return {"available": False, "reason": "unreachable"}
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        return {"available": False, "reason": "parse_error"}
+    return {"available": True, **data}
+
+
 def promotion_evidence(
     data: dict[str, Any],
     *,

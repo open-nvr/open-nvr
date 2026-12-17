@@ -191,3 +191,65 @@ def test_detector_reads_a_split_head_through_infer_all():
     _put(head, 0, dx=0.5, dy=0.5, w_cells=4, h_cells=4, obj=0.95, cls=0, prob=0.9)
     det = OnnxYoloxDetector(backend_impl=_SplitBackend(head), input_size=S)
     assert [d.label for d in det.detect(np.zeros((640, 640, 3), dtype=np.uint8))] == ["person"]
+
+
+def _sig(dets):
+    return sorted((d.label, round(d.score, 5), tuple(round(v, 5) for v in d.box)) for d in dets)
+
+
+def test_the_direct_split_decode_matches_the_merged_one():
+    from detect_pipeline.yolox_detector import postprocess_yolox_split, split_head
+
+    head = _head()
+    _put(head, 0, dx=0.5, dy=0.5, w_cells=4, h_cells=4, obj=0.95, cls=0, prob=0.9)
+    _put(head, 52 * 52 + 30, dx=0.2, dy=0.7, w_cells=3, h_cells=2, obj=0.9, cls=2, prob=0.8)
+    _put(head, 52 * 52 + 31, dx=0.2, dy=0.7, w_cells=3, h_cells=2, obj=0.9, cls=2, prob=0.7)   # NMS removes it
+    boxes, scores = _split(head)
+    for outputs in ([boxes, scores], [scores, boxes]):
+        pair = split_head(outputs)
+        assert pair is not None and pair[0].shape[1] == 4
+        direct = postprocess_yolox_split(*pair, input_size=S)
+        merged = postprocess_yolox(merge_split_head(outputs), input_size=S)
+        assert len(direct) == 2 and _sig(direct) == _sig(merged)
+
+
+def test_the_direct_split_decode_matches_on_random_heads():
+    from detect_pipeline.yolox_detector import postprocess_yolox_split
+
+    rng = np.random.default_rng(3)
+    for trial in range(20):
+        boxes = rng.normal(0.0, 1.0, (1, 4, N)).astype(np.float32)
+        scores = (rng.random((1, 80, N)) ** 12).astype(np.float32)       # sparse high scores
+        conf = (0.3, 0.6, 0.9)[trial % 3]
+        direct = postprocess_yolox_split(boxes, scores, input_size=S, conf_threshold=conf)
+        merged = postprocess_yolox(merge_split_head([boxes, scores]), input_size=S, conf_threshold=conf)
+        assert _sig(direct) == _sig(merged), trial
+
+
+def test_the_direct_split_decode_of_an_empty_scene_and_a_wrong_grid():
+    from detect_pipeline.yolox_detector import postprocess_yolox_split
+
+    boxes = np.zeros((1, 4, N), np.float32)
+    assert postprocess_yolox_split(boxes, np.zeros((1, 80, N), np.float32), input_size=S) == []
+    assert postprocess_yolox_split(boxes[:, :, :100], np.ones((1, 80, 100), np.float32), input_size=S) == []
+
+
+def test_split_head_recognises_only_the_split_layout():
+    from detect_pipeline.yolox_detector import split_head
+
+    assert split_head([np.zeros((1, N, 85), np.float32)]) is None
+    assert split_head([np.zeros((1, 4, N)), np.zeros((1, 4, N))]) is None
+    assert split_head([np.zeros((1, 4, N)), np.zeros((1, 80, N - 1))]) is None
+    assert split_head([np.zeros((4, N)), np.zeros((80, N))]) is None
+
+
+def test_detector_with_a_split_head_of_the_wrong_size_raises():
+    class Backend:
+        name = "fake"
+
+        def infer_all(self, blob):
+            return [np.zeros((1, 4, 100), np.float32), np.zeros((1, 80, 100), np.float32)]
+
+    det = OnnxYoloxDetector(backend_impl=Backend(), input_size=S)
+    with pytest.raises(ValueError, match="cells"):
+        det.detect(np.zeros((S, S, 3), np.uint8))

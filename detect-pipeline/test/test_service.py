@@ -1134,6 +1134,28 @@ def test_a_tall_enough_sub_stream_stays_and_a_pinned_sub_is_never_moved(monkeypa
     assert height == 288, "the operator pinned the sub: the floor does not move it"
 
 
+def test_a_source_sized_from_the_stream_asks_for_the_size_again_after_a_drop(monkeypatch):
+    """A camera whose resolution is changed while the service runs: the
+    source was sized from a probe, so it is given the means to ask again
+    (and ends itself when the answer differs — test_frame_source). A size
+    that came from the camera listing is ours and is never asked about."""
+    import detect_pipeline.service as svc
+    sizes = {"/cam-rs?": (1114, 720, 15.0)}
+    monkeypatch.setattr(svc, "probe_stream", _probe_for(sizes))
+    spec = CameraSpec("cam-rs", "rs", "rtsp://m/cam-rs?jwt=a")
+    src, width, height = CameraWorker(spec, _FakeSink())._make_source()
+    assert (width, height) == (1114, 720)
+    assert src._size_probe("rtsp://m/cam-rs?jwt=b") == (1114, 720)
+    sizes["/cam-rs?"] = (1280, 720, 15.0)
+    assert src._size_probe("rtsp://m/cam-rs?jwt=b") == (1280, 720)
+    sizes.clear()
+    assert src._size_probe("rtsp://m/cam-rs?jwt=b") is None      # camera not back yet
+
+    listed = CameraSpec("cam-ls", "ls", "rtsp://m/cam-ls?jwt=a", width=640, height=360)
+    src, _, _ = CameraWorker(listed, _FakeSink())._make_source()
+    assert src._size_probe is None
+
+
 def test_the_main_policy_detects_on_the_main_even_if_core_still_hands_the_sub(monkeypatch):
     import detect_pipeline.service as svc
     from detect_pipeline.metrics import metrics
@@ -1223,3 +1245,40 @@ def test_a_camera_held_awake_never_idles_and_a_lease_change_restarts_it():
     assert normal._make_adaptive() is not None
     assert (WorkerManager._baked(_spec("cam9", stay_active=True))
             != WorkerManager._baked(_spec("cam9")))
+
+
+def test_the_size_question_after_a_drop_waits_three_seconds_not_ten(monkeypatch):
+    """Asked before every respawn while a camera is away, so it must not
+    double the retry time the way the stream's own timeout did."""
+    import detect_pipeline.service as svc
+    seen = {}
+
+    def probe(url, **kw):
+        seen.update(kw)
+        return (1280, 720, 15.0)
+
+    monkeypatch.setattr(svc, "probe_stream", probe)
+    worker = CameraWorker(CameraSpec("cam-t", "t", "rtsp://m/cam-t?jwt=a"), _FakeSink())
+    assert worker._probe_size("rtsp://m/cam-t?jwt=a") == (1280, 720)
+    assert seen == {"timeout": 6.0, "rtsp_timeout_s": 3.0}
+
+
+def test_the_manager_reports_the_analysed_camera_count_when_it_changes():
+    told = []
+    cams = [CameraSpec("a", "a", "rtsp://m/a"), CameraSpec("b", "b", "rtsp://m/b", analyze=False)]
+    provider = type("P", (), {"list_cameras": lambda self: list(cams)})()
+    worker = type("W", (), {"start": lambda s: None, "stop": lambda s, timeout=5.0: True,
+                            "is_alive": lambda s: True, "join": lambda s, timeout=None: None})
+    mgr = WorkerManager(provider, _FakeSink(), worker_factory=lambda spec, sink: worker(),
+                        on_fleet_size=told.append)
+    mgr.reconcile(); mgr.reconcile()                 # noqa: E702
+    assert told == [1]
+    cams.append(CameraSpec("c", "c", "rtsp://m/c"))
+    mgr.reconcile()
+    assert told == [1, 2]
+
+    def boom(_n):
+        raise RuntimeError("advice failed")
+
+    WorkerManager(provider, _FakeSink(), worker_factory=lambda spec, sink: worker(),
+                  on_fleet_size=boom).reconcile()    # must not raise

@@ -448,6 +448,103 @@ DETECT_ONNX_MODEL=/app/model_weights/rfdetr-nano.onnx   # mount it into the volu
 DETECT_ONNX_INPUT=384                                   # the variant's resolution
 ```
 
+**Detector profiles.** `DETECT_PROFILE` chooses the detector with one
+setting. It picks a measured model for the hardware the image was built for
+and sets that model's file, input size, confidence floor, backend and
+provider together, so they cannot disagree:
+
+| `DETECT_PROFILE` | Qualcomm NPU image | CPU and other images |
+| --- | --- | --- |
+| `auto` | YOLOX-m 8-bit up to 12 cameras, YOLOX-s 8-bit beyond; YOLO26n when neither is installed | YOLO26n |
+| `accurate` | YOLOX-m 8-bit | YOLO26n |
+| `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
+| `classic` | YOLO26n | YOLO26n |
+| `manual` | the `DETECT_*` settings as written | the same |
+| *(empty)* | `auto`, unless a detector was chosen by hand (below) | `manual` |
+
+**`auto` and the camera count.** When the detector starts it asks core how
+many cameras are analysed and takes the first model measured to hold that
+many. The lines come from a Ventuno Q with every camera busy at once
+(4 frames a second, 3 crops a frame): YOLOX-m held 16 and is used up to 12,
+YOLOX-s held 20, the most that was tried, and is used beyond. Real cameras
+are quiet most of the time, so these are cautious. Past 20 `auto` stays on
+YOLOX-s and says the count is beyond what was measured. The model is chosen
+once, at start, and never swapped under a running system: when cameras are
+added or removed across a line, the log names the model `auto` would now
+run and a restart of the detector makes the change. If core does not answer
+within half a minute, the choice is made without a count.
+
+**When the box does not keep up.** Each camera already warns in the log
+when a quarter of its decoded frames were never detected on. The same
+counts are judged for the whole box (`overload.py`): when that share is
+reached across all cameras in 8 of the last 10 whole minutes, the box is
+called overloaded. What happens then depends on the profile:
+
+- On a fixed profile nothing is changed. The log and the AI page say so
+  and, when a model measured faster is installed, name the profile that
+  runs it (one click on the page).
+- On `auto` the detector steps down to that faster model. It records the
+  step with core, leaves cleanly and is started again on the faster model.
+  The page shows the step with its date and reason, and "Go back to the
+  more accurate model" takes it back. Until then `auto` starts from the
+  faster model. If the step cannot be recorded with core it is not made.
+
+A faster model is only offered, or stepped to, when the detector accounts
+for at least half of the time spent on frames; otherwise the notice says
+the time goes elsewhere and that fewer cameras or a lower rate would help.
+"Faster" means measured faster on the same hardware, so on Qualcomm the
+only step is YOLOX-m to YOLOX-s, and there is none on CPU yet. One camera
+that cannot keep up among many that can does not count as the box. The
+overload is called off when 2 or fewer of the last 10 minutes are over.
+
+**Chosen in the web interface.** The AI page has a Detection model panel
+with one card per profile. A profile chosen there is stored by core and
+wins over `DETECT_PROFILE` here; the detector reads it when it starts, and
+when it changes the detector leaves cleanly and its restart policy starts
+it again with the new model (it does not swap models while running). The
+panel reads `/detector` on the metrics port: the catalogue as this box sees
+it, what runs, and what each profile would run for the cameras analysed now.
+
+**Checked before use.** The catalogue lists the SHA-256 of each file of a
+compiled model. Before a profile uses one, the files are checked against
+it, so a half-finished checkout, a file replaced by hand or models from
+another release are caught before the detector starts. Where both the
+weights volume and the checkout hold a copy, the one that passes is used.
+`auto` passes over
+such a model and logs why. A profile named outright keeps it, logs an error
+with the reason, and lets the detector try. A build of your own belongs
+under `DETECT_PROFILE=manual`. The stock YOLO26n file is not checked,
+because operators re-export it. The catalogue also carries each model's
+measured numbers (people and vehicles found, false alarms, time per crop)
+for the settings page to show.
+
+**The Qualcomm default.** With `DETECT_PROFILE` empty, a Qualcomm image runs
+`auto`. It steps aside for a choice made by hand: with `DETECT_DETECTOR`,
+the model file, its input size, the backend or the provider set to anything
+but what a Qualcomm install starts with, it does nothing, and
+when the stock model is all it would select (another Qualcomm chip, or no
+models folder) every setting, a tuned `DETECT_CONF` included, is left alone.
+`DETECT_PROFILE=manual` turns it off outright.
+
+
+The model files are looked up under `DETECT_WEIGHTS_DIR` (default
+`/app/model_weights`, the weights volume) and then `DETECT_MODELS_DIR`
+(default `/app/models`). The Qualcomm overlay mounts this repository's
+`detect-pipeline/models` there read-only, so on a Qualcomm install the
+YOLOX builds need no copying: set the profile and restart the detector.
+`auto` skips a model that is not installed, or that was compiled for another
+chip than the board's (the builds here run on the QCS8275 only), and logs it. A profile named
+outright is never swapped for another: if its file is missing the detector
+fails the usual way and the health check reports it. While a profile is set
+it owns the confidence floor: a `DETECT_CONF` left in `.env` is ignored with
+a warning, because a floor tuned for one family is wrong for another. The
+metrics label becomes the catalogue id (`yolox-m-qcs8275-w8a8`) unless
+`DETECT_MODEL_ID` is set. On CPU no Apache-2.0 model has yet beaten YOLO26n
+at its cost on our labels, so `auto` and `accurate` stay on it there; `fast`
+there needs `yolox_tiny.onnx` in the weights volume (download below), and
+says so in the log when it is missing. The
+catalogue is `detect_pipeline/profiles.py`.
+
 **The `yolox` detector.** YOLOX (Megvii) is Apache-2.0 for both the code and
 the COCO weights, which the default detector's weights are not. It is
 implemented behind `DETECT_DETECTOR=yolox` for the official ONNX exports:

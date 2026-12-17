@@ -65,6 +65,11 @@ services:
     volumes:
       - ${QCOM_LIB_DIR:-/usr/lib/aarch64-linux-gnu}/libcdsprpc.so.1.0.0:/usr/lib/aarch64-linux-gnu/libcdsprpc.so:ro
       - ${QCOM_LIB_DIR:-/usr/lib/aarch64-linux-gnu}/libdmabufheap.so.0:/usr/lib/aarch64-linux-gnu/libdmabufheap.so.0:ro
+      # The detectors compiled for this chip (YOLOX-m, YOLOX-s), straight
+      # from the checkout: DETECT_PROFILE=auto|accurate|fast finds them
+      # here. They are tied to the runtime in the image, so they travel
+      # with the repository version, not in a volume that outlives it.
+      - ./detect-pipeline/models:/app/models:ro
     environment:
       - DETECT_ONNX_BACKEND=${DETECT_ONNX_BACKEND:-ort}
       # The Hexagon Tensor Processor. ``QNNExecutionProvider:cpu`` is the

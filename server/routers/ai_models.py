@@ -467,6 +467,117 @@ async def set_tier0_gate(
     return {"override": mode}
 
 
+class DetectorProfileUpdate(BaseModel):
+    profile: str | None = None  # auto | accurate | fast | classic | manual; null = the install's setting
+
+
+_DETECT_PROFILE_KEY = "detect_profile"
+_VALID_DETECT_PROFILES = ("auto", "accurate", "fast", "classic", "manual")
+
+
+def _detect_profile_override(db: Session) -> str | None:
+    row = _setting(db, _DETECT_PROFILE_KEY)
+    value = (row.json_value or "").strip().lower() if row else ""
+    return value if value in _VALID_DETECT_PROFILES else None
+
+
+@router.get("/detector")
+async def get_detector(
+    current_user: User = Depends(RequirePermission("ai.view")),
+    db: Session = Depends(get_db),
+):
+    """The detector choice for the AI page: the detect-pipeline's catalogue
+    as its box sees it (what runs, what each profile would run, each model's
+    measured numbers and licence) and the profile chosen here, if any.
+
+    ``available: false`` when the pipeline is off, unreachable or older than
+    this feature; ``override`` is returned either way.
+    """
+    from services.tier0_metrics import get_detector_status
+
+    data = await get_detector_status()
+    from routers.internal_camera_agent import read_step_down
+
+    data["override"] = _detect_profile_override(db)
+    # The step down profile auto made after sustained overload, as stored
+    # here; the pipeline's own ``stepped_down`` is the one in effect.
+    data["step_down"] = read_step_down(db)
+    # The pipeline applies a change by restarting, a tick or so after it is
+    # set: until then what it reports was chosen under the previous value.
+    # A step taken back counts when the pipeline still runs under it.
+    in_effect = data.get("stepped_down") or None
+    data["pending"] = bool(data.get("available")) and (
+        data.get("managed") != data["override"]
+        or (in_effect is not None and data["step_down"] is None)
+    )
+    return data
+
+
+def _clear_step_down(db: Session) -> dict | None:
+    from routers.internal_camera_agent import DETECT_STEP_DOWN_KEY, read_step_down
+
+    step = read_step_down(db)
+    if _setting(db, DETECT_STEP_DOWN_KEY) is not None:
+        _set_setting(db, DETECT_STEP_DOWN_KEY, "")
+    return step
+
+
+@router.delete("/detector/step-down")
+async def clear_detector_step_down(
+    current_user: User = Depends(RequirePermission("ai.manage")),
+    db: Session = Depends(get_db),
+):
+    """Take back the step down profile auto made after sustained overload.
+
+    The detect-pipeline sees it on its next tick and restarts on the model
+    auto chooses for the cameras analysed. If the box still does not keep
+    up, auto steps down again after some ten minutes and says so again.
+    """
+    step = _clear_step_down(db)
+    if step:
+        try:
+            from services.audit_service import write_audit_log
+            write_audit_log(
+                db, action="tier0.detector_step_down_cleared", user_id=current_user.id,
+                entity_type="tier0", details=step,
+            )
+        except Exception:
+            pass
+    return {"step_down": None, "cleared": bool(step)}
+
+
+@router.put("/detector")
+async def set_detector(
+    payload: DetectorProfileUpdate,
+    current_user: User = Depends(RequirePermission("ai.manage")),
+    db: Session = Depends(get_db),
+):
+    """Choose the detector profile from the UI, or clear the choice (null).
+
+    Stored in the DB. The detect-pipeline sees it on its next tick (~30 s)
+    and restarts itself to load the model, so detection pauses for some
+    seconds. Needs ai.manage: it changes what is detected on every camera.
+    """
+    profile = (payload.profile or "").strip().lower()
+    if profile and profile not in _VALID_DETECT_PROFILES:
+        raise HTTPException(
+            status_code=422, detail=f"profile must be one of {_VALID_DETECT_PROFILES} or null")
+    previous = _detect_profile_override(db)
+    _set_setting(db, _DETECT_PROFILE_KEY, profile)
+    # A choice made here is a new decision: an earlier step down of profile
+    # auto does not outlive it.
+    _clear_step_down(db)
+    try:
+        from services.audit_service import write_audit_log
+        write_audit_log(
+            db, action="tier0.detector_profile", user_id=current_user.id,
+            entity_type="tier0", details={"profile": profile or None, "previous": previous},
+        )
+    except Exception:
+        pass
+    return {"override": profile or None}
+
+
 @router.get("/tier0-metrics")
 async def get_tier0_metrics(
     current_user: User = Depends(RequirePermission("ai.view")),

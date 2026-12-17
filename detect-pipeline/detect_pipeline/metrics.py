@@ -557,6 +557,26 @@ def record_frames_dropped(camera_id: str, n: int) -> None:
         metrics.inc("tier0_frames_dropped_total", {"camera": camera_id}, float(n))
 
 
+#: Called with every camera's reporting window (overload.OverloadMonitor
+#: sets it); None = nobody listens.
+load_listener = None
+
+
+def record_load_window(camera_id: str, dropped: int, seen: int,
+                       detect_s: float, busy_s: float, shed: int = 0) -> None:
+    """One camera's drop-reporting window, handed to the load monitor: the
+    frames never detected on, the frames detected on, of the time spent on
+    those how much was the detector, and how many of them lost a region to
+    a budget cut for load. Never raises into the worker."""
+    listener = load_listener
+    if listener is None:
+        return
+    try:
+        listener(camera_id, dropped, seen, detect_s, busy_s, shed)
+    except Exception:
+        log.debug("load listener failed", exc_info=True)
+
+
 def record_worker_restart(camera_id: str) -> None:
     """A source (ffmpeg) restart for this camera — repeated restarts = an unhealthy feed."""
     metrics.inc("tier0_worker_restarts_total", {"camera": camera_id})
@@ -619,7 +639,8 @@ def sample_process_metrics(registry: Metrics | None = None) -> None:
 
 
 def serve_metrics(port: int = 9109, *, registry: Metrics | None = None,
-                  best_frames=None, health_fn=None, latest_frames=None):  # pragma: no cover
+                  best_frames=None, health_fn=None, latest_frames=None,
+                  detector_fn=None):  # pragma: no cover
     """Start a background HTTP server exposing ``/metrics`` (and, when a
     ``BestFrameStore`` is given, ``/best_frame?camera=&track=``; when a
     ``LatestFrameStore`` is given, ``/latest_frame?camera=&max_age=`` — the
@@ -657,6 +678,16 @@ def serve_metrics(port: int = 9109, *, registry: Metrics | None = None,
                 ok, detail = health_fn()
                 body = _json.dumps(detail, indent=1).encode("utf-8")
                 self._send(200 if ok else 503, body, "application/json")
+                return
+            if path == "/detector" and detector_fn is not None:
+                # The detector catalogue as this box sees it (profiles.py).
+                import json as _json
+                try:
+                    body = _json.dumps(detector_fn()).encode("utf-8")
+                except Exception:  # noqa: BLE001 - a page must not take the server down
+                    self._send(500, b'{"error":"detector status unavailable"}', "application/json")
+                    return
+                self._send(200, body, "application/json")
                 return
             if path == "/best_frame" and best_frames is not None:
                 q = parse_qs(parsed.query)

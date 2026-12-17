@@ -50,6 +50,7 @@ from .metrics import (
     record_published,
     record_sink_error,
     record_frames_dropped,
+    record_load_window,
     record_frames_idle_duplicates,
     record_worker_restart,
     record_worker_state,
@@ -585,6 +586,9 @@ class CameraWorker:
         if self._frame_source is not None:
             return self._frame_source, self._frame_source.width, self._frame_source.height
         w, h = self.spec.width, self.spec.height
+        # The size came from the camera listing, not from the stream: the
+        # decoder scales to it, so the stream's own size cannot outdate it.
+        size_from_stream = not (w and h)
         url = self.spec.substream_url
         policy = self.spec.tuning.detect_stream or "auto"
         reason = ""
@@ -653,8 +657,27 @@ class CameraWorker:
             rtsp_timeout_s=self.rtsp_timeout_s,
             url_provider=(self.evidence_url_provider if self._detect_on_main
                           else self.url_provider),
+            size_probe=self._probe_size if size_from_stream else None,
         )
         return src, w, h
+
+    #: How long the question after a drop may wait on the network. Short on
+    #: purpose: it is asked before every respawn while a camera is away, and
+    #: at the stream's own 10 s timeout a powered-off camera took twice as
+    #: long per retry (measured on a Ventuno Q, 2026-12-16). A probe that
+    #: runs out of time decides nothing and is asked again.
+    SIZE_PROBE_TIMEOUT_S = 3.0
+
+    def _probe_size(self, url: str) -> tuple[int, int] | None:
+        """The stream's size now, for a source that asks after a drop
+        (FrameSource._stream_resized). None when it cannot be read."""
+        probed = probe_stream(
+            url, timeout=self.SIZE_PROBE_TIMEOUT_S * 2,
+            rtsp_timeout_s=self.SIZE_PROBE_TIMEOUT_S,
+        )
+        if probed is None:
+            return None
+        return probed[0], probed[1]
 
     #: Keyframe-only evidence yields one main frame per GOP (1–4 s on most
     #: cameras), so the skew window must be at least half a typical GOP or
@@ -1095,7 +1118,8 @@ class CameraWorker:
         # not explain a 25 % drop rate on a camera whose detector took
         # 40 ms (Ventuno Q, 2026-11-09): the time was outside them.
         iter_end: float | None = None
-        win_wait = win_proc = win_post = 0.0
+        win_wait = win_proc = win_post = win_detect = 0.0
+        win_shed = 0         # frames that lost a region to a budget cut below the configured one
         try:
             for frame in src.stream():
                 if self._stop.is_set():
@@ -1169,13 +1193,25 @@ class CameraWorker:
                             1000.0 * win_proc / max(drop_seen, 1),
                             1000.0 * win_post / max(drop_seen, 1),
                         )
+                    # The same window, for the verdict about the whole box
+                    # (overload.py): the counts, and how much of the time
+                    # spent on frames was the detector.
+                    record_load_window(self.spec.camera_id, drop_n, drop_seen,
+                                       win_detect, win_proc + win_post, win_shed)
                     drop_t0, drop_n, drop_seen = now, 0, 0
-                    win_wait = win_proc = win_post = 0.0
+                    win_shed = 0
+                    win_wait = win_proc = win_post = win_detect = 0.0
                 t0 = time.monotonic()
                 result = pipe.process_frame(frame)
                 frame_latency = time.monotonic() - t0
                 win_wait += wait_s
                 win_proc += frame_latency
+                win_detect += getattr(result, "detect_latency_s", None) or 0.0
+                # A region left out because the budget was cut for load (not
+                # because the scene had more than the configured number):
+                # the frame ran, but the box's load cost it part of its look.
+                if budget.shedding and getattr(result, "regions_capped", False):
+                    win_shed += 1
                 # Spend fewer detector crops when we cannot finish a frame in
                 # its budget. Since #507 falling behind no longer stalls the
                 # decoder — the source's drain thread keeps ffmpeg moving and
@@ -1410,6 +1446,7 @@ class WorkerManager:
         detector_pool: int = 0,                           # 0 = one detector per worker
         start_spread_s: float = 10.0,                     # spread simultaneous dials
         cv_threads_pinned: bool = False,                  # operator set DETECT_CV_THREADS
+        on_fleet_size: Callable[[int], None] | None = None,   # told the analysed-camera count when it changes
 
         model_size: int = 320,
         model_id: str | None = None,                      # detector identity (benchmark labels)
@@ -1529,6 +1566,8 @@ class WorkerManager:
         # the operator set DETECT_CV_THREADS and we leave it alone.
         self._cv_threads = 0
         self._cv_threads_pinned = cv_threads_pinned
+        self._on_fleet_size = on_fleet_size
+        self._fleet_size_told: int | None = None
 
     def current_url(self, camera_id: str) -> str | None:
         """The freshest known stream URL for a camera (see _latest_url)."""
@@ -1665,6 +1704,12 @@ class WorkerManager:
             # Keep what's running; the next tick retries.
             return
         desired = {c.camera_id: c for c in cams if c.analyze}
+        if self._on_fleet_size is not None and len(desired) != self._fleet_size_told:
+            self._fleet_size_told = len(desired)
+            try:
+                self._on_fleet_size(len(desired))
+            except Exception:  # noqa: BLE001 - advice must never stop a reconcile
+                log.debug("tier0: fleet-size callback failed", exc_info=True)
         # Every camera we just heard about, analyzed or not — a running
         # worker's source reads this to pick up a re-minted JWT.
         for c in cams:
