@@ -1447,6 +1447,7 @@ class WorkerManager:
         start_spread_s: float = 10.0,                     # spread simultaneous dials
         cv_threads_pinned: bool = False,                  # operator set DETECT_CV_THREADS
         on_fleet_size: Callable[[int], None] | None = None,   # told the analysed-camera count when it changes
+        camera_models=None,                               # camera_models.CameraModels: a camera's own detector profile
 
         model_size: int = 320,
         model_id: str | None = None,                      # detector identity (benchmark labels)
@@ -1525,6 +1526,7 @@ class WorkerManager:
         )
         self._model_size = model_size
         self._model_id = model_id
+        self._camera_models = camera_models
         self._best_frames = best_frames
         self._latest_frames = latest_frames
         self._device = device
@@ -1595,10 +1597,15 @@ class WorkerManager:
 
     def _default_factory(self, spec: CameraSpec, sink: ResultSink,
                          start_delay: float = 0.0) -> Worker:
+        # The camera's own detector profile, when it chose one this box can
+        # run and it is not the model the service runs anyway.
+        own = (self._camera_models.for_camera(spec.camera_id, spec.tuning.profile)
+               if self._camera_models is not None else None)
         return CameraWorker(
             spec, sink,
-            detector=self._shared_detector or self._detector_factory(),
-            model_size=self._model_size, model_id=self._model_id,
+            detector=own.detector if own else (self._shared_detector or self._detector_factory()),
+            model_size=own.model_size if own else self._model_size,
+            model_id=own.model_id if own else self._model_id,
             best_frames=self._best_frames, latest_frames=self._latest_frames,
             device=self._device,
             hwaccel=self._hwaccel,

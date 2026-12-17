@@ -19,7 +19,7 @@ import { Check, ScanSearch } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import {
-  overloadNotice, profileCards, runningLine, stepNotice, type DetectorDoc, type DetectorProfileName, type ProfileCard,
+  cameraModelLines, overloadNotice, profileCards, runningLine, stepNotice, type DetectorDoc, type DetectorProfileName, type ProfileCard,
 } from '../lib/detectorProfiles'
 import { usePermissions } from '../hooks/usePermissions'
 import { useConfirm } from './ui/ConfirmDialog'
@@ -171,6 +171,7 @@ export function DetectorPanel() {
     if (ok) choose.mutate(profile)
   }
 
+  const ownModels = cameraModelLines(d)
   const overload = overloadNotice(d)
   const stepped = stepNotice(d)
   const askTakeBack = async () => {
@@ -230,6 +231,17 @@ export function DetectorPanel() {
                 otherChosen={!!d.pending && cards.some((o) => o.chosen && o.name !== c.name)} onChoose={ask} />
             ))}
           </div>
+          {ownModels.length > 0 && (
+            <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 text-xs space-y-1">
+              <div className="text-sm">Cameras with their own model</div>
+              {ownModels.map((c) => (
+                <div key={c.camera} className={c.warn ? 'text-[var(--warn,#d9a441)]' : 'text-[var(--text-dim)]'}>
+                  {c.camera}: {c.text}
+                </div>
+              ))}
+              <div className="text-[var(--text-dim)]">Set per camera under Settings, Detection.</div>
+            </div>
+          )}
           <div className="flex items-center gap-3 flex-wrap text-xs text-[var(--text-dim)]">
             <span>
               Found = share of labelled people and vehicles detected on our test footage. Capacity is with

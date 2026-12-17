@@ -54,6 +54,14 @@ export type DetectorStep = {
   cameras?: number | null
 }
 
+/** One camera's own profile: the model it runs, or why it stays on the system's. */
+export type CameraModel = {
+  camera: string
+  profile: string
+  model: string | null
+  problem: string | null
+}
+
 export type DetectorProfileName = 'auto' | 'accurate' | 'fast' | 'classic'
 
 export type DetectorDoc = {
@@ -83,6 +91,8 @@ export type DetectorDoc = {
   stepped_down?: DetectorStep | null
   /** The step down core holds (null once taken back). */
   step_down?: DetectorStep | null
+  /** Cameras that chose a profile of their own in their detection settings. */
+  camera_models?: CameraModel[]
 }
 
 export const PROFILE_ORDER: DetectorProfileName[] = ['auto', 'accurate', 'fast', 'classic']
@@ -234,4 +244,26 @@ export function stepNotice(doc: DetectorDoc): string | null {
   const why = parts.length ? ` (${parts.join(' and ')}${cams})` : ''
   return `Auto switched from ${summaryOf(doc, s.from)} to ${summaryOf(doc, s.to)}${when} because this box `
     + `did not keep up${why}. It stays on the faster model until you take this back.`
+}
+
+export type CameraModelLine = { camera: string; text: string; warn: boolean }
+
+/** One line per camera that chose its own profile: what it runs, or why not. */
+export function cameraModelLines(doc: DetectorDoc): CameraModelLine[] {
+  return (doc.camera_models ?? []).map((c) => {
+    const title = PROFILE_ORDER.includes(c.profile as DetectorProfileName)
+      ? PROFILE_TEXT[c.profile as DetectorProfileName].title : c.profile
+    if (!c.model) {
+      return {
+        camera: c.camera, warn: true,
+        text: `${title} was chosen but cannot run here (${c.problem ?? 'unknown reason'}); `
+          + 'this camera stays on the system model.',
+      }
+    }
+    const same = c.model === doc.running
+    return {
+      camera: c.camera, warn: false,
+      text: `${title}: ${summaryOf(doc, c.model)}${same ? ' (the model the system runs)' : ''}`,
+    }
+  })
 }
