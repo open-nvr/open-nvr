@@ -127,7 +127,7 @@ def env(monkeypatch):
             sess.close()
 
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[auth_mod.get_current_superuser] = lambda: admin
+    app.dependency_overrides[auth_mod.get_current_admin] = lambda: admin
     # Enable/disable and licences need apps.manage (RBAC P3); admin holds it.
     app.dependency_overrides[auth_mod.get_current_active_user] = lambda: admin
     with TestClient(app) as tc:

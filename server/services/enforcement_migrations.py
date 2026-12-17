@@ -180,6 +180,17 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
     EnforcementMigration(
         id="onvif-discover-scan", permission="onvif.discover",
         what="scan the network for cameras in the Add Camera dialog", announce=True),
+    # One hidden superuser (single-superuser plan, S4): full_access used to
+    # give every permission but no superuser-only page, and no user
+    # administration while delegation was off. It now makes its holders
+    # administrators: every superuser-only page but the mail settings, and
+    # every user but themselves and the system administrator. Roles holding
+    # it are named, each one-click undoable.
+    EnforcementMigration(
+        id="full-access-admins", permission="full_access",
+        what="administer the site: every settings page but mail, and every "
+             "other user, whether delegated administration is on or not",
+        announce=True),
 )
 
 

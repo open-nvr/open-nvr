@@ -133,6 +133,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a reserved name such as `admin` or `root`. The account itself still sees
   its own row in the user list and its own audit entries as they were
   written.
+- **Full access makes an administrator.** Anyone whose role gives full
+  access may now use every page that was superuser-only: Sign-in &
+  security, media server, recording pause, camera groups, system shutdown
+  and the rest. They also administer users, roles and permissions whether
+  delegated administration is on or not. Administrators manage each other,
+  never themselves and never the system administrator. Mail settings stay
+  the system administrator's, because its password reset link travels
+  through them; so does deciding who single sign-on makes a superuser.
+  Cameras still follow grants: full access does not add cameras, and an
+  administrator groups, gives, records or purges only cameras it manages. The
+  "admins" two-step policy now covers these administrators. On upgrade,
+  a notice names every account that holds full access, and the
+  permission-changes page lists each custom role that holds it, with undo.
 
 - **The YOLOX detector decodes a two-output head directly.** It used to
   rebuild one large array from the two outputs and scan all of it; it now

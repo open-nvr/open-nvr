@@ -158,6 +158,7 @@ export function AppShell() {
     try { localStorage.setItem(SIDEBAR_OPEN_KEY, sidebarOpen ? '1' : '0') } catch { /* storage unavailable */ }
   }, [sidebarOpen])
   const { user, logout } = useAuth()
+  const { isAdmin } = usePermissions()
   const { hasPermission } = usePermissions()
   const [menuOpen, setMenuOpen] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement>(null)
@@ -438,7 +439,7 @@ export function AppShell() {
                     )}
                     <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--accent)]/12 px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                       <ShieldCheck size={11} />
-                      {user?.is_superuser ? t('header.roleAdmin') : t('header.roleUser')}
+                      {isAdmin ? t('header.roleAdmin') : t('header.roleUser')}
                     </span>
                   </div>
                 </div>

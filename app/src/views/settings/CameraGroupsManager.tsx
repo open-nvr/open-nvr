@@ -26,7 +26,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { FolderOpen, Lock, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useSnackbar } from '../../components/Snackbar'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
@@ -59,10 +58,10 @@ export function CameraGroupsManager() {
   const { t } = useTranslation()
   const { showSuccess } = useSnackbar()
   const confirm = useConfirm()
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const { hasAnyPermission } = usePermissions()
   const canRead = hasAnyPermission('roles.view', 'users.view', 'cameras.assign')
-  const canEdit = !!me?.is_superuser
+  const canEdit = isAdmin
   const [groups, setGroups] = useState<Group[] | null>(null)
   const [cams, setCams] = useState<Cam[]>([])
   const [error, setError] = useState<string | null>(null)

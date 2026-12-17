@@ -21,7 +21,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BellRing, PhoneCall, Shield, Volume2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { playTestSound } from '../lib/alarmSound'
-import { useAuth } from '../auth/AuthContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { api } from '../lib/api'
@@ -57,9 +56,7 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
   // The alarm POLICY (ring modes, actions, test alarms) is a site
   // decision — alerts.manage on the server; everyone else gets their
   // cameras' alarms and a read-only view of how the site rings.
-  const { user } = useAuth()
-  const isAdmin = !!user?.is_superuser
-  const { hasPermission } = usePermissions()
+  const { isAdmin, hasPermission } = usePermissions()
   const canManageAlarms = hasPermission('alerts.manage')
   const [onlyUnacked, setOnlyUnacked] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<string | null>(null)

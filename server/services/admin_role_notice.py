@@ -5,8 +5,9 @@
 Two defaults used to hand out the admin role by accident: a single sign-on
 user whom no role mapping matched got the first role in the table, and the
 create-user form preselected role id 1. On every install both are the admin
-role. While delegated administration is superuser-only that role does little
-for a non-superuser; it must not quietly become real power later.
+role. Since one hidden superuser per site (docs/design/single-superuser-plan.md,
+S4) every holder of ``full_access`` is an administrator: every settings page
+but mail, and every other account. That must not happen quietly.
 
 On the first start with this check, one system event names every active
 non-superuser whose primary or extra role holds ``full_access``, and marks
@@ -33,7 +34,9 @@ from models import (
 )
 
 EVENT_TYPE = "all_access_accounts"
-_SEEN_KEY = "all_access_accounts_noticed"
+#: A new key for S4: a site told before full_access made administrators is
+#: told again, once, now that it does.
+_SEEN_KEY = "all_access_accounts_noticed_admins"
 
 
 @dataclass(frozen=True)
@@ -80,10 +83,10 @@ def describe(accounts: list[AllAccessAccount]) -> str:
     """The notice text (system events keep 300 characters)."""
     likely = sum(1 for a in accounts if a.single_sign_on or a.first_role)
     names = ", ".join(a.username for a in accounts)
-    text = (f"{len(accounts)} account(s) that are not superusers hold a role with "
-            f"full access ({likely} likely by accident: single sign-on or the "
-            f"old new-user default). Check each under Users and give it the "
-            f"role it needs. Accounts: {names}.")
+    text = (f"{len(accounts)} account(s) hold a role with full access and are now "
+            f"administrators of this site ({likely} likely by accident: single "
+            f"sign-on or the old new-user default). Check each under Users. "
+            f"Accounts: {names}.")
     return text if len(text) <= 300 else text[:297] + "..."
 
 

@@ -18,7 +18,7 @@ import { Badge, Button } from '../../components/ui'
 import { Field, FormSection, Input, Select, Textarea } from '../../components/ui/form'
 import { Switch } from '../../components/ui/Switch'
 import type { MailSettings, OidcSettings } from '../../services/authSettingsService'
-import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
 import { PasswordPolicySection } from './PasswordPolicy'
 import { MfaPolicySection } from './MfaPolicySection'
 import { SingleSessionSection } from './SingleSessionSection'
@@ -28,8 +28,8 @@ import { SettingsFooter, SettingsPanel, SwitchRow } from './SettingsPanel'
 
 export function AuthenticationSettings() {
   const { t } = useTranslation()
-  const { user } = useAuth()
-  if (!user?.is_superuser) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
+  const { isAdmin, isSuperuser } = usePermissions()
+  if (!isAdmin) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
   return (
     // Six sections in one long page: the search narrows it to the ones that
     // mention what is typed (a setting's name, its help, a field label).
@@ -44,7 +44,9 @@ export function AuthenticationSettings() {
       <MfaPolicySection />
       <SingleSessionSection />
       <OidcSection />
-      <MailSection />
+      {/* The system administrator's alone: its password reset link travels
+          through this relay (single-superuser plan, D1). */}
+      {isSuperuser && <MailSection />}
       <DelegationSwitch />
     </SearchableSections>
   )
@@ -98,6 +100,7 @@ const oidcPayload = (d: OidcDraft) => {
 
 function OidcSection() {
   const { t } = useTranslation()
+  const { isSuperuser } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [saved, setSaved] = useState<OidcDraft | null>(null)
   const [cfg, setCfg] = useState<OidcDraft | null>(null)
@@ -230,7 +233,9 @@ function OidcSection() {
               value={cfg.roleMapText} onChange={(e) => set({ roleMapText: e.target.value })} />
           </Field>
           <Field label={t('authSettings.superuserValues')} hint={t('authSettings.superuserHint')} className="md:col-span-2">
-            <Input placeholder="nvr-admins" value={cfg.superText} onChange={(e) => set({ superText: e.target.value })} />
+            {/* Only the system administrator decides who sign-on makes a superuser. */}
+            <Input placeholder="nvr-admins" value={cfg.superText} readOnly={!isSuperuser}
+              onChange={(e) => set({ superText: e.target.value })} />
           </Field>
         </div>
       </FormSection>

@@ -18,12 +18,12 @@
 
 import { useEffect, useState } from 'react'
 import { api } from '../../lib/api'
-import { useAuth } from '../../auth/AuthContext'
 import { useSnackbar } from '../../components/Snackbar'
 import { Link } from 'react-router-dom'
+import { usePermissions } from '../../hooks/usePermissions'
 
 export function MediaServerManager() {
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [setupData, setSetupData] = useState<any>(null)
@@ -32,7 +32,7 @@ export function MediaServerManager() {
   const [recordings, setRecordings] = useState<any[]>([])
   const [selectedTab, setSelectedTab] = useState<'setup' | 'streams' | 'recordings' | 'config'>('setup')
 
-  const canAdmin = !!me?.is_superuser
+  const canAdmin = isAdmin
 
   useEffect(() => {
     if (!canAdmin) return

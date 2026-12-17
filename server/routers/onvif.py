@@ -29,7 +29,7 @@ import ipaddress
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user
 from core.config import _host_is_internal
 from core.database import get_db
 from core.logging_config import main_logger

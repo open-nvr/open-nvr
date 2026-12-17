@@ -55,7 +55,14 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 import core.auth as core_auth  # noqa: E402
 from core.auth import get_password_hash  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import AuditLog, PasswordPolicy, Role, User, UserRecoveryCode  # noqa: E402
+from models import (  # noqa: E402
+    AuditLog,
+    PasswordPolicy,
+    Permission,
+    Role,
+    User,
+    UserRecoveryCode,
+)
 from routers import (  # noqa: E402
     auth as auth_router,
     mfa as mfa_router,
@@ -426,15 +433,29 @@ def test_accounts_with_mfa_still_need_their_code(env):
     require_mfa_code(_row(env, "alice"), _code(env, "alice"))
 
 
-@pytest.mark.skip(reason="needs an administrator without MFA: the system administrator "
-                         "always has one (D4); returns with full_access admins (plan S4)")
+def _full_access_admin(env, username):
+    """An administrator by role (full_access), not the system administrator,
+    without a second factor."""
+    role = Role(name="everything", description="test role")
+    role.permissions.append(Permission(name="full_access", description="all"))
+    env.db.add(role)
+    env.db.flush()
+    u = env.new_user(username, enrolled=False)
+    u.role_id = role.id
+    env.db.commit()
+    return u
+
+
 def test_sensitive_action_with_a_password_token_end_to_end(env):
+    # The system administrator always has a second factor (D4); an
+    # administrator by role need not, under the "optional" policy.
     _set(env, "optional")
-    r = env.client.post(f"/api/v1/users/{env.alice.id}/mfa/reset", headers=_h("admin2"))
+    _full_access_admin(env, "fa")
+    r = env.client.post(f"/api/v1/users/{env.alice.id}/mfa/reset", headers=_h("fa"))
     assert r.status_code == 401
-    tok = _step_up(env, "admin2").json()["token"]
+    tok = _step_up(env, "fa").json()["token"]
     r = env.client.post(f"/api/v1/users/{env.alice.id}/mfa/reset",
-                        headers={**_h("admin2"), "X-MFA-Code": f"pw:{tok}"})
+                        headers={**_h("fa"), "X-MFA-Code": f"pw:{tok}"})
     assert r.status_code == 200, r.text
     # alice is not sent back to the enrolment screen
     assert core_auth.mfa_enrolment_pending(_row(env, "alice"), env.db) is False

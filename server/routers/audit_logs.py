@@ -103,7 +103,7 @@ async def list_audit_logs(
             except Exception:
                 details_obj = al.details
         # audit.view is not superuser: credentials some rows hold are masked.
-        if not current_user.is_superuser:
+        if not owner.is_admin(current_user):
             details_obj = redact(details_obj)
         actor_id, actor_name = mask.actor(al.user_id, username)
         return AuditLogResponse(

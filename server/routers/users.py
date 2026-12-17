@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user, get_current_admin
 from core.database import get_db
 from core.logging_config import main_logger
 from core.permissions import RequireAnyPermission
@@ -85,17 +85,17 @@ def create_user(
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
-    """Create a new user (superuser, or a delegated ``users.manage`` holder
-    giving a role whose permissions they hold).
+    """Create a new user (an administrator, or a delegated ``users.manage``
+    holder giving a role whose permissions they hold).
 
     ``is_superuser: true`` creates another superuser — the API's most
     privileged write (every permission, every camera), so it takes the
     caller's current TOTP code in ``X-MFA-Code`` like permanent deletion does.
     """
-    if not current_user.is_superuser:
-        if user_create.is_superuser:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                detail="Only a superuser can create a superuser.")
+    if user_create.is_superuser and not owner.is_owner(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Only a superuser can create a superuser.")
+    if not owner.is_admin(current_user):
         _check_role(db, current_user, user_create.role_id)
     if user_create.is_superuser:
         _require_mfa_code(current_user, mfa_code)
@@ -178,8 +178,11 @@ def get_current_user_permissions(
     return {
         "permissions": effective_permissions(current_user, catalogue),
         "is_superuser": bool(current_user.is_superuser),
+        # The system administrator or a full_access holder: may use every
+        # administration page (services.owner.is_admin).
+        "is_admin": owner.is_admin(current_user),
         # users.*, roles.* and permissions.manage only act for a
-        # non-superuser while delegated administration is on.
+        # non-administrator while delegated administration is on.
         "delegated_admin": delegation.enabled(db),
         # The cameras the user may configure (camera_scope, the rule the
         # per-camera routes apply); null = every camera. The dashboard
@@ -356,9 +359,10 @@ def update_user(
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
-    """Update user information (superuser, or a delegated ``users.manage``
-    holder on someone below them: not superuser status, not the username,
-    and only a role whose permissions they hold).
+    """Update user information (an administrator, or a delegated
+    ``users.manage`` holder on someone below them: not the username, and
+    only a role whose permissions they hold). Superuser status is the
+    system administrator's alone to change.
 
     Changing ``is_superuser`` (promote or demote) requires the caller's
     current TOTP code in ``X-MFA-Code``; you cannot demote yourself, and
@@ -368,13 +372,16 @@ def update_user(
     included (services.owner): it changes its password from My account.
     """
     owner.guard_target_id(db, current_user, user_id)
-    delegated = not current_user.is_superuser
+    sent = user_update.model_fields_set
+    if "is_superuser" in sent and user_update.is_superuser is not None \
+            and not owner.is_owner(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Only a superuser can change superuser status.")
+    delegated = not owner.is_admin(current_user)
+    # Administrators manage each other but never themselves (D2), so the
+    # target check runs for everyone.
+    _target(db, user_id, current_user)
     if delegated:
-        _target(db, user_id, current_user)
-        sent = user_update.model_fields_set
-        if "is_superuser" in sent and user_update.is_superuser is not None:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                detail="Only a superuser can change superuser status.")
         if "username" in sent and user_update.username is not None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="Only a superuser can rename an account.")
@@ -565,7 +572,7 @@ def delete_user(
 def permanently_delete_user(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):

@@ -49,6 +49,24 @@ def is_owner(user) -> bool:
     return getattr(user, "is_superuser", False) is True
 
 
+def is_admin(user) -> bool:
+    """True for an administrator: the system administrator, or a person
+    whose roles give ``full_access`` (a deny override on ``full_access``
+    takes it away). Administrators may do whatever only the system
+    administrator could before, except act on that account
+    (:func:`guard_target`). API tokens and apps are never administrators,
+    whatever scope they carry, so routes that refuse every token still do."""
+    if is_owner(user):
+        return True
+    from models import User
+
+    if not isinstance(user, User):
+        return False
+    from core.permission_rule import WILDCARD, holds
+
+    return holds(user, WILDCARD)
+
+
 def not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 

@@ -24,7 +24,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin
 from core.database import get_db
 from core.logging_config import main_logger
 from core.permissions import RequirePermission
@@ -158,12 +158,26 @@ def _get_setting(db: Session, key: str) -> SecuritySetting:
     return row
 
 
+def _owner_only_key(key: str, user) -> None:
+    """Mail and single sign-on have their own routes, which keep their
+    owner-only parts (single-superuser plan, D1): read or written here, an
+    administrator could redirect the system administrator's reset mail or
+    make single sign-on mint superusers."""
+    from services import mailer, oidc
+    from services.owner import is_owner
+
+    if key in (mailer.MAIL_KEY, oidc.OIDC_KEY) and not is_owner(user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Change this from Sign-in & security.")
+
+
 @router.get("/settings/{key}", response_model=SecuritySettingResponse)
 def get_security_setting(
     key: str,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
+    _owner_only_key(key, current_user)
     row = _get_setting(db, key)
     return SecuritySettingResponse(
         key=row.key, value=json.loads(row.json_value or "{}")
@@ -175,13 +189,14 @@ def set_security_setting(
     key: str,
     payload: SecuritySettingPayload,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
     request: Request = None,
 ):
     if payload.key and payload.key != key:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Key mismatch"
         )
+    _owner_only_key(key, current_user)
     row = _get_setting(db, key)
     row.json_value = json.dumps(payload.value or {})
     db.commit()

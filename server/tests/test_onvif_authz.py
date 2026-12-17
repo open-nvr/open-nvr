@@ -55,7 +55,7 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import joinedload, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
-from core.auth import get_current_active_user, get_current_superuser  # noqa: E402
+from core.auth import get_current_active_user, get_current_admin  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
 from models import (  # noqa: E402
     Camera,
@@ -303,7 +303,7 @@ def test_every_per_camera_onvif_route_is_authorized_structurally():
         deps = {d.call for d in getattr(route, "dependant", None).dependencies} \
             if getattr(route, "dependant", None) else set()
         src = inspect.getsource(endpoint)
-        assert (get_current_superuser in deps
+        assert (get_current_admin in deps
                 or "_authorize_camera_ip(db, current_user, ip" in src), (
             f"{path} is reachable by any authenticated user with no "
             "per-camera authorization")

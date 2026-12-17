@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin
 from core.database import get_db
 from core.permissions import RequireAnyPermission, RequirePersonPermission
 from models import (
@@ -36,6 +36,7 @@ from models import (
 from services import owner
 from services.audit_service import audit_request
 from services.camera_groups import ALL_KEY, ensure_all_group
+from services.owner import is_admin as _is_admin
 
 router = APIRouter(prefix="/camera-groups", tags=["camera-groups"])
 
@@ -180,6 +181,40 @@ def _out(db: Session, group: CameraGroup) -> dict:
     }
 
 
+def _managed(db: Session, actor) -> set[int] | None:
+    """Cameras ``actor`` manages, or None for the system administrator.
+    Full access does not add cameras (D5): an administrator puts into
+    groups, and gives, only cameras it manages itself, so it cannot widen
+    its own cameras through a group, a role it holds, or another person."""
+    from services.camera_scope import manageable_camera_ids
+
+    return manageable_camera_ids(db, actor)
+
+
+def _cap(db: Session, actor, camera_ids) -> None:
+    scope = _managed(db, actor)
+    if scope is None:
+        return
+    if set(camera_ids) - scope:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="You can only group or give cameras you manage yourself.")
+
+
+def _group_cameras(db: Session, group_id: int) -> set[int]:
+    group = db.get(CameraGroup, group_id)
+    if group is not None and group.key == ALL_KEY:
+        return {r[0] for r in db.query(Camera.id).filter(Camera.deleted_at.is_(None)).all()}
+    return {r[0] for r in db.query(CameraGroupMember.camera_id)
+            .filter(CameraGroupMember.group_id == group_id).all()}
+
+
+def _not_yourself(current_user: User, user_id: int) -> None:
+    """Administrators give each other camera groups, never themselves (D2)."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="You cannot change your own camera access.")
+
+
 @router.get("/")
 def list_groups(db: Session = Depends(get_db), current_user: User = Depends(_READ)):
     """Every camera group with its cameras and who is given it, All cameras
@@ -188,11 +223,14 @@ def list_groups(db: Session = Depends(get_db), current_user: User = Depends(_REA
     groups = db.query(CameraGroup).all()
     groups.sort(key=lambda g: (g.key != ALL_KEY, g.name.lower()))
     body: dict = {"groups": [_out(db, g) for g in groups]}
-    if current_user.is_superuser:
+    if _is_admin(current_user):
+        # The cameras the editor offers: an administrator's own (D5).
+        scope = _managed(db, current_user)
         body["cameras"] = [
             {"id": c.id, "name": c.name, "location": c.location}
             for c in db.query(Camera.id, Camera.name, Camera.location)
-            .filter(Camera.deleted_at.is_(None)).order_by(Camera.name).all()]
+            .filter(Camera.deleted_at.is_(None)).order_by(Camera.name).all()
+            if scope is None or c.id in scope]
     return body
 
 
@@ -227,9 +265,10 @@ def group_names(db: Session = Depends(get_db),
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
 def create_group(payload: GroupIn, request: Request, db: Session = Depends(get_db),
-                 current_user: User = Depends(get_current_superuser)):
+                 current_user: User = Depends(get_current_admin)):
     name = _check_name(db, payload.name)
     cams = _check_cameras(db, payload.camera_ids)
+    _cap(db, current_user, cams)
     group = CameraGroup(name=name, description=(payload.description or "").strip() or None)
     db.add(group)
     db.flush()
@@ -246,7 +285,7 @@ def create_group(payload: GroupIn, request: Request, db: Session = Depends(get_d
 @router.put("/{group_id}")
 def update_group(group_id: int, payload: GroupPatch, request: Request,
                  db: Session = Depends(get_db),
-                 current_user: User = Depends(get_current_superuser)):
+                 current_user: User = Depends(get_current_admin)):
     group = _editable_or_400(_group_or_404(db, group_id))
     details: dict = {"name": group.name}
     if payload.name is not None and payload.name.strip() != group.name:
@@ -259,6 +298,12 @@ def update_group(group_id: int, payload: GroupPatch, request: Request,
         before = {r[0] for r in db.query(CameraGroupMember.camera_id)
                   .filter(CameraGroupMember.group_id == group.id).all()}
         after = set(_check_cameras(db, payload.camera_ids))
+        _cap(db, current_user, after - before)
+        scope = _managed(db, current_user)
+        if scope is not None:
+            # Cameras the administrator does not manage are not in its
+            # editor: leaving them out of the list does not remove them.
+            after |= before - scope
         _set_members(db, group.id, sorted(after))
         details["added"] = sorted(after - before)
         details["removed"] = sorted(before - after)
@@ -272,8 +317,9 @@ def update_group(group_id: int, payload: GroupPatch, request: Request,
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_group(group_id: int, request: Request, db: Session = Depends(get_db),
-                 current_user: User = Depends(get_current_superuser)):
+                 current_user: User = Depends(get_current_admin)):
     group = _editable_or_400(_group_or_404(db, group_id))
+    _cap(db, current_user, _group_cameras(db, group.id))
     name = group.name
     # Explicit, not only ON DELETE CASCADE: SQLite enforces foreign keys
     # only when asked to.
@@ -289,7 +335,7 @@ def delete_group(group_id: int, request: Request, db: Session = Depends(get_db),
 @router.post("/{group_id}/cameras")
 def add_cameras(group_id: int, payload: CameraIds, request: Request,
                 db: Session = Depends(get_db),
-                current_user: User = Depends(get_current_superuser)):
+                current_user: User = Depends(get_current_admin)):
     """Add cameras to a group (the Cameras page's "Add to group"); ones
     already in it are left as they are."""
     group = _editable_or_400(_group_or_404(db, group_id))
@@ -297,6 +343,7 @@ def add_cameras(group_id: int, payload: CameraIds, request: Request,
     have = {r[0] for r in db.query(CameraGroupMember.camera_id)
             .filter(CameraGroupMember.group_id == group.id).all()}
     added = sorted(wanted - have)
+    _cap(db, current_user, added)
     for cid in added:
         db.add(CameraGroupMember(group_id=group.id, camera_id=cid))
     db.commit()
@@ -318,6 +365,8 @@ def _set_access(db: Session, request: Request, actor: User, group: CameraGroup, 
     before = ({"view": bool(row.can_view), "manage": bool(row.can_manage),
                "hear": bool(row.can_hear)} if row else {"view": False, "manage": False, "hear": False})
     after = tiers.model_dump()
+    if any(after[k] and not before[k] for k in after):
+        _cap(db, actor, _group_cameras(db, group.id))
     if not any(after.values()):
         if row is not None:
             db.delete(row)
@@ -366,7 +415,7 @@ def _role_access(db: Session, role: Role) -> dict:
             "groups": _group_rows(db, role_id=role.id), "cameras": _role_cameras(db, role.id)}
 
 
-def _replace_groups(db: Session, wanted: list[GroupTiers], *, role_id: int | None = None,
+def _replace_groups(db: Session, actor, wanted: list[GroupTiers], *, role_id: int | None = None,
                     user_id: int | None = None) -> tuple[dict, dict]:
     """Make the holder's group rows exactly ``wanted`` (all-false tiers =
     not given). Rows that stay keep their expiry. Returns before/after."""
@@ -383,8 +432,17 @@ def _replace_groups(db: Session, wanted: list[GroupTiers], *, role_id: int | Non
     q = db.query(CameraGroupAccess)
     q = q.filter(CameraGroupAccess.role_id == role_id) if role_id is not None else \
         q.filter(CameraGroupAccess.user_id == user_id)
+    rows = q.all()
+    # Checked before anything changes: a pending grant to the actor's own
+    # role would otherwise already count as one of its cameras.
+    had = {row.group_id: _tiers(row) for row in rows}
+    for gid, g in by_group.items():
+        was = had.get(gid) or {}
+        if any(v and not was.get(k) for k, v in
+               {"view": g.view, "manage": g.manage, "hear": g.hear}.items()):
+            _cap(db, actor, _group_cameras(db, gid))
     before, after = {}, {}
-    for row in q.all():
+    for row in rows:
         before[row.group_id] = _tiers(row)
         g = by_group.get(row.group_id)
         if g is None:
@@ -413,7 +471,7 @@ def get_role_access(role_id: int, db: Session = Depends(get_db),
 @router.put("/access/roles/{role_id}")
 def set_role_access_all(role_id: int, payload: RoleAccessIn, request: Request,
                         db: Session = Depends(get_db),
-                        current_user: User = Depends(get_current_superuser)):
+                        current_user: User = Depends(get_current_admin)):
     """Set everything role ``role_id`` is given: its camera groups and its
     single cameras. What is left out is taken from the role."""
     role = db.get(Role, role_id)
@@ -425,7 +483,13 @@ def set_role_access_all(role_id: int, payload: RoleAccessIn, request: Request,
         if c.view or c.manage or c.hear:
             cams[c.camera_id] = c
     _check_cameras(db, list(cams))
-    groups_before, groups_after = _replace_groups(db, payload.groups, role_id=role.id)
+    had = {row.camera_id: _tiers(row) for row in
+           db.query(RoleCameraAccess).filter(RoleCameraAccess.role_id == role.id).all()}
+    _cap(db, current_user, [cid for cid, c in cams.items()
+                            if any(v and not (had.get(cid) or {}).get(k) for k, v in
+                                   {"view": c.view, "manage": c.manage, "hear": c.hear}.items())])
+    groups_before, groups_after = _replace_groups(db, current_user, payload.groups,
+                                                  role_id=role.id)
     cams_before: dict[int, dict] = {}
     for row in db.query(RoleCameraAccess).filter(RoleCameraAccess.role_id == role.id).all():
         cams_before[row.camera_id] = _tiers(row)
@@ -482,14 +546,15 @@ def get_user_access(user_id: int, db: Session = Depends(get_db),
 @router.put("/access/users/{user_id}")
 def set_user_access_all(user_id: int, payload: UserAccessIn, request: Request,
                         db: Session = Depends(get_db),
-                        current_user: User = Depends(get_current_superuser)):
+                        current_user: User = Depends(get_current_admin)):
     """Set the camera groups person ``user_id`` is given. What is left out
     is taken from them."""
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     owner.guard_target(current_user, user)
-    before, after = _replace_groups(db, payload.groups, user_id=user.id)
+    _not_yourself(current_user, user.id)
+    before, after = _replace_groups(db, current_user, payload.groups, user_id=user.id)
     db.commit()
     if before != after:
         _changed()
@@ -505,7 +570,7 @@ def set_user_access_all(user_id: int, payload: UserAccessIn, request: Request,
 @router.put("/{group_id}/roles/{role_id}")
 def set_role_access(group_id: int, role_id: int, tiers: Tiers, request: Request,
                     db: Session = Depends(get_db),
-                    current_user: User = Depends(get_current_superuser)):
+                    current_user: User = Depends(get_current_admin)):
     """The tiers role ``role_id`` holds on every camera of the group (all
     false takes the group from the role)."""
     group = _group_or_404(db, group_id)
@@ -517,7 +582,7 @@ def set_role_access(group_id: int, role_id: int, tiers: Tiers, request: Request,
 @router.put("/{group_id}/users/{user_id}")
 def set_user_access(group_id: int, user_id: int, tiers: Tiers, request: Request,
                     db: Session = Depends(get_db),
-                    current_user: User = Depends(get_current_superuser)):
+                    current_user: User = Depends(get_current_admin)):
     """The tiers person ``user_id`` holds on every camera of the group (all
     false takes the group from them)."""
     group = _group_or_404(db, group_id)
@@ -525,5 +590,6 @@ def set_user_access(group_id: int, user_id: int, tiers: Tiers, request: Request,
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     owner.guard_target(current_user, target)
+    _not_yourself(current_user, user_id)
     return _set_access(db, request, current_user, group, tiers, user_id=user_id)
 

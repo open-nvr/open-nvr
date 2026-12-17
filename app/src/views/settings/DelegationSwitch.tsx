@@ -9,7 +9,6 @@ import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { Switch } from '../../components/ui/Switch'
-import { useAuth } from '../../auth/AuthContext'
 import { UsersRound } from 'lucide-react'
 import { Badge } from '../../components/ui'
 import { Chip } from '../../components/ui/layout'
@@ -31,12 +30,12 @@ type Delegation = {
  */
 export function DelegationSwitch() {
   const { t } = useTranslation()
-  const { user } = useAuth()
+  const { isAdmin } = usePermissions()
   const { refresh } = usePermissions()
   const [state, setState] = useState<Delegation | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const isSuper = !!user?.is_superuser
+  const isSuper = isAdmin
 
   useEffect(() => {
     if (!isSuper) return

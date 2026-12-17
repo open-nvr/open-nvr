@@ -404,7 +404,7 @@ async def get_access_audit(
                     "entity_type": row.entity_type,
                     "entity_id": mask.entity(row.entity_type, row.entity_id),
                     # Credentials some rows hold are masked (RBAC P3).
-                    "details": mask.scrub_text(row.details if current_user.is_superuser
+                    "details": mask.scrub_text(row.details if owner.is_admin(current_user)
                                                else redact_text(row.details)),
                     "ip": row.ip,
                     "user_id": actor_id,

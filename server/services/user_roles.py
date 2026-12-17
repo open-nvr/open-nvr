@@ -18,6 +18,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from models import Role, User, UserExtraRole
+from services.owner import is_admin as _is_admin
 
 
 class RolesRefusedError(ValueError):
@@ -36,13 +37,14 @@ def set_extra_roles(db: Session, actor: User, user: User, role_ids: list[int], *
     from services import delegation, owner
 
     owner.guard_target(actor, user)
-    delegated = not getattr(actor, "is_superuser", False)
-    if delegated:
-        try:
+    delegated = not _is_admin(actor)
+    try:
+        if delegated:
             delegation.require(db, actor, "users.manage")
-            delegation.check_target(db, actor, user)
-        except delegation.DelegationRefusedError as e:
-            raise RolesRefusedError(e.detail, 403) from e
+        # Refuses yourself for everyone, administrators included (D2).
+        delegation.check_target(db, actor, user)
+    except delegation.DelegationRefusedError as e:
+        raise RolesRefusedError(e.detail, 403) from e
     wanted = {int(r) for r in role_ids} - {user.role_id}
     found = {r.id: r for r in db.query(Role).filter(Role.id.in_(wanted or {-1})).all()}
     missing = sorted(wanted - set(found))
