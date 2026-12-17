@@ -332,6 +332,12 @@ export type SystemResourcesResp = {
     recordings_gb?: number
     effective_retention_hours?: number | null
     unreachable?: boolean
+    /** Deleting every recording would not reach the purge's target: the disk is full of other data. */
+    target_unreachable?: boolean
+    /** Minutes of footage kept per camera in that state (null otherwise). */
+    kept_minutes?: number | null
+    /** What takes the space on the recordings volume, in GB (measured at most once an hour). */
+    consumers?: { recordings_gb: number; evidence_gb: number; quarantine_gb: number; other_gb: number } | null
   } | null
   thresholds?: {
     enabled?: boolean

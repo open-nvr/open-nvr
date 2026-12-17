@@ -230,10 +230,29 @@ async def get_system_resources(
             .order_by(SystemEvent.id.desc())
             .first()
         )
-        out["rotation"] = (
-            {"active": True, "description": row.description, **(row.data or {})}
-            if row is not None and row.event_state == "active" else None
-        )
+        if row is not None and row.event_state == "active":
+            # ``data`` is JSON text. It was splatted as if it were a dict,
+            # which raised, and the except below turned every active
+            # rotation into None: the dashboard never showed it.
+            try:
+                stored = json.loads(row.data) if row.data else {}
+            except (TypeError, ValueError):
+                stored = {}
+            if not isinstance(stored, dict):
+                stored = {}
+            rotation = {"active": True, "description": row.description, **stored}
+            # The row is from the moment rotation began. What the disk holds
+            # now (how much footage is kept, what takes the space) is read
+            # live, so the dashboard does not show an hours-old sentence.
+            try:
+                from services.retention_service import RetentionService
+
+                rotation.update(RetentionService.live_rotation(db) or {})
+            except Exception:  # noqa: BLE001 - the stored row is the fallback
+                pass
+            out["rotation"] = rotation
+        else:
+            out["rotation"] = None
     except Exception:  # noqa: BLE001 - informational
         out["rotation"] = None
     return out

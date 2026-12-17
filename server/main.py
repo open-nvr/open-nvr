@@ -611,7 +611,11 @@ async def lifespan(app: FastAPI):
                     stats = await asyncio.to_thread(
                         retention_service.check_disk_pressure
                     )
-                    if stats:
+                    # A pass that could not reach its target and had nothing
+                    # it may delete is not announced: the state is one
+                    # edge-triggered disk_purge_exhausted event and a line
+                    # on the dashboard, not an alert every five minutes.
+                    if stats and not stats.get("idle"):
                         main_logger.warning(f"Disk-pressure purge: {stats}")
                         # The purge thread persisted the SystemEvent rows;
                         # publish the live bus copy from async context.

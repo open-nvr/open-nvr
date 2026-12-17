@@ -23,6 +23,7 @@ MediaMTX never deletes recordings (recordDeleteAfter: 0s).
 """
 
 import json
+import logging
 import shutil
 import threading
 from collections.abc import Mapping
@@ -115,10 +116,80 @@ def newest_purged_footage_at(camera_id: int) -> datetime | None:
         return _newest_purged_by_camera.get(int(camera_id))
 
 
+# What takes the space on the recordings volume, measured by the purge
+# thread when the disk is full of other data (rotation_state). Walking the
+# evidence folder is hundreds of thousands of stat calls, so it is done at
+# most once an hour and never on a request: readers get the cached figures.
+CONSUMERS_TTL_SECONDS = 3600
+_consumers_lock = threading.Lock()
+_consumers: dict[str, Any] = {}
+
+# True after a pass that found the target out of reach and deleted nothing.
+# The next such pass repeats its log lines at debug: the state is on the
+# dashboard and in one disk_purge_exhausted event, not in 288 lines a day.
+_last_pass_idle = False
+
+
+def _tree_gb(root: Path) -> float:
+    """Size of every file under ``root`` in GB (0 when it is not there)."""
+    total = 0
+    try:
+        if not root.is_dir():
+            return 0.0
+        for f in root.rglob("*"):
+            try:
+                if f.is_file():
+                    total += f.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return total / (1024 ** 3)
+
+
+def volume_consumers(base_path: Path, recordings_gb: float, *, measure: bool) -> dict[str, float] | None:
+    """What is on the recordings volume, in GB: recordings, evidence photos,
+    quarantined clips, and everything else (other software's data, the
+    system). ``measure`` False returns the last figures or None and never
+    touches the disk beyond one ``disk_usage`` call."""
+    now = datetime.now(UTC).timestamp()
+    with _consumers_lock:
+        held = dict(_consumers) if _consumers.get("path") == str(base_path) else {}
+    if measure and (not held or now - held.get("at", 0.0) >= CONSUMERS_TTL_SECONDS):
+        from services.camera_identity import ORPHANED_DIR_NAME
+
+        held = {
+            "path": str(base_path), "at": now,
+            "evidence_gb": _tree_gb(base_path / ".evidence"),
+            "quarantine_gb": _tree_gb(base_path / ORPHANED_DIR_NAME),
+        }
+        with _consumers_lock:
+            _consumers.clear()
+            _consumers.update(held)
+    if not held:
+        return None
+    try:
+        usage = shutil.disk_usage(str(base_path))
+        used_gb = usage.used / (1024 ** 3)
+    except OSError:
+        return None
+    known = recordings_gb + held["evidence_gb"] + held["quarantine_gb"]
+    return {
+        "recordings_gb": round(recordings_gb, 1),
+        "evidence_gb": round(held["evidence_gb"], 1),
+        "quarantine_gb": round(held["quarantine_gb"], 1),
+        "other_gb": round(max(used_gb - known, 0.0), 1),
+    }
+
+
 def reset_purge_activity() -> None:
     """Test hook: forget recorded purge activity."""
+    global _last_pass_idle
     with _purge_activity_lock:
         _newest_purged_by_camera.clear()
+    with _consumers_lock:
+        _consumers.clear()
+    _last_pass_idle = False
 
 
 class RetentionService:
@@ -310,7 +381,9 @@ class RetentionService:
                         stats["deleted_files"] += stats_space["deleted_files"]
                         stats["deleted_records"] += stats_space["deleted_records"]
                         stats["freed_space_mb"] += stats_space["freed_space_mb"]
-                        RetentionService._note_rotation(db, base_path, min_free_space_gb, stats_space)
+                        RetentionService._note_rotation(
+                            db, base_path, min_free_space_gb, stats_space, settings_dict
+                        )
                     else:
                         RetentionService._clear_rotation_if_clear(
                             base_path, min_free_space_gb, free_space_gb)
@@ -968,7 +1041,13 @@ class RetentionService:
                 f"{target_gb:.1f} GB ({exhausted_reason or 'nothing left to delete'})"
                 f"{quarantine_note}{cause}"
             )
-            recording_logger.warning(desc)
+            # Said once at warning when the state begins or a pass still
+            # deleted something; a pass that repeats "nothing to delete"
+            # says it at debug (the event below is edge-triggered too).
+            repeat = _last_pass_idle and not (
+                stats["deleted_files"] or stats["deleted_records"]
+            )
+            recording_logger.log(logging.DEBUG if repeat else logging.WARNING, desc)
             RetentionService._set_purge_exhausted(
                 True, free_gb, target_gb, description=desc
             )
@@ -991,10 +1070,21 @@ class RetentionService:
             return 0.0
 
     @staticmethod
-    def rotation_state(db: Session, base_path: Path, min_free_gb: float) -> dict[str, Any]:
+    def rotation_state(
+        db: Session, base_path: Path, min_free_gb: float,
+        settings_dict: dict[str, Any] | None = None, *, measure: bool = False,
+    ) -> dict[str, Any]:
         """What rotation means right now: the floor, the oldest recording
         still held (the effective retention), and whether the floor can be
-        reached at all."""
+        reached at all.
+
+        When even deleting every recording would not reach the purge's
+        target, the disk is full of other data and the purge keeps only a
+        minimum of recent footage (``_cleanup_by_space``). The state then
+        says so in the operator's terms: ``kept_minutes`` (how much footage
+        the site holds) and ``consumers`` (what takes the space).
+        ``measure`` lets this call walk the volume for those sizes (at most
+        once an hour); only the purge thread passes it."""
         oldest = (
             db.query(Recording.start_time)
             .order_by(Recording.start_time.asc())
@@ -1009,6 +1099,13 @@ class RetentionService:
         )
         free_gb = RetentionService._get_disk_free_space_gb(str(base_path))
         recordings_gb = RetentionService._indexed_recordings_gb(db)
+        target_gb = float(min_free_gb) + RetentionService.hysteresis_gb(float(min_free_gb))
+        target_unreachable = bool(free_gb is not None and (free_gb + recordings_gb) < target_gb)
+        kept = (settings_dict or {}).get("min_retained_minutes", DEFAULT_MIN_RETAINED_MINUTES)
+        try:
+            kept_minutes = int(kept) if kept is not None else DEFAULT_MIN_RETAINED_MINUTES
+        except (TypeError, ValueError):
+            kept_minutes = DEFAULT_MIN_RETAINED_MINUTES
         return {
             "min_free_gb": round(float(min_free_gb), 2),
             "free_gb": round(free_gb, 2) if free_gb is not None else None,
@@ -1016,30 +1113,78 @@ class RetentionService:
             "oldest_recording_at": oldest_at.isoformat() if oldest_at else None,
             "effective_retention_hours": hours,
             "unreachable": bool(free_gb is not None and (free_gb + recordings_gb) < float(min_free_gb)),
+            # The purge's target is out of reach: it keeps this many minutes
+            # of footage per camera and deletes the rest on every pass.
+            "target_unreachable": target_unreachable,
+            "kept_minutes": kept_minutes if target_unreachable and kept_minutes > 0 else None,
+            "consumers": (
+                volume_consumers(base_path, recordings_gb, measure=measure)
+                if target_unreachable else None
+            ),
         }
 
     @staticmethod
-    def _note_rotation(db: Session, base_path: Path, min_free_gb: float, stats: dict[str, Any]) -> None:
-        """Rotation is on: raise (or refresh) the edge-triggered event the
-        dashboard reads. Best-effort."""
+    def live_rotation(db: Session) -> dict[str, Any] | None:
+        """The rotation state as it is now, with its sentence, for the
+        dashboard. The stored event only marks that rotation is on: its text
+        is from the moment rotation began. Never walks the volume."""
+        settings_dict = RetentionService._get_retention_settings(db)
+        base_path = Path(get_effective_recordings_base_path(db))
+        min_free = RetentionService.effective_min_free_gb(settings_dict, base_path)
+        if not min_free:
+            return None
+        state = RetentionService.rotation_state(db, base_path, min_free, settings_dict)
+        return {**state, "description": RetentionService.rotation_description(state)}
+
+    @staticmethod
+    def rotation_description(state: dict[str, Any]) -> str:
+        """The rotation state as one sentence for an operator."""
+        floor = f"{state['min_free_gb']:g} GB"
+        hours = state.get("effective_retention_hours")
+        if not state.get("target_unreachable"):
+            return (
+                f"Disk full: rotating recordings to keep {floor} free; "
+                f"footage is kept for about {hours:g} hours instead of the configured retention"
+                if hours is not None else
+                f"Disk full: rotating recordings to keep {floor} free"
+            )
+        kept = state.get("kept_minutes")
+        what = (
+            f"only about the last {kept} minutes of recordings are kept per camera"
+            if kept else "recordings are deleted as soon as they are written"
+        )
+        c = state.get("consumers") or {}
+        parts = [
+            f"{label} {c[key]:g} GB"
+            for key, label in (
+                ("other_gb", "other data"), ("evidence_gb", "event photos"),
+                ("quarantine_gb", "quarantined clips"), ("recordings_gb", "recordings"),
+            )
+            if c.get(key)
+        ]
+        using = f" On this volume: {', '.join(parts)}." if parts else ""
+        return (
+            f"Disk full of other data: {what}, because the {floor} headroom cannot be "
+            f"reached by deleting recordings ({state.get('free_gb')} GB free).{using} "
+            f"Free space on the volume to keep more footage."
+        )
+
+    @staticmethod
+    def _note_rotation(
+        db: Session, base_path: Path, min_free_gb: float, stats: dict[str, Any],
+        settings_dict: dict[str, Any] | None = None,
+    ) -> None:
+        """Rotation is on: raise the edge-triggered event that marks it.
+        The row is written once, when rotation starts; the dashboard reads
+        the state live (``live_rotation``), so what it shows follows the
+        disk. This call also measures the volume for it. Best-effort."""
         try:
             from services.system_events import record_system_event_edge
 
-            state = RetentionService.rotation_state(db, base_path, min_free_gb)
-            hours = state["effective_retention_hours"]
-            if state["unreachable"]:
-                desc = (
-                    f"Disk full: the {state['min_free_gb']:g} GB headroom cannot be kept even with "
-                    f"every recording deleted ({state['free_gb']} GB free, {state['recordings_gb']} GB "
-                    f"of recordings); the space is taken by other data on this volume"
-                )
-            else:
-                desc = (
-                    f"Disk full: rotating recordings to keep {state['min_free_gb']:g} GB free; "
-                    f"footage is kept for about {hours:g} hours instead of the configured retention"
-                    if hours is not None else
-                    f"Disk full: rotating recordings to keep {state['min_free_gb']:g} GB free"
-                )
+            state = RetentionService.rotation_state(
+                db, base_path, min_free_gb, settings_dict, measure=True
+            )
+            desc = RetentionService.rotation_description(state)
             record_system_event_edge(
                 event_type=ROTATION_EVENT, active=True, severity="warning",
                 description=desc, data={**state, "deleted_files": stats.get("deleted_files", 0)},
@@ -1392,9 +1537,11 @@ class RetentionService:
             if free_gb >= min_free:
                 RetentionService._clear_rotation_if_clear(base_path, min_free, free_gb)
                 return None
-            recording_logger.warning(
+            global _last_pass_idle
+            recording_logger.log(
+                logging.DEBUG if _last_pass_idle else logging.WARNING,
                 f"Disk pressure: {free_gb:.1f}GB free < {min_free}GB threshold — "
-                "purging oldest recordings"
+                "purging oldest recordings",
             )
             stats = RetentionService._cleanup_by_space(
                 db,
@@ -1411,7 +1558,16 @@ class RetentionService:
                     "min_retained_gb_per_camera"
                 ),
             )
-            RetentionService._note_rotation(db, base_path, min_free, stats)
+            RetentionService._note_rotation(db, base_path, min_free, stats, settings_dict)
+            # A pass that could not reach its target and found nothing it
+            # may delete. Marked so the caller does not announce it and the
+            # next one like it stays out of the log.
+            idle = bool(stats.get("exhausted")) and not (
+                stats.get("deleted_files", 0) or stats.get("deleted_records", 0)
+            )
+            _last_pass_idle = idle
+            if idle:
+                stats["idle"] = True
             # History row for the purge itself (discrete occurrence, not an
             # active/inactive pair). The async loop in main.py publishes the
             # live bus copy — this thread only persists. A pass that deleted
