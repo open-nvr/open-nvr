@@ -55,11 +55,12 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
   const qc = useQueryClient()
   const { t } = useTranslation()
   // The alarm POLICY (ring modes, actions, test alarms) is a site
-  // decision — superuser-only on the server; everyone else gets their
+  // decision — alerts.manage on the server; everyone else gets their
   // cameras' alarms and a read-only view of how the site rings.
   const { user } = useAuth()
   const isAdmin = !!user?.is_superuser
   const { hasPermission } = usePermissions()
+  const canManageAlarms = hasPermission('alerts.manage')
   const [onlyUnacked, setOnlyUnacked] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<string | null>(null)
   const [typeFilter, setTypeFilter] = useState<string | null>(null)
@@ -219,8 +220,8 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
                   <select
                     className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 disabled:opacity-60"
                     value={ring[sev]}
-                    disabled={!isAdmin}
-                    title={isAdmin ? undefined : 'Only an administrator can change the site alarm policy'}
+                    disabled={!canManageAlarms}
+                    title={canManageAlarms ? undefined : 'Changing the site alarm policy needs the alerts.manage permission'}
                     onChange={(e) =>
                       saveRing.mutate({
                         ...ring,
@@ -240,7 +241,7 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
           )}
         </div>
 
-        {isAdmin && (
+        {canManageAlarms && (
         <div className="border border-[var(--border)] p-3 space-y-2">
           <div className="font-medium">Verify the alarm chain</div>
           <div className="text-[12px] text-[var(--text-dim)]">
@@ -292,7 +293,7 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
         )}
 
         <SiteModeCard canChange={hasPermission('settings.manage')} />
-        {isAdmin && <AlarmActionsCard />}
+        {canManageAlarms && <AlarmActionsCard />}
       </div>
 
       {/* The list */}

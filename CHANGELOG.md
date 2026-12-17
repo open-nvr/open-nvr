@@ -248,6 +248,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `/openapi.json`). `docs/PLATFORM_API.md` explains token limits and how to
   script with a user sign-in instead, and the token scope `cameras.manage`
   now reads "Turn detection on or off", which is all it allows.
+- **The alarm policy follows `alerts.manage`.** Ring modes, call/SMS/webhook
+  alarm actions and test alarms were superuser-only, so `alerts.manage`
+  ("Alarm actions and alarm settings") gave a person nothing on the Alarms
+  page. These now need `alerts.manage` (superusers pass), and the Alarms
+  page shows its policy controls to whoever holds it. The upgrade takes
+  nothing away: its notice names every role and user that now reaches the
+  alarm policy, each one-click undoable under Access Control.
+
 - **Installing Docker no longer looks frozen on a slow connection.** The
   installer ran `apt-get update` silently, so a slow mirror left an
   unmoving screen for minutes. Every apt step now shows apt's own
