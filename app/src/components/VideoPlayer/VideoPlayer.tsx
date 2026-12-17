@@ -56,6 +56,7 @@ import {
   rememberHls,
   shouldDeleteSession,
   transportKey,
+  hlsEngine,
   type RtcExtras,
 } from '../../lib/liveTransport'
 import { displayAspect, isStretched, snapshotSize } from '../../lib/aspect'
@@ -928,18 +929,12 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         ? `${hlsUrl}${hlsUrl.includes('?') ? '&' : '?'}jwt=${mediamtxToken}`
         : hlsUrl
 
-      // Native HLS (Safari)
-      if (el.canPlayType('application/vnd.apple.mpegurl')) {
-        el.src = hlsUrlWithToken
-        el.play().catch(() => {})
-        setIsLoading(false)
-        return
-      }
-
-      // HLS.js (lazy-loaded chunk)
+      // hls.js wherever it runs (lazy-loaded chunk), the browser's own HLS
+      // only where it cannot: see hlsEngine (issue #1332).
       const Hls = await loadHls().catch(() => null)
       if (!videoRef.current) return // unmounted while the chunk loaded
-      if (Hls?.isSupported()) {
+      const engine = hlsEngine(!!Hls?.isSupported(), el.canPlayType('application/vnd.apple.mpegurl') !== '')
+      if (Hls && engine === 'hls.js') {
         const hls = new Hls({
           enableWorker: true,
           // MediaMTX serves low-latency HLS (hlsVariant: lowLatency, 200 ms
@@ -1025,6 +1020,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
             }
           }
         })
+      } else if (engine === 'native') {
+        el.src = hlsUrlWithToken
+        el.play().catch(() => {})
+        setIsLoading(false)
       } else {
         setError('HLS not supported')
         setIsLoading(false)
