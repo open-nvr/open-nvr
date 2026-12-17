@@ -325,7 +325,7 @@ def test_an_app_with_a_page_brings_its_forwarder_and_takes_it_away():
 def test_the_shipped_index_marks_the_apps_with_a_page():
     repo_root = Path(__file__).resolve().parents[3]
     index = load_curated_index(repo_root / "server" / "config" / "apps_index.yml")
-    assert index["attendly"].edge and index["stockwise"].edge
+    assert index["attendly"].edge and index["stockwise"].edge and index["guard-scan-compliance"].edge
     assert not index["loitering-detection"].edge
 
 

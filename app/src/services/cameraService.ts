@@ -54,6 +54,8 @@ export type DetectionSettings = {
   stationary_interval?: number | null
   /** Which stream this camera detects on: auto (sub when tall enough, else main), sub, main. */
   detect_stream?: 'auto' | 'sub' | 'main' | null
+  /** The detection model for this camera alone; null = the one the system runs. */
+  profile?: 'accurate' | 'fast' | 'classic' | null
   /** Keep this camera's detection boxes for playback: null = follow the
    *  site setting (Settings → Recording), false = never for this camera. */
   keep_boxes?: boolean | null

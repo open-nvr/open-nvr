@@ -325,6 +325,62 @@ def count_analysed_cameras(provider, *, tries: int = 4, wait_s: float = 5.0,
     return None
 
 
+def read_managed_profile(fetch, *, tries: int = 3, wait_s: float = 2.0, sleep=None) -> str | None:
+    """The profile chosen in the web interface, asked of core once at start.
+
+    ``fetch`` returns core's detect-config answer or None on failure. A
+    failure is retried briefly: starting on the install's setting while a
+    choice exists means a second start a tick later, when the poll sees it.
+    Asked whether or not the pipeline is enabled, so the poll always
+    compares against what this process really started with (comparing
+    against "nothing" restarted a disabled pipeline on every tick).
+    """
+    import time as _time
+
+    from .profiles import managed_profile
+
+    sleep = sleep or _time.sleep
+    for attempt in range(max(1, tries)):
+        conf = fetch()
+        if conf is not None:
+            return managed_profile(conf)
+        if attempt + 1 < tries:
+            sleep(wait_s)
+    return None
+
+
+def step_in(conf: dict | None) -> dict | None:
+    """The step down core holds, from its detect-config answer: a record
+    with at least ``to`` naming a catalogue entry, else None."""
+    from .profiles import CATALOGUE
+
+    step = (conf or {}).get("step_down")
+    if isinstance(step, dict) and step.get("to") in CATALOGUE:
+        return step
+    return None
+
+
+def step_changed(conf: dict | None, started_with: dict | None, *, auto: bool) -> bool:
+    """True when the step down core holds is not the one this process
+    started with. Only ``auto`` follows a step, so on any other profile
+    nothing changes; nor does an answer without the field (an older core)."""
+    if not auto or not conf or "step_down" not in conf:
+        return False
+    now = step_in(conf)
+    return (now or {}).get("to") != (started_with or {}).get("to")
+
+
+def profile_changed(conf: dict | None, started_with: str | None) -> bool:
+    """True when core's detect-config names another managed profile than the
+    one this process started with. An answer without the field (an older
+    core) changes nothing."""
+    if not conf or "profile" not in conf:
+        return False
+    from .profiles import managed_profile
+
+    return managed_profile(conf) != started_with
+
+
 def config_from_env(env: dict, *, cameras: int | None = None) -> ServiceConfig:
     # DETECT_PROFILE, when set, writes the detector settings of one
     # catalogue entry over the hand-set ones (profiles.py). Unset, this is
@@ -699,7 +755,40 @@ def _detector_factory(cfg: ServiceConfig):
     return _stub_factory()
 
 
-def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=None) -> WorkerManager:
+def _input_size(cfg: ServiceConfig) -> int:
+    """The square the detector's crops are sized for."""
+    return cfg.onnx_input if cfg.detector in ("onnx", "yolox", "rfdetr") else cfg.model_size
+
+
+def camera_model_builder(env: dict, service: ServiceConfig, *, exists=os.path.exists,
+                         soc: str | None = None, digest=None, factory=None):
+    """``build(profile)`` for camera_models.CameraModels: the detector one
+    camera's own profile needs, made exactly as the service's own is (same
+    settings path, the profile written in), or the reason it cannot run."""
+    from .camera_models import Built
+    from .profiles import camera_entry
+
+    make = factory or _detector_factory
+
+    def build(profile: str):
+        entry, problem = camera_entry(profile, env, exists, soc, digest)
+        if entry is None:
+            return None, problem
+        # Without the install's DETECT_MODEL_ID: that names the service's
+        # detector, and two models under one name would be added together
+        # in every per-model metric. The entry's own id is used instead.
+        own = {k: v for k, v in env.items() if k != "DETECT_MODEL_ID"}
+        cfg = config_from_env(dict(own, DETECT_PROFILE=profile))
+        same = (cfg.detector, cfg.onnx_model, cfg.onnx_input) == (
+            service.detector, service.onnx_model, service.onnx_input)
+        return Built(entry.id, entry.summary, make(cfg), _input_size(cfg),
+                     cfg.model_id or entry.id, same_as_service=same), None
+
+    return build
+
+
+def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=None,
+                  camera_models=None) -> WorkerManager:
     # Resolve the decode backend ONCE here and tell core what we can actually
     # do. Core hands out the full-resolution main stream only when the reader
     # really can hardware-decode, so this must be the post-resolution value:
@@ -722,9 +811,7 @@ def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=Non
     # their 384-560 input — paying DETR-sized inference on 320px of actual
     # detail, throwing away the small-object recall the region sizing exists
     # to protect.
-    model_size = (
-        cfg.onnx_input if cfg.detector in ("onnx", "yolox", "rfdetr") else cfg.model_size
-    )
+    model_size = _input_size(cfg)
     # #10 Tier-1 dispatch: built only when a KAI-C URL is configured (off by
     # default); see _build_dispatch for what runs in which gate mode.
     dispatcher, router = _build_dispatch(cfg)
@@ -769,6 +856,7 @@ def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=Non
         enabled=cfg.enabled,
         detector_factory=_detector_factory(cfg),
         on_fleet_size=on_fleet_size,
+        camera_models=camera_models,
         model_size=model_size,
         model_id=cfg.model_id,
         best_frames=best_frames,
@@ -952,20 +1040,66 @@ def _make_publisher(nats_url: str | None, token: str | None = None):  # pragma: 
 
 def main() -> int:  # pragma: no cover - integration entrypoint
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    # DETECT_PROFILE=auto chooses the model by how many cameras are
-    # analysed, so core is asked for the list before the detector is built.
-    from .profiles import FleetAdvisor, resolve as resolve_profile, wants_camera_count
+    # The detector choice. An administrator's pick in the web interface is
+    # kept by core and wins over this install's DETECT_PROFILE; it is read
+    # once here, and a later change restarts this process (see the poll
+    # below), because a model is never swapped under a running system.
+    # DETECT_PROFILE=auto chooses by how many cameras are analysed, so core
+    # is also asked for the list before the detector is built.
+    from . import metrics as _metrics_mod
+    from .overload import OverloadMonitor, OverloadWatch
+    from .profiles import (
+        CATALOGUE, STEPPED_KEY, DetectorStatus, FleetAdvisor, managed_profile,
+        resolve as resolve_profile, selected_profile, wants_camera_count,
+    )
+    from .providers import fetch_detect_config, post_step_down
 
+    env = dict(os.environ)
+    core_url = env.get("OPENNVR_INTERNAL_URL", "http://opennvr-core:8000")
+    core_key = env.get("INTERNAL_API_KEY") or None
+    enabled = _truthy(env.get("DETECT_PIPELINE_ENABLED", "true"))
+    start_conf: dict = {}
+
+    def _first_config():
+        conf = fetch_detect_config(core_url, core_key)
+        if conf is not None:
+            start_conf.update(conf)
+        return conf
+
+    managed = read_managed_profile(_first_config)
+    if managed:
+        log.info("detector profile %s was chosen in the web interface; it replaces "
+                 "DETECT_PROFILE=%r from the environment", managed, env.get("DETECT_PROFILE") or "")
+        env["DETECT_PROFILE"] = managed
+    # A step down recorded after sustained overload (overload.py): auto
+    # starts from that model until an administrator takes the step back.
+    on_auto = selected_profile(env)[0] == "auto"
+    stepped = step_in(start_conf) if on_auto else None
+    env.pop(STEPPED_KEY, None)
+    if stepped:
+        env[STEPPED_KEY] = stepped["to"]
+        log.warning(
+            "detector profile auto stepped down to %s on %s because this box did not keep "
+            "up; it starts from that model. Take the step back on the AI page.",
+            CATALOGUE[stepped["to"]].summary, stepped.get("at") or "an earlier run",
+        )
     cameras = None
     advisor = None
-    if (wants_camera_count(os.environ)
-            and _truthy(os.environ.get("DETECT_PIPELINE_ENABLED", "true"))):
-        cameras = count_analysed_cameras(HttpCameraProvider(
-            os.environ.get("OPENNVR_INTERNAL_URL", "http://opennvr-core:8000"),
-            api_key=os.environ.get("INTERNAL_API_KEY") or None, timeout=3.0,
-        ))
-        advisor = FleetAdvisor(os.environ, resolve_profile(os.environ, cameras=cameras))
-    cfg = config_from_env(os.environ, cameras=cameras)
+    if wants_camera_count(env) and enabled:
+        cameras = count_analysed_cameras(HttpCameraProvider(core_url, api_key=core_key, timeout=3.0))
+        advisor = FleetAdvisor(env, resolve_profile(env, cameras=cameras, say=False))
+    cfg = config_from_env(env, cameras=cameras)
+    overload = OverloadMonitor()
+    _metrics_mod.load_listener = overload.report
+    detector_status = DetectorStatus(
+        env, cameras=cameras, managed=managed, detector=cfg.detector,
+        model_id=cfg.model_id or "", advisor=advisor, overload=overload, stepped=stepped,
+    )
+    if stepped and (detector_status.running is None
+                    or detector_status.running.id != stepped["to"]):
+        # Recorded, but not what auto runs here (the file is gone, or auto
+        # chose a model past it for this many cameras): not in effect.
+        detector_status.stepped = None
     # Cap OpenCV's intra-op threads. cv2.dnn defaults to every core, which
     # starves CPU-bound co-tenants (the camera-agent's adapters) far more
     # than it helps a 320px detector. 0 disables the cap.
@@ -998,14 +1132,26 @@ def main() -> int:  # pragma: no cover - integration entrypoint
     publish, close, nats_connected = _make_publisher(
         cfg.nats_url, os.environ.get("NATS_TOKEN") or cfg.api_key
     )
+    # A camera's own detector profile (its detection settings): the extra
+    # models, loaded only when a camera asks for one.
+    from .camera_models import CameraModels
+
+    camera_models = CameraModels(
+        camera_model_builder(env, cfg),
+        detector_status.running.id if detector_status.running else None,
+        pool=cfg.detector_pool,
+    )
     manager = build_manager(cfg, EventSink(publish), gate_sink=GateEventSink(publish),
-                            on_fleet_size=advisor)
+                            on_fleet_size=detector_status.on_fleet_size,
+                            camera_models=camera_models)
+    detector_status.camera_models = lambda: camera_models.report(set(manager.running_ids()))
 
     # Probe the detector factory ONCE so /health (and the log) can tell the
     # truth about degradation: requested onnx but got the stub means the model
     # is missing/broken — the container would otherwise sit "healthy" while
     # detecting nothing (the exact zombie QA found).
     detector_actual = type(_detector_factory(cfg)()).__name__
+    detector_status.loaded = detector_actual
     from .health import HealthState, evaluate as health_evaluate
     from .metrics import newest_frame_age_s, stale_cameras
     hstate = HealthState(
@@ -1056,8 +1202,9 @@ def main() -> int:  # pragma: no cover - integration entrypoint
             best_frames=getattr(manager, "best_frames", None),
             latest_frames=getattr(manager, "latest_frames", None),
             health_fn=lambda: health_evaluate(hstate),
+            detector_fn=detector_status.document,
         )
-        log.info("tier0 metrics on :%d/metrics (+ /health, /best_frame, /latest_frame)", cfg.metrics_port)
+        log.info("tier0 metrics on :%d/metrics (+ /health, /detector, /best_frame, /latest_frame)", cfg.metrics_port)
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -1073,10 +1220,25 @@ def main() -> int:  # pragma: no cover - integration entrypoint
         nonlocal effective_mode, cfg
         from dataclasses import replace
 
-        from .providers import fetch_detect_config
-
         conf = fetch_detect_config(cfg.core_url, cfg.api_key)
         if not conf:
+            return
+        if profile_changed(conf, managed):
+            # Chosen (or cleared) in the web interface since this process
+            # started. Leave cleanly; the supervisor (Docker's restart
+            # policy) starts it again and the new choice is read above.
+            log.warning(
+                "detector profile changed in the web interface (%s -> %s): restarting "
+                "the detector to apply it", managed or "install setting",
+                managed_profile(conf) or "install setting",
+            )
+            stop.set()
+            return
+        if step_changed(conf, stepped, auto=on_auto):
+            log.warning("the step down of detector profile auto was %s in the web "
+                        "interface: restarting the detector to apply it",
+                        "taken back" if step_in(conf) is None else "changed")
+            stop.set()
             return
         override = (conf.get("gate_mode") or "").strip().lower()
         if not override or override == effective_mode:
@@ -1087,12 +1249,28 @@ def main() -> int:  # pragma: no cover - integration entrypoint
         manager.apply_gate_change(_gate_factory(cfg), dispatcher=dispatcher, router=router)
         effective_mode = override
 
+    # Sustained overload (overload.py): say so once per verdict; on auto,
+    # record the step with core and leave, to be started on the faster model.
+    overload_watch = OverloadWatch(
+        detector_status.advice,
+        lambda entry_id: CATALOGUE[entry_id].summary if entry_id in CATALOGUE else entry_id,
+        lambda step: post_step_down(cfg.core_url, cfg.api_key, step),
+        stop.set,
+        cameras=lambda: detector_status.cameras,
+    )
+
     try:
         while not stop.is_set():
             try:
                 _poll_gate_override()
             except Exception:
                 log.exception("gate-override poll failed; keeping current mode")
+            try:
+                if cfg.enabled and not stop.is_set():
+                    running = detector_status.running
+                    overload_watch.tick(running.id if running else None)
+            except Exception:
+                log.exception("overload watch failed")
             try:
                 manager.reconcile()
             except Exception:

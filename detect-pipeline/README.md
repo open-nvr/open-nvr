@@ -474,6 +474,59 @@ added or removed across a line, the log names the model `auto` would now
 run and a restart of the detector makes the change. If core does not answer
 within half a minute, the choice is made without a count.
 
+**When the box does not keep up.** Each camera already warns in the log
+when a quarter of its decoded frames were never detected on. The same
+counts are judged for the whole box (`overload.py`): when that share is
+reached across all cameras in 8 of the last 10 whole minutes, the box is
+called overloaded. What happens then depends on the profile:
+
+- On a fixed profile nothing is changed. The log and the AI page say so
+  and, when a model measured faster is installed, name the profile that
+  runs it (one click on the page).
+- On `auto` the detector steps down to that faster model. It records the
+  step with core, leaves cleanly and is started again on the faster model.
+  The page shows the step with its date and reason, and "Go back to the
+  more accurate model" takes it back. Until then `auto` starts from the
+  faster model. If the step cannot be recorded with core it is not made.
+
+A faster model is only offered, or stepped to, when the detector accounts
+for at least half of the time spent on frames; otherwise the notice says
+the time goes elsewhere and that fewer cameras or a lower rate would help.
+"Faster" means measured faster on the same hardware, so on Qualcomm the
+only step is YOLOX-m to YOLOX-s, and there is none on CPU yet. One camera
+that cannot keep up among many that can does not count as the box. The
+overload is called off when 2 or fewer of the last 10 minutes are over.
+
+**One camera on another model.** A camera's detection settings (Settings,
+Detection) have a Detection model field: Accurate, Fast or Classic, or
+empty for the model the system runs. `auto` is not offered per camera,
+because it chooses by the size of the whole fleet. The extra model is
+loaded the first time a camera asks for it and shared by every camera that
+asks for the same one (`camera_models.py`); the camera's worker restarts
+on the next tick, like any other change to its settings.
+
+- A camera that chooses the model the system already runs gets the
+  system's detector. A model is never loaded twice.
+- A choice this box cannot run (another chip, the file missing or changed,
+  or the model did not load) leaves the camera on the system's detector.
+  The reason is in the log and on the AI page. The answer is kept until the
+  detector restarts, so after installing a missing model, restart it.
+- A model, once loaded, stays loaded until the detector restarts, even
+  after the last camera that chose it goes back to the system's.
+- Each extra model takes memory and shares the same compute. `/detector`
+  lists the cameras with their own model under `camera_models`.
+- The camera-count lines of `auto` and the overload verdict above are
+  about the whole box and do not look at which camera runs which model. A
+  step down by `auto` moves only the cameras without a choice of their own.
+
+**Chosen in the web interface.** The AI page has a Detection model panel
+with one card per profile. A profile chosen there is stored by core and
+wins over `DETECT_PROFILE` here; the detector reads it when it starts, and
+when it changes the detector leaves cleanly and its restart policy starts
+it again with the new model (it does not swap models while running). The
+panel reads `/detector` on the metrics port: the catalogue as this box sees
+it, what runs, and what each profile would run for the cameras analysed now.
+
 **Checked before use.** The catalogue lists the SHA-256 of each file of a
 compiled model. Before a profile uses one, the files are checked against
 it, so a half-finished checkout, a file replaced by hand or models from
@@ -514,6 +567,26 @@ there needs `yolox_tiny.onnx` in the weights volume (download below), and
 says so in the log when it is missing. The
 catalogue is `detect_pipeline/profiles.py`.
 
+**CPU, measured 2026-12-17.** The same label set as the Qualcomm table in
+`models/README.md` (445 people, 125 vehicles, 125 frames, through this
+pipeline at 2 fps and 4 crops), each detector built by the service's own
+code in the CPU image, under Docker on an Apple M1 Pro with 4 threads:
+
+| Model | People found | Vehicles found | False alarms | Per crop, default engine | Per crop, `ort` |
+| --- | --- | --- | --- | --- | --- |
+| YOLO26n at 0.4 (AGPL-3.0) | 64 % | 58 % | 7 | 138–141 ms | 152–157 ms |
+| YOLOX-tiny at 0.6 (Apache-2.0) | 59 % | 52 % | 1 | 179–184 ms | 156–164 ms |
+| YOLOX-s at 0.6 (Apache-2.0) | 72 % | 54 % | 2 | 692–710 ms | 605–621 ms |
+
+The two engines gave identical detections. So on a CPU, YOLOX-tiny is the
+licence-free choice, not the quick one: it finds about 5 points less than
+YOLO26n and costs the same or more. YOLOX-s finds more people and fewer
+vehicles for four to five times the time. With 2 threads a crop took
+262 ms (YOLO26n) and 341 ms (YOLOX-tiny) on the default engine, 278 and
+298 ms on `ort`. The times are for that host only
+(the same models ran in about 40 ms a crop outside Docker on the same
+machine); no Intel or AMD hardware has been measured.
+
 **The `yolox` detector.** YOLOX (Megvii) is Apache-2.0 for both the code and
 the COCO weights, which the default detector's weights are not. It is
 implemented behind `DETECT_DETECTOR=yolox` for the official ONNX exports:
@@ -525,6 +598,7 @@ are never vendored:
 
 ```bash
 curl -LO https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
+echo "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7  yolox_tiny.onnx" | sha256sum -c
 # .env
 DETECT_DETECTOR=yolox
 DETECT_ONNX_MODEL=/app/model_weights/yolox_tiny.onnx    # mount it into the volume

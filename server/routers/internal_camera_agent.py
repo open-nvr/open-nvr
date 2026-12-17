@@ -27,7 +27,7 @@ from fastapi import (
     Request,
     status,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from core.camera_source import is_publisher
@@ -1055,6 +1055,34 @@ async def internal_event_plate_evidence(
 GATE_MODE_KEY = "detect_gate_mode"
 SHADOW_SINCE_KEY = "detect_shadow_since"
 _VALID_GATE_MODES = ("off", "shadow", "enforce")
+DETECT_PROFILE_KEY = "detect_profile"
+# detect-pipeline profiles.py: PROFILE_NAMES and "manual" (the DETECT_*
+# values of the install, as written).
+VALID_DETECT_PROFILES = ("auto", "accurate", "fast", "classic", "manual")
+# The step down the detect-pipeline made on profile auto after sustained
+# overload (detect-pipeline overload.py): JSON {from, to, at, missed_pct,
+# shed_pct, cameras}. Kept until an administrator takes it back or chooses a profile.
+DETECT_STEP_DOWN_KEY = "detect_step_down"
+
+
+def read_step_down(db: Session) -> dict | None:
+    import json
+
+    row = db.query(SecuritySetting).filter(SecuritySetting.key == DETECT_STEP_DOWN_KEY).first()
+    try:
+        step = json.loads(row.json_value) if row and row.json_value else None
+    except ValueError:
+        return None
+    return step if isinstance(step, dict) and step.get("to") else None
+
+
+class StepDownIn(BaseModel):
+    from_: str = Field(alias="from", min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    to: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    missed_pct: int = Field(default=0, ge=0, le=100)
+    # Detected on, but with regions left out for load.
+    shed_pct: int = Field(default=0, ge=0, le=100)
+    cameras: int | None = Field(default=None, ge=0, le=100000)
 
 
 @router.get("/detect-config")
@@ -1075,7 +1103,54 @@ async def get_detect_config(
         .first()
     )
     mode = (row.json_value or "").strip().lower() if row else ""
-    return {"gate_mode": mode if mode in _VALID_GATE_MODES else None}
+    # The detector profile an administrator chose on the AI page; null =
+    # none, the install's DETECT_PROFILE applies. The pipeline reads it at
+    # start and restarts itself when it changes (a model is never swapped
+    # under a running detector).
+    prow = (
+        db.query(SecuritySetting)
+        .filter(SecuritySetting.key == DETECT_PROFILE_KEY)
+        .first()
+    )
+    profile = (prow.json_value or "").strip().lower() if prow else ""
+    return {
+        "gate_mode": mode if mode in _VALID_GATE_MODES else None,
+        "profile": profile if profile in VALID_DETECT_PROFILES else None,
+        # The pipeline starts profile auto from ``to`` while this stands.
+        "step_down": read_step_down(db),
+    }
+
+
+@router.post("/detect-step-down", status_code=201)
+async def record_detect_step_down(
+    body: StepDownIn,
+    principal=Depends(_require_internal_key),
+    db: Session = Depends(get_db),
+):
+    """The detect-pipeline, on profile auto, steps down to a faster model
+    because the box did not keep up. Stored so the next start follows it
+    and the AI page shows it; written to the audit log, since it changes
+    what is detected and nobody clicked anything."""
+    import json
+
+    _platform_only(principal)
+    step = {
+        "from": body.from_, "to": body.to, "missed_pct": body.missed_pct,
+        "shed_pct": body.shed_pct,
+        "cameras": body.cameras, "at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    row = db.query(SecuritySetting).filter(SecuritySetting.key == DETECT_STEP_DOWN_KEY).first()
+    if row is None:
+        row = SecuritySetting(key=DETECT_STEP_DOWN_KEY, json_value="")
+        db.add(row)
+    row.json_value = json.dumps(step)
+    db.commit()
+    try:
+        from services.audit_service import write_audit_log
+        write_audit_log(db, action="tier0.detector_step_down", entity_type="tier0", details=step)
+    except Exception:
+        pass
+    return step
 
 
 _PLAYBACK_TOKEN_TTL_MIN = 60

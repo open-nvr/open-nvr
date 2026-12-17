@@ -19,6 +19,53 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reached in time. Flown on ArduPilot's simulator only (two scripted flights, start
   to landed); it has not flown a real drone and is not in the App Catalog.
 
+- **Detection model on the AI page.** A new panel shows which detector the
+  pipeline runs and offers the measured profiles as cards: Auto, Accurate,
+  Fast and Classic, each with the model it would run on this box, the
+  people and vehicles it found on our labelled footage, its false alarms,
+  its licence and the number of busy cameras it was measured to hold.
+  Choosing one needs `ai.manage` and is confirmed first: the detector
+  restarts itself to load the model, so detection pauses on every camera
+  for up to a minute. A choice made here is kept by core and wins over
+  `DETECT_PROFILE` in `.env`; "Use the install setting" clears it. The
+  detect-pipeline serves the catalogue at `/detector` on its metrics port,
+  core serves it at `GET /api/v1/ai-models/detector` and takes the choice at
+  `PUT /api/v1/ai-models/detector`.
+
+- **YOLOX-tiny has measured numbers and a checksum in the detector
+  catalogue.** Scored on the labelled test set through the service's own
+  detector path on CPU: 59 % of people and 52 % of vehicles found, 1 false
+  alarm, against 64 % / 58 % / 7 for YOLO26n in the same run, at the same
+  or a higher cost per crop. It is the Apache-2.0 choice on CPU, not a
+  faster one; the CPU default stays YOLO26n. The `fast` profile on CPU now
+  refuses a `yolox_tiny.onnx` that is not the Megvii release file. Table in
+  `detect-pipeline/README.md`.
+
+- **A camera can run its own detection model.** A camera's detection
+  settings gain a Detection model field (Accurate, Fast, Classic, or the
+  same as the system). The detector loads the extra model the first time a
+  camera asks for it and shares it between the cameras that chose it; a
+  model is never loaded twice, and a choice the box cannot run leaves the
+  camera on the system model with the reason shown. The Detection model
+  panel on the AI page lists the cameras with their own model. Each extra
+  model takes memory and shares the box's compute. Field: `profile` in
+  `PUT /api/v1/cameras/{id}/detection-settings`; `camera_models` in the
+  pipeline's `/detector` document.
+
+- **The detector says when the box does not keep up, and Auto steps down.**
+  When a quarter of the decoded frames, across all cameras, were never
+  detected on in 8 of the last 10 minutes, the Detection model panel shows
+  a notice. On a fixed profile nothing is changed: the notice names the
+  profile that runs a model measured faster, if one is installed, with a
+  button to choose it. On Auto the detector switches to that faster model
+  by restarting, records the switch in the audit log
+  (`tier0.detector_step_down`) and shows it on the panel with its date and
+  reason; "Go back to the more accurate model" (`ai.manage`) takes it back,
+  and choosing any profile clears it. A faster model is only offered or
+  switched to when the detector is at least half of the time spent on
+  frames. New: `DELETE /api/v1/ai-models/detector/step-down`, an `overload`
+  and a `stepped_down` section in the `/detector` document.
+
 - **Detector profiles check a compiled model's files before using it.** The
   catalogue now lists the SHA-256 of each file of the YOLOX builds for the
   QCS8275. `auto` passes over a model whose files are missing, changed or
@@ -28,6 +75,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   picture for one box as plain data, for a settings page to come.
 
 ### Changed
+
+- **Guard Scan Compliance in the App Catalog is now the licensed app.** It
+  has a 14-day trial built in (up to 4 cameras), then needs a licence per
+  server. The open-source example, OpenNVR's own Entry Screening page and
+  the `/api/v1/guardscan` API are gone: the app has its own Entry Screening
+  page on port 9310 (*Open app* on its card) and keeps the screenings
+  itself ([docs/apps/guard-scan-compliance.md](docs/apps/guard-scan-compliance.md)).
+  **Before upgrading a server that uses Entry Screening,** copy its
+  screenings into the app while OpenNVR still serves them (the doc has the
+  steps). OpenNVR's `guard_screenings` table is left in place.
 
 - **A Qualcomm install now runs the `auto` detector profile, and `auto`
   goes by the number of cameras.** With `DETECT_PROFILE` empty, the Qualcomm

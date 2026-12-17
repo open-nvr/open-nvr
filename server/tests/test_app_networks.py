@@ -53,7 +53,7 @@ def test_no_catalog_app_publishes_a_port_itself():
 def test_every_page_has_a_forwarder_on_the_edge_network_only():
     services = _load("docker-compose.apps.yml")["services"]
     edged = [e["id"] for e in _catalog() if e.get("edge") is True]
-    assert sorted(edged) == ["attendly", "stockwise"]
+    assert sorted(edged) == ["attendly", "guard-scan-compliance", "stockwise"]
     for app in edged:
         edge = services[f"{app}-edge"]
         assert _networks(edge) == {"opennvr_apps_edge", "opennvr_apps"}, app

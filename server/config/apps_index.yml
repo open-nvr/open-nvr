@@ -375,41 +375,67 @@
 
 - id: guard-scan-compliance
   name: Guard Scan Compliance
-  summary: Checks that the guard wands every person entering — left arm, right arm, front, back — and flags what the scanner finds.
+  summary: Checks that the guard wands every person entering — left arm, right arm, front, back — flags what the scanner finds, and keeps every screening for review on its Entry Screening page (opens in a new tab, OpenNVR login).
   category: safety
-  version: "0.1.0"
-  image: ghcr.io/open-nvr/guard-scan-compliance:latest
-  build_context: examples/guard-scan-compliance
+  version: "1.6.0"
+  # The package is guard-scan-pro: guard-scan-compliance holds the earlier
+  # open-source example's images.
+  image: ghcr.io/open-nvr/guard-scan-pro:1.6.0
+  image_digest: sha256:89311f2b35fd955a667bdff4af0e150c6cd281d0c1d470c204a8b7a56eadb7cf
+  # First-party, closed source (docs/APP_LISTING_TERMS.md §1), like
+  # attendly: no build_context and no source — the image is built and
+  # signed by OpenNVR's CI in a private open-nvr repository.
+  license: proprietary
+  # A licensed app with a built-in trial (its manifest's terms): the card
+  # offers the trial, a key box and a link to ask for a longer trial
+  # (docs/apps/guard-scan-compliance.md, "Licence and trial").
+  pricing: paid
+  price_note: 14-day trial built in; a licence per server
+  entitlement: license_key
+  trial_request_url: https://opennvr.org/trial
+  # Released by that repository on its own tag, guard-scan-compliance-vX.Y.Z:
+  # each release reaches every site through the update runner, with no
+  # change to this file (docs/design/app-updates-from-registry.md).
+  updates: registry
+  signing:
+    identity: '^https://github\.com/open-nvr/opennvr-pro-apps/\.github/workflows/publish-images\.yml@refs/tags/guard-scan-compliance-v[0-9]+\.[0-9]+\.[0-9]+$'
+    revocations_identity: '^https://github\.com/open-nvr/opennvr-pro-apps/\.github/workflows/revocations\.yml@refs/heads/main$'
   requires_tasks: [pose_estimation]
   # Provisioned with the app and refcounted on uninstall (RFC-0002
   # decision 7). yolo-pose is not part of the standard stack.
   requires_adapters: [yolo_pose]
   emits: [scanner_flag, improper_scan, no_scan]
-  docs_url: https://github.com/open-nvr/open-nvr/blob/main/examples/guard-scan-compliance/README.md
+  docs_url: https://github.com/open-nvr/open-nvr/blob/main/docs/apps/guard-scan-compliance.md
   author: OpenNVR
   contact: https://github.com/open-nvr/open-nvr/issues
-  source: https://github.com/open-nvr/open-nvr/tree/main/examples/guard-scan-compliance
   network_egress: []
+  # Its page reaches the LAN through guard-scan-compliance-edge, as
+  # stockwise's does. The installer starts and removes it with the app.
+  edge: true
   install:
     compose: |
       # INFORMATIONAL — this service already ships in
-      # docker-compose.apps.yml (with its config-init companion and
-      # named config volume); you do NOT paste this anywhere. Run the
-      # command below and compose brings it up from the shipped overlay.
+      # docker-compose.apps.yml (with its data volume); you do NOT
+      # paste this anywhere. Run the command
+      # below and compose brings it up from the shipped overlay, which
+      # also publishes the Entry Screening page on host port 9310 (the
+      # catalog card opens it).
       services:
         guard-scan-compliance:
           profiles: [apps]
-          image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-opennvr/guard-scan-compliance:local-build}
+          image: ${GUARD_SCAN_COMPLIANCE_IMAGE:-ghcr.io/open-nvr/guard-scan-pro:1.6.0}
           restart: unless-stopped
           environment:
             - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
             - OPENNVR_URL=http://opennvr-core:8000
             - KAIC_URL=http://opennvr-core:8100
           expose:
-            - "9210"
+            - "9310"
+          volumes:
+            - opennvr_guard_scan_data:/data
           networks:
             - opennvr_apps
-    command: docker compose up -d guard-scan-compliance
+    command: docker compose up -d guard-scan-compliance guard-scan-compliance-edge
 
 - id: gold-bar-desk
   name: Gold Bar Desk

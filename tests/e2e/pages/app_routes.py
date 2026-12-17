@@ -32,7 +32,6 @@ ROUTES: list[str] = [
     "/deliveries",
     "/gates",
     "/notifications",
-    "/guard-compliance",
     "/app-catalog",
     # AI & detections
     "/byom",

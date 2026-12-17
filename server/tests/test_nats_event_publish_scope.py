@@ -122,7 +122,7 @@ def _publishing_examples() -> list[Path]:
 
 def test_the_inventory_finds_the_apps_it_is_meant_to_hold():
     names = {p.parent.name for p in _publishing_examples()}
-    assert {"license-plate-recognition", "occupancy-counting", "guard-scan-compliance",
+    assert {"license-plate-recognition", "occupancy-counting",
             "line-crossing", "loitering-detection", "xray-screening", "gold-bar-desk"} <= names
 
 

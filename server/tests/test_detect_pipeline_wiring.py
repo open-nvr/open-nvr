@@ -46,6 +46,11 @@ DELIBERATELY_UNPLUMBED = {
     # other copy to point it at; the lookup exists for tests and for a
     # hand-built image.
     "DETECT_QCOM_GST_HOME",
+    # Set by the service itself, never by an operator: the model `auto`
+    # stepped down to after sustained overload, filled in at start from
+    # the step core keeps. run.py drops any value from outside first, so
+    # passing it through would ship a knob that does nothing.
+    "DETECT_AUTO_STEPPED_TO",
 }
 
 

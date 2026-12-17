@@ -75,3 +75,88 @@ def test_the_upgrade_announces_ai_manage():
 
     m = {m.id: m for m in MIGRATIONS}["p3-ai-manage"]
     assert m.announce and m.permission == "ai.manage" and not m.strip
+
+
+def test_the_detector_choice_is_read_with_ai_view_and_set_with_ai_manage(ctx, monkeypatch):
+    import services.tier0_metrics as tm
+
+    doc = {"available": True, "entries": [], "running": "yolox-m-qcs8275-w8a8", "managed": None}
+
+    async def status():
+        return dict(doc)
+
+    monkeypatch.setattr(tm, "get_detector_status", status)
+    path = "/api/v1/ai-models/detector"
+    assert ctx.client.get(path, headers=ctx.jwt("nobody")).status_code == 403
+    got = ctx.client.get(path, headers=ctx.jwt("seer")).json()
+    assert got["available"] and got["override"] is None and got["pending"] is False
+
+    assert ctx.client.put(path, json={"profile": "fast"}, headers=ctx.jwt("seer")).status_code == 403
+    assert ctx.client.put(path, json={"profile": "turbo"}, headers=ctx.jwt("tuner")).status_code == 422
+    r = ctx.client.put(path, json={"profile": "Fast"}, headers=ctx.jwt("tuner"))
+    assert r.status_code == 200 and r.json() == {"override": "fast"}, r.text
+    got = ctx.client.get(path, headers=ctx.jwt("seer")).json()
+    # Chosen here, not yet picked up by the pipeline (it still reports none).
+    assert got["override"] == "fast" and got["pending"] is True
+    doc["managed"] = "fast"
+    assert ctx.client.get(path, headers=ctx.jwt("seer")).json()["pending"] is False
+
+    r = ctx.client.put(path, json={"profile": None}, headers=ctx.jwt("tuner"))
+    assert r.status_code == 200 and r.json() == {"override": None}
+    assert ctx.client.get(path, headers=ctx.jwt("seer")).json()["override"] is None
+
+
+def test_the_detector_page_survives_a_pipeline_that_is_not_there(ctx, monkeypatch):
+    import services.tier0_metrics as tm
+
+    async def status():
+        return {"available": False, "reason": "unreachable"}
+
+    monkeypatch.setattr(tm, "get_detector_status", status)
+    got = ctx.client.get("/api/v1/ai-models/detector", headers=ctx.jwt("seer")).json()
+    assert got == {"available": False, "reason": "unreachable", "override": None,
+                   "step_down": None, "pending": False}
+
+
+def test_a_step_down_is_shown_and_taken_back_with_ai_manage(ctx, monkeypatch):
+    import json
+
+    import services.tier0_metrics as tm
+    from models import SecuritySetting
+    from routers.internal_camera_agent import DETECT_STEP_DOWN_KEY
+
+    step = {"from": "yolox-m-qcs8275-w8a8", "to": "yolox-s-qcs8275-w8a8",
+            "missed_pct": 41, "cameras": 14, "at": "2026-12-17T10:00:00+00:00"}
+    doc = {"available": True, "entries": [], "managed": None, "stepped_down": step}
+
+    async def status():
+        return dict(doc)
+
+    def store():
+        with ctx.Session() as db:
+            row = db.query(SecuritySetting).filter(SecuritySetting.key == DETECT_STEP_DOWN_KEY).first()
+            if row is None:
+                row = SecuritySetting(key=DETECT_STEP_DOWN_KEY, json_value="")
+                db.add(row)
+            row.json_value = json.dumps(step)
+            db.commit()
+
+    monkeypatch.setattr(tm, "get_detector_status", status)
+    path = "/api/v1/ai-models/detector"
+    store()
+    got = ctx.client.get(path, headers=ctx.jwt("seer")).json()
+    assert got["step_down"] == step and got["pending"] is False
+
+    assert ctx.client.delete(path + "/step-down", headers=ctx.jwt("seer")).status_code == 403
+    r = ctx.client.delete(path + "/step-down", headers=ctx.jwt("tuner"))
+    assert r.status_code == 200 and r.json() == {"step_down": None, "cleared": True}
+    got = ctx.client.get(path, headers=ctx.jwt("seer")).json()
+    # Taken back here; the pipeline still runs under it until it restarts.
+    assert got["step_down"] is None and got["pending"] is True
+    doc["stepped_down"] = None
+    assert ctx.client.get(path, headers=ctx.jwt("seer")).json()["pending"] is False
+
+    # Choosing a profile is a new decision: the step does not outlive it.
+    store()
+    assert ctx.client.put(path, json={"profile": "auto"}, headers=ctx.jwt("tuner")).status_code == 200
+    assert ctx.client.get(path, headers=ctx.jwt("seer")).json()["step_down"] is None

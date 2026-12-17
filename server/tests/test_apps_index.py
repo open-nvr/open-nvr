@@ -260,7 +260,7 @@ def test_apps_released_from_the_registry_are_pinned():
     import re
 
     released = [e for e in _load_apps_index() if e.updates == "registry"]
-    assert {e.id for e in released} >= {"attendly", "sites"}
+    assert {e.id for e in released} >= {"attendly", "guard-scan-compliance", "sites"}
     for e in released:
         assert e.image_digest and re.fullmatch(r"sha256:[0-9a-f]{64}", e.image_digest), e.id
         assert e.image.rsplit(":", 1)[-1] == e.version, f"{e.id}: the pinned tag is not the listed version"
@@ -428,7 +428,9 @@ def test_index_says_which_apps_release_on_their_own_and_what_the_host_found(clie
     assert update["installed_version"] == "1.2.0"
     assert update["available"]["version"] == "1.3.0" and update["available"]["signature"] == "unchecked"
     assert "sites" not in apps  # a plugin: its updates show under Settings → Plugins
-    assert all(a["update"] is None and a["updates"] is None for i, a in apps.items() if i != "attendly")
+    assert apps["guard-scan-compliance"]["updates"] == "registry"
+    assert all(a["update"] is None and a["updates"] is None for i, a in apps.items()
+               if i not in ("attendly", "guard-scan-compliance"))
 
 
 def test_index_enabled_tracks_stored_flag(client):

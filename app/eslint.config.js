@@ -122,7 +122,6 @@ export default defineConfig([
       'src/shell/AppShell.tsx',
       'src/views/apps/StackedDialog.tsx',
       'src/views/PlaybackView.tsx',
-      'src/views/guardscan/ScreeningReport.tsx',
     ],
     rules: { 'no-restricted-syntax': 'off' },
   },

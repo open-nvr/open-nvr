@@ -388,6 +388,27 @@ def test_pipeline_write_routes_refuse_app_keys(env):
     assert tc.get("/internal/camera-agent/detect-config", headers=_app(key)).status_code == 403
 
 
+def test_detect_config_carries_the_chosen_detector_profile(env):
+    """What the detect-pipeline polls: null until an administrator chooses
+    a profile on the AI page, and never a value the pipeline does not know."""
+    from models import SecuritySetting
+    from routers.internal_camera_agent import DETECT_PROFILE_KEY
+
+    tc, _, Session = env
+    path = "/internal/camera-agent/detect-config"
+    assert tc.get(path, headers=_site()).json() == {
+        "gate_mode": None, "profile": None, "step_down": None}
+    for stored, want in (("fast", "fast"), ("Manual", "manual"), ("turbo", None), ("", None)):
+        with Session() as db:
+            row = db.query(SecuritySetting).filter(SecuritySetting.key == DETECT_PROFILE_KEY).first()
+            if row is None:
+                row = SecuritySetting(key=DETECT_PROFILE_KEY, json_value="")
+                db.add(row)
+            row.json_value = stored
+            db.commit()
+        assert tc.get(path, headers=_site()).json()["profile"] == want, stored
+
+
 def test_app_roster_resolution_unit():
     """The skill names an app answers to: `provides` + its id both ways."""
     row = _types.SimpleNamespace(id="license-plate-recognition",
@@ -1444,3 +1465,20 @@ def test_stay_active_lease_reaches_the_pipeline_listing_and_lapses(platform):
     got = tc.put(f"/internal/app/cameras/{ids['gate']}/stay-active",
                  headers=_app(key), json={"until": far}).json()["until"]
     assert datetime.fromisoformat(got) <= datetime.now(UTC) + timedelta(hours=12, seconds=5)
+
+
+def test_the_pipeline_records_a_step_down_and_reads_it_back(env):
+    """Profile auto stepping down after sustained overload: stored by the
+    platform key only, dated by core, and handed back in detect-config."""
+    tc, _, _ = env
+    post, conf = "/internal/camera-agent/detect-step-down", "/internal/camera-agent/detect-config"
+    body = {"from": "yolox-m-qcs8275-w8a8", "to": "yolox-s-qcs8275-w8a8",
+            "missed_pct": 41, "shed_pct": 12, "cameras": 14}
+    key = _register(tc, _site()).json()["api_key"]
+    assert tc.post(post, headers=_app(key), json=body).status_code == 403
+    assert tc.post(post, headers=_site(), json={**body, "to": "../etc"}).status_code == 422
+    assert tc.get(conf, headers=_site()).json()["step_down"] is None
+    r = tc.post(post, headers=_site(), json=body)
+    assert r.status_code == 201, r.text
+    step = tc.get(conf, headers=_site()).json()["step_down"]
+    assert {k: step[k] for k in body} == body and step["at"]

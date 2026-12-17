@@ -22,6 +22,7 @@
 // /api/v1/adapters migration.
 
 import { HardwareBadge, type HardwareBar } from '../components/HardwareBadge'
+import { DetectorPanel } from '../components/DetectorPanel'
 import { Fragment, useState, type ReactNode } from 'react'
 import { adapterContract, adapterTasks } from '../lib/kaic'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -1273,6 +1274,8 @@ export function AIAdapters() {
       />
 
       <FleetStrip fleet={fleetQuery.data} />
+
+      <DetectorPanel />
 
       <ComputeGatedPanel />
 

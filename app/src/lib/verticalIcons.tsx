@@ -10,13 +10,12 @@
 import type { ReactNode } from 'react'
 import {
   BellRing, Boxes, Briefcase, Car, DoorOpen, GitCommitHorizontal, Hourglass,
-  PackageCheck, ShieldAlert, ShieldCheck, UserRound, Users,
+  PackageCheck, ShieldAlert, UserRound, Users,
 } from 'lucide-react'
 
 const ICONS: Record<string, (size: number) => ReactNode> = {
   '/vehicles': (s) => <Car size={s} />,
   '/occupancy': (s) => <Users size={s} />,
-  '/guard-compliance': (s) => <ShieldCheck size={s} />,
   '/people': (s) => <UserRound size={s} />,
   '/tripwires': (s) => <GitCommitHorizontal size={s} />,
   '/loitering': (s) => <Hourglass size={s} />,

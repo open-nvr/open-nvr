@@ -50,6 +50,7 @@ from .metrics import (
     record_published,
     record_sink_error,
     record_frames_dropped,
+    record_load_window,
     record_frames_idle_duplicates,
     record_worker_restart,
     record_worker_state,
@@ -1117,7 +1118,8 @@ class CameraWorker:
         # not explain a 25 % drop rate on a camera whose detector took
         # 40 ms (Ventuno Q, 2026-11-09): the time was outside them.
         iter_end: float | None = None
-        win_wait = win_proc = win_post = 0.0
+        win_wait = win_proc = win_post = win_detect = 0.0
+        win_shed = 0         # frames that lost a region to a budget cut below the configured one
         try:
             for frame in src.stream():
                 if self._stop.is_set():
@@ -1191,13 +1193,25 @@ class CameraWorker:
                             1000.0 * win_proc / max(drop_seen, 1),
                             1000.0 * win_post / max(drop_seen, 1),
                         )
+                    # The same window, for the verdict about the whole box
+                    # (overload.py): the counts, and how much of the time
+                    # spent on frames was the detector.
+                    record_load_window(self.spec.camera_id, drop_n, drop_seen,
+                                       win_detect, win_proc + win_post, win_shed)
                     drop_t0, drop_n, drop_seen = now, 0, 0
-                    win_wait = win_proc = win_post = 0.0
+                    win_shed = 0
+                    win_wait = win_proc = win_post = win_detect = 0.0
                 t0 = time.monotonic()
                 result = pipe.process_frame(frame)
                 frame_latency = time.monotonic() - t0
                 win_wait += wait_s
                 win_proc += frame_latency
+                win_detect += getattr(result, "detect_latency_s", None) or 0.0
+                # A region left out because the budget was cut for load (not
+                # because the scene had more than the configured number):
+                # the frame ran, but the box's load cost it part of its look.
+                if budget.shedding and getattr(result, "regions_capped", False):
+                    win_shed += 1
                 # Spend fewer detector crops when we cannot finish a frame in
                 # its budget. Since #507 falling behind no longer stalls the
                 # decoder — the source's drain thread keeps ffmpeg moving and
@@ -1433,6 +1447,7 @@ class WorkerManager:
         start_spread_s: float = 10.0,                     # spread simultaneous dials
         cv_threads_pinned: bool = False,                  # operator set DETECT_CV_THREADS
         on_fleet_size: Callable[[int], None] | None = None,   # told the analysed-camera count when it changes
+        camera_models=None,                               # camera_models.CameraModels: a camera's own detector profile
 
         model_size: int = 320,
         model_id: str | None = None,                      # detector identity (benchmark labels)
@@ -1511,6 +1526,7 @@ class WorkerManager:
         )
         self._model_size = model_size
         self._model_id = model_id
+        self._camera_models = camera_models
         self._best_frames = best_frames
         self._latest_frames = latest_frames
         self._device = device
@@ -1581,10 +1597,15 @@ class WorkerManager:
 
     def _default_factory(self, spec: CameraSpec, sink: ResultSink,
                          start_delay: float = 0.0) -> Worker:
+        # The camera's own detector profile, when it chose one this box can
+        # run and it is not the model the service runs anyway.
+        own = (self._camera_models.for_camera(spec.camera_id, spec.tuning.profile)
+               if self._camera_models is not None else None)
         return CameraWorker(
             spec, sink,
-            detector=self._shared_detector or self._detector_factory(),
-            model_size=self._model_size, model_id=self._model_id,
+            detector=own.detector if own else (self._shared_detector or self._detector_factory()),
+            model_size=own.model_size if own else self._model_size,
+            model_id=own.model_id if own else self._model_id,
             best_frames=self._best_frames, latest_frames=self._latest_frames,
             device=self._device,
             hwaccel=self._hwaccel,

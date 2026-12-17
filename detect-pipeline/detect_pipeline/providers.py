@@ -317,3 +317,35 @@ def fetch_detect_config(
     except Exception:
         log.debug("detect-config fetch failed", exc_info=True)
         return None
+
+
+DETECT_STEP_DOWN_PATH = "/api/v1/internal/camera-agent/detect-step-down"
+
+
+def post_step_down(
+    base_url: str,
+    api_key: str | None,
+    record: dict,
+    *,
+    opener=None,
+    timeout: float = 5.0,
+) -> bool:
+    """Record with core that ``auto`` steps down to a faster model
+    (overload.py). True only when core stored it: the caller steps down on
+    True and stays as it is on False, because a step that is not recorded
+    would be undone by the next start and never shown to anyone."""
+    _opener = opener or urllib.request.urlopen
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}{DETECT_STEP_DOWN_PATH}",
+        data=json.dumps(record).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    if api_key:
+        req.add_header("X-Internal-Api-Key", api_key)
+    try:
+        with _opener(req, timeout=timeout) as resp:
+            return 200 <= getattr(resp, "status", 200) < 300
+    except Exception:
+        log.debug("detect-step-down post failed", exc_info=True)
+        return False

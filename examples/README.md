@@ -48,8 +48,8 @@ The thirteen shipped examples cover two orthogonal axes of the OpenNVR pipeline:
   ¹ intrusion-detection and license-plate-recognition now run no model:
     they subscribe (to Tier-0 tracks and to plate.recognized.v1). The
     apps that call a model through KAI-C today are package-delivery,
-    ppe-check, gate-watch, garbage-dumping, smart-doorbell and
-    guard-scan-compliance. Which of them to copy for that, and which
+    ppe-check, gate-watch, garbage-dumping and smart-doorbell. Which of
+    them to copy for that, and which
     not, is in docs/BUILDING_EFFICIENT_APPS.md.
   ² camera-agent sits in the "subscribes to inference" row because
     it's reactive — the user talks to it. It runs tools (which DO

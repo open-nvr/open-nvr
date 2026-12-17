@@ -75,6 +75,9 @@ log = logging.getLogger("detect_pipeline.profiles")
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
 PROFILE_NAMES = ("auto", "accurate", "fast", "classic")
+#: Set by the service, not by hand: the entry ``auto`` stepped down to after
+#: sustained overload (overload.py). ``auto`` starts from it.
+STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
 MANUAL_NAMES = ("manual", "off", "none")
 STOCK_ID = "yolo26n"
 #: hardware -> the profile an unset DETECT_PROFILE means there.
@@ -99,6 +102,10 @@ class Measured:
 
 
 QCS8275_NPU = "Ventuno Q (QCS8275 NPU, shared with a running stack)"
+# The CPU image under Docker on an Apple M1 Pro. A CPU time holds for that
+# host only; it is here to compare entries timed the same way, not as a
+# promise for another machine.
+M1_DOCKER_CPU = "Apple M1 Pro, 4 threads, CPU image in Docker"
 
 
 @dataclass(frozen=True)
@@ -136,6 +143,16 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             summary="YOLOX-tiny",
             licence="Apache-2.0 (Megvii)",
             family="yolox", file="yolox_tiny.onnx", input=416, conf=0.6,
+            # Scored 2026-12-17 through the product's own detector path, on
+            # the default engine and on ONNX Runtime (identical detections).
+            # On the same run YOLO26n found 64 % / 58 % at 138 to 157 ms a
+            # crop: this model finds less and is not faster on a CPU. It is
+            # the Apache-2.0 choice there, not the quick one.
+            measured=Measured(59, 52, 1, (156.0, 184.0), M1_DOCKER_CPU),
+            # The Megvii release file (YOLOX 0.1.1rc0).
+            checksums=(
+                ("yolox_tiny.onnx", "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"),
+            ),
         ),
         CatalogueEntry(
             id="yolox-m-qcs8275-w8a8",
@@ -344,21 +361,13 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
     if profile != "auto":
         return CATALOGUE[ids[0]]
     soc = read_soc() if soc is None else soc
-    usable: list[CatalogueEntry] = []
-    passed_over: dict[str, str] = {}
-    for i in ids:
-        entry = CATALOGUE[i]
-        if wrong_chip(entry, soc):
-            passed_over[i] = f"{entry.summary} is compiled for {entry.soc} and this chip is {soc}"
-            continue
-        path, problem = _locate(entry, env, exists, _digest_for(exists, digest))
-        if not exists(path):
-            passed_over[i] = f"{entry.summary} is not installed ({path} missing)"
-            continue
-        if problem:
-            passed_over[i] = f"{entry.summary}: {problem}"
-            continue
-        usable.append(entry)
+    usable, passed_over = _usable(ids, env, exists, soc, digest)
+    # A step down made earlier (see overload.py): auto starts from that
+    # entry instead of the best one. Ignored when the entry is not one auto
+    # can run here, so a stale record never turns detection off.
+    stepped = (env.get(STEPPED_KEY) or "").strip()
+    at = next((n for n, e in enumerate(usable) if e.id == stepped), 0)
+    usable = usable[at:]
     chosen = _for_fleet(usable, cameras) if usable else CATALOGUE[ids[-1]]
     # Nothing present: fail on the last, visibly. Only the entries that
     # ranked above the chosen one are worth a line.
@@ -366,6 +375,82 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
         if say and i in passed_over:
             log.info("detector profile auto (%s): %s; trying the next", hardware, passed_over[i])
     return chosen
+
+
+def _usable(ids, env: Mapping[str, str], exists, soc: str, digest,
+            ) -> tuple[list[CatalogueEntry], dict[str, str]]:
+    """The entries of ``ids`` this box can run, in order, and why each of
+    the others cannot."""
+    usable: list[CatalogueEntry] = []
+    passed_over: dict[str, str] = {}
+    check = _digest_for(exists, digest)
+    for i in ids:
+        entry = CATALOGUE[i]
+        if wrong_chip(entry, soc):
+            passed_over[i] = f"{entry.summary} is compiled for {entry.soc} and this chip is {soc}"
+            continue
+        path, problem = _locate(entry, env, exists, check)
+        if not exists(path):
+            passed_over[i] = f"{entry.summary} is not installed ({path} missing)"
+            continue
+        if problem:
+            passed_over[i] = f"{entry.summary}: {problem}"
+            continue
+        usable.append(entry)
+    return usable, passed_over
+
+
+def faster_entry(running: CatalogueEntry | None, env: Mapping[str, str],
+                 exists=os.path.exists, soc: str | None = None, digest=None,
+                 ) -> CatalogueEntry | None:
+    """The usable entry of this hardware's ``auto`` list that was MEASURED
+    faster than ``running``, or None.
+
+    Only numbers decide: both entries must have been timed on the same
+    hardware, and the candidate's slowest time must beat the running
+    entry's fastest. An entry with no numbers is never offered as faster.
+    """
+    if running is None or running.measured is None:
+        return None
+    soc = read_soc() if soc is None else soc
+    usable, _ = _usable(PROFILES[hardware_of(env)]["auto"], env, exists, soc, digest)
+    best = None
+    for e in usable:
+        m = e.measured
+        if e.id == running.id or m is None or m.timed_on != running.measured.timed_on:
+            continue
+        if m.ms_per_crop[1] < running.measured.ms_per_crop[0] and (
+                best is None or m.ms_per_crop[1] < best.measured.ms_per_crop[1]):
+            best = e
+    return best
+
+
+def camera_entry(profile: str, env: Mapping[str, str], exists=os.path.exists,
+                 soc: str | None = None, digest=None) -> tuple[CatalogueEntry | None, str | None]:
+    """``(entry, problem)`` for a profile one camera chose for itself.
+
+    Exactly one is None. A choice this box cannot run (another chip, the
+    file missing or changed) is a problem, never a detector that finds
+    nothing: the caller keeps that camera on the service's detector.
+    """
+    ids = PROFILES[hardware_of(env)].get(profile)
+    if not ids or profile == "auto":
+        return None, f"{profile!r} is not a profile a camera can choose"
+    soc = read_soc() if soc is None else soc
+    usable, passed_over = _usable(ids[:1], env, exists, soc, digest)
+    if usable:
+        return usable[0], None
+    return None, passed_over.get(ids[0], "not usable on this box")
+
+
+def profile_running(entry: CatalogueEntry | None, env: Mapping[str, str]) -> str | None:
+    """The fixed profile (not ``auto``) that runs ``entry`` on this hardware."""
+    if entry is None:
+        return None
+    for name, ids in PROFILES[hardware_of(env)].items():
+        if name != "auto" and ids[0] == entry.id:
+            return name
+    return None
 
 
 def _for_fleet(usable: list[CatalogueEntry], cameras: int | None) -> CatalogueEntry:
@@ -523,6 +608,96 @@ class FleetAdvisor:
         )
 
 
+def managed_profile(conf: Mapping | None) -> str | None:
+    """The profile an administrator chose in the web interface, from core's
+    detect-config answer; None when there is none (or the answer is not one
+    this version knows, which must not change the detector)."""
+    raw = str((conf or {}).get("profile") or "").strip().lower()
+    return raw if raw in PROFILE_NAMES or raw == "manual" else None
+
+
+class DetectorStatus:
+    """What this detector runs and what it would run now: the document the
+    settings page shows (``/detector`` on the metrics port).
+
+    ``env`` is the environment the selection was made from, the managed
+    profile already written in. The camera count is updated by the manager;
+    the selection is worked out again for it on every read, quietly, so the
+    page can say "a restart would switch to the faster model".
+    """
+
+    def __init__(self, env: Mapping[str, str], *, cameras: int | None, managed: str | None,
+                 detector: str = "", model_id: str = "", advisor=None,
+                 exists=os.path.exists, soc: str | None = None, digest=None,
+                 overload=None, stepped: Mapping | None = None) -> None:
+        self._env = dict(env)
+        self._exists, self._digest = exists, digest
+        # The load monitor (overload.OverloadMonitor), and the record of the
+        # step down this start applied, if any.
+        self._overload = overload
+        self.stepped = dict(stepped) if stepped else None
+        # Set by the service: the cameras that chose a profile of their own
+        # (camera_models.CameraModels.report).
+        self.camera_models = None
+        self._soc = read_soc() if soc is None else soc
+        self.managed = managed
+        self.cameras_at_start = cameras
+        self.cameras = cameras
+        self._detector, self._model_id = detector, model_id
+        # The class the detector factory really built, set once it is known.
+        # "StubDetector" means the model did not load: detection is off.
+        self.loaded: str | None = None
+        self._advisor = advisor
+        running = resolve(self._env, exists, self._soc, cameras, digest, say=False)
+        profile, implicit = selected_profile(self._env)
+        if implicit and running is not None and running.id == STOCK_ID:
+            running = None              # the default stepped aside: hand settings run
+        self.running = running
+
+    def on_fleet_size(self, cameras: int) -> None:
+        """The manager's word on how many cameras are analysed now."""
+        self.cameras = cameras
+        if self._advisor is not None:
+            self._advisor(cameras)
+
+    def advice(self) -> dict:
+        """What the load monitor says and what follows from it here."""
+        from .overload import advise
+
+        state = self._overload.state() if self._overload is not None else {"overloaded": False}
+        profile, _ = selected_profile(self._env)
+        faster = faster_entry(self.running, self._env, self._exists, self._soc, self._digest)
+        return advise(state, profile=profile, running=self.running, faster=faster,
+                      faster_profile=profile_running(faster, self._env))
+
+    def document(self) -> dict:
+        d = describe(self._env, self._exists, self._soc, self.cameras, self._digest)
+        d["overload"] = self.advice()
+        # The step down in effect: auto runs ``to`` because ``from`` did not
+        # keep up. Cleared in the web interface.
+        d["stepped_down"] = self.stepped
+        # Cameras with a profile of their own: which model each runs, or
+        # why it stays on the service's detector.
+        d["camera_models"] = self.camera_models() if self.camera_models else []
+        running = self.running.id if self.running else None
+        d.update({
+            # What the detector process loaded when it started.
+            "running": running,
+            "running_detector": self._detector,
+            "running_model_id": self._model_id,
+            "loaded": self.loaded,
+            "detection_off": self.loaded == "StubDetector" and self._detector != "stub",
+            "cameras_at_start": self.cameras_at_start,
+            # The administrator's choice, when there is one; else the
+            # install's own setting (``profile`` / ``implicit``) is in effect.
+            "managed": self.managed,
+            # True when the same profile would pick another model for the
+            # cameras analysed now. Applied by a restart, never on its own.
+            "restart_would_switch": bool(running and d["selected"] and d["selected"] != running),
+        })
+        return d
+
+
 def describe(env: Mapping[str, str], exists=os.path.exists, soc: str | None = None,
              cameras: int | None = None, digest=None) -> dict:
     """The catalogue as this box sees it, as plain data: what a settings
@@ -560,5 +735,10 @@ def describe(env: Mapping[str, str], exists=os.path.exists, soc: str | None = No
         "profile": profile or "manual", "implicit": implicit,
         "selected": chosen.id if chosen else None,
         "profiles": {name: list(ids) for name, ids in PROFILES[hardware].items()},
+        # What each profile would run on this box, for this many cameras.
+        "would_run": {
+            name: resolve(dict(env, DETECT_PROFILE=name), exists, soc, cameras, digest, say=False).id
+            for name in PROFILE_NAMES
+        },
         "entries": entries,
     }
