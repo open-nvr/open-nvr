@@ -471,7 +471,8 @@ python mavlink_bridge.py --config config.yml
 
 **A guard says yes, and a drone goes to where the alert is.** A workflow
 asks a person; on yes the app arms the drone, flies it to the point
-surveyed for that camera, holds it there and brings it home. It sends the
+surveyed for that camera, holds it there and brings it home. ArduPilot
+multicopters only. It sends the
 autopilot goals only (mode, arm, take off, go to a point, return) and
 stops sending when a pilot takes over. **Flown on ArduPilot's simulator
 only; never on a real drone.**
@@ -482,7 +483,7 @@ only; never on a real drone.**
 | Adapters | (none) |
 | Difficulty | ⭐⭐⭐ advanced |
 | Best for learning | An action that moves something in the world, behind a person's yes; limits checked before every step |
-| Tests | 33 (no simulator needed); a scripted flight on ArduPilot SITL in `demo/` |
+| Tests | 38 (no simulator needed); a scripted flight on ArduPilot SITL in `demo/` |
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev

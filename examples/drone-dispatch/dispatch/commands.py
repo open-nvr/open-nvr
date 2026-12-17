@@ -3,9 +3,10 @@
 """The mission's commands as MAVLink messages.
 
 Everything this app can make a vehicle do is in this file, and it is
-short on purpose: change the flight mode, arm, disarm, take off, fly to
-a point, and switch one payload output. There is no velocity, attitude
-or motor command: the autopilot flies.
+short on purpose: change the flight mode, arm, disarm, take off and fly
+to a point. There is no velocity, attitude or motor command, and nothing
+that switches an output: the autopilot flies, and the drone carries
+nothing this app can let go of.
 """
 from __future__ import annotations
 
@@ -44,15 +45,3 @@ def encode(m: Any, cmd: Command, tel: Telemetry) -> list[Any]:
             0, 0, 0, 0, 0, 0, 0, 0)]
     return []
 
-
-def payload(m: Any, tel: Telemetry, output: dict[str, Any], release: bool) -> list[Any]:
-    """Switch the payload output: a servo (``{type: servo, channel, release_pwm,
-    hold_pwm}``) or a relay (``{type: relay, number}``)."""
-    sysid, comp = tel.system_id or 1, tel.component_id or 1
-    if output.get("type") == "relay":
-        return [m.command_long_encode(sysid, comp, mav.MAV_CMD_DO_SET_RELAY, 0,
-                                      int(output.get("number", 0)), 1 if release else 0,
-                                      0, 0, 0, 0, 0)]
-    pwm = output.get("release_pwm", 1900) if release else output.get("hold_pwm", 1100)
-    return [m.command_long_encode(sysid, comp, mav.MAV_CMD_DO_SET_SERVO, 0,
-                                  int(output.get("channel", 9)), int(pwm), 0, 0, 0, 0, 0)]

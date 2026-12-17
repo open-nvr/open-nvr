@@ -14,6 +14,5 @@ limits:
   max_range_m: 500
   on_scene_max_s: 120
 
-payload: { type: servo, channel: 9, release_pwm: 1900, hold_pwm: 1100 }
 
 log_path: demo/out/dispatch.jsonl

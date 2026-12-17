@@ -1,4 +1,4 @@
-# Drone Dispatch. One drone, and one surveyed point per fixed camera.
+# Drone Dispatch. One ArduPilot multicopter, and one surveyed point per fixed camera.
 
 vehicle:
   name: patrol-1
@@ -6,7 +6,8 @@ vehicle:
   # sends MAVLink to the box: udpin:0.0.0.0:14551. A simulator:
   # tcp:sitl:5762. A telemetry radio: /dev/ttyUSB0 with baud.
   connection: udpin:0.0.0.0:14551
-  # system_id: 1          # when several vehicles share the link
+  # system_id: 1          # required when several vehicles share the link:
+  #                       # without it a dispatch is refused
 
 # Where the drone is sent when that camera raises the alert. Survey
 # each point once (a phone's GPS over the spot is enough to start).
@@ -22,10 +23,7 @@ limits:
   rtl_battery_pct: 30     # the drone is sent home at this
   arrive_radius_m: 5
   on_scene_max_s: 300     # then home, unless recalled sooner
-
-# The output "Release the payload" switches. Leave out for none.
-# payload: { type: servo, channel: 9, release_pwm: 1900, hold_pwm: 1100 }
-# payload: { type: relay, number: 0 }
+  enroute_timeout_s: 300  # not at the point after this long on the way: home
 
 # dry_run: true           # decide and log every command, send none
 

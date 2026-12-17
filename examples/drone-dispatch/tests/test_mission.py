@@ -24,6 +24,7 @@ from dispatch.mission import (
     SetMode,
     Takeoff,
 )
+from dispatch.telemetry import Telemetry
 from tests.conftest import FAR, GATE, GUIDED, HOME, LOITER, POOL, RTL, feed, ready
 
 
@@ -124,8 +125,105 @@ def test_recall_in_flight_goes_home_and_before_takeoff_disarms(vehicle):
     assert mission.recall("asha", 1.0) is True
     assert mission.step(tel, 1.0) == [Disarm()]
     assert mission.phase == IDLE
-    assert mission.step(tel, 2.0) == []
+    assert mission.step(tel, 2.0) == []                     # asked a moment ago: not yet again
+    feed(tel, vehicle, 5.0, armed=False, mode=GUIDED)
+    assert mission.step(tel, 5.0) == []
     assert Mission().recall("asha", 0.0) is False           # nothing out: nothing to recall
+
+
+def test_a_cancel_that_crosses_the_arm_command_still_disarms(vehicle):
+    mission, tel = Mission(), ready(vehicle, mode=GUIDED)
+    mission.dispatch(tel, POOL, "asha", 0.0)
+    assert mission.step(tel, 0.5) == [Arm()]
+    assert mission.recall("asha", 0.7) is True               # the autopilot has not said "armed" yet
+    assert mission.step(tel, 1.0) == []
+    feed(tel, vehicle, 2.0, armed=True, mode=GUIDED)         # and now it has
+    assert mission.step(tel, 2.0) == [Disarm()] and mission.phase == IDLE
+    feed(tel, vehicle, 30.0, armed=True, mode=GUIDED)        # long after: someone else's arming is theirs
+    assert mission.step(tel, 30.0) == []
+
+
+def test_a_pilot_who_takes_over_on_the_way_home_is_left_alone(vehicle):
+    mission, tel = Mission(), ready(vehicle)
+    t = fly_to_scene(mission, tel, vehicle)
+    mission.recall("asha", t + 1)
+    assert mission.step(tel, t + 1) == [SetMode("RTL")]
+    assert mission.step(tel, t + 5) == [SetMode("RTL")]      # still as it was: asked again
+    feed(tel, vehicle, t + 6, armed=True, mode=RTL, at=POOL.at, rel=30)
+    assert mission.step(tel, t + 6) == [] and mission.phase == RETURNING
+    feed(tel, vehicle, t + 9, armed=True, mode=LOITER, at=POOL.at, rel=30)
+    assert mission.step(tel, t + 9) == [] and mission.phase == PILOT
+    assert "on the way home (LOITER)" in mission.reason
+    assert mission.step(tel, t + 20) == []                   # nothing more is sent
+    feed(tel, vehicle, t + 60, armed=False, mode=LOITER)
+    mission.step(tel, t + 60)
+    assert mission.phase == IDLE
+
+    mission, tel = Mission(), ready(vehicle)                 # the pilot's switch comes before RTL is taken up
+    t = fly_to_scene(mission, tel, vehicle)
+    mission.recall("asha", t + 1)
+    feed(tel, vehicle, t + 1, armed=True, mode=LOITER, at=POOL.at, rel=30)
+    assert mission.step(tel, t + 1) == [] and mission.phase == PILOT
+
+    mission, tel = Mission(), ready(vehicle)                 # back to GUIDED after RTL: also a person's choice
+    t = fly_to_scene(mission, tel, vehicle)
+    mission.recall("asha", t + 1)
+    feed(tel, vehicle, t + 2, armed=True, mode=RTL, at=POOL.at, rel=30)
+    mission.step(tel, t + 2)
+    feed(tel, vehicle, t + 4, armed=True, mode=GUIDED, at=POOL.at, rel=30)
+    assert mission.step(tel, t + 4) == [] and mission.phase == PILOT
+
+
+def test_a_drone_that_does_not_reach_its_point_or_loses_its_position_is_sent_home(vehicle):
+    mission, tel = Mission(limits=Limits(enroute_timeout_s=60)), ready(vehicle)
+    mission.dispatch(tel, POOL, "asha", 0.0)
+    feed(tel, vehicle, 1.0, armed=True, mode=GUIDED, rel=30)
+    mission.step(tel, 1.0)
+    assert mission.phase == ENROUTE
+    feed(tel, vehicle, 50.0, armed=True, mode=GUIDED, rel=30)
+    assert mission.step(tel, 50.0) == [Goto(POOL.lat, POOL.lon, 30.0)]
+    feed(tel, vehicle, 62.0, armed=True, mode=GUIDED, rel=30)
+    assert mission.step(tel, 62.0) == [SetMode("RTL")]
+    assert mission.phase == RETURNING and mission.reason == "did not reach Pool in time"
+
+    mission, tel = Mission(), ready(vehicle)
+    mission.dispatch(tel, POOL, "asha", 0.0)
+    feed(tel, vehicle, 1.0, armed=True, mode=GUIDED, rel=30)
+    mission.step(tel, 1.0)
+    for now in (5.0, 9.0, 13.0):                             # heartbeats only: the position has stopped
+        tel.update(vehicle.heartbeat(armed=True, mode=GUIDED), now)
+    assert mission.step(tel, 13.0) == [SetMode("RTL")]
+    assert mission.reason == "the drone stopped reporting its position"
+
+
+def test_refused_for_px4_no_battery_reading_a_stale_position_or_an_unnamed_vehicle_among_several(vehicle):
+    px4 = Telemetry()
+    px4.update(vehicle.heartbeat(autopilot=m.MAV_AUTOPILOT_PX4, mode=4 << 16), 0.0)
+    for msg in (vehicle.position(), vehicle.gps(), vehicle.battery()):
+        px4.update(msg, 0.0)
+    assert px4.mode == str(4 << 16)                          # never read through ArduPilot's table
+    with pytest.raises(Refused, match="does not run ArduPilot"):
+        Mission().dispatch(px4, POOL, "asha", 0.0)
+
+    tel = ready(vehicle)
+    tel.battery_pct = None
+    with pytest.raises(Refused, match="no battery level"):
+        Mission().dispatch(tel, POOL, "asha", 0.0)
+
+    tel = ready(vehicle)
+    tel.update(vehicle.heartbeat(), 20.0)                    # heard just now, position 20 s old
+    with pytest.raises(Refused, match="stopped reporting its position"):
+        Mission().dispatch(tel, POOL, "asha", 20.0)
+
+    tel, other = ready(vehicle), type(vehicle)(sysid=2)
+    tel.update(other.heartbeat(), 0.0)
+    assert tel.system_id == 1 and tel.others == {2}
+    with pytest.raises(Refused, match="set vehicle.system_id"):
+        Mission().dispatch(tel, POOL, "asha", 0.0)
+    named = Telemetry(system_id=1)                           # the config said which: two on the link is fine
+    feed(named, vehicle, 0.0, armed=False, mode=0)
+    named.update(other.heartbeat(), 0.0)
+    assert Mission().dispatch(named, POOL, "asha", 0.0) == "dispatched"
 
 
 def test_low_battery_sends_it_home(vehicle):

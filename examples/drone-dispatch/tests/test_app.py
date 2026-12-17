@@ -16,7 +16,6 @@ CONFIG = {
     "points": [{"camera": 3, "name": "Pool", "lat": POOL.lat, "lon": POOL.lon},
                {"camera": "cam4", "name": "Front Gate", "lat": 12.9716, "lon": 77.5960,
                 "alt_m": 15}],
-    "payload": {"type": "servo", "channel": 9, "release_pwm": 1900},
 }
 
 
@@ -48,10 +47,10 @@ def rig(vehicle, tmp_path):
     return app, link, clock, alerts, vehicle, tmp_path
 
 
-def test_only_dispatch_and_release_need_a_persons_yes():
+def test_only_dispatch_needs_a_persons_yes_and_nothing_switches_an_output():
     confirm = {a.name: a.confirm for a in MANIFEST.actions}
-    # Stopping must never wait for a confirmation.
-    assert confirm == {"dispatch": True, "recall": False, "hold": False, "release": True}
+    # Stopping must never wait for a confirmation. There is no action that lets go of a payload.
+    assert confirm == {"dispatch": True, "recall": False, "hold": False}
 
 
 def test_a_whole_dispatch_on_the_wire(rig):
@@ -83,9 +82,9 @@ def test_a_whole_dispatch_on_the_wire(rig):
     assert app.state_snapshot()["dispatch"]["phase"] == "on_scene"
     assert app.state_snapshot()["dispatch"]["distance_m"] == 0.0
 
-    assert app.on_action("release", {"_actor": "asha"})["ok"] is True
-    app.tick(link)
-    assert link.commands()[-1] == (m.MAV_CMD_DO_SET_SERVO, (9.0, 1900.0, 0.0))
+    with pytest.raises(KeyError):
+        app.on_action("release", {"_actor": "asha"})          # no such action: nothing is let go of
+    assert not [c for c, _ in link.commands() if c in (m.MAV_CMD_DO_SET_SERVO, m.MAV_CMD_DO_SET_RELAY)]
 
     assert app.on_action("recall", {"_actor": "asha"})["result"] == "recalled"
     app.tick(link)
@@ -95,7 +94,7 @@ def test_a_whole_dispatch_on_the_wire(rig):
     app.tick(link)
 
     assert [a.alert_type for a in alerts.fired] == [
-        "drone_arming", "drone_climbing", "drone_enroute", "drone_on_scene", "drone_on_scene",
+        "drone_arming", "drone_climbing", "drone_enroute", "drone_on_scene",
         "drone_returning", "drone_idle"]
     assert {a.camera_id for a in alerts.fired} == {"cam3"}
     (row,) = [json.loads(x) for x in (tmp_path / "dispatch.jsonl").read_text().splitlines()]
@@ -123,7 +122,6 @@ def test_what_cannot_be_done_says_why(rig):
     app, link, clock, *_ = rig
     out = app.on_action("dispatch", {"camera": "12"})
     assert out["ok"] is False and "Pool (cam3)" in out["error"]
-    assert app.on_action("release", {})["error"].startswith("The payload is released only")
     assert app.on_action("hold", {})["ok"] is False
     assert app.on_action("recall", {})["result"] == "nothing to recall"
     clock.t = 60.0                                           # the drone went quiet
@@ -155,7 +153,8 @@ def test_dry_run_decides_everything_and_sends_nothing(vehicle):
     ({"limits": {"cruise_alt_m": 500}}, "cruise_alt_m is between"),
     ({"limits": {"speed": 9}}, "not a limit"),
     ({"limits": {"min_battery_pct": 30, "rtl_battery_pct": 40}}, "must be below"),
-    ({"payload": {"type": "winch"}}, "servo or relay"),
+    ({"payload": {"type": "servo", "channel": 9}}, "switches no output"),
+    ({"limits": {"enroute_timeout_s": 5}}, "enroute_timeout_s is between"),
 ])
 def test_a_config_that_cannot_fly_is_refused(change, words):
     with pytest.raises(ValueError, match=words):

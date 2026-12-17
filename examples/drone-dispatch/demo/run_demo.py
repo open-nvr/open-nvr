@@ -4,7 +4,7 @@
 
 Plays the two people around the app: the guard who says yes (the
 ``dispatch`` action a workflow calls after Ask a person) and, later, the
-one who releases the payload and brings the drone home. Everything in
+one who brings the drone home. Everything in
 between is the app itself, on a real MAVLink link to ArduPilot's
 simulator (demo/compose.yml). No OpenNVR stack is needed.
 
@@ -94,8 +94,7 @@ def main() -> int:
             wait("on its way again", lambda: phase() == "enroute", 30)
             wait("on scene at the second point", lambda: phase() == "on_scene", 180)
         else:
-            print("3. On scene: release the payload")
-            print("    ", app.on_action("release", {"_actor": "guard (demo)"}))
+            print("3. On scene")
 
         print(f"4. Staying {args.stay:.0f} s, then home")
         time.sleep(args.stay)

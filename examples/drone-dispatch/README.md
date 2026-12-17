@@ -8,7 +8,7 @@ for that camera, holds it there, and brings it home.
 ```
 fixed camera ──alert──► workflow: "Send the drone?" ──yes──► dispatch {camera}
                                                                   │
-            drone (PX4 / ArduPilot) ◄──── MAVLink goals ──────────┘
+            drone (ArduPilot)       ◄──── MAVLink goals ──────────┘
                      │
                      └── position ──► MAVLink bridge ──► track, geotagged findings, mission report
 ```
@@ -16,23 +16,26 @@ fixed camera ──alert──► workflow: "Send the drone?" ──yes──►
 **Status: simulator demo.** It has flown ArduPilot's simulator only. It
 has not flown a real drone, and it is not in the catalog.
 
+**ArduPilot multicopters only.** The flight modes it asks for are
+ArduPilot's. A PX4 vehicle is refused: PX4 reads the same mode numbers
+as different modes.
+
 ## What it does, and what it never does
 
 | It does | It never does |
 |---|---|
-| Change the flight mode, arm, take off, fly to a point, return, switch one payload output | Send velocity, attitude or motor commands: the autopilot flies |
+| Change the flight mode, arm, take off, fly to a point, return | Send velocity, attitude or motor commands, or switch any output: the autopilot flies, and nothing is dropped |
 | Start a flight after a person's yes (`dispatch` is `confirm=True`) | Start a flight on an alert or an AI result alone |
-| Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, or when a step does not happen in time | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch |
-| Refuse a dispatch with no contact, no GPS fix, a low battery, or a point beyond `max_range_m` from home | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle |
+| Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, when the point is not reached within `enroute_timeout_s`, when a step does not happen in time, or when the position stops arriving | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch, on the way home too |
+| Refuse a dispatch with no contact, no GPS fix, no recent position, no battery reading or a low one, a point beyond `max_range_m` from home, an autopilot that is not ArduPilot, or several vehicles on the link and no `system_id` | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle |
 
 ## Actions
 
 | Action | Needs a yes | What it does |
 |---|---|---|
 | `dispatch {camera}` | yes | To that camera's point. A drone already out is sent on to the new point. `camera` is an id (`3`, `cam3`) or the camera's name. |
-| `recall` | no | Home, now. Before take-off it disarms instead. |
+| `recall` | no | Home, now. Before take-off it disarms instead, and keeps asking for 10 seconds in case the arm command was already on its way. |
 | `hold` | no | Stops where it is and waits, until recalled or its time is up. |
-| `release` | yes | Switches the payload output. Only on scene or held. |
 
 Stopping never waits for a confirmation.
 
@@ -42,7 +45,7 @@ Needs Docker and `uv`. No OpenNVR stack.
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev
-uv run pytest -q                                   # 33 tests, no simulator needed
+uv run pytest -q                                   # 38 tests, no simulator needed
 docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
 uv run python demo/run_demo.py                     # one dispatch, start to landed
 uv run python demo/run_demo.py --scenario retarget # a second alert while it is out
@@ -79,11 +82,16 @@ out (the retarget path), so the app follows a subject who moves.
 - A screen of its own (map, live drone view, buttons): the actions are in
   the catalog and in workflows only.
 - Pixel-to-ground location and following a moving subject.
-- Light and loudspeaker control; more than one drone; PX4 testing.
-- Any check of local flight rules. Flying beyond line of sight and
-  releasing a payload need permission in most places.
+- Releasing a payload. An earlier draft switched a servo or a relay on
+  scene; it was taken out because it had no height rule and never read
+  back whether the output moved.
+- Light and loudspeaker control; more than one drone; PX4.
+- MAVLink signing: anyone who can reach the vehicle's link can command
+  it, with or without this app. Keep the link on a network you trust.
+- Any check of local flight rules. Flying beyond line of sight needs
+  permission in most places.
 
 | | |
 |---|---|
 | Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py` |
-| Tests | 33: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
+| Tests | 38: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |

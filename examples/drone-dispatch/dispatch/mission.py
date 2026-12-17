@@ -16,12 +16,16 @@ What ends a dispatch early, always toward home:
 * **recall** by a person, at any moment;
 * the **battery** falling to ``rtl_battery_pct``;
 * the time on scene reaching ``on_scene_max_s``;
-* a step not happening in its time (cannot arm, does not climb).
+* a step not happening in its time (cannot arm, does not climb, does
+  not reach the point within ``enroute_timeout_s``);
+* the position no longer arriving, though the heartbeat is.
 
 **A pilot outranks the app.** When the flight mode changes to anything
 the app did not ask for (a pilot's switch, a ground station, a
 failsafe), the app stops sending and only watches until the vehicle is
-disarmed. It never fights for the vehicle.
+disarmed. It never fights for the vehicle. That holds on the way home
+too: once the app has asked for the return, any mode that is neither the
+one it was steering in nor one of the autopilot's ways home is a pilot's.
 """
 from __future__ import annotations
 
@@ -37,6 +41,9 @@ AIRBORNE = (CLIMBING, ENROUTE, ON_SCENE, HOLDING)
 #: The autopilot's own ways home: seeing one means "returning", whoever chose it.
 HOMEWARD_MODES = ("RTL", "SMART_RTL", "LAND", "AUTO_RTL")
 GUIDED = "GUIDED"
+#: After a dispatch is cancelled before take-off, how long a late "armed"
+#: is still answered with a disarm: the arm command may already be on its way.
+CANCEL_WATCH_S = 10.0
 
 
 class Refused(ValueError):
@@ -84,6 +91,8 @@ class Limits:
     rtl_battery_pct: int = 30         # at it the drone is sent home
     arrive_radius_m: float = 5.0      # this close to the point counts as there
     on_scene_max_s: float = 300.0     # then home, unless recalled sooner
+    enroute_timeout_s: float = 300.0  # not at the point after this long on the way: home
+    position_timeout_s: float = 10.0  # no position for this long while steering: home
     arm_timeout_s: float = 90.0       # pre-arm checks take a while after power-on
     climb_timeout_s: float = 60.0
     link_timeout_s: float = 5.0       # no message for this long: the link is down
@@ -102,7 +111,8 @@ class Mission:
     phase_at: float = 0.0
     events: list[tuple[float, str, str]] = field(default_factory=list)   # (t, phase, note)
     _sent_at: float = -1e9
-    _cancel: bool = False                              # a dispatch cancelled before take-off
+    _cancel_until: float | None = None                 # a dispatch cancelled before take-off: disarm until then
+    _homeward_seen: bool = False                       # the autopilot has taken up the return
     _hold_at: tuple[float, float, float] | None = None  # lat, lon, height of a hold
 
     # ── what a person asks for ────────────────────────────────────
@@ -114,11 +124,22 @@ class Mission:
             raise Refused(f"the drone is busy ({self.phase})")
         if not tel.fresh(now, lim.link_timeout_s):
             raise Refused("no contact with the drone")
+        if not tel.is_ardupilot:
+            raise Refused("the vehicle on this link does not run ArduPilot, the only autopilot "
+                          "this app can command")
         if not tel.is_multicopter:
             raise Refused("the vehicle on this link is not a multicopter")
+        if tel.adopted and tel.others:
+            raise Refused("several vehicles are on this link; set vehicle.system_id to say "
+                          "which one this app commands")
         if tel.fix < 3 or tel.at is None:
             raise Refused("the drone has no GPS fix")
-        if tel.battery_pct is not None and tel.battery_pct < lim.min_battery_pct:
+        if not tel.position_fresh(now, lim.position_timeout_s):
+            raise Refused("the drone has stopped reporting its position")
+        if tel.battery_pct is None:
+            raise Refused("the drone reports no battery level, so it could not be called "
+                          "home on a low one")
+        if tel.battery_pct < lim.min_battery_pct:
             raise Refused(f"battery at {tel.battery_pct} %, {lim.min_battery_pct} % needed")
         home = self.home if self.phase != IDLE and self.home else tel.at
         far = distance_m(home, point.at)
@@ -137,6 +158,7 @@ class Mission:
             self._enter(ENROUTE, now, f"retargeted to {point.name} by {by}")
             return "retargeted"
         self.target, self.by, self.reason = point, by, ""
+        self._cancel_until = None
         self.home, self.started_at, self.events = tel.at, now, []
         self._enter(ARMING, now, f"dispatch to {point.name} approved by {by}")
         return "dispatched"
@@ -146,7 +168,7 @@ class Mission:
         if self.phase == ARMING:
             self.reason = f"cancelled by {by}"
             self._enter(IDLE, now, self.reason)
-            self._cancel = True
+            self._cancel_until = now + CANCEL_WATCH_S
             return True
         if self.phase in AIRBORNE:
             self._head_home(now, f"recalled by {by}")   # the next step sends it
@@ -166,11 +188,14 @@ class Mission:
     def step(self, tel: Telemetry, now: float) -> list[Command]:
         """The commands to send now. Called a few times a second."""
         lim = self.limits
-        if self._cancel:
-            self._cancel = False
-            return [Disarm()] if tel.armed else []
         if self.phase == IDLE:
-            return []
+            if self._cancel_until is None:
+                return []
+            if now > self._cancel_until:
+                self._cancel_until = None
+                return []
+            # The arm command may have been on its way when the person cancelled.
+            return self._resend(now, [Disarm()]) if tel.armed else []
 
         if self.phase == PILOT:
             if not tel.armed:
@@ -181,8 +206,14 @@ class Mission:
                 self._enter(IDLE, now, "landed")
                 return []
             if tel.mode in HOMEWARD_MODES:
+                self._homeward_seen = True
                 return []
-            return self._resend(now, [SetMode("RTL")])
+            if tel.mode == GUIDED and not self._homeward_seen:
+                return self._resend(now, [SetMode("RTL")])     # not taken up yet: asked again
+            # Neither the mode it was steering in nor a way home: a person chose it.
+            self.reason = f"a pilot took over on the way home ({tel.mode})"
+            self._enter(PILOT, now, self.reason)
+            return []
 
         if not tel.fresh(now, lim.link_timeout_s):
             return []                       # nothing can be sent; the autopilot's failsafe acts
@@ -206,6 +237,7 @@ class Mission:
             return []
         if tel.mode in HOMEWARD_MODES:
             self.reason = self.reason or f"the autopilot went to {tel.mode}"
+            self._homeward_seen = True
             self._enter(RETURNING, now, self.reason)
             return []
         if tel.mode != GUIDED:
@@ -214,6 +246,8 @@ class Mission:
             return []
         if tel.battery_pct is not None and tel.battery_pct <= lim.rtl_battery_pct:
             return self._go_home(now, f"battery at {tel.battery_pct} %")
+        if not tel.position_fresh(now, lim.position_timeout_s):
+            return self._go_home(now, "the drone stopped reporting its position")
 
         alt = (self.target.alt_m if self.target and self.target.alt_m else lim.cruise_alt_m)
         if self.phase == CLIMBING:
@@ -228,6 +262,8 @@ class Mission:
         if self.phase == ENROUTE:
             if tel.at is not None and distance_m(tel.at, self.target.at) <= lim.arrive_radius_m:
                 self._enter(ON_SCENE, now, f"over {self.target.name}")
+            elif now - self.phase_at > lim.enroute_timeout_s:
+                return self._go_home(now, f"did not reach {self.target.name} in time")
             else:
                 return self._resend(now, [Goto(self.target.lat, self.target.lon, alt)])
         if self.phase in (ON_SCENE, HOLDING):
@@ -251,7 +287,7 @@ class Mission:
         self.events.append((now, phase, note))
 
     def _head_home(self, now: float, why: str) -> None:
-        self.reason = why
+        self.reason, self._homeward_seen = why, False
         self._enter(RETURNING, now, why)
 
     def _go_home(self, now: float, why: str) -> list[Command]:

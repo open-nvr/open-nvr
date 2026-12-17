@@ -48,9 +48,7 @@ from opennvr_app_sdk.config import load_yaml  # noqa: E402
 from dispatch import commands  # noqa: E402
 from dispatch.geo import Point, camera_handle, find_point  # noqa: E402
 from dispatch.mission import (  # noqa: E402
-    HOLDING,
     IDLE,
-    ON_SCENE,
     Limits,
     Mission,
     Refused,
@@ -76,17 +74,16 @@ MANIFEST = AppManifest(
     requires_tasks=[],
     params=[
         Param("vehicle", dict, default={},
-              description="{name, connection, system_id?, baud?}. connection as pymavlink "
-                          "names it, e.g. udpin:0.0.0.0:14551 or tcp:sitl:5762."),
+              description="{name, connection, system_id?, baud?}. An ArduPilot multicopter. "
+                          "connection as pymavlink names it, e.g. udpin:0.0.0.0:14551 or "
+                          "tcp:sitl:5762. system_id is needed when the link carries "
+                          "more than one vehicle."),
         Param("points", list, default=[],
               description="One per fixed camera: {camera, name, lat, lon, alt_m?}: the "
                           "surveyed place the drone is sent when that camera alerts."),
         Param("limits", dict, default={},
               description="cruise_alt_m, max_range_m, min_battery_pct, rtl_battery_pct, "
-                          "arrive_radius_m, on_scene_max_s."),
-        Param("payload", dict, default={},
-              description="The output a release switches: {type: servo, channel, "
-                          "release_pwm, hold_pwm} or {type: relay, number}. Empty: none."),
+                          "arrive_radius_m, on_scene_max_s, enroute_timeout_s."),
         Param("dry_run", bool, default=False,
               description="Decide and log every command, send none."),
     ],
@@ -102,10 +99,6 @@ MANIFEST = AppManifest(
                description="Home, now. Works at any moment of a dispatch."),
         Action("hold", "Hold here",
                description="Stops where it is and waits, until recalled or its time is up."),
-        Action("release", "Release the payload",
-               description="Switches the payload output. Only while the drone is on "
-                           "scene or held.",
-               confirm=True),
     ],
     emits=[],
     camera_picker=False,
@@ -128,7 +121,6 @@ class AppConfig:
     vehicle: VehicleConfig
     points: list[Point] = field(default_factory=list)
     limits: Limits = field(default_factory=Limits)
-    payload: dict[str, Any] = field(default_factory=dict)
     dry_run: bool = False
     nats_url: str | None = None
     nats_token: str | None = None
@@ -177,7 +169,8 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
     lim, given = Limits(), raw.get("limits") or {}
     ranges = {"cruise_alt_m": (2, 120), "max_range_m": (10, 20_000),
               "min_battery_pct": (0, 100), "rtl_battery_pct": (0, 100),
-              "arrive_radius_m": (1, 100), "on_scene_max_s": (10, 3600)}
+              "arrive_radius_m": (1, 100), "on_scene_max_s": (10, 3600),
+              "enroute_timeout_s": (30, 3600)}
     for key in given:
         if key not in ranges:
             raise ValueError(f"config: limits.{key} is not a limit ({', '.join(ranges)})")
@@ -186,11 +179,10 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
     if lim.rtl_battery_pct >= lim.min_battery_pct:
         raise ValueError("config: limits.rtl_battery_pct must be below min_battery_pct")
 
-    payload = raw.get("payload") or {}
-    if payload and payload.get("type") not in ("servo", "relay"):
-        raise ValueError("config: payload.type is servo or relay")
+    if raw.get("payload"):
+        raise ValueError("config: 'payload' is not supported: this app switches no output")
     return AppConfig(
-        vehicle=vehicle, points=points, limits=lim, payload=dict(payload),
+        vehicle=vehicle, points=points, limits=lim,
         dry_run=bool(raw.get("dry_run", False)),
         nats_url=str(raw.get("nats_url") or "").strip() or None,
         nats_token=str(raw["nats_token"]) if raw.get("nats_token") else None,
@@ -224,7 +216,6 @@ class DroneDispatch(ContractApp):
         self.mission = Mission(limits=self.cfg.limits)
         self.sent: list[str] = []       # the last commands, as text, for /state
         self.history: list[dict[str, Any]] = []
-        self._release_asked = False
         self._told = 0                  # mission events already announced
         self._lock = threading.Lock()
         self._halt = threading.Event()
@@ -258,15 +249,6 @@ class DroneDispatch(ContractApp):
                 if not self.mission.hold(self.tel, by, now):
                     return {"ok": False, "error": "The drone is not on its way or on scene."}
                 return {"ok": True, "result": "holding", "phase": self.mission.phase}
-            if name == "release":
-                if not self.cfg.payload:
-                    return {"ok": False, "error": "No payload output is configured."}
-                if self.mission.phase not in (ON_SCENE, HOLDING):
-                    return {"ok": False, "error": "The payload is released only while the "
-                                                  "drone is on scene or held."}
-                self._release_asked = True
-                self.mission.events.append((now, self.mission.phase, f"payload released by {by}"))
-                return {"ok": True, "result": "released"}
         raise KeyError(name)
 
     # ── the link ──────────────────────────────────────────────────
@@ -279,10 +261,6 @@ class DroneDispatch(ContractApp):
             cmds = self.mission.step(self.tel, now)
             messages = [(type(c).__name__, msg) for c in cmds
                         for msg in commands.encode(link.mav, c, self.tel)]
-            if self._release_asked:
-                self._release_asked = False
-                messages += [("Release", msg) for msg in
-                             commands.payload(link.mav, self.tel, self.cfg.payload, True)]
             for c in cmds:
                 self.sent = [*self.sent[-19:], f"{c}"]
             news, self._told = self.mission.events[self._told:], len(self.mission.events)

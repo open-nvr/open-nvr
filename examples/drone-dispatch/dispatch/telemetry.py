@@ -28,8 +28,11 @@ _NOT_A_VEHICLE = {getattr(mav, f"MAV_TYPE_{n}") for n in (
 @dataclass
 class Telemetry:
     system_id: int | None = None        # fixed by config, or the first autopilot heard
+    adopted: bool = False               # True when it was the first heard, not the config's
+    others: set = field(default_factory=set)    # other vehicles heard on the same link
     component_id: int = 1
     mav_type: int | None = None
+    autopilot: int | None = None        # MAV_AUTOPILOT of the vehicle
     armed: bool = False
     mode: str = ""
     lat: float | None = None
@@ -52,8 +55,19 @@ class Telemetry:
     def at(self) -> tuple[float, float] | None:
         return None if self.lat is None or self.lon is None else (self.lat, self.lon)
 
+    @property
+    def is_ardupilot(self) -> bool:
+        """The flight mode names and numbers this app uses are ArduPilot's.
+        PX4 packs its modes differently and reads the same numbers as
+        other modes, so it is refused, never guessed at."""
+        return self.autopilot == mav.MAV_AUTOPILOT_ARDUPILOTMEGA
+
     def fresh(self, now: float, within_s: float) -> bool:
         return self.heard_at is not None and now - self.heard_at <= within_s
+
+    def position_fresh(self, now: float, within_s: float) -> bool:
+        """A heartbeat can keep coming after the position has stopped."""
+        return self.at is not None and self.position_at is not None and now - self.position_at <= within_s
 
     def mode_number(self, name: str) -> int | None:
         """The autopilot's number for a flight mode name, for this vehicle type."""
@@ -67,13 +81,14 @@ class Telemetry:
             if msg.type in _NOT_A_VEHICLE or msg.autopilot == mav.MAV_AUTOPILOT_INVALID:
                 return
             if self.system_id is None:
-                self.system_id = src
+                self.system_id, self.adopted = src, True
             if src != self.system_id:
+                self.others.add(src)
                 return
             self.component_id = msg.get_srcComponent() or 1
-            self.mav_type = msg.type
+            self.mav_type, self.autopilot = msg.type, msg.autopilot
             self.armed = bool(msg.base_mode & mav.MAV_MODE_FLAG_SAFETY_ARMED)
-            names = mavutil.mode_mapping_bynumber(msg.type) or {}
+            names = (mavutil.mode_mapping_bynumber(msg.type) or {}) if self.is_ardupilot else {}
             self.mode = names.get(msg.custom_mode, str(msg.custom_mode))
             self.heard_at = now
             return

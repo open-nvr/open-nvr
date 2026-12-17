@@ -9,12 +9,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **Drone Dispatch example** (`examples/drone-dispatch/`). After a person
-  says yes in a workflow, the app sends a PX4 or ArduPilot drone to the
+  says yes in a workflow, the app sends an ArduPilot multicopter to the
   point surveyed for the camera an alert came from, holds it there and
   brings it home; `recall` and `hold` need no yes. It sends the autopilot
-  goals only and stops sending when a pilot changes the mode. It refuses a
-  dispatch with no contact, no GPS fix, a low battery or a point out of
-  range. Flown on ArduPilot's simulator only (two scripted flights, start
+  goals only, switches no output, and stops sending when a pilot changes
+  the mode, on the way home too. It refuses a dispatch with no contact, no
+  GPS fix, no battery reading or a low one, a point out of range, or an
+  autopilot that is not ArduPilot, and comes home when the point is not
+  reached in time. Flown on ArduPilot's simulator only (two scripted flights, start
   to landed); it has not flown a real drone and is not in the App Catalog.
 
 - **Detector profiles check a compiled model's files before using it.** The
