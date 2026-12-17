@@ -455,12 +455,12 @@ provider together, so they cannot disagree:
 
 | `DETECT_PROFILE` | Qualcomm NPU image | CPU and other images |
 | --- | --- | --- |
-| `auto` | YOLOX-m 8-bit up to 12 cameras, YOLOX-s 8-bit beyond; YOLO26n when neither is installed | YOLO26n |
-| `accurate` | YOLOX-m 8-bit | YOLO26n |
+| `auto` | YOLOX-m 8-bit up to 12 cameras, YOLOX-s 8-bit beyond; YOLO26n when neither is installed | YOLOX-tiny; YOLO26n when it is not installed |
+| `accurate` | YOLOX-m 8-bit | YOLOX-tiny |
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
 | `manual` | the `DETECT_*` settings as written | the same |
-| *(empty)* | `auto`, unless a detector was chosen by hand (below) | `manual` |
+| *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
 **`auto` and the camera count.** When the detector starts it asks core how
 many cameras are analysed and takes the first model measured to hold that
@@ -561,11 +561,23 @@ fails the usual way and the health check reports it. While a profile is set
 it owns the confidence floor: a `DETECT_CONF` left in `.env` is ignored with
 a warning, because a floor tuned for one family is wrong for another. The
 metrics label becomes the catalogue id (`yolox-m-qcs8275-w8a8`) unless
-`DETECT_MODEL_ID` is set. On CPU no Apache-2.0 model has yet beaten YOLO26n
-at its cost on our labels, so `auto` and `accurate` stay on it there; `fast`
-there needs `yolox_tiny.onnx` in the weights volume (download below), and
-says so in the log when it is missing. The
+`DETECT_MODEL_ID` is set. The
 catalogue is `detect_pipeline/profiles.py`.
+
+**The CPU default is YOLOX-tiny.** A CPU image with `DETECT_PROFILE` empty
+and the stock detector settings runs `auto`, which there is YOLOX-tiny at a
+floor of 0.5: Apache-2.0 weights that found as much as YOLO26n for about the
+same time (table below). The CPU and Intel images carry the file at
+`/app/models/yolox_tiny.onnx` (fetched from the Megvii release when the
+image is built and checked against its checksum), so nothing is downloaded
+on the box. An install that updates its image changes detector at the next
+start, and the log says so. Where the file is missing or is another file (a
+source install, an older image), `auto` keeps YOLO26n and every hand setting
+and logs why. `DETECT_PROFILE=classic` runs YOLO26n as before;
+`DETECT_PROFILE=manual` keeps the `DETECT_*` values as written. `accurate`
+and `fast` are the same model on a CPU: no other has been measured there.
+The Intel image has no default profile, because YOLOX-tiny has not been run
+through OpenVINO yet: it keeps YOLO26n unless a profile is set.
 
 **CPU, measured 2026-12-17.** The same label set as the Qualcomm table in
 `models/README.md` (445 people, 125 vehicles, 125 frames, through this
@@ -575,12 +587,17 @@ code in the CPU image, under Docker on an Apple M1 Pro with 4 threads:
 | Model | People found | Vehicles found | False alarms | Per crop, default engine | Per crop, `ort` |
 | --- | --- | --- | --- | --- | --- |
 | YOLO26n at 0.4 (AGPL-3.0) | 64 % | 58 % | 7 | 138–141 ms | 152–157 ms |
+| **YOLOX-tiny at 0.5 (Apache-2.0), the default** | 65 % | 59 % | 7 | 177–182 ms | not run |
 | YOLOX-tiny at 0.6 (Apache-2.0) | 59 % | 52 % | 1 | 179–184 ms | 156–164 ms |
 | YOLOX-s at 0.6 (Apache-2.0) | 72 % | 54 % | 2 | 692–710 ms | 605–621 ms |
 
-The two engines gave identical detections. So on a CPU, YOLOX-tiny is the
-licence-free choice, not the quick one: it finds about 5 points less than
-YOLO26n and costs the same or more. YOLOX-s finds more people and fewer
+The two engines gave identical detections. YOLOX-tiny scores lower than
+the larger YOLOX models, so their floor of 0.6 costs it 6 to 7 points; at
+0.5 it finds what YOLO26n finds, with as many false alarms, for the same
+time or a little more. It is the licence-free equal on a CPU, not a quicker
+model. The false-alarm counts are small numbers and move from run to run
+with the floor (a separate run at 0.45 scored 69 % / 61 % with 5), so they
+show no difference between the two models. YOLOX-s finds more people and fewer
 vehicles for four to five times the time. With 2 threads a crop took
 262 ms (YOLO26n) and 341 ms (YOLOX-tiny) on the default engine, 278 and
 298 ms on `ort`. The times are for that host only
@@ -593,8 +610,9 @@ implemented behind `DETECT_DETECTOR=yolox` for the official ONNX exports:
 BGR input in the raw 0–255 range, an undecoded `(1, N, 85)` head (grid
 offsets and log sizes per stride), objectness × class score, per-class NMS.
 Unlike the DETR family the export loads in cv2.dnn, so it runs on the
-default backend, and on `ort` with OpenVINO or QNN. Off by default; weights
-are never vendored:
+default backend, and on `ort` with OpenVINO or QNN. On a CPU image it is
+the default through the `auto` profile (above). By hand, with a file of
+your own:
 
 ```bash
 curl -LO https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
@@ -603,7 +621,7 @@ echo "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7  yolox_ti
 DETECT_DETECTOR=yolox
 DETECT_ONNX_MODEL=/app/model_weights/yolox_tiny.onnx    # mount it into the volume
 DETECT_ONNX_INPUT=416                                   # tiny/nano 416; s and up 640
-DETECT_CONF=0.6                                         # see below
+DETECT_CONF=0.5                                         # tiny; 0.6 for s and m, see below
 ```
 
 Two things differ from the default detector and both matter:
@@ -614,8 +632,11 @@ Two things differ from the default detector and both matter:
   YOLOX-tiny at 0.6 matched YOLO26n at 0.4 on people and vehicles. At 0.5
   it reported 16 % more people boxes than YOLO26n and at 0.3 65 % more, with
   the share the larger reference confirmed falling from 83 % (at 0.6) to
-  75 % and 60 %. `DETECT_CONF` left empty resolves to 0.6 for this detector;
-  a `.env` that still says 0.4 gets a warning in the log.
+  75 % and 60 %. Against hand labels (the CPU table above) YOLOX-tiny at
+  0.6 found 6 to 7 points less than YOLO26n and at 0.5 the same, with as
+  many false alarms, so the catalogue runs tiny at 0.5 and YOLOX-s and
+  YOLOX-m at 0.6. By hand, `DETECT_CONF` left empty resolves to 0.6 for
+  this detector; a `.env` that still says 0.4 gets a warning in the log.
 - **The input square is the variant's own.** The stock exports are fixed
   shape. On `ort` a wrong `DETECT_ONNX_INPUT` is corrected with a warning;
   cv2.dnn will run a 416 model at 640 without complaint, slower and outside
@@ -626,8 +647,7 @@ crop on CPU (ONNX Runtime, 4 threads: 37 ms against 39 ms on an Apple M1
 Pro, 85 ms against 85 ms on a Qualcomm QCS8275) and 4.4 ms against 7.4 ms on
 the QCS8275's Hexagon NPU through QNN, sharing the NPU with a live stack. It
 opened about 13 % more visits on the same clips, all of the excess seen on
-one or two frames. Not measured: Intel hardware, and accuracy against hand
-labels. YOLOX-s costs about three times YOLOX-tiny on CPU for no gain on
+one or two frames. Not measured: Intel hardware. YOLOX-s costs about three times YOLOX-tiny on CPU for no gain on
 that footage.
 
 **YOLOX on the Qualcomm NPU.** `models/` holds YOLOX-m and YOLOX-s

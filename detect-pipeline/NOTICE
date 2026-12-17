@@ -35,6 +35,12 @@ models were quantised to 8 bits and compiled for the Qualcomm QCS8275 with
 Qualcomm AI Hub. models/README.md records each step. These
 files are not part of the container image.
 
+The CPU and Intel container images contain yolox_tiny.onnx at /app/models:
+the COCO-trained YOLOX-tiny weights of the same release (0.1.1rc0, Apache
+License 2.0, Copyright (c) 2021-2022 Megvii Inc.), unmodified, fetched when
+the image is built and checked against SHA-256 427cc366…0b0f7. That
+project's licence text is beside it as /app/models/LICENSE-YOLOX.
+
 ------------------------------------------------------------------------
 MIT License (Frigate)
 

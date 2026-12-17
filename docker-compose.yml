@@ -399,8 +399,9 @@ services:
       # One setting for the whole detector choice: auto | accurate | fast |
       # classic. Picks a measured model for this hardware and sets its file,
       # input size and confidence floor together; auto also goes by the
-      # number of cameras analysed. Empty = the hand-set DETECT_* values
-      # below (manual), except on a Qualcomm image, where it is auto.
+      # number of cameras analysed. Empty = auto on the CPU and Qualcomm
+      # images (CPU: YOLOX-tiny, which the image carries) unless a detector
+      # was chosen by hand below; on the Intel image, the DETECT_* values.
       # See detect-pipeline/README.md.
       - DETECT_PROFILE=${DETECT_PROFILE:-}
       # Where a profile looks for its model files (the weights volume).
