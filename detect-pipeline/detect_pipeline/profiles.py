@@ -102,6 +102,10 @@ class Measured:
 
 
 QCS8275_NPU = "Ventuno Q (QCS8275 NPU, shared with a running stack)"
+# The CPU image under Docker on an Apple M1 Pro. A CPU time holds for that
+# host only; it is here to compare entries timed the same way, not as a
+# promise for another machine.
+M1_DOCKER_CPU = "Apple M1 Pro, 4 threads, CPU image in Docker"
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,16 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             summary="YOLOX-tiny",
             licence="Apache-2.0 (Megvii)",
             family="yolox", file="yolox_tiny.onnx", input=416, conf=0.6,
+            # Scored 2026-12-17 through the product's own detector path, on
+            # the default engine and on ONNX Runtime (identical detections).
+            # On the same run YOLO26n found 64 % / 58 % at 138 to 157 ms a
+            # crop: this model finds less and is not faster on a CPU. It is
+            # the Apache-2.0 choice there, not the quick one.
+            measured=Measured(59, 52, 1, (156.0, 184.0), M1_DOCKER_CPU),
+            # The Megvii release file (YOLOX 0.1.1rc0).
+            checksums=(
+                ("yolox_tiny.onnx", "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"),
+            ),
         ),
         CatalogueEntry(
             id="yolox-m-qcs8275-w8a8",
