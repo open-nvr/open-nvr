@@ -275,3 +275,88 @@ def test_unreachable_floor_keeps_minimum_recent_footage(db, tmp_path, monkeypatc
         .count()
     )
     assert active == 1, "disk_purge_exhausted is raised once, not every pass"
+
+
+def test_a_reachable_floor_with_an_unreachable_target_keeps_recent_footage(db, tmp_path, monkeypatch):  # noqa: F811
+    """4.0 GB free and 1.1 GB of recordings, floor 5 GB, target 6.25 GB: the
+    floor could be reached, the target the purge deletes towards could not.
+    Without the minimum the purge takes every recording and still fails."""
+    from models import Recording
+
+    S = _svc().RetentionService
+    now = datetime.now(UTC)
+    files = []
+    for i, age in enumerate([180, 170, 160, 150, 140, 130, 120, 110, 20, 10, 5]):
+        f = tmp_path / "cam-1" / f"{i}.mp4"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 10)
+        files.append(f)
+        db.add(Recording(filename=f.name, file_path=f"cam-1/{i}.mp4", file_size=0.1 * 1024 ** 3,
+                         start_time=now - timedelta(minutes=age), camera_id=1))
+    db.commit()
+    monkeypatch.setattr(S, "_set_purge_exhausted", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(S, "_get_disk_free_space_gb",
+                        staticmethod(lambda _p: 4.0 + 0.1 * sum(not f.exists() for f in files)))
+
+    stats = S._cleanup_by_space(db, tmp_path, min_free_space_gb=5.0, protect_flagged=True,
+                                min_retained_minutes=30)
+    assert stats["deleted_records"] == 8 and stats["exhausted"] is True
+    assert stats["unreachable"] is False, "the FLOOR was reachable; the name keeps its meaning"
+    assert [f.exists() for f in files] == [False] * 8 + [True] * 3
+
+
+def test_the_kept_minimum_is_a_rolling_window(db, tmp_path, monkeypatch):  # noqa: F811
+    """While the target stays out of reach each pass deletes what has aged
+    past the kept minutes: the site holds about that much footage."""
+    from models import Recording
+
+    S = _svc().RetentionService
+    now = datetime.now(UTC)
+    for name, age in (("a.mp4", 29), ("b.mp4", 5)):
+        f = tmp_path / "cam-1" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 10)
+        db.add(Recording(filename=name, file_path=f"cam-1/{name}", file_size=10,
+                         start_time=now - timedelta(minutes=age), camera_id=1))
+    db.commit()
+    monkeypatch.setattr(S, "_set_purge_exhausted", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(S, "_get_disk_free_space_gb", staticmethod(lambda _p: 1.0))
+    kw = {"min_free_space_gb": 10.0, "protect_flagged": True, "min_retained_minutes": 30}
+
+    assert S._cleanup_by_space(db, tmp_path, **kw)["deleted_records"] == 0
+    for r in db.query(Recording).all():           # five minutes pass
+        r.start_time = r.start_time - timedelta(minutes=5)
+    db.commit()
+    assert S._cleanup_by_space(db, tmp_path, **kw)["deleted_records"] == 1
+    assert [r.filename for r in db.query(Recording).all()] == ["b.mp4"]
+
+
+def test_protected_rows_at_the_old_end_do_not_end_the_purge(db, tmp_path, monkeypatch):  # noqa: F811
+    """With a size kept per camera, a camera whose kept footage is all old
+    fills the first batch with protected rows. The purge must go on to the
+    other cameras' deletable rows behind them."""
+    from models import Recording
+
+    S = _svc().RetentionService
+    monkeypatch.setattr(S, "DELETE_BATCH_SIZE", 3)
+    now = datetime.now(UTC)
+
+    def add(cam, name, age_min):
+        f = tmp_path / f"cam-{cam}" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 10)
+        db.add(Recording(filename=name, file_path=f"cam-{cam}/{name}", file_size=0.1 * 1024 ** 3,
+                         start_time=now - timedelta(minutes=age_min), camera_id=cam))
+        return f
+
+    idle = [add(1, f"{i}.mp4", 600 - i) for i in range(3)]        # 0.3 GB, all kept
+    busy = [add(2, f"{i}.mp4", 300 - i) for i in range(6)]        # 0.6 GB, newest 0.3 kept
+    db.commit()
+    monkeypatch.setattr(S, "_set_purge_exhausted", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(S, "_get_disk_free_space_gb", staticmethod(lambda _p: 1.0))
+
+    stats = S._cleanup_by_space(db, tmp_path, min_free_space_gb=10.0, protect_flagged=True,
+                                min_retained_minutes=0, min_retained_gb_per_camera=0.25)
+    assert all(f.exists() for f in idle)
+    assert [f.exists() for f in busy] == [False] * 3 + [True] * 3
+    assert stats["deleted_records"] == 3

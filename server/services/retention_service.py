@@ -25,7 +25,7 @@ MediaMTX never deletes recordings (recordDeleteAfter: 0s).
 import json
 import shutil
 import threading
-from collections.abc import Iterable
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -71,42 +71,54 @@ ROTATION_EVENT = "disk_rotation"
 #: Never delete it for space. Two segment lengths, at least two minutes.
 UNINDEXED_PURGE_SAFETY_SEGMENTS = 2
 UNINDEXED_PURGE_MIN_SAFETY_SECONDS = 120
-#: When the free-space floor is unreachable (the space is taken by other data
-#: on the volume), deleting cannot help. Keep at least this much recent
-#: footage per camera instead of wiping the archive to zero on every pass.
+#: When deleting every recording would still not reach the purge's target
+#: (the space is taken by other data on the volume), the purge would run to
+#: zero and still fail. Keep at least this much recent footage per camera
+#: instead of wiping the archive on every pass.
 DEFAULT_MIN_RETAINED_MINUTES = 30
 DEFAULT_MIN_RETAINED_GB_PER_CAMERA = 0.0
 
-# Thread-safe, process-local record of which cameras had footage removed by a
-# disk-pressure purge. The watchdog reads it so it does not open a
-# recording_stalled alarm for a gap the purge created (#1280).
+# Thread-safe, process-local record, per camera, of the newest footage a
+# disk-pressure purge has removed. The watchdog reads it so it does not open
+# a recording_stalled alarm for a gap the purge created (#1280). The TIME OF
+# THE FOOTAGE is kept, not the time of the purge: rotation deletes old clips
+# of every camera on every pass, and that says nothing about whether a
+# camera is recording now. Only a purge that reached footage newer than the
+# stall threshold can have removed the evidence the watchdog judges on.
 _purge_activity_lock = threading.Lock()
-_last_purge_by_camera: dict[int, datetime] = {}
+_newest_purged_by_camera: dict[int, datetime] = {}
 
 
-def note_purge_activity(camera_ids: Iterable[int], when: datetime | None = None) -> None:
-    """Remember that a purge just removed recordings for these cameras."""
-    stamp = when or datetime.now(UTC)
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=UTC)
+def note_purge_activity(footage: Mapping[int, datetime | None]) -> None:
+    """Remember the newest footage a purge removed, per camera.
+
+    ``footage`` maps camera id to the start time of a removed clip (for an
+    unindexed file, its mtime). Older than what is already held: ignored."""
     with _purge_activity_lock:
-        for camera_id in camera_ids:
+        for camera_id, at in footage.items():
+            if at is None:
+                continue
             try:
-                _last_purge_by_camera[int(camera_id)] = stamp
+                cid = int(camera_id)
             except (TypeError, ValueError):
                 continue
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=UTC)
+            held = _newest_purged_by_camera.get(cid)
+            if held is None or at > held:
+                _newest_purged_by_camera[cid] = at
 
 
-def last_purge_at(camera_id: int) -> datetime | None:
-    """When a disk-pressure purge last removed footage for this camera."""
+def newest_purged_footage_at(camera_id: int) -> datetime | None:
+    """Start time of the newest footage a purge has removed for this camera."""
     with _purge_activity_lock:
-        return _last_purge_by_camera.get(int(camera_id))
+        return _newest_purged_by_camera.get(int(camera_id))
 
 
 def reset_purge_activity() -> None:
     """Test hook: forget recorded purge activity."""
     with _purge_activity_lock:
-        _last_purge_by_camera.clear()
+        _newest_purged_by_camera.clear()
 
 
 class RetentionService:
@@ -578,7 +590,7 @@ class RetentionService:
         goal is met (a ``disk_usage`` call, microseconds): a space rotation
         then stops at its target inside the batch instead of taking the
         whole batch, which with 500 rows is hours of footage."""
-        purged_cameras: set[int] = set()
+        purged: dict[int, datetime] = {}
         for row in rows:
             if stop_when is not None and stop_when():
                 break
@@ -598,13 +610,15 @@ class RetentionService:
                         )
                 db.delete(row)
                 stats["deleted_records"] += 1
-                if note_purge and getattr(row, "camera_id", None) is not None:
-                    purged_cameras.add(int(row.camera_id))
+                cam, at = getattr(row, "camera_id", None), getattr(row, "start_time", None)
+                if note_purge and cam is not None and at is not None:
+                    at = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+                    purged[int(cam)] = max(at, purged.get(int(cam), at))
             except Exception as e:
                 recording_logger.error(f"Error deleting recording {row.id}: {e}")
         db.commit()
-        if purged_cameras:
-            note_purge_activity(purged_cameras)
+        if purged:
+            note_purge_activity(purged)
 
     @staticmethod
     def _cleanup_by_age(
@@ -758,7 +772,7 @@ class RetentionService:
         min_retained_gb_per_camera: float | None,
         now: datetime,
     ) -> set[int]:
-        """Indexed rows a purge must keep when the floor is unreachable."""
+        """Indexed rows a purge must keep when its target cannot be reached."""
         protected: set[int] = set()
         try:
             minutes = float(min_retained_minutes or 0)
@@ -818,11 +832,18 @@ class RetentionService:
         ``disk_purge_exhausted`` system event that says whether the floor is
         reachable at all: the disk WILL fill and MediaMTX will stop writing.
 
-        If the floor is unreachable because other data fills the volume,
-        deleting recordings cannot clear it. A purge then still drops old
-        footage but keeps at least ``min_retained_minutes`` /
-        ``min_retained_gb_per_camera`` of recent footage per camera, so the
-        archive is not wiped to zero on every pass (#1280).
+        When even deleting every indexed recording would leave the disk
+        under the TARGET (other data fills the volume), the loop below would
+        delete to zero and still fail. A purge then still drops old footage
+        but keeps at least ``min_retained_minutes`` /
+        ``min_retained_gb_per_camera`` of recent footage per camera (#1280).
+        It is a rolling window, not a stop: each pass deletes what has aged
+        past it, so the site keeps about that much footage and the disk does
+        not fill further. The test is against the target, not the floor,
+        because the target is what the loop deletes towards: a disk where
+        the floor is just reachable and the target is not would otherwise
+        lose everything, the last minutes included. ``unreachable`` in the
+        stats and the event keeps its meaning: the FLOOR cannot be reached.
         """
         stats = {"deleted_files": 0, "deleted_records": 0, "freed_space_mb": 0}
         target_gb = min_free_space_gb + RetentionService.hysteresis_gb(min_free_space_gb)
@@ -837,15 +858,20 @@ class RetentionService:
         if first_free_gb is None:
             # Fail-safe: no reading, no deleting.
             return stats
-        unreachable = (
+        keep_recent = (
             first_free_gb + RetentionService._indexed_recordings_gb(db)
-        ) < min_free_space_gb
+        ) < target_gb
         protected_ids = (
             RetentionService._protected_recent_recordings(
                 db, min_retained_minutes, min_retained_gb_per_camera, now
             )
-            if unreachable else set()
+            if keep_recent else set()
         )
+        # Protected rows met so far at the old end of the index. They stay,
+        # so the next batch starts after them: a batch made only of
+        # protected rows (a camera whose kept footage is all old) must not
+        # end the purge while other cameras still have deletable rows.
+        skip = 0
 
         for _ in range(RetentionService.MAX_SPACE_BATCHES):
             free_gb = RetentionService._get_disk_free_space_gb(str(base_path))
@@ -859,16 +885,19 @@ class RetentionService:
             q = db.query(Recording)
             if protect_flagged:
                 q = q.filter(Recording.is_flagged == False)  # noqa: E712
-            rows = (
-                q.order_by(Recording.start_time.asc())
+            batch = (
+                q.order_by(Recording.start_time.asc(), Recording.id.asc())
+                .offset(skip)
                 .limit(RetentionService.DELETE_BATCH_SIZE)
                 .all()
             )
-            if protected_ids:
-                rows = [r for r in rows if int(r.id) not in protected_ids]
-            if not rows:
+            if not batch:
                 exhausted_reason = "no more deletable recordings"
                 break
+            rows = [r for r in batch if int(r.id) not in protected_ids]
+            skip += len(batch) - len(rows)
+            if not rows:
+                continue
             files_before = stats["deleted_files"]
 
             def _cleared() -> bool:
@@ -896,19 +925,19 @@ class RetentionService:
         # consumers the age path knows about, oldest-first.
         free_gb = RetentionService._get_disk_free_space_gb(str(base_path))
         if free_gb is not None and free_gb < target_gb:
-            if not unreachable:
-                unreachable = (
+            if not keep_recent:
+                keep_recent = (
                     free_gb + RetentionService._indexed_recordings_gb(db)
-                ) < min_free_space_gb
+                ) < target_gb
             RetentionService._purge_unindexed_by_space(
                 db,
                 base_path,
                 target_gb,
                 purge_orphaned,
                 stats,
-                min_retained_minutes=min_retained_minutes if unreachable else None,
+                min_retained_minutes=min_retained_minutes if keep_recent else None,
                 min_retained_gb_per_camera=(
-                    min_retained_gb_per_camera if unreachable else None
+                    min_retained_gb_per_camera if keep_recent else None
                 ),
             )
             free_gb = RetentionService._get_disk_free_space_gb(str(base_path))
@@ -1078,8 +1107,8 @@ class RetentionService:
         least two minutes) or the newest clip in a camera's current hour
         directory is never touched: it may be the segment MediaMTX is still
         writing, or one whose webhook has not indexed it yet (#1280). When
-        the floor is unreachable, the configured minimum of recent footage
-        per camera is also kept.
+        the purge's target cannot be reached, the configured minimum of
+        recent footage per camera is also kept.
 
         Evidence JPEGs are NOT a group. They are about 50 KB each, so
         deleting thousands frees nothing that matters, and each one is the
@@ -1129,7 +1158,7 @@ class RetentionService:
 
             known = {r[0] for r in db.query(Recording.file_path).all()}
             groups: list[list[Path]] = []
-            purged_cameras: set[int] = set()
+            purged: dict[int, datetime] = {}
 
             def _camera_id(name: str) -> int | None:
                 if not name.startswith("cam-"):
@@ -1234,9 +1263,11 @@ class RetentionService:
                             if free is None or free >= target_gb:
                                 return
                         try:
-                            size_mb = f.stat().st_size / (1024**2)
+                            st = f.stat()
+                            size_mb = st.st_size / (1024**2)
+                            written = datetime.fromtimestamp(st.st_mtime, UTC)
                         except OSError:
-                            size_mb = 0.0
+                            size_mb, written = 0.0, None
                         if RetentionService._delete_file_safely(f):
                             stats["deleted_files"] += 1
                             stats["freed_space_mb"] += size_mb
@@ -1247,11 +1278,13 @@ class RetentionService:
                                 parts = ()
                             if parts:
                                 cam_id = _camera_id(parts[0])
-                                if cam_id is not None:
-                                    purged_cameras.add(cam_id)
+                                if cam_id is not None and written is not None and (
+                                    cam_id not in purged or written > purged[cam_id]
+                                ):
+                                    purged[cam_id] = written
             finally:
-                if purged_cameras:
-                    note_purge_activity(purged_cameras, when=now)
+                if purged:
+                    note_purge_activity(purged)
         except Exception as e:
             recording_logger.warning(f"Unindexed space purge failed: {e}")
 
@@ -1382,9 +1415,11 @@ class RetentionService:
             # History row for the purge itself (discrete occurrence, not an
             # active/inactive pair). The async loop in main.py publishes the
             # live bus copy — this thread only persists. A pass that deleted
-            # nothing (e.g. an unreachable floor with only protected recent
-            # footage left) records no history row: only disk_purge_exhausted
-            # stays active, edge-triggered, until the condition clears.
+            # nothing (only protected recent footage left) records no
+            # history row. While the target stays out of reach a pass that
+            # finds footage aged past the kept window does delete it and
+            # does record one; disk_purge_exhausted stays active throughout,
+            # edge-triggered, until the condition clears.
             if stats.get("deleted_files", 0) or stats.get("deleted_records", 0):
                 try:
                     from services.system_events import record_system_event

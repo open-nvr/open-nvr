@@ -77,16 +77,21 @@ def _still_stalled_on_disk(
 
 
 def _purged_since(camera_id: int, since: datetime) -> bool:
-    """True when a disk-pressure purge removed this camera's footage since ``since``.
+    """True when a disk-pressure purge removed footage of this camera that
+    was recorded after ``since`` (the stall threshold).
 
-    A purge deletes rows/files the watchdog judges on; without this a camera
-    that is still closing segments would get a false ``recording_stalled`` in
-    the gap before the next segment lands (#1280).
+    Such a clip would have shown the camera recording; with it gone a camera
+    that is still closing segments would get a false ``recording_stalled``
+    in the gap before the next segment lands (#1280). A purge that only took
+    older footage (ordinary rotation) changes nothing the verdict rests on,
+    so it defers nothing: a camera that really stopped is still reported.
+    The deferral ends by itself once the threshold has moved past the
+    removed clip.
     """
     try:
-        from services.retention_service import last_purge_at
+        from services.retention_service import newest_purged_footage_at
 
-        purged = last_purge_at(camera_id)
+        purged = newest_purged_footage_at(camera_id)
     except Exception:
         return False
     if purged is None:
@@ -176,13 +181,14 @@ def check_recording_health() -> dict:
             if is_stalled:
                 is_stalled = _still_stalled_on_disk(cam.id, root, threshold, now)
             if is_stalled and _purged_since(cam.id, threshold):
-                # A purge emptied the index/files this verdict rests on. Judge
-                # the camera on its next segment instead of opening an alarm
-                # for a gap the purge created.
+                # A purge removed footage newer than the threshold: the clip
+                # this verdict would have rested on. Judge the camera on its
+                # next segment instead of opening an alarm for a gap the
+                # purge created.
                 recording_logger.info(
                     f"Recording watchdog: camera {cam.id} "
-                    f"({cam.name or 'unnamed'}) had footage removed by a disk "
-                    "purge; deferring stall verdict"
+                    f"({cam.name or 'unnamed'}) had recent footage removed by "
+                    "a disk purge; deferring stall verdict"
                 )
                 continue
 
