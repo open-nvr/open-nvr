@@ -351,7 +351,10 @@ def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
 
     checked = 0
     for e in CATALOGUE.values():
-        if not e.checksums:
+        # Only the compiled builds are kept in the repository. A model that
+        # is downloaded (YOLOX-tiny) has a checksum and no file here.
+        if not e.checksums or not e.soc:
+            assert all(len(h) == 64 and set(h) <= set("0123456789abcdef") for _, h in e.checksums)
             continue
         path = os.path.join(REPO_MODELS, e.file)
         assert integrity(e, path) is None, e.id
@@ -555,3 +558,19 @@ def test_the_status_document_says_when_the_model_did_not_load(tmp_path):
     st.loaded = "StubDetector"
     d = st.document()
     assert d["detection_off"] is True and d["loaded"] == "StubDetector"
+
+
+def test_yolox_tiny_carries_its_cpu_numbers_and_is_never_called_faster(tmp_path):
+    """Measured 2026-12-17: on a CPU it finds less than YOLO26n and is not
+    quicker, so nothing may offer it as the faster model."""
+    from detect_pipeline.profiles import faster_entry, integrity
+
+    tiny, stock = CATALOGUE["yolox-tiny"], CATALOGUE["yolo26n"]
+    assert tiny.measured and (tiny.measured.people_found, tiny.measured.vehicles_found) == (59, 52)
+    assert tiny.measured.people_found < stock.measured.people_found
+    assert tiny.measured.timed_on != stock.measured.timed_on      # CPU time, not the NPU's
+    env = {"DETECT_WEIGHTS_DIR": str(tmp_path)}
+    (tmp_path / "yolox_tiny.onnx").write_bytes(b"not the release file")
+    (tmp_path / "yolo26n.onnx").write_bytes(b"x")
+    assert faster_entry(stock, env, soc="") is None
+    assert "not the build" in integrity(tiny, str(tmp_path / "yolox_tiny.onnx"))

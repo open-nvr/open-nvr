@@ -21,6 +21,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   core serves it at `GET /api/v1/ai-models/detector` and takes the choice at
   `PUT /api/v1/ai-models/detector`.
 
+- **YOLOX-tiny has measured numbers and a checksum in the detector
+  catalogue.** Scored on the labelled test set through the service's own
+  detector path on CPU: 59 % of people and 52 % of vehicles found, 1 false
+  alarm, against 64 % / 58 % / 7 for YOLO26n in the same run, at the same
+  or a higher cost per crop. It is the Apache-2.0 choice on CPU, not a
+  faster one; the CPU default stays YOLO26n. The `fast` profile on CPU now
+  refuses a `yolox_tiny.onnx` that is not the Megvii release file. Table in
+  `detect-pipeline/README.md`.
+
 - **A camera can run its own detection model.** A camera's detection
   settings gain a Detection model field (Accurate, Fast, Classic, or the
   same as the system). The detector loads the extra model the first time a
