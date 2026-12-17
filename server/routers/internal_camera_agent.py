@@ -1061,7 +1061,7 @@ DETECT_PROFILE_KEY = "detect_profile"
 VALID_DETECT_PROFILES = ("auto", "accurate", "fast", "classic", "manual")
 # The step down the detect-pipeline made on profile auto after sustained
 # overload (detect-pipeline overload.py): JSON {from, to, at, missed_pct,
-# cameras}. Kept until an administrator takes it back or chooses a profile.
+# shed_pct, cameras}. Kept until an administrator takes it back or chooses a profile.
 DETECT_STEP_DOWN_KEY = "detect_step_down"
 
 
@@ -1080,6 +1080,8 @@ class StepDownIn(BaseModel):
     from_: str = Field(alias="from", min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
     to: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
     missed_pct: int = Field(default=0, ge=0, le=100)
+    # Detected on, but with regions left out for load.
+    shed_pct: int = Field(default=0, ge=0, le=100)
     cameras: int | None = Field(default=None, ge=0, le=100000)
 
 
@@ -1134,6 +1136,7 @@ async def record_detect_step_down(
     _platform_only(principal)
     step = {
         "from": body.from_, "to": body.to, "missed_pct": body.missed_pct,
+        "shed_pct": body.shed_pct,
         "cameras": body.cameras, "at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     row = db.query(SecuritySetting).filter(SecuritySetting.key == DETECT_STEP_DOWN_KEY).first()

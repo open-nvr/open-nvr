@@ -122,3 +122,11 @@ test('frames analysed only in part are named beside the ones missed', () => {
   const n = overloadNotice(doc({ overload: over({ missed_pct: 2, shed_pct: 50, reason: 'fastest' }) }))
   assert.match(n.text, /2% of frames were not analysed and 50% were analysed only in part over the last 10 minutes/)
 })
+
+test('a step made for frames analysed in part says so, not "0% not analysed"', () => {
+  const base = { from: 'yolox-m', to: 'yolox-s', at: '2026-12-17T02:42:29+00:00', cameras: 2 }
+  assert.match(stepNotice(doc({ stepped_down: { ...base, missed_pct: 0, shed_pct: 96 } })),
+    /did not keep up \(96% of frames were analysed only in part with 2 cameras\)\./)
+  assert.match(stepNotice(doc({ stepped_down: { ...base, missed_pct: 30, shed_pct: 20 } })),
+    /\(30% of frames were not analysed and 20% were analysed only in part with 2 cameras\)/)
+})

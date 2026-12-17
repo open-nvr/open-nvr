@@ -110,7 +110,7 @@ def test_only_a_model_measured_faster_is_offered(tmp_path):
     assert profile_running(s, env) == "fast" and profile_running(None, env) is None
 
 
-OVER = {"overloaded": True, "since": "x", "missed_pct": 40, "minutes_over": 9,
+OVER = {"overloaded": True, "since": "x", "missed_pct": 40, "shed_pct": 7, "minutes_over": 9,
         "window_minutes": 10, "detector_share_pct": 70}
 
 
@@ -272,7 +272,8 @@ def test_the_watch_records_the_step_then_leaves_and_only_on_auto():
     step = advise(OVER, profile="auto", running=m, faster=s, faster_profile="fast")
     w, steps, left, lines = watch(step)
     assert w.tick(M) is True
-    assert steps == [{"from": M, "to": S, "missed_pct": 40, "cameras": 14}] and left == [1]
+    assert steps == [{"from": M, "to": S, "missed_pct": 40, "shed_pct": 7, "cameras": 14}]
+    assert left == [1]
     assert "steps down" in lines[0]
 
     suggest = advise(OVER, profile="accurate", running=m, faster=s, faster_profile="fast")
