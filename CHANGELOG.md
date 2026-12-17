@@ -21,6 +21,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   core serves it at `GET /api/v1/ai-models/detector` and takes the choice at
   `PUT /api/v1/ai-models/detector`.
 
+- **A camera can run its own detection model.** A camera's detection
+  settings gain a Detection model field (Accurate, Fast, Classic, or the
+  same as the system). The detector loads the extra model the first time a
+  camera asks for it and shares it between the cameras that chose it; a
+  model is never loaded twice, and a choice the box cannot run leaves the
+  camera on the system model with the reason shown. The Detection model
+  panel on the AI page lists the cameras with their own model. Each extra
+  model takes memory and shares the box's compute. Field: `profile` in
+  `PUT /api/v1/cameras/{id}/detection-settings`; `camera_models` in the
+  pipeline's `/detector` document.
+
 - **The detector says when the box does not keep up, and Auto steps down.**
   When a quarter of the decoded frames, across all cameras, were never
   detected on in 8 of the last 10 minutes, the Detection model panel shows

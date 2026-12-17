@@ -497,6 +497,28 @@ only step is YOLOX-m to YOLOX-s, and there is none on CPU yet. One camera
 that cannot keep up among many that can does not count as the box. The
 overload is called off when 2 or fewer of the last 10 minutes are over.
 
+**One camera on another model.** A camera's detection settings (Settings,
+Detection) have a Detection model field: Accurate, Fast or Classic, or
+empty for the model the system runs. `auto` is not offered per camera,
+because it chooses by the size of the whole fleet. The extra model is
+loaded the first time a camera asks for it and shared by every camera that
+asks for the same one (`camera_models.py`); the camera's worker restarts
+on the next tick, like any other change to its settings.
+
+- A camera that chooses the model the system already runs gets the
+  system's detector. A model is never loaded twice.
+- A choice this box cannot run (another chip, the file missing or changed,
+  or the model did not load) leaves the camera on the system's detector.
+  The reason is in the log and on the AI page. The answer is kept until the
+  detector restarts, so after installing a missing model, restart it.
+- A model, once loaded, stays loaded until the detector restarts, even
+  after the last camera that chose it goes back to the system's.
+- Each extra model takes memory and shares the same compute. `/detector`
+  lists the cameras with their own model under `camera_models`.
+- The camera-count lines of `auto` and the overload verdict above are
+  about the whole box and do not look at which camera runs which model. A
+  step down by `auto` moves only the cameras without a choice of their own.
+
 **Chosen in the web interface.** The AI page has a Detection model panel
 with one card per profile. A profile chosen there is stored by core and
 wins over `DETECT_PROFILE` here; the detector reads it when it starts, and

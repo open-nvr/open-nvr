@@ -411,6 +411,24 @@ def faster_entry(running: CatalogueEntry | None, env: Mapping[str, str],
     return best
 
 
+def camera_entry(profile: str, env: Mapping[str, str], exists=os.path.exists,
+                 soc: str | None = None, digest=None) -> tuple[CatalogueEntry | None, str | None]:
+    """``(entry, problem)`` for a profile one camera chose for itself.
+
+    Exactly one is None. A choice this box cannot run (another chip, the
+    file missing or changed) is a problem, never a detector that finds
+    nothing: the caller keeps that camera on the service's detector.
+    """
+    ids = PROFILES[hardware_of(env)].get(profile)
+    if not ids or profile == "auto":
+        return None, f"{profile!r} is not a profile a camera can choose"
+    soc = read_soc() if soc is None else soc
+    usable, passed_over = _usable(ids[:1], env, exists, soc, digest)
+    if usable:
+        return usable[0], None
+    return None, passed_over.get(ids[0], "not usable on this box")
+
+
 def profile_running(entry: CatalogueEntry | None, env: Mapping[str, str]) -> str | None:
     """The fixed profile (not ``auto``) that runs ``entry`` on this hardware."""
     if entry is None:
@@ -604,6 +622,9 @@ class DetectorStatus:
         # step down this start applied, if any.
         self._overload = overload
         self.stepped = dict(stepped) if stepped else None
+        # Set by the service: the cameras that chose a profile of their own
+        # (camera_models.CameraModels.report).
+        self.camera_models = None
         self._soc = read_soc() if soc is None else soc
         self.managed = managed
         self.cameras_at_start = cameras
@@ -641,6 +662,9 @@ class DetectorStatus:
         # The step down in effect: auto runs ``to`` because ``from`` did not
         # keep up. Cleared in the web interface.
         d["stepped_down"] = self.stepped
+        # Cameras with a profile of their own: which model each runs, or
+        # why it stays on the service's detector.
+        d["camera_models"] = self.camera_models() if self.camera_models else []
         running = self.running.id if self.running else None
         d.update({
             # What the detector process loaded when it started.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  capacityText, overloadNotice, profileCards, profileInEffect, runningLine, speedText, stepNotice,
+  cameraModelLines, capacityText, overloadNotice, profileCards, profileInEffect, runningLine, speedText, stepNotice,
 } from '../src/lib/detectorProfiles.ts'
 
 const NPU = 'Ventuno Q (QCS8275 NPU, shared with a running stack)'
@@ -129,4 +129,17 @@ test('a step made for frames analysed in part says so, not "0% not analysed"', (
     /did not keep up \(96% of frames were analysed only in part with 2 cameras\)\./)
   assert.match(stepNotice(doc({ stepped_down: { ...base, missed_pct: 30, shed_pct: 20 } })),
     /\(30% of frames were not analysed and 20% were analysed only in part with 2 cameras\)/)
+})
+
+test('cameras with their own model are listed with what they run, or why not', () => {
+  assert.deepEqual(cameraModelLines(doc()), [])
+  const lines = cameraModelLines(doc({ camera_models: [
+    { camera: 'cam1', profile: 'fast', model: 'yolox-s', problem: null },
+    { camera: 'cam2', profile: 'accurate', model: 'yolox-m', problem: null },
+    { camera: 'cam3', profile: 'classic', model: null, problem: 'YOLO26n is not installed' },
+  ] }))
+  assert.deepEqual(lines[0], { camera: 'cam1', warn: false, text: 'Fast: YOLOX-s, 8-bit' })
+  assert.equal(lines[1].text, 'Accurate: YOLOX-m, 8-bit (the model the system runs)')
+  assert.equal(lines[2].warn, true)
+  assert.match(lines[2].text, /Classic was chosen but cannot run here \(YOLO26n is not installed\); this camera stays on the system model/)
 })

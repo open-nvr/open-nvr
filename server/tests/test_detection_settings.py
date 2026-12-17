@@ -145,3 +145,19 @@ def test_keeping_boxes_is_a_per_camera_opt_out_that_refreshes_the_writer(env, mo
         assert track_history.load_policy(s) == (False, frozenset({2}))
     finally:
         s.close()
+
+
+def test_a_camera_may_choose_its_own_detection_model(env):  # noqa: F811
+    """Stored like any other override and handed to the pipeline; ``auto``
+    is for the whole fleet and is not a per-camera choice."""
+    from services import detection_settings as ds
+
+    r = _put(env, profile="fast", fps=5)
+    assert r.status_code == 200 and r.json()["detection"] == {"fps": 5, "profile": "fast"}
+    assert ds.for_pipeline({"profile": "fast", "keep_boxes": False}) == {"profile": "fast"}
+    for bad in ("auto", "manual", "turbo", ""):
+        assert _put(env, profile=bad).status_code == 422, bad
+    assert _put(env, profile=None).json()["detection"] == {}
+    # A value this version does not know, left in the column by another one,
+    # reads as no overrides and never reaches the pipeline.
+    assert ds.for_pipeline({"profile": "turbo"}) == {}
