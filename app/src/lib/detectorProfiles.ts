@@ -50,6 +50,7 @@ export type DetectorStep = {
   to: string
   at?: string | null
   missed_pct?: number
+  shed_pct?: number
   cameras?: number | null
 }
 
@@ -224,9 +225,13 @@ export function stepNotice(doc: DetectorDoc): string | null {
   const s = doc.stepped_down
   if (!s) return null
   const when = s.at ? ` on ${s.at.slice(0, 10)}` : ''
-  const why = s.missed_pct != null
-    ? ` (${s.missed_pct}% of frames were not analysed${s.cameras != null ? ` with ${s.cameras} ${s.cameras === 1 ? 'camera' : 'cameras'}` : ''})`
-    : ''
+  // Name what was really short: frames missed, frames analysed in part, or both.
+  const parts = [
+    s.missed_pct ? `${s.missed_pct}% of frames were not analysed` : '',
+    s.shed_pct ? `${s.shed_pct}% ${s.missed_pct ? '' : 'of frames '}were analysed only in part` : '',
+  ].filter(Boolean)
+  const cams = s.cameras != null ? ` with ${s.cameras} ${s.cameras === 1 ? 'camera' : 'cameras'}` : ''
+  const why = parts.length ? ` (${parts.join(' and ')}${cams})` : ''
   return `Auto switched from ${summaryOf(doc, s.from)} to ${summaryOf(doc, s.to)}${when} because this box `
     + `did not keep up${why}. It stays on the faster model until you take this back.`
 }

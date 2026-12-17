@@ -209,7 +209,8 @@ class OverloadWatch:
         if advice.get("action") != "step_down" or not running_id or not faster_id:
             return False
         step = {"from": running_id, "to": faster_id,
-                "missed_pct": advice.get("missed_pct", 0), "cameras": self._cameras()}
+                "missed_pct": advice.get("missed_pct", 0),
+                "shed_pct": advice.get("shed_pct", 0), "cameras": self._cameras()}
         if self._record(step):
             self._leave()
             return True

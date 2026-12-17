@@ -1473,7 +1473,7 @@ def test_the_pipeline_records_a_step_down_and_reads_it_back(env):
     tc, _, _ = env
     post, conf = "/internal/camera-agent/detect-step-down", "/internal/camera-agent/detect-config"
     body = {"from": "yolox-m-qcs8275-w8a8", "to": "yolox-s-qcs8275-w8a8",
-            "missed_pct": 41, "cameras": 14}
+            "missed_pct": 41, "shed_pct": 12, "cameras": 14}
     key = _register(tc, _site()).json()["api_key"]
     assert tc.post(post, headers=_app(key), json=body).status_code == 403
     assert tc.post(post, headers=_site(), json={**body, "to": "../etc"}).status_code == 422
