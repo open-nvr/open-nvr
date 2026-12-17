@@ -142,14 +142,6 @@ export const APP_VERTICALS: AppVertical[] = [
     label: 'Smart Doorbell',
     legacy: (m) => (m.requires_tasks ?? []).includes('face_recognition'),
   },
-  {
-    capability: 'guard_scan',
-    to: '/guard-compliance',
-    label: 'Entry Screening',
-    // Named for what an operator watches, not for the model: the
-    // page is about whether people are being screened properly.
-    legacy: (m) => (m.requires_tasks ?? []).includes('pose_estimation'),
-  },
 ]
 
 /** Does this manifest provide `vertical`? Capability first, legacy

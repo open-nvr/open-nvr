@@ -506,9 +506,9 @@ flight, `/vehicles/{camera_id}/report` (`server/routers/vehicles.py`).
 ## `screening.completed.v1` — one entry screening, ruled on
 
 Published by the guard-scan-compliance app when it finishes ruling on a
-person at the entrance. Core consumes it into `guard_screenings`
-(`services/guardscan_event_consumer.py`), which the Entry Screening page
-and its reports are built from.
+person at the entrance, for anything else on the bus that wants to know.
+The app keeps the screenings itself, for its Entry Screening page and its
+reports (docs/apps/guard-scan-compliance.md).
 
 **Every screening is published, the clean ones included.** Compliance is
 complete scans over all screenings, and an event stream of only the

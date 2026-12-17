@@ -56,6 +56,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Guard Scan Compliance in the App Catalog is now the licensed app.** It
+  has a 14-day trial built in (up to 4 cameras), then needs a licence per
+  server. The open-source example, OpenNVR's own Entry Screening page and
+  the `/api/v1/guardscan` API are gone: the app has its own Entry Screening
+  page on port 9310 (*Open app* on its card) and keeps the screenings
+  itself ([docs/apps/guard-scan-compliance.md](docs/apps/guard-scan-compliance.md)).
+  **Before upgrading a server that uses Entry Screening,** copy its
+  screenings into the app while OpenNVR still serves them (the doc has the
+  steps). OpenNVR's `guard_screenings` table is left in place.
+
 - **A Qualcomm install now runs the `auto` detector profile, and `auto`
   goes by the number of cameras.** With `DETECT_PROFILE` empty, the Qualcomm
   image selects the licence-free YOLOX builds that come with the checkout

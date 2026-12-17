@@ -15,10 +15,9 @@
 // screening is kept. A viewer that existed on one and not the other is
 // how four captured photos came to be visible as one 32px thumbnail.
 //
-// The owner supplies `fetchBlob` because the two routes are scoped
-// differently (`/alerts-inbox/{id}/images/{name}` vs
-// `/guardscan/screenings/{id}/images/{name}`); everything else about
-// showing a photograph is the same on both.
+// The owner supplies `fetchBlob` because each route that serves photos
+// is scoped its own way (`/alerts-inbox/{id}/images/{name}`, for one);
+// everything else about showing a photograph is the same.
 
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'

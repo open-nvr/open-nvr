@@ -216,7 +216,7 @@ MUTATIONS: list[tuple[str, str, str, str, str, str]] = [
      "server", "tests/test_apps_ride_the_sdk.py"),
     ("an app leaves the image-smoke matrix",
      ".github/workflows/app-images-smoke.yml",
-     "guard-scan-compliance", "guard-scan-compliance-RENAMED",
+     "gold-bar-desk", "gold-bar-desk-RENAMED",
      "server", "tests/test_apps_ride_the_sdk.py"),
 
     # ── the operator's language ──────────────────────────────────────
