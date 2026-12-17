@@ -62,7 +62,9 @@ DEFAULTS: dict[str, Any] = {
     "default_role_id": None,
     "role_claim": "groups",
     "role_map": {},            # claim value -> role name
-    "superuser_values": [],    # claim values that make a superuser
+    # No "superuser_values": a site has one superuser, made at first-time
+    # setup; single sign-on never makes one (single-superuser plan, S1).
+    # The upgrade mapped the old values onto the admin role.
     "allow_local_login": True,
 }
 
@@ -84,8 +86,6 @@ def load(db) -> dict[str, Any]:
             logger.warning("oidc: stored client secret could not be decrypted")
     if not isinstance(cfg["role_map"], dict):
         cfg["role_map"] = {}
-    if not isinstance(cfg["superuser_values"], list):
-        cfg["superuser_values"] = []
     return cfg
 
 
@@ -304,9 +304,9 @@ def _email_verified(claims: dict[str, Any]) -> bool:
 
 def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
     """The local account for these claims: by issuer+subject, else linked by
-    e-mail, else created. Role and superuser follow the claim mapping on
-    every sign-in. Returns the User, or raises ValueError when sign-in
-    must be refused.
+    e-mail, else created. The role follows the claim mapping on every
+    sign-in; single sign-on never makes or unmakes a superuser. Returns
+    the User, or raises ValueError when sign-in must be refused.
 
     Linking by e-mail hands an existing account, and its sessions, to
     whoever controls that address at the provider, without that account's
@@ -329,7 +329,7 @@ def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
             if not _email_verified(claims):
                 raise ValueError("the identity provider has not verified this e-mail address, "
                                  "so it cannot be linked to an existing account")
-    mapped_role, make_superuser = _role_from_claims(db, claims, cfg, Role)
+    mapped_role = _role_from_claims(db, claims, cfg, Role)
     if user is None:
         if not cfg.get("auto_create", True):
             raise ValueError("no OpenNVR account is linked to this identity; ask an administrator")
@@ -351,7 +351,7 @@ def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
                     hashed_password=get_password_hash(secrets.token_urlsafe(32)),
                     first_name=str(claims.get("given_name") or "")[:50] or None,
                     last_name=str(claims.get("family_name") or "")[:50] or None,
-                    is_active=True, is_superuser=make_superuser, password_set=True,
+                    is_active=True, is_superuser=False, password_set=True,
                     mfa_enabled=False, role_id=role_id, auth_provider="oidc",
                     oidc_issuer=issuer, oidc_subject=sub)
         db.add(user)
@@ -374,8 +374,6 @@ def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
     user.oidc_issuer, user.oidc_subject = issuer, sub
     if mapped_role is not None:
         user.role_id = mapped_role.id
-    if cfg.get("superuser_values"):
-        user.is_superuser = make_superuser or bool(user.is_superuser and not _claim_values(claims, cfg))
     db.commit()
     db.refresh(user)
     return user
@@ -421,16 +419,28 @@ def _mapped_role(db, role_model, target):
 
 
 def _role_from_claims(db, claims, cfg, role_model):
-    values = _claim_values(claims, cfg)
-    role = None
-    for value in values:
+    """The role the claim maps to. When it carries several mapped values,
+    a role giving full access wins over the claim's order: someone in both
+    a staff group and an admin group is an administrator (sites whose old
+    "superuser values" the S1 upgrade mapped to the admin role rely on it).
+    Otherwise the first mapped value in the claim decides, as before."""
+    first = None
+    for value in _claim_values(claims, cfg):
         target = (cfg.get("role_map") or {}).get(value)
-        if target:
-            role = _mapped_role(db, role_model, target)
-            if role is not None:
-                break
-    superuser = any(v in (cfg.get("superuser_values") or []) for v in values)
-    return role, superuser
+        role = _mapped_role(db, role_model, target) if target else None
+        if role is None:
+            continue
+        if _gives_full_access(role):
+            return role
+        first = first or role
+    return first
+
+
+def _gives_full_access(role) -> bool:
+    try:
+        return any(getattr(p, "name", None) == "full_access" for p in role.permissions)
+    except Exception:
+        return False
 
 
 # ── the hand-off to the browser ─────────────────────────────────────

@@ -74,12 +74,11 @@ function CopyField({ value }: { value: string }) {
   )
 }
 
-type OidcDraft = OidcSettings & { roleMapText: string; superText: string }
+type OidcDraft = OidcSettings & { roleMapText: string }
 
 const oidcDraft = (data: OidcSettings): OidcDraft => ({
   ...data,
   roleMapText: Object.entries(data.role_map || {}).map(([k, v]) => `${k} = ${v}`).join('\n'),
-  superText: (data.superuser_values || []).join(', '),
 })
 
 // What Save sends; also what "changed" compares.
@@ -93,14 +92,12 @@ const oidcPayload = (d: OidcDraft) => {
     enabled: d.enabled, issuer: d.issuer, client_id: d.client_id, scopes: d.scopes,
     button_label: d.button_label, auto_create: d.auto_create, default_role_id: d.default_role_id,
     role_claim: d.role_claim, role_map,
-    superuser_values: d.superText.split(',').map((s) => s.trim()).filter(Boolean),
     allow_local_login: d.allow_local_login,
   }
 }
 
 function OidcSection() {
   const { t } = useTranslation()
-  const { isSuperuser } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [saved, setSaved] = useState<OidcDraft | null>(null)
   const [cfg, setCfg] = useState<OidcDraft | null>(null)
@@ -231,11 +228,6 @@ function OidcSection() {
           <Field label={t('authSettings.roleMap')} hint={t('authSettings.roleMapHint')} className="md:col-span-2">
             <Textarea className="font-mono" placeholder={'nvr-operators = operator\nnvr-viewers = viewer'}
               value={cfg.roleMapText} onChange={(e) => set({ roleMapText: e.target.value })} />
-          </Field>
-          <Field label={t('authSettings.superuserValues')} hint={t('authSettings.superuserHint')} className="md:col-span-2">
-            {/* Only the system administrator decides who sign-on makes a superuser. */}
-            <Input placeholder="nvr-admins" value={cfg.superText} readOnly={!isSuperuser}
-              onChange={(e) => set({ superText: e.target.value })} />
           </Field>
         </div>
       </FormSection>
