@@ -261,6 +261,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unmoving screen for minutes. Every apt step now shows apt's own
   progress, says it can take a few minutes, and moves on from a server
   that does not answer within 20 seconds.
+- **Customer Keys (BYOK) follows `byok.manage`.** The page showed for
+  `byok.manage`, but the server never checked it: reading took
+  `settings.view`, saving `settings.manage`, and the private key and the
+  PEM upload a superuser. A `byok.manage` holder saw the page and could not
+  use it. `byok.manage` now reads the TLS fields (the private key masked),
+  sets the certificate, private key and CA bundle, and uploads PEM files.
+  `settings.manage` keeps the certificate and CA bundle it could already
+  set; the media server's tokens stay a superuser's. The upload's answer
+  now masks the private key too. `byok.manage` gated nothing until now, so
+  the upgrade takes it from every role but admin, with a one-click restore
+  under Access Control.
+
 - **A removed app or plugin no longer comes back as installed.** Removing
   one deletes its registration at once, but its container runs for a few
   more seconds, and an app that registered again in that gap stayed listed
