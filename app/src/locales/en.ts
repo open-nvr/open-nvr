@@ -730,7 +730,7 @@ export const translations: TranslationCatalog = {
   'admin.perm.changes': 'changes things',
   'admin.perm.unused': 'unused',
   'admin.sso.badge': 'set by SSO',
-  'admin.sso.roleNote': 'Single sign-on can replace the main role at each sign-in when the identity provider groups match a mapped role; a change to it here may last only until the next sign-in.',
+  'admin.sso.roleNote': 'Single sign-on sets the main role at each sign-in from the identity provider groups, and takes back any role it gave that the groups no longer map, main or extra. A change to the main role here may last only until the next sign-in; other roles added here stay.',
   'settings.myAccount': 'My account',
   'account.title': 'My account',
   'account.username': 'Username',

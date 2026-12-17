@@ -247,6 +247,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Single sign-on takes back the roles it gave (#1334).** Removing someone
+  from a group at the identity provider now removes the role that group
+  gave them here, at their next sign-in. Before, sign-in only ever set the
+  main role: a role it gave stayed when the person's groups no longer
+  mapped to any role, or after an administrator made another role the
+  main one. Someone left in no mapped group gets the default role. Roles
+  an administrator added by hand stay, and a provider that sends no role
+  claim at all changes nothing. Each removal is in the audit log as
+  `user.roles.sso_removed`. Nobody loses a role at the upgrade: an
+  account's first sign-in afterwards records what the provider gives.
+
 - **A disk full of other data is now explained, once, where an operator
   looks.** When deleting every recording would not make room (the disk is
   taken by other software's data or by event photos), core keeps only the
