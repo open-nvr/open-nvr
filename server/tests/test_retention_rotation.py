@@ -360,3 +360,147 @@ def test_protected_rows_at_the_old_end_do_not_end_the_purge(db, tmp_path, monkey
     assert all(f.exists() for f in idle)
     assert [f.exists() for f in busy] == [False] * 3 + [True] * 3
     assert stats["deleted_records"] == 3
+
+
+# ── The operator's view of a disk full of other data (#1280, item 4) ──
+
+
+def _full_of_other_data(db, tmp_path, monkeypatch, *, free_gb=4.4, used_gb=50.0):  # noqa: F811
+    """A 55 GB disk as in #1280: 4.4 GB free, a little video, a pile of
+    event photos, the rest someone else's."""
+    import shutil as _shutil
+    from collections import namedtuple
+
+    from models import Recording
+    rs = _svc(); S = rs.RetentionService
+    rs.reset_purge_activity()
+    now = datetime.now(UTC)
+    f = tmp_path / "cam-1" / "a.mp4"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"x" * 10)
+    db.add(Recording(filename="a.mp4", file_path="cam-1/a.mp4", file_size=0.2 * 1024 ** 3,
+                     start_time=now - timedelta(minutes=5), camera_id=1))
+    db.commit()
+    photos = tmp_path / ".evidence" / "ab"
+    photos.mkdir(parents=True)
+    (photos / "1.jpg").write_bytes(b"x" * 1000)
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(_shutil, "disk_usage",
+                        lambda _p: usage(55 * 1024 ** 3, int(used_gb * 1024 ** 3), int(free_gb * 1024 ** 3)))
+    # the photos are 13.8 GB on that site; a test cannot write that
+    monkeypatch.setattr(rs, "_tree_gb", lambda root: 13.8 if root.name == ".evidence" else 0.0)
+    return rs, S
+
+
+def test_a_disk_full_of_other_data_says_how_little_is_kept_and_what_takes_the_space(db, tmp_path, monkeypatch):  # noqa: F811
+    _rs, S = _full_of_other_data(db, tmp_path, monkeypatch)
+    st = S.rotation_state(db, tmp_path, 5.0, {"min_retained_minutes": 30}, measure=True)
+    assert st["unreachable"] is True and st["target_unreachable"] is True
+    assert st["kept_minutes"] == 30
+    assert st["consumers"] == {"recordings_gb": 0.2, "evidence_gb": 13.8,
+                               "quarantine_gb": 0.0, "other_gb": 36.0}
+    text = S.rotation_description(st)
+    assert "only about the last 30 minutes of recordings are kept per camera" in text
+    assert "other data 36 GB, event photos 13.8 GB, recordings 0.2 GB" in text
+    assert "Free space on the volume" in text
+    assert len(text) <= 300, "a system event description is cut at 300 characters"
+
+
+def test_the_volume_is_measured_by_the_purge_only_and_at_most_once_an_hour(db, tmp_path, monkeypatch):  # noqa: F811
+    rs, S = _full_of_other_data(db, tmp_path, monkeypatch)
+    walks = []
+    monkeypatch.setattr(rs, "_tree_gb", lambda root: walks.append(root.name) or 1.0)
+    # a request (measure off) before any purge: no figures, no walk
+    assert S.rotation_state(db, tmp_path, 5.0)["consumers"] is None and walks == []
+    S.rotation_state(db, tmp_path, 5.0, measure=True)
+    assert len(walks) == 2                              # photos and quarantine, once
+    S.rotation_state(db, tmp_path, 5.0, measure=True)
+    assert S.rotation_state(db, tmp_path, 5.0)["consumers"]["evidence_gb"] == 1.0
+    assert len(walks) == 2, "inside the hour the held figures are used"
+
+
+def test_ordinary_rotation_keeps_its_sentence_and_measures_nothing(db, tmp_path, monkeypatch):  # noqa: F811
+    _rs, S = _full_of_other_data(db, tmp_path, monkeypatch, free_gb=4.9, used_gb=50.0)
+    from models import Recording
+    db.query(Recording).update({Recording.file_size: 30 * 1024 ** 3})
+    db.commit()
+    st = S.rotation_state(db, tmp_path, 5.0, measure=True)
+    assert st["target_unreachable"] is False and st["kept_minutes"] is None and st["consumers"] is None
+    assert S.rotation_description(st).startswith("Disk full: rotating recordings to keep 5 GB free")
+
+
+def test_a_pass_with_nothing_to_delete_is_said_once(db, tmp_path, monkeypatch):  # noqa: F811
+    """The site of #1280 logged three warnings and raised an alert every
+    five minutes. The first such pass says it; the following ones are marked
+    idle (no alert) and logged at debug, until a pass deletes again."""
+    import logging
+
+    from sqlalchemy.orm import sessionmaker
+
+    import services.system_events as se
+
+    rs, S = _full_of_other_data(db, tmp_path, monkeypatch)
+    monkeypatch.setattr(se, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    monkeypatch.setattr(rs, "get_effective_recordings_base_path", lambda _db: str(tmp_path))
+    monkeypatch.setattr(S, "_get_retention_settings",
+                        staticmethod(lambda _db: {"min_free_space_gb": 5, "protect_flagged": True,
+                                                  "min_retained_minutes": 30}))
+
+    seen: list[int] = []
+
+    class Log:
+        def log(self, level, _msg, *a, **k):
+            seen.append(level)
+
+        def debug(self, *a, **k): self.log(logging.DEBUG, "")
+        def info(self, *a, **k): self.log(logging.INFO, "")
+        def warning(self, *a, **k): self.log(logging.WARNING, "")
+        def error(self, *a, **k): self.log(logging.ERROR, "")
+
+    monkeypatch.setattr(rs, "recording_logger", Log())
+
+    def warnings_of_a_pass():
+        seen.clear()
+        stats = S.check_disk_pressure(db)
+        return stats, [level for level in seen if level >= logging.WARNING]
+
+    first, said = warnings_of_a_pass()
+    assert first["exhausted"] is True and first.get("idle") is True
+    assert len(said) == 2, "the first pass says what is wrong"
+    second, said = warnings_of_a_pass()
+    assert second.get("idle") is True and said == []
+    # footage aged past the kept window: the pass deletes, and says so again
+    from models import Recording
+    for r in db.query(Recording).all():
+        r.start_time = r.start_time - timedelta(hours=1)
+    db.commit()
+    third, said = warnings_of_a_pass()
+    assert third["deleted_records"] == 1 and "idle" not in third and said
+
+
+def test_the_dashboard_gets_the_rotation_state_as_it_is_now(db, tmp_path, monkeypatch):  # noqa: F811
+    """/system/resources: the stored event marks that rotation is on; its
+    data is JSON text (it used to be splatted as if it were a dict, which
+    raised and hid rotation from the dashboard altogether)."""
+    import asyncio
+    import importlib
+
+    from sqlalchemy.orm import sessionmaker
+
+    import services.system_events as se
+
+    system_router = importlib.import_module("routers.system")
+
+    rs, S = _full_of_other_data(db, tmp_path, monkeypatch)
+    monkeypatch.setattr(se, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    monkeypatch.setattr(rs, "get_effective_recordings_base_path", lambda _db: str(tmp_path))
+    monkeypatch.setattr(S, "_get_retention_settings",
+                        staticmethod(lambda _db: {"min_free_space_gb": 5, "protect_flagged": True,
+                                                  "min_retained_minutes": 30}))
+    S.check_disk_pressure(db)
+
+    out = asyncio.run(system_router.get_system_resources(db=db, current_user=None))
+    rot = out["rotation"]
+    assert rot and rot["active"] is True
+    assert rot["kept_minutes"] == 30 and rot["consumers"]["evidence_gb"] == 13.8
+    assert "only about the last 30 minutes" in rot["description"]

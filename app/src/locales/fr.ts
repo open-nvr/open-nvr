@@ -246,6 +246,7 @@ export const translations: TranslationCatalog = {
   'dashboard.health.short.clock': 'Horloge',
   'dashboard.health.rotating': 'Disque plein : rotation des enregistrements, environ {{hours}} h de vidéo conservées',
   'dashboard.health.rotatingShort': 'rotation',
+  'dashboard.health.rotationKeptMinutes': 'Disque rempli par d’autres données : seules les {{minutes}} dernières minutes environ sont conservées. Libérez de l’espace disque.',
   'dashboard.health.rotationUnreachable': 'Disque rempli par d’autres données : la marge de {{gb}} Go ne peut pas être gardée même sans enregistrements',
   'dashboard.health.streaming': 'Actif',
   'dashboard.health.unavailable': 'Indisponible',

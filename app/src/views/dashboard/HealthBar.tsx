@@ -195,21 +195,26 @@ function useServiceHealth() {
   // server's disk_low alert uses), when the floor cannot be reached because
   // the disk is full of other data, or past a threshold the operator set.
   const rotation = res.data?.rotation ?? null
+  // Full of other data: deleting recordings cannot make room, so core keeps
+  // only the last minutes of footage. The operator has to free space.
+  const fullOfOtherData = !!(rotation?.unreachable || rotation?.target_unreachable)
   const freeGb = disk ? disk.free / 1024 ** 3 : null
   const alarmGb = thr?.disk_min_free_gb ?? thr?.disk_alarm_gb ?? null
   const diskAlert = (res.data?.active_alerts ?? []).some((a) => a.alert_type === 'disk_low')
   const diskLevel: Level = !disk || freeGb == null
     ? (res.data?.disk_error ? 'crit' : 'unknown')
     : disk.percent >= 98 || freeGb < 2 ? 'crit'
-      : diskAlert || rotation?.unreachable
+      : diskAlert || fullOfOtherData
         || (alarmGb != null && freeGb < alarmGb)
         || (thr?.disk_used_percent_threshold != null && disk.percent >= thr.disk_used_percent_threshold) ? 'warn'
         : 'ok'
   // CPU / memory alerts; the disk ones are the Storage tile's.
   const resourceAlerts = (res.data?.active_alerts ?? []).filter((a) => !a.alert_type.startsWith('disk_')).length
   const rotationText = rotation
-    ? rotation.unreachable
-      ? t('dashboard.health.rotationUnreachable', { gb: rotation.min_free_gb ?? '' })
+    ? fullOfOtherData
+      ? rotation.kept_minutes != null
+        ? t('dashboard.health.rotationKeptMinutes', { minutes: rotation.kept_minutes })
+        : t('dashboard.health.rotationUnreachable', { gb: rotation.min_free_gb ?? '' })
       : rotation.effective_retention_hours != null
         ? t('dashboard.health.rotating', { hours: Math.round(rotation.effective_retention_hours) })
         : t('dashboard.health.rotatingShort')
@@ -275,7 +280,7 @@ function useServiceHealth() {
   const warnings: string[] = []
   if (detLevel === 'warn') warnings.push(`${t('dashboard.health.detection')}: ${detValue}`)
   if (stalled > 0) warnings.push(t('dashboard.health.recording'))
-  if (diskLevel === 'warn') warnings.push(rotationText && rotation?.unreachable ? rotationText : t('dashboard.health.storage'))
+  if (diskLevel === 'warn') warnings.push(rotationText && fullOfOtherData ? rotationText : t('dashboard.health.storage'))
   if (resourceAlerts > 0) warnings.push(t('dashboard.health.resources'))
   if (!socketUp) warnings.push(t('dashboard.health.liveEvents'))
   if (clockLevel === 'warn') warnings.push(`${t('dashboard.health.clock')}: ${clockValue}`)

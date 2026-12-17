@@ -185,6 +185,31 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **A disk full of other data is now explained, once, where an operator
+  looks.** When deleting every recording would not make room (the disk is
+  taken by other software's data or by event photos), core keeps only the
+  last minutes of footage per camera. The dashboard's storage tile now says
+  so ("only about the last 30 min of recordings are kept. Free space on the
+  disk."), and its tooltip lists what takes the space: other data, event
+  photos, quarantined clips, recordings. The sizes are measured by the
+  purge, at most once an hour. The same state used to log three warnings
+  and publish a critical `disk_pressure_purge` alert every five minutes
+  while nothing could be deleted; it is now said when it begins and again
+  only when a pass deletes something, with one `disk_purge_exhausted`
+  event for the whole time (#1280).
+- **The dashboard never showed that recordings were rotating.**
+  `/system/resources` read the rotation event's stored data as a dict when
+  it is JSON text, failed, and returned no rotation at all, so the storage
+  tile never said "rotating" or how many hours of footage were kept. It
+  now does, and reads the state as it is now, not as it was when rotation
+  began.
+- **Disk-pressure purge no longer deletes the segment being recorded or
+  wipes the archive when it cannot make room, and no longer raises false
+  "recording stalled" alarms** (#1280, #1311): files MediaMTX may still be
+  writing are skipped; when the purge's target cannot be reached the last
+  `min_retained_minutes` (30) per camera are kept; the watchdog holds its
+  verdict only when the purge removed footage newer than its threshold.
+
 - **Detection notices a camera whose resolution was changed while it
   runs.** The detect pipeline read a stream's size once, when the camera's
   worker started. A camera set to another resolution dropped its stream
