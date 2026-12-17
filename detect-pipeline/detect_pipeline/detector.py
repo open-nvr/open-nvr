@@ -194,6 +194,15 @@ class DetectorPool:
             self._created += 1
         return det
 
+    def seed(self, det) -> None:
+        """Hand the pool an instance that is already built (the one loaded
+        to prove the model loads), so it is used instead of thrown away."""
+        if not self._usable(det):
+            return
+        with self._lock:
+            self._free.append(det)
+            self._created += 1
+
     def _usable(self, det) -> bool:
         """Whether an instance is worth returning to the pool.
 

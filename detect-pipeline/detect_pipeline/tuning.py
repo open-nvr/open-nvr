@@ -30,6 +30,8 @@ from .motion import MotionConfig
 
 log = logging.getLogger(__name__)
 
+#: The detector profiles a camera may choose for itself (profiles.py).
+CAMERA_PROFILES = ("accurate", "fast", "classic")
 FPS_RANGE = (1, 30)
 MOTION_THRESHOLD_RANGE = (1, 255)
 CONTOUR_AREA_RANGE = (1, 100_000)
@@ -69,6 +71,10 @@ class Tuning:
     # when small — the operator's call), "main" (full-res decode, full-res
     # evidence from the same frame). None = auto.
     detect_stream: str | None = None
+    # The detector profile for this camera alone (profiles.py): "accurate",
+    # "fast" or "classic". None = the detector the service runs. "auto" is
+    # not offered per camera: it chooses by the size of the whole fleet.
+    profile: str | None = None
     object_filters: tuple[tuple[str, ObjectFilter], ...] = ()
 
     @property
@@ -92,7 +98,7 @@ class Tuning:
     def describe(self) -> str:
         """The overrides, for the worker's start-up log line."""
         bits = []
-        for name in ("fps", "motion_enabled", "motion_threshold", "detect_stream",
+        for name in ("fps", "motion_enabled", "motion_threshold", "detect_stream", "profile",
                      "motion_contour_area", "min_spawn_score", "stationary_interval"):
             v = getattr(self, name)
             if v is not None:
@@ -157,6 +163,7 @@ def parse_tuning(raw) -> Tuning:
     return Tuning(
         fps=_num(raw.get("fps"), *FPS_RANGE, integer=True),
         detect_stream=(raw.get("detect_stream") if raw.get("detect_stream") in ("auto", "sub", "main") else None),
+        profile=(raw.get("profile") if raw.get("profile") in CAMERA_PROFILES else None),
         motion_enabled=_bool(raw.get("motion_enabled")),
         motion_threshold=_num(raw.get("motion_threshold"), *MOTION_THRESHOLD_RANGE,
                               integer=True),

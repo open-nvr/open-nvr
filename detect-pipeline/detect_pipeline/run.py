@@ -755,7 +755,40 @@ def _detector_factory(cfg: ServiceConfig):
     return _stub_factory()
 
 
-def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=None) -> WorkerManager:
+def _input_size(cfg: ServiceConfig) -> int:
+    """The square the detector's crops are sized for."""
+    return cfg.onnx_input if cfg.detector in ("onnx", "yolox", "rfdetr") else cfg.model_size
+
+
+def camera_model_builder(env: dict, service: ServiceConfig, *, exists=os.path.exists,
+                         soc: str | None = None, digest=None, factory=None):
+    """``build(profile)`` for camera_models.CameraModels: the detector one
+    camera's own profile needs, made exactly as the service's own is (same
+    settings path, the profile written in), or the reason it cannot run."""
+    from .camera_models import Built
+    from .profiles import camera_entry
+
+    make = factory or _detector_factory
+
+    def build(profile: str):
+        entry, problem = camera_entry(profile, env, exists, soc, digest)
+        if entry is None:
+            return None, problem
+        # Without the install's DETECT_MODEL_ID: that names the service's
+        # detector, and two models under one name would be added together
+        # in every per-model metric. The entry's own id is used instead.
+        own = {k: v for k, v in env.items() if k != "DETECT_MODEL_ID"}
+        cfg = config_from_env(dict(own, DETECT_PROFILE=profile))
+        same = (cfg.detector, cfg.onnx_model, cfg.onnx_input) == (
+            service.detector, service.onnx_model, service.onnx_input)
+        return Built(entry.id, entry.summary, make(cfg), _input_size(cfg),
+                     cfg.model_id or entry.id, same_as_service=same), None
+
+    return build
+
+
+def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=None,
+                  camera_models=None) -> WorkerManager:
     # Resolve the decode backend ONCE here and tell core what we can actually
     # do. Core hands out the full-resolution main stream only when the reader
     # really can hardware-decode, so this must be the post-resolution value:
@@ -778,9 +811,7 @@ def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=Non
     # their 384-560 input — paying DETR-sized inference on 320px of actual
     # detail, throwing away the small-object recall the region sizing exists
     # to protect.
-    model_size = (
-        cfg.onnx_input if cfg.detector in ("onnx", "yolox", "rfdetr") else cfg.model_size
-    )
+    model_size = _input_size(cfg)
     # #10 Tier-1 dispatch: built only when a KAI-C URL is configured (off by
     # default); see _build_dispatch for what runs in which gate mode.
     dispatcher, router = _build_dispatch(cfg)
@@ -825,6 +856,7 @@ def build_manager(cfg: ServiceConfig, sink, *, gate_sink=None, on_fleet_size=Non
         enabled=cfg.enabled,
         detector_factory=_detector_factory(cfg),
         on_fleet_size=on_fleet_size,
+        camera_models=camera_models,
         model_size=model_size,
         model_id=cfg.model_id,
         best_frames=best_frames,
@@ -1100,8 +1132,19 @@ def main() -> int:  # pragma: no cover - integration entrypoint
     publish, close, nats_connected = _make_publisher(
         cfg.nats_url, os.environ.get("NATS_TOKEN") or cfg.api_key
     )
+    # A camera's own detector profile (its detection settings): the extra
+    # models, loaded only when a camera asks for one.
+    from .camera_models import CameraModels
+
+    camera_models = CameraModels(
+        camera_model_builder(env, cfg),
+        detector_status.running.id if detector_status.running else None,
+        pool=cfg.detector_pool,
+    )
     manager = build_manager(cfg, EventSink(publish), gate_sink=GateEventSink(publish),
-                            on_fleet_size=detector_status.on_fleet_size)
+                            on_fleet_size=detector_status.on_fleet_size,
+                            camera_models=camera_models)
+    detector_status.camera_models = lambda: camera_models.report(set(manager.running_ids()))
 
     # Probe the detector factory ONCE so /health (and the log) can tell the
     # truth about degradation: requested onnx but got the stub means the model

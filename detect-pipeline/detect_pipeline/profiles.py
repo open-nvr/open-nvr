@@ -22,7 +22,8 @@ the operator states an intent, ``DETECT_PROFILE``:
     manual     the hand-set ``DETECT_*`` values, exactly as written
 
 ``DETECT_PROFILE`` unset means ``manual``, except on hardware with a default
-profile (``DEFAULT_PROFILE``: the Qualcomm image runs ``auto``). The default
+profile (``DEFAULT_PROFILE``: the Qualcomm and CPU images run ``auto``, the
+Intel image does not until YOLOX-tiny has been measured there). The default
 steps aside for an operator who chose a detector by hand: it applies only
 while ``DETECT_DETECTOR`` and the model file are the stock ones, and when
 all it would select is the stock model it changes nothing at all.
@@ -42,8 +43,9 @@ this file with measured numbers behind it; ``models/README.md`` has them.
 
 Model files are looked up in two places, in this order: ``DETECT_WEIGHTS_DIR``
 (default ``/app/model_weights``, the weights volume) and ``DETECT_MODELS_DIR``
-(default ``/app/models``, where the Qualcomm overlay mounts the repository's
-``detect-pipeline/models`` read-only). Of two copies, the one whose files
+(default ``/app/models``: the CPU and Intel images carry YOLOX-tiny there,
+and the Qualcomm overlay mounts the repository's ``detect-pipeline/models``
+over it read-only). Of two copies, the one whose files
 pass the checksums below is used; a copy in the volume that does not pass
 never hides a good one from the checkout.
 
@@ -80,8 +82,10 @@ PROFILE_NAMES = ("auto", "accurate", "fast", "classic")
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
 MANUAL_NAMES = ("manual", "off", "none")
 STOCK_ID = "yolo26n"
-#: hardware -> the profile an unset DETECT_PROFILE means there.
-DEFAULT_PROFILE: dict[str, str] = {"qualcomm": "auto"}
+#: image flavour -> the profile an unset DETECT_PROFILE means there. The
+#: Intel image is not here: YOLOX-tiny has not been run through OpenVINO, so
+#: an install that says nothing keeps the model it has.
+DEFAULT_PROFILE: dict[str, str] = {"qualcomm": "auto", "cpu": "auto"}
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,10 @@ class Measured:
 
 
 QCS8275_NPU = "Ventuno Q (QCS8275 NPU, shared with a running stack)"
+# The CPU image under Docker on an Apple M1 Pro. A CPU time holds for that
+# host only; it is here to compare entries timed the same way, not as a
+# promise for another machine.
+M1_DOCKER_CPU = "Apple M1 Pro, 4 threads, CPU image in Docker"
 
 
 @dataclass(frozen=True)
@@ -138,7 +146,20 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             id="yolox-tiny",
             summary="YOLOX-tiny",
             licence="Apache-2.0 (Megvii)",
-            family="yolox", file="yolox_tiny.onnx", input=416, conf=0.6,
+            # 0.5, not the 0.6 of the larger YOLOX models: the small model
+            # scores lower, and at 0.6 it found 59 % / 52 %.
+            family="yolox", file="yolox_tiny.onnx", input=416, conf=0.5,
+            # Scored 2026-12-17 through the product's own detector path. On
+            # the same run YOLO26n at 0.4 found 64 % / 58 % with 7 false
+            # alarms at 138 to 157 ms a crop: this model finds as much, with
+            # as many false alarms, for about the same time, which makes it
+            # the CPU default.
+            measured=Measured(65, 59, 7, (156.0, 184.0), M1_DOCKER_CPU),
+            # The Megvii release file (YOLOX 0.1.1rc0); the CPU and Intel
+            # images carry it at /app/models.
+            checksums=(
+                ("yolox_tiny.onnx", "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"),
+            ),
         ),
         CatalogueEntry(
             id="yolox-m-qcs8275-w8a8",
@@ -174,9 +195,10 @@ CATALOGUE: dict[str, CatalogueEntry] = {
 #: hardware -> profile -> catalogue ids, best first. ``auto`` walks its list
 #: and takes the first whose file is present; the others take the first.
 #:
-#: cpu: no Apache-2.0 model has beaten YOLO26n at its CPU cost on our labels
-#: yet, so ``accurate`` and ``auto`` stay on it there; YOLOX-tiny costs the
-#: same and finds somewhat less, which is why it is only ``fast``.
+#: cpu: YOLOX-tiny at 0.5 finds what YOLO26n finds for about the same time
+#: (measured 2026-12-17) and is Apache-2.0, so every profile but ``classic``
+#: runs it. No other model has been measured there, which is why
+#: ``accurate`` and ``fast`` are the same model.
 PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
     "qualcomm": {
         "auto": ("yolox-m-qcs8275-w8a8", "yolox-s-qcs8275-w8a8", "yolo26n"),
@@ -185,17 +207,22 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "classic": ("yolo26n",),
     },
     "cpu": {
-        "auto": ("yolo26n",),
-        "accurate": ("yolo26n",),
+        "auto": ("yolox-tiny", "yolo26n"),
+        "accurate": ("yolox-tiny",),
         "fast": ("yolox-tiny",),
         "classic": ("yolo26n",),
     },
 }
 
 
+def flavour_of(env: Mapping[str, str]) -> str:
+    """The flavour the image was built as (``ACCEL`` in the Dockerfile)."""
+    return (env.get("OPENNVR_ACCEL_FLAVOUR") or "cpu").strip().lower()
+
+
 def hardware_of(env: Mapping[str, str]) -> str:
     """The row of ``PROFILES`` this image belongs to."""
-    flavour = (env.get("OPENNVR_ACCEL_FLAVOUR") or "cpu").strip().lower()
+    flavour = flavour_of(env)
     return flavour if flavour in PROFILES else "cpu"
 
 
@@ -235,7 +262,7 @@ def selected_profile(env: Mapping[str, str], *, say: bool = False) -> tuple[str,
                 "DETECT_* settings as they are.", raw, ", ".join(PROFILE_NAMES),
             )
         return "", False
-    default = DEFAULT_PROFILE.get(hardware_of(env), "")
+    default = DEFAULT_PROFILE.get(flavour_of(env), "")
     if default and _stock_detector(env):
         return default, True
     return "", False
@@ -411,6 +438,24 @@ def faster_entry(running: CatalogueEntry | None, env: Mapping[str, str],
     return best
 
 
+def camera_entry(profile: str, env: Mapping[str, str], exists=os.path.exists,
+                 soc: str | None = None, digest=None) -> tuple[CatalogueEntry | None, str | None]:
+    """``(entry, problem)`` for a profile one camera chose for itself.
+
+    Exactly one is None. A choice this box cannot run (another chip, the
+    file missing or changed) is a problem, never a detector that finds
+    nothing: the caller keeps that camera on the service's detector.
+    """
+    ids = PROFILES[hardware_of(env)].get(profile)
+    if not ids or profile == "auto":
+        return None, f"{profile!r} is not a profile a camera can choose"
+    soc = read_soc() if soc is None else soc
+    usable, passed_over = _usable(ids[:1], env, exists, soc, digest)
+    if usable:
+        return usable[0], None
+    return None, passed_over.get(ids[0], "not usable on this box")
+
+
 def profile_running(entry: CatalogueEntry | None, env: Mapping[str, str]) -> str | None:
     """The fixed profile (not ``auto``) that runs ``entry`` on this hardware."""
     if entry is None:
@@ -510,10 +555,14 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
         except ValueError:
             differs = True
         if differs:
-            log.warning(
+            # The stock floor under the hardware's default is what every
+            # .env starts with, not a hand-tuned value being overruled.
+            stock_floor = implicit and previous == str(CATALOGUE[STOCK_ID].conf)
+            log.log(
+                logging.INFO if stock_floor else logging.WARNING,
                 "DETECT_CONF=%s is ignored: DETECT_PROFILE=%s runs %s at its measured "
                 "floor of %s. Set DETECT_PROFILE=manual to tune the detector by hand.",
-                previous, profile, entry.summary, entry.conf,
+                previous, profile or "auto", entry.summary, entry.conf,
             )
     out.update(wanted)
     if not (env.get("DETECT_MODEL_ID") or "").strip():
@@ -604,6 +653,9 @@ class DetectorStatus:
         # step down this start applied, if any.
         self._overload = overload
         self.stepped = dict(stepped) if stepped else None
+        # Set by the service: the cameras that chose a profile of their own
+        # (camera_models.CameraModels.report).
+        self.camera_models = None
         self._soc = read_soc() if soc is None else soc
         self.managed = managed
         self.cameras_at_start = cameras
@@ -641,6 +693,9 @@ class DetectorStatus:
         # The step down in effect: auto runs ``to`` because ``from`` did not
         # keep up. Cleared in the web interface.
         d["stepped_down"] = self.stepped
+        # Cameras with a profile of their own: which model each runs, or
+        # why it stays on the service's detector.
+        d["camera_models"] = self.camera_models() if self.camera_models else []
         running = self.running.id if self.running else None
         d.update({
             # What the detector process loaded when it started.

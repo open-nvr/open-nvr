@@ -73,6 +73,11 @@ class DetectionSettingsIn(BaseModel):
     # full-resolution evidence from the same frame) — the per-camera
     # switch that lets the two be compared on the same scene.
     detect_stream: Literal["auto", "sub", "main"] | None = None
+    # The detector profile for this camera alone (detect-pipeline
+    # camera_models.py). None = the detector the system runs. ``auto`` is
+    # not offered here: it chooses by the size of the whole fleet. A choice
+    # the box cannot run leaves the camera on the system's detector.
+    profile: Literal["accurate", "fast", "classic"] | None = None
     # Keep this camera's detection boxes for playback (services/
     # track_history). None = follow the site setting; False = never keep
     # them for this camera. Core's own concern: it is not sent to the
