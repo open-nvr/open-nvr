@@ -23,12 +23,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **YOLOX-tiny has measured numbers and a checksum in the detector
   catalogue.** Scored on the labelled test set through the service's own
-  detector path on CPU: 59 % of people and 52 % of vehicles found, 1 false
-  alarm, against 64 % / 58 % / 7 for YOLO26n in the same run, at the same
-  or a higher cost per crop. It is the Apache-2.0 choice on CPU, not a
-  faster one; the CPU default stays YOLO26n. The `fast` profile on CPU now
-  refuses a `yolox_tiny.onnx` that is not the Megvii release file. Table in
-  `detect-pipeline/README.md`.
+  detector path on CPU, at a floor of 0.5: 65 % of people and 59 % of
+  vehicles found, 7 false alarms, against 64 % / 58 % / 7 for YOLO26n in
+  the same setup, at the same or a little higher cost per crop. A profile
+  that runs it refuses a `yolox_tiny.onnx` that is not the Megvii release
+  file. Table in `detect-pipeline/README.md`.
 
 - **A camera can run its own detection model.** A camera's detection
   settings gain a Detection model field (Accurate, Fast, Classic, or the
@@ -64,6 +63,23 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   picture for one box as plain data, for a settings page to come.
 
 ### Changed
+
+- **The CPU detector is now YOLOX-tiny (Apache-2.0) by default.** A CPU
+  install with `DETECT_PROFILE` empty and the stock detector settings runs
+  the `auto` profile, which on a CPU is YOLOX-tiny at a confidence floor of
+  0.5 in place of YOLO26n (AGPL-3.0 weights). On our labelled footage it
+  found as much (65 % of people and 59 % of vehicles against 64 % and
+  58 %) with as many false alarms, for about the same time per crop. The
+  CPU and Intel images now carry the model file, checked against its
+  checksum at build, so nothing is downloaded on the box. **An existing
+  CPU install changes detector when it updates**, and the log says so; a
+  `DETECT_CONF` in `.env` is not used while a profile runs. To keep
+  YOLO26n set `DETECT_PROFILE=classic`; `DETECT_PROFILE=manual` keeps the
+  `DETECT_*` values as written. Installs that chose a detector by hand, the
+  Intel image (YOLOX-tiny is not measured through OpenVINO yet) and the
+  Qualcomm image are unchanged. Where the model file is missing the
+  detector keeps YOLO26n. On a CPU the Accurate and Fast profiles now run
+  the same model.
 
 - **Guard Scan Compliance in the App Catalog is now the licensed app.** It
   has a 14-day trial built in (up to 4 cameras), then needs a licence per

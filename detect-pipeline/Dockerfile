@@ -48,6 +48,24 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+# YOLOX-tiny, the detector the CPU profiles run (detect_pipeline/profiles.py):
+# the unmodified ONNX file of Megvii's YOLOX release 0.1.1rc0, Apache-2.0,
+# with that project's licence beside it. Checked against the checksum the
+# catalogue holds, so the build fails on any other file. Not in the Qualcomm
+# flavour, whose overlay mounts the repository's models over this folder.
+RUN if [ "${ACCEL}" != "qualcomm" ]; then \
+      mkdir -p /app/models \
+      && python -c "import hashlib, urllib.request as u; \
+d = u.urlopen('https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx', timeout=300).read(); \
+got = hashlib.sha256(d).hexdigest(); \
+assert got == '427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7', 'yolox_tiny.onnx: sha256 ' + got; \
+open('/app/models/yolox_tiny.onnx', 'wb').write(d); \
+lic = u.urlopen('https://raw.githubusercontent.com/Megvii-BaseDetection/YOLOX/0.1.1rc0/LICENSE', timeout=60).read(); \
+assert b'Apache License' in lic, 'YOLOX licence text not found'; \
+open('/app/models/LICENSE-YOLOX', 'wb').write(lic)" ; \
+    fi
+
 COPY . /app
 RUN pip install --no-cache-dir ".[service]"
 
