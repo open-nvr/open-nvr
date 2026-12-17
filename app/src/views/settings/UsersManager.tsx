@@ -150,7 +150,9 @@ export function UsersManager() {
   const isSuper = !!me?.is_superuser
   const canAdmin = hasPermission('users.view')
   const canManage = hasPermission('users.manage')
-  const canTouch = (u: User) => isSuper || (canManage && !u.is_superuser && u.id !== me?.id)
+  // A superuser's account is nobody's to change here, its own included: the
+  // system administrator changes its password from My account.
+  const canTouch = (u: User) => !u.is_superuser && (isSuper || (canManage && u.id !== me?.id))
   const isActiveView = userView === 'active'
 
   useEffect(() => {
@@ -680,7 +682,7 @@ export function UsersManager() {
                     {isActiveView
                       ? act(canTouch(u) && me?.id !== u.id, <Trash2 size={16} />, t('admin.delete'), () => { setConfirmAction({ kind: 'delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })
                       : act(canTouch(u), <UserCheck size={16} />, t('admin.activateUser'), () => { setConfirmAction({ kind: 'activate', user: u }); setMfaCode(''); setError(null) }, { tone: 'ok' })}
-                    {!isActiveView && act(isSuper && me?.id !== u.id, <Trash2 size={16} />, t('admin.deletePermanently'), () => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })}
+                    {!isActiveView && act(isSuper && me?.id !== u.id && !u.is_superuser, <Trash2 size={16} />, t('admin.deletePermanently'), () => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })}
                   </div>
                 </td>
               </tr>

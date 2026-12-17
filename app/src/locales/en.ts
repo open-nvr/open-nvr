@@ -738,7 +738,7 @@ export const translations: TranslationCatalog = {
   'account.username': 'Username',
   'account.usernameNote': 'An administrator changes usernames.',
   'account.role': 'Role',
-  'account.superuser': 'Administrator (superuser)',
+  'account.superuser': 'System administrator', 'account.ownerLocked': 'As the system administrator you change only your password and two-factor sign-in. Your e-mail address and names are locked.',
   'account.firstName': 'First name',
   'account.lastName': 'Last name',
   'account.email': 'E-mail address',

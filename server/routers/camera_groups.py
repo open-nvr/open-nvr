@@ -33,6 +33,7 @@ from models import (
     RoleCameraAccess,
     User,
 )
+from services import owner
 from services.audit_service import audit_request
 from services.camera_groups import ALL_KEY, ensure_all_group
 
@@ -469,6 +470,7 @@ def get_user_access(user_id: int, db: Session = Depends(get_db),
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    owner.guard_target(current_user, user, self_ok=True)
     ensure_all_group(db)
     return _user_access(db, user)
 
@@ -482,6 +484,7 @@ def set_user_access_all(user_id: int, payload: UserAccessIn, request: Request,
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    owner.guard_target(current_user, user)
     before, after = _replace_groups(db, payload.groups, user_id=user.id)
     db.commit()
     if before != after:
@@ -514,7 +517,9 @@ def set_user_access(group_id: int, user_id: int, tiers: Tiers, request: Request,
     """The tiers person ``user_id`` holds on every camera of the group (all
     false takes the group from them)."""
     group = _group_or_404(db, group_id)
-    if db.get(User, user_id) is None:
+    target = db.get(User, user_id)
+    if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    owner.guard_target(current_user, target)
     return _set_access(db, request, current_user, group, tiers, user_id=user_id)
 

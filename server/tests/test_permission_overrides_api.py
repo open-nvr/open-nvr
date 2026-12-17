@@ -98,8 +98,9 @@ def test_a_refused_put_changes_nothing(ctx, changes, status, words):
 
 
 def test_overrides_on_a_superuser_are_refused(ctx):
+    # On itself: locked (services.owner). The refusal does not say "superuser".
     r = _put(ctx, "admin", {"live.view": "deny"})
-    assert r.status_code == 400 and "superuser" in r.text
+    assert r.status_code == 403 and "superuser" not in r.text, r.text
 
 
 @pytest.mark.parametrize("as_", ["wilma", "plain"])

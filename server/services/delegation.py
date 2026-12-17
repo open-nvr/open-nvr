@@ -176,7 +176,11 @@ class RequireDelegated(RequirePermission):
 def check_target(db: Session, actor: User, target: User) -> None:
     """Refuse unless ``actor`` may act on ``target``: target strictly below
     actor. Peers are refused for every action, not only credential ones
-    (D14): an equal gains nothing a delegated admin should hand out."""
+    (D14): an equal gains nothing a delegated admin should hand out.
+    The system administrator account is nobody's to act on (services.owner)."""
+    from services import owner
+
+    owner.guard_target(actor, target)
     if getattr(actor, "is_superuser", False):
         return
     if target.id == actor.id:

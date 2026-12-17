@@ -153,7 +153,9 @@ def test_default_policy_is_required(env):
 @pytest.mark.parametrize("policy,root,bob,admin2", [
     ("required", True, True, True),
     ("admins", True, False, True),
-    ("optional", False, False, False),
+    # A superuser is the system administrator: it always must
+    # (docs/design/single-superuser-plan.md, D4).
+    ("optional", True, False, True),
 ])
 def test_who_must_have_mfa(env, policy, root, bob, admin2):
     _set(env, policy)
@@ -182,11 +184,14 @@ def test_unenrolled_account_is_walled_only_while_required(env):
     r = env.client.get("/api/v1/password-policy/mfa", headers=_h("admin2"))
     assert r.status_code == 403
     _set(env, "optional")
+    # ... and under "optional" too: the system administrator always must (D4).
     r = env.client.get("/api/v1/password-policy/mfa", headers=_h("admin2"))
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "mfa_enrollment_required"
+    r = env.client.get("/api/v1/password-policy/mfa", headers=_h("root"))
     assert r.status_code == 200 and r.json()["policy"] == "optional"
     # bob and admin2 have no second factor; an SSO account is not counted
     env.new_user("carol", enrolled=False, sso=True)
-    r = env.client.get("/api/v1/password-policy/mfa", headers=_h("admin2"))
+    r = env.client.get("/api/v1/password-policy/mfa", headers=_h("root"))
     assert r.json()["accounts_without_mfa"] == 2
 
 
@@ -234,16 +239,16 @@ def test_changing_the_policy_needs_password_and_code(env):
     assert details == {"from": "required", "to": "optional"}
 
 
-def test_an_admin_without_mfa_changes_it_with_the_password(env):
+def test_a_superuser_without_mfa_is_walled_even_under_optional(env):
+    """A superuser without a second factor used to change the policy with
+    its password under "optional". The system administrator now always
+    needs one (D4), so it enrols first; the password step-up for an
+    administrator without MFA returns with full_access admins (plan S4)."""
     _set(env, "optional")
     url = "/api/v1/password-policy/mfa"
-    r = env.client.put(url, headers=_h("admin2"), json={"policy": "required"})
-    assert r.status_code == 401
     r = env.client.put(url, headers=_h("admin2"),
                        json={"policy": "required", "current_password": PASSWORD})
-    assert r.status_code == 200, r.text
-    # and is now walled until it enrols
-    assert env.client.get(url, headers=_h("admin2")).status_code == 403
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "mfa_enrollment_required"
 
 
 def test_unknown_policy_is_refused(env):
@@ -421,6 +426,8 @@ def test_accounts_with_mfa_still_need_their_code(env):
     require_mfa_code(_row(env, "alice"), _code(env, "alice"))
 
 
+@pytest.mark.skip(reason="needs an administrator without MFA: the system administrator "
+                         "always has one (D4); returns with full_access admins (plan S4)")
 def test_sensitive_action_with_a_password_token_end_to_end(env):
     _set(env, "optional")
     r = env.client.post(f"/api/v1/users/{env.alice.id}/mfa/reset", headers=_h("admin2"))

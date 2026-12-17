@@ -269,8 +269,9 @@ def test_self_deactivation_via_update_is_blocked(env):
         json={"is_active": False},
         headers=_auth("admin"),
     )
-    assert resp.status_code == 400
-    assert "own account" in resp.json()["detail"]
+    # A superuser: the system administrator's account is locked to itself.
+    assert resp.status_code == 403
+    assert "system administrator" in resp.json()["detail"]
     env.db.expire_all()
     assert env.db.get(User, env.admin.id).is_active is True
 

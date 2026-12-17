@@ -40,7 +40,7 @@ from schemas import (
     UserResponse,
     UserUpdate,
 )
-from services import delegation, mailer, mfa_policy, mfa_service
+from services import delegation, mailer, mfa_policy, mfa_service, owner
 from services.delegation import RequireDelegated
 from services.audit_service import write_audit_log
 from services.user_service import UserService
@@ -241,6 +241,32 @@ def _check_self_credentials_change(db: Session, user: User, update: SelfUserUpda
     require_reauth(user, mfa_code, password=update.current_password, need_password=True)
 
 
+#: What the system administrator may change on its own account here.
+_OWNER_SELF_FIELDS = frozenset({"password", "current_password"})
+
+
+#: Fields PUT /users/me writes even when sent as null: null clears them,
+#: which for the system administrator is a change like any other.
+_OWNER_BLANKABLE = frozenset({"first_name", "last_name", "email"})
+
+
+def _refuse_owner_profile_change(user: User, update: SelfUserUpdate) -> None:
+    """The system administrator's e-mail (its recovery address), names and
+    everything else are locked; only the password changes. A form that sends
+    the unchanged values back with a new password passes."""
+    if not owner.is_owner(user):
+        return
+    for field in update.model_fields_set - _OWNER_SELF_FIELDS:
+        value = getattr(update, field)
+        current = getattr(user, field, None)
+        if field == "email" and value is not None:
+            value, current = str(value).lower(), (current or "").lower()
+        if value is None and field not in _OWNER_BLANKABLE:
+            continue        # an admin field sent empty: the handler drops it
+        if value != current:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=owner.LOCKED)
+
+
 @router.put("/me", response_model=UserResponse)
 def update_current_user(
     user_update: SelfUserUpdate,
@@ -251,7 +277,9 @@ def update_current_user(
 ):
     """Update the caller's own account. Names change freely; a new password
     or e-mail address needs ``current_password`` and, once the account has
-    an authenticator, ``X-MFA-Code``. The username is not changed here."""
+    an authenticator, ``X-MFA-Code``. The username is not changed here.
+    The system administrator changes only its password here."""
+    _refuse_owner_profile_change(current_user, user_update)
     _check_self_credentials_change(db, current_user, user_update, mfa_code)
     # The alarm sound is an administrator's choice for the account, not a
     # profile preference: refuse it outright rather than drop it silently.
@@ -313,6 +341,7 @@ def get_user(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
+    owner.guard_target(current_user, user, self_ok=True)
     return user
 
 
@@ -332,7 +361,11 @@ def update_user(
     Changing ``is_superuser`` (promote or demote) requires the caller's
     current TOTP code in ``X-MFA-Code``; you cannot demote yourself, and
     the last active superuser cannot be demoted or deactivated.
+
+    The system administrator account is nobody's to change here, its own
+    included (services.owner): it changes its password from My account.
     """
+    owner.guard_target_id(db, current_user, user_id)
     delegated = not current_user.is_superuser
     if delegated:
         _target(db, user_id, current_user)
@@ -494,6 +527,7 @@ def delete_user(
         )
 
     target = db.query(User).filter(User.id == user_id).first()
+    owner.guard_target(current_user, target)
     if target is not None:
         delegation.check_target(db, current_user, target)
     if target is not None and target.is_superuser and target.is_active \
@@ -540,9 +574,10 @@ def permanently_delete_user(
             detail="You cannot delete your own account.",
         )
 
+    target = db.query(User).filter(User.id == user_id).first()
+    owner.guard_target(current_user, target)
     _require_mfa_code(current_user, mfa_code)
 
-    target = db.query(User).filter(User.id == user_id).first()
     if target is not None and target.is_superuser and target.is_active \
             and _active_superusers(db, excluding=user_id) == 0:
         raise HTTPException(
@@ -719,6 +754,7 @@ def list_user_mfa_factors(
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    owner.guard_target(current_user, target, self_ok=True)
     rows = mfa_service.factors(db, target)
     db.commit()
     return MfaFactorList(factors=[factor_out(f) for f in rows])
@@ -809,10 +845,12 @@ def _permissions_view(db: Session, target: User) -> dict:
             "permissions": out}
 
 
-def _override_target(db: Session, user_id: int) -> User:
+def _override_target(db: Session, user_id: int, current_user: User, *,
+                     self_ok: bool = False) -> User:
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    owner.guard_target(current_user, target, self_ok=self_ok)
     return target
 
 
@@ -824,7 +862,7 @@ def get_user_permissions(
 ):
     """Every permission for one user: the result after their role and their
     overrides, and where it comes from (``users.view``)."""
-    return _permissions_view(db, _override_target(db, user_id))
+    return _permissions_view(db, _override_target(db, user_id, current_user, self_ok=True))
 
 
 _OVERRIDE_WORDS = {"allow": True, "deny": False, "inherit": None}
@@ -901,6 +939,7 @@ def get_user_cameras(
     target = db.query(User).filter(User.id == user_id).first()
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
+    owner.guard_target(current_user, target, self_ok=True)
 
     mine = assignable_camera_ids(db, current_user)
     q = db.query(Camera).filter(Camera.deleted_at.is_(None))
@@ -916,7 +955,8 @@ def get_user_cameras(
     may_see = user_has_permission(target, "cameras.view")
     may_live = user_has_permission(target, "live.view")
     may_manage = user_has_permission(target, "cameras.manage")
-    own = target.id == current_user.id and not current_user.is_superuser
+    # Nobody edits their own camera access, the system administrator included.
+    own = target.id == current_user.id
 
     rows = []
     for c in cameras:
@@ -966,7 +1006,7 @@ def get_user_access_expiry(
     extra roles, camera grants, camera-group access), with the end dates."""
     from services.access_expiry import list_for
 
-    target = _override_target(db, user_id)
+    target = _override_target(db, user_id, current_user, self_ok=True)
     return {"user_id": target.id, "items": [e.as_dict() for e in list_for(db, target)]}
 
 
@@ -987,7 +1027,7 @@ def set_user_access_expiry(
 
     if is_token_principal(current_user):
         raise HTTPException(status_code=403, detail="API tokens cannot change access.")
-    target = _override_target(db, user_id)
+    target = _override_target(db, user_id, current_user)
     try:
         entry = set_expiry(db, current_user, target, body.kind, body.key, body.expires_at,
                            request=request)
@@ -1015,7 +1055,7 @@ def set_user_extra_roles(
     They hold the permissions of all their roles added together."""
     from services.user_roles import RolesRefusedError, set_extra_roles
 
-    target = _override_target(db, user_id)
+    target = _override_target(db, user_id, current_user)
     try:
         set_extra_roles(db, current_user, target, body.extra_role_ids, request=request)
     except RolesRefusedError as e:

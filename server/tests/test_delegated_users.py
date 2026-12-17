@@ -96,8 +96,18 @@ def test_users_view_lists_people(ctx):
 
 # ── whom ───────────────────────────────────────────────────────────────
 
+def test_the_superuser_does_not_exist_for_a_delegated_admin(ctx):
+    """The system administrator account answers 404, as an unknown id does
+    (services.owner): the refusal never says who or what it is."""
+    _switch(ctx, True)
+    r = _put(ctx, "admin", {"first_name": "X"})
+    assert r.status_code == 404 and r.json()["detail"] == "User not found", r.text
+    r = ctx.client.delete(f"/api/v1/users/{ctx.uid['admin']}", headers=ctx.jwt("dee"))
+    assert r.status_code == 404, r.text
+
+
 @pytest.mark.parametrize("who, why", [
-    ("admin", "superuser"), ("wilma", "full access"), ("peer", "exactly what you hold"),
+    ("wilma", "full access"), ("peer", "exactly what you hold"),
     ("wide", "settings.manage"), ("dee", "your own account"),
 ])
 def test_never_above_equal_or_self(ctx, who, why):

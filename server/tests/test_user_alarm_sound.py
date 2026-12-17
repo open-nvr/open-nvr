@@ -202,9 +202,10 @@ def test_turning_sound_on_where_the_role_lacks_it_allows_it(env):
 
 
 def test_a_superuser_cannot_be_silenced(env):
+    # The system administrator's account is locked (services.owner).
     for url in (f"/api/v1/users/{env.root.id}", "/api/v1/users/me"):
         r = env.client.put(url, json={"alarm_sound_enabled": False}, headers=_auth("root"))
-        assert r.status_code == 400 and "superuser" in r.text
+        assert r.status_code == 403 and "system administrator" in r.text, (url, r.text)
     r = env.client.put("/api/v1/users/me", json={"alarm_sound_enabled": True},
                        headers=_auth("root"))
     assert r.status_code == 200 and r.json()["alarm_sound_enabled"] is True

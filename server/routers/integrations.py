@@ -63,10 +63,19 @@ def _guard_token(db: Session, config: dict | None, user) -> None:
     names. Someone who is not a superuser may name only their own token,
     and may not change an integration that acts as another user's token:
     pointing its broker elsewhere would hand that user's rights to whoever
-    runs the broker (RBAC P3)."""
-    if user.is_superuser:
-        return
+    runs the broker (RBAC P3). Nobody but the system administrator may name
+    its token: the integration would act with every right there is."""
     owner = _token_owner(db, config)
+    if owner is not None and owner != user.id:
+        from models import User
+
+        named = db.get(User, owner)
+        # Another superuser's token is never anyone else's to name, a
+        # superuser's included; the refusal is the same as for any token.
+        if user.is_superuser and not (named is not None and named.is_superuser):
+            return
+    elif user.is_superuser:
+        return
     if owner is not None and owner != user.id:
         raise HTTPException(
             status_code=403,
