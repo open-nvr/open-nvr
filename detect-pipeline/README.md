@@ -474,6 +474,29 @@ added or removed across a line, the log names the model `auto` would now
 run and a restart of the detector makes the change. If core does not answer
 within half a minute, the choice is made without a count.
 
+**When the box does not keep up.** Each camera already warns in the log
+when a quarter of its decoded frames were never detected on. The same
+counts are judged for the whole box (`overload.py`): when that share is
+reached across all cameras in 8 of the last 10 whole minutes, the box is
+called overloaded. What happens then depends on the profile:
+
+- On a fixed profile nothing is changed. The log and the AI page say so
+  and, when a model measured faster is installed, name the profile that
+  runs it (one click on the page).
+- On `auto` the detector steps down to that faster model. It records the
+  step with core, leaves cleanly and is started again on the faster model.
+  The page shows the step with its date and reason, and "Go back to the
+  more accurate model" takes it back. Until then `auto` starts from the
+  faster model. If the step cannot be recorded with core it is not made.
+
+A faster model is only offered, or stepped to, when the detector accounts
+for at least half of the time spent on frames; otherwise the notice says
+the time goes elsewhere and that fewer cameras or a lower rate would help.
+"Faster" means measured faster on the same hardware, so on Qualcomm the
+only step is YOLOX-m to YOLOX-s, and there is none on CPU yet. One camera
+that cannot keep up among many that can does not count as the box. The
+overload is called off when 2 or fewer of the last 10 minutes are over.
+
 **Chosen in the web interface.** The AI page has a Detection model panel
 with one card per profile. A profile chosen there is stored by core and
 wins over `DETECT_PROFILE` here; the detector reads it when it starts, and

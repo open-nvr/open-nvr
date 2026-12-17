@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityText, profileCards, profileInEffect, runningLine, speedText } from '../src/lib/detectorProfiles.ts'
+import {
+  capacityText, overloadNotice, profileCards, profileInEffect, runningLine, speedText, stepNotice,
+} from '../src/lib/detectorProfiles.ts'
 
 const NPU = 'Ventuno Q (QCS8275 NPU, shared with a running stack)'
 const entry = (id, summary, extra = {}) => ({
@@ -72,4 +74,51 @@ test('auto that would now pick another model says it applies after a restart', (
   assert.equal(cards[0].afterRestart, true)
   assert.equal(cards[2].afterRestart, false)
   assert.equal(profileCards(doc())[0].afterRestart, false)
+})
+
+const over = (extra = {}) => ({
+  overloaded: true, missed_pct: 41, window_minutes: 10, detector_share_pct: 70,
+  action: 'none', reason: null, suggest_profile: null, faster: null, ...extra,
+})
+
+test('no notice while the box keeps up', () => {
+  assert.equal(overloadNotice(doc()), null)
+  assert.equal(overloadNotice(doc({ overload: over({ overloaded: false }) })), null)
+  assert.equal(stepNotice(doc()), null)
+})
+
+test('a fixed profile is offered the faster one and nothing is changed for it', () => {
+  const n = overloadNotice(doc({ managed: 'accurate', profile: 'accurate',
+    overload: over({ action: 'suggest', suggest_profile: 'fast', faster: 'yolox-s' }) }))
+  assert.equal(n.suggest, 'fast')
+  assert.match(n.text, /41% of frames were not analysed over the last 10 minutes/)
+  assert.match(n.text, /YOLOX-s, 8-bit is installed and measured faster\. Fast runs it; nothing is changed until you choose/)
+  // A profile name this page does not know is never turned into a button.
+  assert.equal(overloadNotice(doc({ overload: over({ action: 'suggest', suggest_profile: 'turbo' }) })).suggest, null)
+})
+
+test('auto says it is switching, and offers no button', () => {
+  const n = overloadNotice(doc({ overload: over({ action: 'step_down', faster: 'yolox-s' }) }))
+  assert.equal(n.suggest, null)
+  assert.match(n.text, /Auto is switching to YOLOX-s, 8-bit/)
+})
+
+test('no faster model is promised when there is none or the time goes elsewhere', () => {
+  assert.match(overloadNotice(doc({ overload: over({ reason: 'fastest' }) })).text, /No installed model is measured faster/)
+  const n = overloadNotice(doc({ overload: over({ reason: 'not_detector', detector_share_pct: 20 }) }))
+  assert.match(n.text, /only 20% of the time spent on each frame, so a faster model would not fix it/)
+  assert.match(overloadNotice(doc({ overload: over({ reason: 'manual' }) })).text, /settings made by hand/)
+})
+
+test('a step down is told with its date, its reason and the two models', () => {
+  const step = { from: 'yolox-m', to: 'yolox-s', at: '2026-12-17T10:00:00+00:00', missed_pct: 41, cameras: 14 }
+  assert.equal(stepNotice(doc({ running: 'yolox-s', stepped_down: step })),
+    'Auto switched from YOLOX-m, 8-bit to YOLOX-s, 8-bit on 2026-12-17 because this box did not keep up '
+    + '(41% of frames were not analysed with 14 cameras). It stays on the faster model until you take this back.')
+  assert.match(stepNotice(doc({ stepped_down: { from: 'yolox-m', to: 'yolox-s' } })), /to YOLOX-s, 8-bit because this box did not keep up\. It stays/)
+})
+
+test('frames analysed only in part are named beside the ones missed', () => {
+  const n = overloadNotice(doc({ overload: over({ missed_pct: 2, shed_pct: 50, reason: 'fastest' }) }))
+  assert.match(n.text, /2% of frames were not analysed and 50% were analysed only in part over the last 10 minutes/)
 })

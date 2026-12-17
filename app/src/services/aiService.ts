@@ -59,6 +59,7 @@ export const aiService = {
   getDetector: () => api.get('/api/v1/ai-models/detector'),
   setDetector: (profile: 'auto' | 'accurate' | 'fast' | 'classic' | 'manual' | null) =>
     api.put('/api/v1/ai-models/detector', { profile }),
+  clearDetectorStepDown: () => api.delete('/api/v1/ai-models/detector/step-down'),
 
   // Adapter permission approval (AI Adapter Contract v1 governance).
   getAdapterPermissions: (name: string) =>

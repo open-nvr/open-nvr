@@ -496,11 +496,54 @@ async def get_detector(
     from services.tier0_metrics import get_detector_status
 
     data = await get_detector_status()
+    from routers.internal_camera_agent import read_step_down
+
     data["override"] = _detect_profile_override(db)
+    # The step down profile auto made after sustained overload, as stored
+    # here; the pipeline's own ``stepped_down`` is the one in effect.
+    data["step_down"] = read_step_down(db)
     # The pipeline applies a change by restarting, a tick or so after it is
     # set: until then what it reports was chosen under the previous value.
-    data["pending"] = bool(data.get("available")) and data.get("managed") != data["override"]
+    # A step taken back counts when the pipeline still runs under it.
+    in_effect = data.get("stepped_down") or None
+    data["pending"] = bool(data.get("available")) and (
+        data.get("managed") != data["override"]
+        or (in_effect is not None and data["step_down"] is None)
+    )
     return data
+
+
+def _clear_step_down(db: Session) -> dict | None:
+    from routers.internal_camera_agent import DETECT_STEP_DOWN_KEY, read_step_down
+
+    step = read_step_down(db)
+    if _setting(db, DETECT_STEP_DOWN_KEY) is not None:
+        _set_setting(db, DETECT_STEP_DOWN_KEY, "")
+    return step
+
+
+@router.delete("/detector/step-down")
+async def clear_detector_step_down(
+    current_user: User = Depends(RequirePermission("ai.manage")),
+    db: Session = Depends(get_db),
+):
+    """Take back the step down profile auto made after sustained overload.
+
+    The detect-pipeline sees it on its next tick and restarts on the model
+    auto chooses for the cameras analysed. If the box still does not keep
+    up, auto steps down again after some ten minutes and says so again.
+    """
+    step = _clear_step_down(db)
+    if step:
+        try:
+            from services.audit_service import write_audit_log
+            write_audit_log(
+                db, action="tier0.detector_step_down_cleared", user_id=current_user.id,
+                entity_type="tier0", details=step,
+            )
+        except Exception:
+            pass
+    return {"step_down": None, "cleared": bool(step)}
 
 
 @router.put("/detector")
@@ -521,6 +564,9 @@ async def set_detector(
             status_code=422, detail=f"profile must be one of {_VALID_DETECT_PROFILES} or null")
     previous = _detect_profile_override(db)
     _set_setting(db, _DETECT_PROFILE_KEY, profile)
+    # A choice made here is a new decision: an earlier step down of profile
+    # auto does not outlive it.
+    _clear_step_down(db)
     try:
         from services.audit_service import write_audit_log
         write_audit_log(
