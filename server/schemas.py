@@ -1480,6 +1480,13 @@ class RecordingRetentionSettings(BaseModel):
     # indexed recordings are exhausted. Off by default: quarantine is meant to
     # stay recoverable (see retention_service._cleanup_orphans_by_age).
     purge_orphaned_under_pressure: bool = False
+    # When the free-space floor is unreachable (other data fills the volume),
+    # keep at least this many minutes of recent footage per camera instead of
+    # wiping the archive to zero on every pass (retention_service, #1280).
+    min_retained_minutes: int = Field(30, ge=0, le=1440)
+    # Optional per-camera size floor kept under the same condition; None/0
+    # disables the size floor and relies on min_retained_minutes alone.
+    min_retained_gb_per_camera: float | None = Field(None, ge=0, le=100000)
     # Keep the detection boxes drawn live, so playback can draw them over
     # the footage (services/track_history). Site-wide; a camera can opt out
     # in its detection settings. DETECTION_TRACKS_HISTORY_ENABLED=false in

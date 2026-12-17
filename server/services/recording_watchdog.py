@@ -76,6 +76,26 @@ def _still_stalled_on_disk(
     return fs_latest is None or fs_latest[1] < threshold
 
 
+def _purged_since(camera_id: int, since: datetime) -> bool:
+    """True when a disk-pressure purge removed this camera's footage since ``since``.
+
+    A purge deletes rows/files the watchdog judges on; without this a camera
+    that is still closing segments would get a false ``recording_stalled`` in
+    the gap before the next segment lands (#1280).
+    """
+    try:
+        from services.retention_service import last_purge_at
+
+        purged = last_purge_at(camera_id)
+    except Exception:
+        return False
+    if purged is None:
+        return False
+    if purged.tzinfo is None:
+        purged = purged.replace(tzinfo=UTC)
+    return purged >= since
+
+
 def _webcam_publishing_ids(cameras, now: datetime) -> set[int]:
     """Webcams that have had a publisher for at least the stall threshold.
 
@@ -155,6 +175,16 @@ def check_recording_health() -> dict:
             # Don't alarm on a webhook lag: confirm against the filesystem.
             if is_stalled:
                 is_stalled = _still_stalled_on_disk(cam.id, root, threshold, now)
+            if is_stalled and _purged_since(cam.id, threshold):
+                # A purge emptied the index/files this verdict rests on. Judge
+                # the camera on its next segment instead of opening an alarm
+                # for a gap the purge created.
+                recording_logger.info(
+                    f"Recording watchdog: camera {cam.id} "
+                    f"({cam.name or 'unnamed'}) had footage removed by a disk "
+                    "purge; deferring stall verdict"
+                )
+                continue
 
             # Current alarm state = the most recent stall event's state.
             last_event = (
