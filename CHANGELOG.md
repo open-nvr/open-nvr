@@ -261,6 +261,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its page and in Settings → Plugins, and offers to install it again;
   before, its page asked for a licence and answered a key with `[Errno -3]
   Temporary failure in name resolution`.
+- **Setting a camera's clock by address follows `camera_device.write`.**
+  `POST /api/v1/camera/{ip}/time/sync` was superuser-only, while its
+  twin `POST /api/v1/cameras/{id}/time/sync-manual` already took
+  `camera_device.write` and the manage right on the camera. The address
+  route now takes the same two. A superuser can still set the clock of a
+  device that isn't registered; nobody else can.
+
 - **Snapshots after a long gap are live, not minutes old (#796).** A camera
   polled only every few minutes queues every frame that arrived while nobody
   read it. The drain to the live edge is capped at 151 grabs per call, so a
