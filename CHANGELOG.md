@@ -258,6 +258,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Access Control page layout.** Sign-in & security no longer gives the
+  window a second scrollbar under the panel's own: two hidden headings
+  for screen readers were placed against the page instead of the panel
+  and stretched it. The tab contents now line up with the page title and
+  the tab bar, and the line before the delete buttons in the Users list
+  is left out on rows with no delete button (your own row).
+
 - **Single sign-on works on a site reached on another port (#1339).** On
   a site published on a port other than 443 (`NGINX_HOST_HTTPS_PORT`, or a
   router forwarding 8443), signing in with the identity provider sent the
