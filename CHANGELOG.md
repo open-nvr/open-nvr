@@ -258,6 +258,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Deleting a user permanently works again (#1338).** It was refused for
+  anyone who had ever signed in, held a camera grant or a second role
+  ("required records still reference them: user_sessions"), with no way to
+  clear those from the dashboard. The account's own rows now go with it:
+  sign-ins, password history, extra roles, per-user permissions, camera
+  grants and camera-group access. Cameras it owns, its API tokens and its
+  cloud credentials still block the delete, so nobody loses them unseen.
+
 - **Single sign-on takes back the roles it gave (#1334).** Removing someone
   from a group at the identity provider now removes the role that group
   gave them here, at their next sign-in. Before, sign-in only ever set the
