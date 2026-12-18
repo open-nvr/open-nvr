@@ -495,6 +495,17 @@ function Prepare-Environment {
     Ensure-PlainValue POSTGRES_USER 'PostgreSQL user' 'opennvr_user'
     Ensure-PlainValue POSTGRES_DB 'PostgreSQL database' 'opennvr_db'
 
+    # Size Postgres memory once from host RAM if the owner has not set them.
+    if (-not (Get-EnvValue POSTGRES_SHARED_BUFFERS) -or -not (Get-EnvValue POSTGRES_EFFECTIVE_CACHE_SIZE)) {
+        $pgRamGb = 0; $pgShared = '256MB'; $pgCache = '1GB'
+        try { $pgRamGb = [int]([math]::Floor((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB)) } catch {}
+        if ($pgRamGb -ge 16) { $pgShared = '1GB'; $pgCache = '4GB' }
+        elseif ($pgRamGb -ge 8) { $pgShared = '512MB'; $pgCache = '2GB' }
+        elseif ($pgRamGb -gt 0 -and $pgRamGb -le 4) { $pgShared = '128MB'; $pgCache = '512MB' }
+        if (-not (Get-EnvValue POSTGRES_SHARED_BUFFERS)) { Set-EnvValue POSTGRES_SHARED_BUFFERS $pgShared }
+        if (-not (Get-EnvValue POSTGRES_EFFECTIVE_CACHE_SIZE)) { Set-EnvValue POSTGRES_EFFECTIVE_CACHE_SIZE $pgCache }
+    }
+
     # Curated, explained settings. Enter keeps the [default]; all local.
     Write-Host ''
     Write-Host '  -- Basic settings -------------------------------------'
