@@ -656,7 +656,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       let policy: RTCIceTransportPolicy | undefined
       let poolSize: number | undefined
       try {
-        const { data } = await apiService.getWebRTCClientConfig()
+        const { data } = await apiService.getWebRTCClientConfigShared()
         if (Array.isArray(data?.iceServers)) {
           iceServers = data.iceServers
         }

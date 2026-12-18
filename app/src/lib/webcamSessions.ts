@@ -77,7 +77,7 @@ async function iceConfig(): Promise<RTCConfiguration> {
   // MediaMTX's advertised addresses plus the address-bar host (below) are
   // what connect; a STUN server is contacted only if the admin set one.
   try {
-    const { data } = await apiService.getWebRTCClientConfig()
+    const { data } = await apiService.getWebRTCClientConfigShared()
     rtcExtras = parseExtras(data)
     return {
       iceServers: Array.isArray(data?.iceServers) ? data.iceServers : [],
