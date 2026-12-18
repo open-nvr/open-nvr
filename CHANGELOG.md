@@ -8,6 +8,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Aerial detection model for cameras that look down.** A camera's
+  Detection model field now offers Aerial: a YOLO26n fine-tuned on drone
+  footage (SeaDronesSee, CC0, and UAV-OBB, CC BY 4.0), for a drone's video
+  feed or a mast over a car park or harbour, where the stock models find
+  little or nothing. It runs at 1280 px with a floor of 0.35 and reports its
+  own ten classes (person, car, truck, bus, motorcycle, vehicle, boat,
+  jetski, life_saving, buoy); validation mAP50 0.846. `auto` never chooses
+  it; `DETECT_PROFILE=aerial` runs it for a whole box. A profile now carries
+  its model's class names (`DETECT_ONNX_LABELS`), and the detector says once
+  when a model's class count does not match the names it was given, instead
+  of putting COCO's names on another model's boxes. The file is a pinned
+  release asset checked against its SHA-256; detect-pipeline/README.md has
+  the model card, the dataset credits and how to install it.
+
 - **Detection model on the AI page.** A new panel shows which detector the
   pipeline runs and offers the measured profiles as cards: Auto, Accurate,
   Fast and Classic, each with the model it would run on this box, the

@@ -18,6 +18,9 @@ the operator states an intent, ``DETECT_PROFILE``:
     accurate   the most accurate entry for this hardware
     fast       the cheapest entry for this hardware: more cameras per box
     classic    YOLO26n, the detector every release so far has shipped
+    aerial     a YOLO26n trained on drone footage, for a camera that looks
+               straight down (a drone, a mast over a car park); never chosen
+               by ``auto``: a model for the view from above, not a better one
 
     manual     the hand-set ``DETECT_*`` values, exactly as written
 
@@ -76,7 +79,7 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
@@ -130,6 +133,9 @@ class CatalogueEntry:
     measured: Measured | None = None
     # (file name beside ``file``, SHA-256): the build the numbers belong to.
     checksums: tuple[tuple[str, str], ...] = ()
+    # The class names, in the model's own order, for a model not trained on
+    # COCO. Empty = the 80 COCO classes the stock models predict.
+    labels: tuple[str, ...] = ()
 
 
 CATALOGUE: dict[str, CatalogueEntry] = {
@@ -189,6 +195,21 @@ CATALOGUE: dict[str, CatalogueEntry] = {
                 ("model.bin", "4d89f134df0ed3b1a50fdd4f684b4563ac18e1717c8424c7a35669a661b7294a"),
             ),
         ),
+        CatalogueEntry(
+            id="aerial-26n",
+            summary="YOLO26n trained on drone footage (aerial)",
+            # Fine-tuned from the Ultralytics YOLO26n weights on SeaDronesSee
+            # (CC0) and UAV-OBB (CC BY 4.0); models/README.md credits both.
+            licence="AGPL-3.0 (Ultralytics); data CC0 + CC BY 4.0",
+            family="onnx", file="aerial-26n-1280.onnx", input=1280, conf=0.35,
+            labels=("person", "car", "truck", "bus", "motorcycle", "vehicle",
+                    "boat", "jetski", "life_saving", "buoy"),
+            # Not timed here: no Measured until it has been through the
+            # pipeline on a labelled clip (models/README.md has the val split).
+            checksums=(
+                ("aerial-26n-1280.onnx", "a5b3caaed094fbd881518744fdf74e8231f6eff6ea9acf730a5c75d1a3951f50"),
+            ),
+        ),
     )
 }
 
@@ -205,12 +226,14 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "accurate": ("yolox-m-qcs8275-w8a8",),
         "fast": ("yolox-s-qcs8275-w8a8",),
         "classic": ("yolo26n",),
+        "aerial": ("aerial-26n",),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),
         "accurate": ("yolox-tiny",),
         "fast": ("yolox-tiny",),
         "classic": ("yolo26n",),
+        "aerial": ("aerial-26n",),
     },
 }
 
@@ -543,6 +566,9 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
         "DETECT_ONNX_MODEL": path,
         "DETECT_ONNX_INPUT": str(entry.input),
         "DETECT_CONF": str(entry.conf),
+        # Always written, so a model of the 80 COCO classes never inherits
+        # another model's names: the wrong names on the right boxes.
+        "DETECT_ONNX_LABELS": ",".join(entry.labels),
     }
     if entry.backend:
         wanted["DETECT_ONNX_BACKEND"] = entry.backend

@@ -77,7 +77,9 @@ class DetectionSettingsIn(BaseModel):
     # camera_models.py). None = the detector the system runs. ``auto`` is
     # not offered here: it chooses by the size of the whole fleet. A choice
     # the box cannot run leaves the camera on the system's detector.
-    profile: Literal["accurate", "fast", "classic"] | None = None
+    # ``aerial`` is the model for a camera that looks down from above (a
+    # drone), and is only ever a camera's own choice.
+    profile: Literal["accurate", "fast", "classic", "aerial"] | None = None
     # Keep this camera's detection boxes for playback (services/
     # track_history). None = follow the site setting; False = never keep
     # them for this camera. Core's own concern: it is not sent to the
