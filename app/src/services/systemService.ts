@@ -17,6 +17,11 @@
  */
 
 import { api } from '../lib/api'
+import { sharedFor } from '../lib/sharedRequest'
+
+/** The WebRTC settings every live tile reads before it connects: one
+ *  request per minute for the whole page, not one per tile (#1369). */
+const sharedRtcConfig = sharedFor(() => api.get('/api/v1/webrtc/rtc-config'), 60_000)
 
 export const systemService = {
   // Health & Stats
@@ -72,8 +77,15 @@ export const systemService = {
 
   // WebRTC
   getWebRTCSettings: () => api.get('/api/v1/webrtc/settings'),
-  updateWebRTCSettings: (payload: any) => api.put('/api/v1/webrtc/settings', payload),
+  updateWebRTCSettings: async (payload: any) => {
+    const res = await api.put('/api/v1/webrtc/settings', payload)
+    sharedRtcConfig.clear()
+    return res
+  },
+  /** Always asks the server (Support's diagnostics). */
   getWebRTCClientConfig: () => api.get('/api/v1/webrtc/rtc-config'),
+  /** For players: shared by every tile, refreshed each minute. */
+  getWebRTCClientConfigShared: () => sharedRtcConfig(),
   getWebRTCAdvertised: () => api.get('/api/v1/webrtc/advertised'),
 
   // Integrations
