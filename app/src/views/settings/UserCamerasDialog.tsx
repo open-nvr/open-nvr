@@ -18,8 +18,8 @@ import { extractApiError } from '../../lib/apiError'
 import { useTranslation } from '../../i18n'
 import { canTurnOn, grantChanges, NO_GRANT, type CameraAccessRow, type Grant } from '../../lib/cameraGrants'
 import { AccessRows, sameAccess, type AccessItem } from '../../components/ui/AccessRows'
-import { useAuth } from '../../auth/AuthContext'
 import { groupOptions } from './RoleCamerasDialog'
+import { usePermissions } from '../../hooks/usePermissions'
 
 type GroupRow = { group_id: number; name: string; key?: string | null; view: boolean; manage: boolean; hear: boolean }
 type FromRole = { role_id: number; role_name: string; groups: GroupRow[]; cameras: { camera_id: number; name: string; view: boolean; manage: boolean; hear: boolean }[] }
@@ -43,8 +43,8 @@ export function UserCamerasDialog({ user, onClose }: Props) {
   const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { user: me } = useAuth()
-  const canEditGroups = !!me?.is_superuser
+  const { isAdmin } = usePermissions()
+  const canEditGroups = isAdmin
   // Camera groups: what exists, what the person holds, and what their roles give.
   const [allGroups, setAllGroups] = useState<GroupInfo[] | null>(null)
   const [heldGroups, setHeldGroups] = useState<AccessItem[]>([])

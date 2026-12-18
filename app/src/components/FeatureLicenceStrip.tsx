@@ -24,7 +24,7 @@ import { ExtendedTrialLink, TrialDaysLeft } from './TrialControls'
 const RENEW_WARN_DAYS = 30
 
 export function FeatureLicenceStrip({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
-  const { isSuperuser } = usePermissions()
+  const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [entering, setEntering] = useState(false)
   const [key, setKey] = useState('')
@@ -32,7 +32,7 @@ export function FeatureLicenceStrip({ view, onChanged }: { view: FeatureView; on
   const lic = view.licence
   const left = daysLeft(lic?.expires_at)
   const trial = lic?.plan === 'trial'
-  if (!isSuperuser || !lic || left === null || (!trial && left > RENEW_WARN_DAYS)) return null
+  if (!isAdmin || !lic || left === null || (!trial && left > RENEW_WARN_DAYS)) return null
   const requestHref = trial ? trialRequestHref(view) : null
 
   const save = async () => {

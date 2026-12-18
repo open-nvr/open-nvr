@@ -186,7 +186,7 @@ def test_bus_endpoint_reports_the_link(monkeypatch, env):
 
     monkeypatch.setattr(settings, "nats_apps_url", "nats://nats-apps:4222", raising=False)
     tc.app.dependency_overrides[auth_mod.get_current_active_user] = \
-        tc.app.dependency_overrides[auth_mod.get_current_superuser]
+        tc.app.dependency_overrides[auth_mod.get_current_admin]
     w.observe({"linked": True, "remotes": ["opennvr-nats"]})
     r = tc.get("/apps/bus")
     assert r.status_code == 200, r.text

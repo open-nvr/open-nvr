@@ -31,13 +31,13 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, CameraOff, PenLine, Settings2 } from 'lucide-react'
-import { useAuth } from '../../auth/AuthContext'
 import { Button } from '../../components/ui'
 import { useTranslation } from '../../i18n'
 import { AppConfigModal, type AppStatusResp, type RegisteredApp } from '../AppCatalog'
 import { apiService } from '../../lib/apiService'
 import { AppEnableSwitch, AppHeader, AppStatusBadges } from './AppHeader'
 import { listOf, skillLabel } from '../../lib/skillNames'
+import { usePermissions } from '../../hooks/usePermissions'
 
 /** Does this app work on cameras and have none? Apps that act only on
  *  other apps' alerts (camera_picker false) never do. picked_cameras
@@ -90,9 +90,9 @@ export function AppConfigureButton({
   className?: string
   title?: string
 }) {
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const { openConfig, modal } = useAppConfig(app, camera)
-  if (!app || !me?.is_superuser) return null
+  if (!app || !isAdmin) return null
   if (variant === 'link') {
     return (
       <>
@@ -125,11 +125,11 @@ export function AppNoCamerasNotice({ app, embedded = false }: {
   embedded?: boolean
 }) {
   const { t } = useTranslation()
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const { openConfig, modal } = useAppConfig(app)
   if (!app || !appHasNoCameras(app)) return null
   // Picking cameras is site-wide config, superuser-only like Configure.
-  const selectable = !!me?.is_superuser
+  const selectable = isAdmin
   const skills = app.skills ?? []
   return (
     <div

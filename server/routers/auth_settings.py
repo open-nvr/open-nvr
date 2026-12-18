@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin, get_current_owner
 from core.database import get_db
 from models import Role
 from services import mailer, oidc
@@ -46,14 +46,17 @@ class MailSettingsUpdate(BaseModel):
     site_url: str | None = Field(None, max_length=255)
 
 
+# Mail stays the system administrator's alone (single-superuser plan, D1):
+# that account's password reset link travels through this relay and is
+# built on the site address, so whoever sets them could catch it.
 @router.get("/mail")
-async def get_mail(db: Session = Depends(get_db), _: Any = Depends(get_current_superuser)):
+async def get_mail(db: Session = Depends(get_db), _: Any = Depends(get_current_owner)):
     return mailer.public(db)
 
 
 @router.put("/mail")
 async def put_mail(payload: MailSettingsUpdate, request: Request, db: Session = Depends(get_db),
-                   user: Any = Depends(get_current_superuser)):
+                   user: Any = Depends(get_current_owner)):
     try:
         out = mailer.save(db, payload.model_dump(exclude_unset=True))
     except ValueError as exc:
@@ -68,7 +71,7 @@ class MailTest(BaseModel):
 
 
 @router.post("/mail/test")
-async def test_mail(body: MailTest, db: Session = Depends(get_db), user: Any = Depends(get_current_superuser)):
+async def test_mail(body: MailTest, db: Session = Depends(get_db), user: Any = Depends(get_current_owner)):
     try:
         await mailer.send(db, str(body.to), "OpenNVR test message",
                           f"This is a test message from OpenNVR, sent by {public_name(user)}. Mail is configured.\n")
@@ -104,14 +107,37 @@ def _oidc_view(db) -> dict[str, Any]:
 
 
 @router.get("/oidc")
-async def get_oidc(db: Session = Depends(get_db), _: Any = Depends(get_current_superuser)):
+async def get_oidc(db: Session = Depends(get_db), _: Any = Depends(get_current_admin)):
     return _oidc_view(db)
+
+
+#: What decides who single sign-on lets in, and with which claims.
+_PROVIDER_KEYS = ("issuer", "client_id", "client_secret", "role_claim", "auto_create")
 
 
 @router.put("/oidc")
 async def put_oidc(payload: OidcSettingsUpdate, request: Request, db: Session = Depends(get_db),
-                   user: Any = Depends(get_current_superuser)):
+                   user: Any = Depends(get_current_admin)):
     patch = payload.model_dump(exclude_unset=True)
+    from services.owner import is_owner
+
+    if "superuser_values" in patch and not is_owner(user) and \
+            sorted(patch["superuser_values"] or []) != sorted(oidc.load(db).get("superuser_values") or []):
+        # Single sign-on must not make a second system administrator.
+        raise HTTPException(status_code=403,
+                            detail="Only the system administrator can change which sign-in values make a superuser.")
+    current = oidc.load(db)
+    if current.get("superuser_values") and not is_owner(user):
+        # While sign-in values make superusers, who answers for them is the
+        # system administrator's too: a provider an administrator points
+        # this at could send those values and make a superuser.
+        changed = [k for k in _PROVIDER_KEYS if k in patch and (
+            patch[k] != "" if k == "client_secret" else patch[k] != current.get(k))]
+        if changed:
+            raise HTTPException(
+                status_code=403,
+                detail="While single sign-on makes superusers, only the system administrator "
+                       f"can change {', '.join(changed)}.")
     if patch.get("default_role_id") is not None and \
             db.query(Role).filter(Role.id == patch["default_role_id"]).first() is None:
         raise HTTPException(status_code=422, detail="default_role_id is not a role")
@@ -129,7 +155,7 @@ class OidcTest(BaseModel):
 
 
 @router.post("/oidc/test")
-async def test_oidc(body: OidcTest, _: Any = Depends(get_current_superuser)):
+async def test_oidc(body: OidcTest, _: Any = Depends(get_current_admin)):
     """Fetch the provider's discovery document and key set, and say what
     it supports — before anyone is locked out by a typo."""
     try:
@@ -155,7 +181,7 @@ class SingleSessionUpdate(BaseModel):
 
 @router.get("/single-session")
 async def get_single_session(db: Session = Depends(get_db),
-                             _: Any = Depends(get_current_superuser)):
+                             _: Any = Depends(get_current_admin)):
     from services import single_session
 
     return single_session.policy(db)
@@ -164,7 +190,7 @@ async def get_single_session(db: Session = Depends(get_db),
 @router.put("/single-session")
 async def put_single_session(payload: SingleSessionUpdate, request: Request,
                              db: Session = Depends(get_db),
-                             user: Any = Depends(get_current_superuser)):
+                             user: Any = Depends(get_current_admin)):
     """Allow each account one open session at a time: ``newest_wins`` ends
     the other sessions at sign-in; ``ask`` stops the new sign-in and offers
     to sign the other sessions out. ``role_ids`` limits it to those roles."""

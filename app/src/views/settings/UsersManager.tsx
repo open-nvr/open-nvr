@@ -143,16 +143,18 @@ export function UsersManager() {
   // The site maps identity-provider groups to roles (users list answer).
   const [ssoRoleMap, setSsoRoleMap] = useState(false)
 
-  const { hasPermission } = usePermissions()
-  // A superuser, or (with delegated administration on) users.view to see
-  // people and users.manage to change those below you. The server decides
-  // who is below; these only hide what it would refuse anyway.
+  const { hasPermission, isAdmin } = usePermissions()
+  // An administrator, or (with delegated administration on) users.view to
+  // see people and users.manage to change those below you. The server
+  // decides who is below; these only hide what it would refuse anyway.
+  // Making superusers stays with the system administrator.
   const isSuper = !!me?.is_superuser
   const canAdmin = hasPermission('users.view')
   const canManage = hasPermission('users.manage')
   // A superuser's account is nobody's to change here, its own included: the
-  // system administrator changes its password from My account.
-  const canTouch = (u: User) => !u.is_superuser && (isSuper || (canManage && u.id !== me?.id))
+  // system administrator changes its password from My account. Nobody
+  // changes their own account here either; administrators manage each other.
+  const canTouch = (u: User) => !u.is_superuser && u.id !== me?.id && (isAdmin || canManage)
   const isActiveView = userView === 'active'
 
   useEffect(() => {
@@ -320,7 +322,7 @@ export function UsersManager() {
   }
 
   if (!canAdmin) {
-    return <div className="text-sm text-[var(--warn)]">{isSuper ? t('admin.only') : t('admin.needsPermission', { perm: 'users.view' })}</div>
+    return <div className="text-sm text-[var(--warn)]">{isAdmin ? t('admin.only') : t('admin.needsPermission', { perm: 'users.view' })}</div>
   }
 
   // One action in the users table: an icon button with its name as tooltip
@@ -682,7 +684,7 @@ export function UsersManager() {
                     {isActiveView
                       ? act(canTouch(u) && me?.id !== u.id, <Trash2 size={16} />, t('admin.delete'), () => { setConfirmAction({ kind: 'delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })
                       : act(canTouch(u), <UserCheck size={16} />, t('admin.activateUser'), () => { setConfirmAction({ kind: 'activate', user: u }); setMfaCode(''); setError(null) }, { tone: 'ok' })}
-                    {!isActiveView && act(isSuper && me?.id !== u.id && !u.is_superuser, <Trash2 size={16} />, t('admin.deletePermanently'), () => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })}
+                    {!isActiveView && act(isAdmin && me?.id !== u.id && !u.is_superuser, <Trash2 size={16} />, t('admin.deletePermanently'), () => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })}
                   </div>
                 </td>
               </tr>

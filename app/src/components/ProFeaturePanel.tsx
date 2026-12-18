@@ -31,7 +31,7 @@ const STATE_TEXT: Record<FeatureView['state'], string> = {
 }
 
 export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
-  const { isSuperuser } = usePermissions()
+  const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -66,7 +66,7 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
           : <>{STATE_TEXT[view.state]}{view.licence?.message ? ` ${view.licence.message}` : ''}</>}
       </p>
 
-      {!isSuperuser ? (
+      {!isAdmin ? (
         <p className="text-sm text-[var(--text-dim)]">Ask an administrator of this server to set it up.</p>
       ) : view.state === 'not_installed' ? (
         <PluginInstall view={view} onChanged={onChanged} />

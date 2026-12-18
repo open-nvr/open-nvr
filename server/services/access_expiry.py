@@ -40,6 +40,7 @@ from models import (
     UserExtraRole,
     UserPermissionOverride,
 )
+from services.owner import is_admin as _is_admin
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +170,10 @@ def _check(db: Session, actor: User, user: User, kind: str, key: str, row, widen
     from services import camera_grants, delegation, owner
 
     owner.guard_target(actor, user)
-    if actor.is_superuser:
+    if _is_admin(actor):
+        # Administrators manage each other, never themselves (D2).
+        if user.id == actor.id:
+            raise ExpiryRefusedError("You cannot change your own account here.", 403)
         return
     try:
         if kind == "camera_group":

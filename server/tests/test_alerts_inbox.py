@@ -274,7 +274,7 @@ def client(db, monkeypatch):
 
     app.dependency_overrides[get_db] = _fake_db
     app.dependency_overrides[auth_mod.get_current_active_user] = lambda: user
-    app.dependency_overrides[auth_mod.get_current_superuser] = lambda: user
+    app.dependency_overrides[auth_mod.get_current_admin] = lambda: user
     return TestClient(app), SessionLocal, user_id
 
 
@@ -541,7 +541,7 @@ def scoped_client(db, monkeypatch):
             raise HTTPException(status_code=403, detail="Not enough permissions")
         return current["user"]
 
-    app.dependency_overrides[auth_mod.get_current_superuser] = _as_superuser
+    app.dependency_overrides[auth_mod.get_current_admin] = _as_superuser
     return TestClient(app), current, op, admin, gate_id, yard_id
 
 

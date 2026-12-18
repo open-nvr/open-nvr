@@ -19,9 +19,9 @@ Common dependencies for the FastAPI application.
 Provides reusable dependency functions to avoid circular imports.
 """
 
-from core.auth import get_current_active_user, get_current_superuser, get_current_user
+from core.auth import get_current_active_user, get_current_admin, get_current_user
 
 # Re-export dependencies to avoid circular imports
 get_current_active_user = get_current_active_user
 get_current_user = get_current_user
-get_current_superuser = get_current_superuser
+get_current_admin = get_current_admin

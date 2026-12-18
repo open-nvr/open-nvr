@@ -35,6 +35,7 @@ from core.permissions import RequireAnyPermission, RequirePermission, user_has_p
 from models import SecuritySetting
 from schemas import MediaSourceSettings, MediaSourceSettingsUpdate
 from services.audit_service import write_audit_log
+from services.owner import is_admin as _is_admin
 
 router = APIRouter(prefix="/media-source", tags=["media-source"])
 
@@ -89,7 +90,7 @@ _require_byok = RequirePermission(BYOK_PERMISSION)
 
 
 def _may_change(user, key: str) -> bool:
-    if getattr(user, "is_superuser", False) is True:
+    if _is_admin(user):
         return True
     if key in SUPERUSER_FIELDS:
         return False
@@ -102,7 +103,7 @@ def _may_change(user, key: str) -> bool:
 
 
 def _view(values: dict, user) -> dict:
-    if getattr(user, "is_superuser", False) is True:
+    if _is_admin(user):
         return values
     shown = {k: (SECRET_MASK if k in SECRET_FIELDS and v else v) for k, v in values.items()}
     if not user_has_permission(user, "settings.view"):

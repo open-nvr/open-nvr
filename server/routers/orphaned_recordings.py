@@ -45,7 +45,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin
 from core.database import get_db
 from core.logging_config import camera_logger, recording_logger
 from core.permissions import RequirePermission
@@ -293,7 +293,7 @@ async def delete_orphan(
     orphan_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Permanently delete a quarantined tree (explicit admin action — one of
     the only two sanctioned deletion paths for orphaned footage). Needs a

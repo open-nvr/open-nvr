@@ -90,7 +90,7 @@ export function RecordingSettings() {
     const confirm = useConfirm()
     // Schedule, storage, retention and orphaned footage need recordings.manage;
     // purging orphaned footage stays superuser-only (RBAC P3, D10).
-    const { hasPermission, isSuperuser } = usePermissions()
+    const { hasPermission, isAdmin } = usePermissions()
     const canManage = hasPermission('recordings.manage')
     const fmt = useDateFormat()
     const { showError, showSuccess, showWarning } = useSnackbar()
@@ -689,7 +689,7 @@ export function RecordingSettings() {
                                                     <Link2 size={14} />
                                                     {orphanBusy === o.id ? 'Working…' : 'Attach'}
                                                 </button>
-                                                {isSuperuser && (
+                                                {isAdmin && (
                                                 <button
                                                     onClick={() => handleDeleteOrphan(o)}
                                                     disabled={orphanBusy !== null}

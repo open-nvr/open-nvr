@@ -56,7 +56,6 @@ import {
   type ClipSink,
 } from '../lib/clipDownload'
 import { ClipDownloadPanel, clipJobRunning, type ClipJob } from '../components/ClipDownloadPanel'
-import { useAuth } from '../auth/AuthContext'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { warmHls } from '../lib/loadHls'
 import { useCameraAspects, useCameraAudio, useFootageForCameras, useRecordingsByDate, useSegmentsForCameras, type FootageResponse } from '../lib/queries'
@@ -68,7 +67,7 @@ import { MultiCamTimeline, type TimelineRow } from '../components/MultiCamTimeli
 import { HourlyArchiveGrid, type ArchiveCamera } from '../components/HourlyArchiveGrid'
 import { useCameraInks } from '../hooks/useCameraInks'
 import { SyncPlaybackTile } from '../components/SyncPlaybackTile'
-import { useRecordingsExportDenied, useRecordingsViewDenied } from '../hooks/usePermissions'
+import { usePermissions, useRecordingsExportDenied, useRecordingsViewDenied } from '../hooks/usePermissions'
 import type { TimelineSegment } from '../components/PlaybackTimeline'
 
 interface DailyRecording {
@@ -192,7 +191,7 @@ function SyncPlaybackPage() {
   const fmt = useDateFormat()
   const { t } = useTranslation()
   const { showError, showSuccess } = useSnackbar()
-  const { user } = useAuth()
+  const { isAdmin } = usePermissions()
   const confirm = useConfirm()
   const stageRef = useRef<HTMLDivElement>(null)
   // Per-camera display-aspect settings for the grid tiles (#354).
@@ -1304,7 +1303,7 @@ function SyncPlaybackPage() {
             activeId={activeId}
             onToggle={toggleCamera}
             inks={timelineMode === 'hourly' ? cameraInks : undefined}
-            onUpload={user?.is_superuser ? uploadDay : undefined}
+            onUpload={isAdmin ? uploadDay : undefined}
             uploadingKey={uploadingKey}
           />
         </div>

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user, get_current_admin
 from core.database import get_db, release
 from core.permissions import user_has_permission
 from models import AppAlert, Camera, TimelineEvent, User
@@ -179,7 +179,7 @@ async def fetch_signed_media(token: str, db: Session = Depends(get_db)):
 async def rotate_media_keys(
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
 ):
     """New signing key. URLs signed with the previous key keep working;
     rotating twice invalidates every signed URL."""

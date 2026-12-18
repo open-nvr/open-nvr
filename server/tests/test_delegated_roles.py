@@ -82,7 +82,7 @@ def test_role_permissions_only_within_the_actor(ctx):
 @pytest.mark.parametrize("role, why", [
     ("role-wide", "settings.manage"),   # holds what rae lacks
     ("role-rae", "You hold"),           # her own role
-    ("admin", "Only a superuser"),      # full_access
+    ("admin", "Only an administrator"),  # full_access
 ])
 def test_roles_out_of_reach(ctx, role, why):
     r = _set(ctx, role, ["cameras.view"])

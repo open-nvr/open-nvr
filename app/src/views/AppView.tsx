@@ -51,7 +51,6 @@ import {
   LicensePanel,
   ScopesPanel,
 } from './AppCatalog'
-import { useAuth } from '../auth/AuthContext'
 import { AppNoCamerasNotice } from './apps/AppSetup'
 import { skillLabel } from '../lib/skillNames'
 import { AppCamerasCard } from './apps/AppCamerasCard'
@@ -59,6 +58,7 @@ import { AppEnableSwitch, AppHeader, AppStatusBadges } from './apps/AppHeader'
 import { useAppCameras } from './apps/CameraPicker'
 import { LiveCameraPanel } from '../components/live/LiveCameraPanel'
 import { Modal } from '../components/Modal'
+import { usePermissions } from '../hooks/usePermissions'
 
 function useApp(appId: string) {
   return useQuery({
@@ -153,8 +153,7 @@ export function AppView() {
   const queryClient = useQueryClient()
   const confirm = useConfirm()
   const { showSuccess, showError } = useSnackbar()
-  const { user: me } = useAuth()
-  const isAdmin = !!me?.is_superuser
+  const { isAdmin } = usePermissions()
 
   const appQuery = useApp(appId)
   const app = appQuery.data

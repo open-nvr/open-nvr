@@ -19,13 +19,12 @@
 import { useEffect, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 
 export function MediaSourceSettings() {
   const { t } = useTranslation()
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Initial state - will be populated by backend API call
@@ -50,7 +49,7 @@ export function MediaSourceSettings() {
   const canSave = hasPermission('settings.manage')
   // The media server's credentials and the TLS key: a superuser's alone
   // (shown masked to everyone else, refused if changed).
-  const isSuper = !!me?.is_superuser
+  const isSuper = isAdmin
 
   useEffect(() => {
     if (!canAdmin) return

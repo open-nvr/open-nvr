@@ -109,5 +109,7 @@ def mfa_required_for(db: Session | None, user: User) -> bool:
     if policy == "required":
         return True
     if policy == "admins":
-        return bool(getattr(user, "is_superuser", False))
+        from services.owner import is_admin
+
+        return is_admin(user)
     return False

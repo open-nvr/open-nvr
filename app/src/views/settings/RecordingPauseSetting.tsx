@@ -38,7 +38,7 @@ export function RecordingPauseSetting() {
   const confirm = useConfirm()
   const fmt = useDateFormat()
   const { t } = useTranslation()
-  const { isSuperuser } = usePermissions()
+  const { isAdmin } = usePermissions()
   const { showSuccess, showError } = useSnackbar()
   const [enabled, setEnabled] = useState(false)
   const [paused, setPaused] = useState<Record<string, PauseInfo>>({})
@@ -63,10 +63,10 @@ export function RecordingPauseSetting() {
   }, [showError, t])
 
   useEffect(() => {
-    if (isSuperuser) load()
-  }, [isSuperuser, load])
+    if (isAdmin) load()
+  }, [isAdmin, load])
 
-  if (!isSuperuser || !loaded) return null
+  if (!isAdmin || !loaded) return null
 
   const toggle = async () => {
     const next = !enabled

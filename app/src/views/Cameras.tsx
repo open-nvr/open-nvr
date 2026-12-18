@@ -209,7 +209,7 @@ export function Cameras() {
   const fmt = useDateFormat()
   const navigate = useNavigate()
   const { t } = useTranslation()
-  const { hasPermission, isSuperuser } = usePermissions()
+  const { hasPermission, isAdmin } = usePermissions()
   const canManageCameras = hasPermission('cameras.manage')
   // Administrators only (the server refuses everyone else).
   const canSwitchAudio = hasPermission('full_access')
@@ -225,7 +225,7 @@ export function Cameras() {
   })
   const pauseAllowed = siteInfo.data?.recording_pause_enabled === true
   // An admin sees Pause even while it is off, and is pointed at the setting.
-  const showPause = canPause && (pauseAllowed || isSuperuser)
+  const showPause = canPause && (pauseAllowed || isAdmin)
   const [pausing, setPausing] = useState<Array<{ id: number; name: string }> | null>(null)
   const [showBulkLocation, setShowBulkLocation] = useState(false)
   const [bulkLocation, setBulkLocation] = useState('')
@@ -695,7 +695,7 @@ export function Cameras() {
           <CameraBulkMenu
             canManage={canManageCameras}
             canAudio={canSwitchAudio}
-            canGroup={isSuperuser}
+            canGroup={isAdmin}
             canPause={showPause}
             canResume={canResume}
             disabled={mutating}

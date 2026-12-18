@@ -22,6 +22,7 @@ import { apiService } from '../lib/apiService'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { CommunityCard } from '../components/Community'
 import { PageHeader } from '../components/ui'
+import { usePermissions } from '../hooks/usePermissions'
 
 type DiagItem = {
   key: string
@@ -37,7 +38,8 @@ export function Support() {
   const fmt = useDateFormat()
   const { t } = useTranslation()
   const { user } = useAuth()
-  const canAdmin = !!user?.is_superuser
+  const { isAdmin } = usePermissions()
+  const canAdmin = isAdmin
   const [health, setHealth] = useState<any | null>(null)
   const [diag, setDiag] = useState<Record<string, DiagItem>>({})
   const [mtx, setMtx] = useState<MediaSnapshot | null>(null)
@@ -257,7 +259,7 @@ export function Support() {
           </div>
           <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.user')}</span>
-            <span className="font-mono text-xs">{user ? `${user.username} (${user.is_superuser ? 'admin' : 'user'})` : '-'}</span>
+            <span className="font-mono text-xs">{user ? `${user.username} (${isAdmin ? 'admin' : 'user'})` : '-'}</span>
           </div>
           <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.browser')}</span>

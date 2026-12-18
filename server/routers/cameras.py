@@ -42,7 +42,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user, get_current_admin
 from core.client_ip import get_client_ip
 from urllib.parse import urlparse
 
@@ -2184,13 +2184,14 @@ async def hard_delete_camera(
     camera_id: int,
     payload: CameraHardDeleteRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
     """Permanently delete a binned camera: its DB rows and its recordings.
 
-    Superuser only, and deliberately hard to trigger by accident:
+    Administrators only, on cameras they manage (full access adds no
+    cameras, D5), and deliberately hard to trigger by accident:
     - the camera must already be in the bin (soft-deleted) — 409 otherwise;
     - the caller's current TOTP code must be in the X-MFA-Code header;
     - the body must carry the exact phrase
@@ -2202,6 +2203,12 @@ async def hard_delete_camera(
     """
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    from services.camera_scope import can_manage_camera
+
+    if not can_manage_camera(db, current_user, camera.id):
+        # The bin lists only an administrator's own cameras: a camera it
+        # cannot see is "not found" here too.
         raise HTTPException(status_code=404, detail="Camera not found")
     if camera.deleted_at is None:
         raise HTTPException(

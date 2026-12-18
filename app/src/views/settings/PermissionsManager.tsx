@@ -20,7 +20,6 @@ import { useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
@@ -62,7 +61,7 @@ function groupPermissions(list: Permission[]): [string, Permission[]][] {
 export function PermissionsManager() {
   const { t } = useTranslation()
   const { showSuccess } = useSnackbar()
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [roles, setRoles] = useState<Role[]>([])
@@ -169,7 +168,7 @@ export function PermissionsManager() {
   }
 
   if (!canAdmin) {
-    return <div className="text-sm text-[var(--warn)]">{me?.is_superuser ? t('admin.onlyPermissions') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
+    return <div className="text-sm text-[var(--warn)]">{isAdmin ? t('admin.onlyPermissions') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
   }
 
   return (

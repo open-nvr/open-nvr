@@ -21,7 +21,6 @@ import { Pencil, Shield, ShieldCheck, ShieldPlus, Trash2, Video } from 'lucide-r
 import { useNavigate } from 'react-router-dom'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
@@ -58,7 +57,7 @@ export function RolesManager() {
   // How many permissions each role holds (null = full access), shown as a link.
   const [permCounts, setPermCounts] = useState<Record<number, number | null>>({})
   const confirm = useConfirm()
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [roles, setRoles] = useState<Role[]>([])
@@ -221,7 +220,7 @@ export function RolesManager() {
   const iconBtn = 'grid h-8 w-8 place-items-center rounded text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--panel-2)] transition-colors'
 
   if (!canAdmin) {
-    return <div className="text-sm text-[var(--warn)]">{me?.is_superuser ? t('admin.only') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
+    return <div className="text-sm text-[var(--warn)]">{isAdmin ? t('admin.only') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
   }
 
   return (
