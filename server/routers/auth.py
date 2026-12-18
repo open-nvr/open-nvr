@@ -43,6 +43,7 @@ from core.auth import (
 from core.config import settings
 from core.database import get_db
 from core.logging_config import auth_logger
+from core.permission_rule import roles_of
 from models import PasswordPolicy, User
 from schemas import (
     FirstTimeSetupCheckResponse,
@@ -646,6 +647,9 @@ async def login_for_access_token(
             "method": "form",
             "token_expires_minutes": settings.access_token_expire_minutes,
             "user_role": user.role.name if user.role else None,
+            # Every role, not only the main one (#1334): together they are
+            # what the user may do.
+            "user_roles": sorted({r.name for r in roles_of(user)}),
         },
         ip_address=request.client.host if request and request.client else None,
         user_agent=request.headers.get("user-agent") if request else None,

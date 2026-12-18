@@ -56,6 +56,10 @@ type User = {
   auth_provider?: string | null
   // Signs in through the site's identity provider (linked by subject).
   sso_linked?: boolean
+  // The roles single sign-on gave at the last sign-in (#1334).
+  sso_role_ids?: number[] | null
+  // Holds every permission through a role (or is a superuser).
+  full_access?: boolean
   // Alarm sounds on this user's dashboard (absent from an older server: on).
   alarm_sound_enabled?: boolean
 }
@@ -67,9 +71,14 @@ const isSsoOnly = (u: User) => u.auth_provider === 'oidc' && !u.mfa_enabled
 // replaces the role at each sign-in (services/oidc.resolve_user).
 const roleFromSso = (u: User, siteMapsRoles: boolean) => siteMapsRoles && (!!u.sso_linked || u.auth_provider === 'oidc')
 // The form keeps the main role and the others apart, as the API does; the
-// dialogs show them as one list, the main role first.
+// dialogs show them as one plain set (#1334). The main role stays put while
+// it is still chosen, so adding or removing others never swaps it; when it
+// is removed, the first role left takes its place (its end date with it).
 const formRoleIds = (f: UserForm) => (f.role_id ? [Number(f.role_id), ...(f.extra_role_ids ?? []).filter((id) => id !== Number(f.role_id))] : [])
-const withRoleIds = (f: UserForm, ids: number[]): UserForm => ({ ...f, role_id: ids[0] ?? 0, extra_role_ids: ids.slice(1) })
+const withRoleIds = (f: UserForm, ids: number[]): UserForm => {
+  const main = ids.includes(Number(f.role_id)) ? Number(f.role_id) : (ids[0] ?? 0)
+  return { ...f, role_id: main, extra_role_ids: ids.filter((id) => id !== main) }
+}
 
 type UserForm = {
   username: string
@@ -453,7 +462,8 @@ export function UsersManager() {
                 roles={roles}
                 value={formRoleIds(form)}
                 onChange={(ids) => setForm(withRoleIds(form, ids))}
-                ssoSetsMain={roleFromSso(editing, ssoRoleMap)}
+                ssoLinked={roleFromSso(editing, ssoRoleMap)}
+                ssoRoleIds={roleFromSso(editing, ssoRoleMap) ? (editing.sso_role_ids ?? []) : []}
                 checkOverlap
               />
               <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot deactivate your own account' : !editing.is_active ? 'Use the Activate button to reactivate (requires MFA code)' : undefined}>
@@ -603,7 +613,7 @@ export function UsersManager() {
                       {canTouch(u) ? (
                         <button
                           type="button"
-                          className="hover:underline hover:text-[var(--accent)] cursor-pointer"
+                          className="text-[var(--accent)] underline decoration-dotted underline-offset-2 hover:decoration-solid cursor-pointer"
                           title={t('userRoles.roleHelp')}
                           onClick={() => startEdit(u)}
                         >
@@ -612,6 +622,18 @@ export function UsersManager() {
                       ) : role.name}
                     </span>
                   ))}
+                  {/* Only when the names don't already say it: full access from a role
+                      other than the built-in admin one, such as a custom "Shift lead". */}
+                  {u.full_access && !u.is_superuser
+                    && ![u.role_id, ...(u.extra_role_ids ?? [])].some((id) => roles.find((r) => r.id === id)?.key === 'admin') && (
+                    <span
+                      className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 bg-[var(--warn)]/15 text-[var(--text)] border border-[var(--warn)]/40"
+                      title={t('userRoles.adminBadgeHelp')}
+                      data-testid={`user-admin-${u.id}`}
+                    >
+                      {t('userRoles.adminBadge')}
+                    </span>
+                  )}
                   {roleFromSso(u, ssoRoleMap) && (
                     <span
                       className="ml-1.5 inline-flex items-center text-[10px] px-1.5 py-0.5 border border-[var(--border)] text-[var(--text-dim)]"
