@@ -111,12 +111,33 @@ upd_running_images() {
     docker inspect --format '{{.Name}} {{.Image}} {{.Config.Image}}' $ids
 }
 
+upd_dir_unwritable() {
+    local owner me
+    owner=$(stat -c %U "$UPD_DIR" 2>/dev/null || echo "another user")
+    me=$(id -un)
+    upd_fail "$UPD_DIR belongs to $owner, so $me cannot write the update lock and state there."
+    echo "    Give the folder back to $me, then run the update again:" >&2
+    echo "      sudo chown -R $me:$(id -gn) $UPD_DIR" >&2
+}
+
 upd_lock() {
     mkdir -p "$UPD_DIR"
     # Readable by core (mounted read-only into it for the app); it holds
     # manifests, plans and run state, no secrets: the backups are elsewhere.
     chmod 755 "$UPD_DIR" 2>/dev/null || true
+    # A folder this user cannot write (Docker makes a missing bind-mount
+    # source as root, e.g. after a bare `docker compose up`) made the lock
+    # below fail, and that was taken for a stale lock: "Taking over a stale
+    # update lock", then "data/updates/.lock/pid: No such file or directory".
+    if [ ! -w "$UPD_DIR" ]; then
+        upd_dir_unwritable
+        exit 1
+    fi
     if ! mkdir "$UPD_DIR/.lock" 2>/dev/null; then
+        if [ ! -d "$UPD_DIR/.lock" ]; then
+            upd_fail "Could not create the update lock $UPD_DIR/.lock."
+            exit 1
+        fi
         local pid
         pid=$(cat "$UPD_DIR/.lock/pid" 2>/dev/null || true)
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -124,6 +145,13 @@ upd_lock() {
             exit 1
         fi
         upd_warn "Taking over a stale update lock."
+        # A lock left by another user (an update run with sudo) cannot be
+        # written into either.
+        if [ ! -w "$UPD_DIR/.lock" ]; then
+            upd_fail "The stale lock $UPD_DIR/.lock belongs to $(stat -c %U "$UPD_DIR/.lock" 2>/dev/null || echo 'another user'). Remove it, then run the update again:"
+            echo "      sudo rm -rf $UPD_DIR/.lock" >&2
+            exit 1
+        fi
     fi
     echo $$ > "$UPD_DIR/.lock/pid"
     trap 'rm -rf "$UPD_DIR/.lock"' EXIT
