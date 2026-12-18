@@ -61,11 +61,28 @@ def _public_origin(request: Request) -> str:
     proto = request.headers.get("x-forwarded-proto")
     host = request.headers.get("x-forwarded-host") or request.headers.get("host")
     if host:
-        return f"{proto or request.url.scheme}://{host}".rstrip("/")
+        scheme = proto or request.url.scheme
+        return f"{scheme}://{_with_forwarded_port(host, scheme, request)}".rstrip("/")
     origin = request.headers.get("origin")
     if origin:
         return origin.rstrip("/")
     return str(request.base_url).rstrip("/")
+
+
+def _with_forwarded_port(host: str, scheme: str, request: Request) -> str:
+    """``host`` with the port the browser used, when the host itself does
+    not carry one (#1339). OpenNVR's nginx forwards the browser's whole Host
+    header, port included; a proxy that sends the port apart, in
+    X-Forwarded-Port, is honoured here. The scheme's default port is left
+    out, as browsers do, so nothing changes for a site on 443."""
+    host = host.split(",")[0].strip()          # a proxy chain: the first hop
+    has_port = ":" in host.rsplit("]", 1)[-1]  # an IPv6 literal's own colons are inside [...]
+    port = (request.headers.get("x-forwarded-port") or "").split(",")[0].strip()
+    if has_port or not port.isdigit():
+        return host
+    if (scheme, port) in (("https", "443"), ("http", "80")):
+        return host
+    return f"{host}:{port}"
 
 
 def _mail_link_origin(db: Session) -> str | None:

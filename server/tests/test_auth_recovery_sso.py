@@ -398,6 +398,57 @@ def _finish(env, fake, state):
     return parse_qs(urlparse(r.headers["location"]).query)
 
 
+def test_sso_keeps_the_port_the_site_is_reached_on(env, idp):
+    """#1339: a site reached on another port than 443 (a router forwarding
+    8443) sends the provider, and then the browser, back to that port."""
+    idp.claims = {"sub": "u-port", "email": "port@example.com", "groups": ["nvr-admins"]}
+    via_8443 = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "nvr.example.test:8443"}
+    r = env.client.get("/api/v1/auth/oidc/start", headers=via_8443, follow_redirects=False)
+    assert r.status_code == 302, r.text
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    assert q["redirect_uri"] == ["https://nvr.example.test:8443/api/v1/auth/oidc/callback"]
+    idp.pending_nonce = q["nonce"][0]
+    r = env.client.get("/api/v1/auth/oidc/callback", params={"code": "abc", "state": q["state"][0]},
+                       headers=via_8443, follow_redirects=False)
+    assert r.status_code == 302, r.text
+    assert r.headers["location"].startswith("https://nvr.example.test:8443/login?sso=")
+
+
+def test_public_origin_takes_the_port_a_proxy_sends_apart():
+    from starlette.requests import Request
+
+    from routers.sso import _public_origin
+
+    def origin(**headers):
+        scope = {"type": "http", "scheme": "http", "server": ("core", 8000), "path": "/",
+                 "headers": [(k.lower().replace("_", "-").encode(), v.encode()) for k, v in headers.items()]}
+        return _public_origin(Request(scope))
+
+    fwd = {"X_Forwarded_Proto": "https", "X_Forwarded_Host": "nvr.example.test"}
+    assert origin(**fwd) == "https://nvr.example.test"
+    assert origin(**fwd, X_Forwarded_Port="8443") == "https://nvr.example.test:8443"
+    # The scheme's own port is left out, as browsers do: nothing changes on 443.
+    assert origin(**fwd, X_Forwarded_Port="443") == "https://nvr.example.test"
+    # A port in the host wins; a chain of proxies gives the first hop.
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="nvr.example.test:9443",
+                  X_Forwarded_Port="443") == "https://nvr.example.test:9443"
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="a.example:8443, b.internal",
+                  X_Forwarded_Port="8443, 443") == "https://a.example:8443"
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="[2001:db8::5]",
+                  X_Forwarded_Port="8443") == "https://[2001:db8::5]:8443"
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="[2001:db8::5]:9443") == "https://[2001:db8::5]:9443"
+    assert origin(**fwd, X_Forwarded_Port="not-a-port") == "https://nvr.example.test"
+
+
+def test_nginx_forwards_the_host_with_its_port():
+    """$host drops the port; $http_host is what the browser sent (#1339)."""
+    import re
+
+    conf = (_HERE.parent / "nginx" / "opennvr.conf").read_text(encoding="utf-8")
+    assert re.search(r"proxy_set_header\s+X-Forwarded-Host\s+\$http_host;", conf)
+    assert not re.search(r"proxy_set_header\s+X-Forwarded-Host\s+\$host;", conf)
+
+
 def test_login_page_sees_the_offer_only_when_configured(env, idp):
     opts = env.client.get("/api/v1/auth/recovery-options").json()
     assert opts["oidc"] == {"enabled": True, "label": "Company login", "allow_local_login": True}

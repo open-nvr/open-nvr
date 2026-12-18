@@ -258,6 +258,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Single sign-on works on a site reached on another port (#1339).** On
+  a site published on a port other than 443 (`NGINX_HOST_HTTPS_PORT`, or a
+  router forwarding 8443), signing in with the identity provider sent the
+  browser back to port 443 and never finished. nginx now passes core the
+  port the browser used, and core also honours `X-Forwarded-Port` from
+  another reverse proxy. Nothing changes for a site on 443; one registered
+  at the identity provider with a port in its redirect URI now matches.
 - **Deleting a user permanently works again (#1338).** It was refused for
   anyone who had ever signed in, held a camera grant or a second role
   ("required records still reference them: user_sessions"), with no way to
