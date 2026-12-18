@@ -19,8 +19,10 @@ role but Viewer, whose ``alerts.view`` only arrived afterwards: Viewers saw
 alarms and no longer heard them. :func:`_repair_viewer_alarm_sound` mends
 sites that already started in that order; it runs once.
 
-Last, once, services.admin_role_notice names the ordinary accounts that hold
-an all-access role.
+Then, once, services.builtin_roles_lock puts back built-in roles a site had
+changed, moving their people to a copy. Last, once,
+services.admin_role_notice names the ordinary accounts that hold an
+all-access role.
 """
 from __future__ import annotations
 
@@ -69,6 +71,16 @@ def run(db: Session) -> None:
         _repair_viewer_alarm_sound(db)
     except Exception:
         log.warning("Alarm sound repair failed", exc_info=True)
+        db.rollback()
+    try:
+        # After every grant above: it compares the built-in roles with their
+        # definitions, and moves people off any a site had changed.
+        from services.builtin_roles_lock import lock_once
+
+        lock_once(db)
+    except Exception:
+        log.warning("Locking the built-in roles failed; it runs again next start",
+                    exc_info=True)
         db.rollback()
     from services.admin_role_notice import announce_once as announce_all_access
     from services.one_superuser import announce_once as announce_one_superuser

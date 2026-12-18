@@ -144,6 +144,10 @@ async def set_role_permissions(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
+    from core.roles import LOCKED_MESSAGE, is_builtin
+
+    if is_builtin(role):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=LOCKED_MESSAGE)
     wanted = set(payload.permission_ids or [])
     found = {p.id: p.name for p in
              db.query(Permission).filter(Permission.id.in_(wanted or {-1})).all()}
@@ -199,13 +203,17 @@ async def revert_enforcement_migration(
     """Undo one change of an enforcement migration (``?change=<n>``), or all
     of its changes not yet undone. Only what the migration did is undone,
     and only while it is still as the migration left it."""
-    from services.enforcement_migrations import NotFound, revert
+    from core.roles import LOCKED_MESSAGE
+    from services.enforcement_migrations import BuiltInRole, NotFound, revert
 
     try:
         undone = revert(db, migration_id, change, actor_id=current_user.id)
     except NotFound:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="No such migration or change") from None
+    except BuiltInRole:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail=LOCKED_MESSAGE) from None
     if undone:
         audit_request(db, request, action="permission.migration_reverted",
                       user_id=current_user.id, entity_type="enforcement_migration",

@@ -61,13 +61,11 @@ def create_initial_data():
             existing_roles[name] = role
             return role
 
-        admin_role = get_or_create_role(
-            "admin", "Administrator with full access to all features"
-        )
-        operator_role = get_or_create_role(
-            "operator", "Camera operator with camera management access"
-        )
-        viewer_role = get_or_create_role("viewer", "Viewer with read-only access")
+        from core import roles as builtin
+
+        admin_role = get_or_create_role(builtin.ADMIN, builtin.DESCRIPTIONS[builtin.ADMIN])
+        operator_role = get_or_create_role(builtin.OPERATOR, builtin.DESCRIPTIONS[builtin.OPERATOR])
+        viewer_role = get_or_create_role(builtin.VIEWER, builtin.DESCRIPTIONS[builtin.VIEWER])
 
         # Ensure default permissions
         existing_perms = {p.name: p for p in db.query(Permission).all()}
@@ -217,58 +215,10 @@ def create_initial_data():
                 db.add(RolePermission(role_id=role.id, permission_id=pid))
             db.commit()
 
-        # Assign defaults
-        set_role_perms(admin_role, list(existing_perms.keys()))  # admin gets all
-        set_role_perms(
-            operator_role,
-            [
-                "cameras.view",
-                "cameras.manage",
-                "live.view",
-                "recordings.view",
-                # Downloading clips (the viewer role only watches).
-                "recordings.export",
-                "search.view",
-                "settings.view",
-                "network.view",
-                "onvif.discover",
-                "alerts.view",
-                "alerts.sound",
-                "ai.view",
-                "apps.view",
-                # App actions follow cameras.manage (RBAC P3, apps area).
-                "apps.actions",
-                # ptz.control is an extra requirement on top of PTZ's
-                # existing ownership check (see services/permission_catalog),
-                # granted with live.view so it narrows nobody.
-                "ptz.control",
-                # Agentic Workflows (RFC #620, section 7).
-                "workflows.view",
-                "workflows.manage",
-                "workflows.approve",
-                # Hearing camera audio, with live.view (#1149).
-                "live.audio",
-                # Live View tours, with cameras.manage.
-                "tours.manage",
-            ],
-        )
-        set_role_perms(
-            viewer_role,
-            [
-                "cameras.view",
-                "live.view",
-                "recordings.view",
-                # Search follows cameras.view (RBAC P3).
-                "search.view",
-                "ptz.control",
-                "workflows.view",
-                "live.audio",
-                # The dashboard's alarms widget and bell; enforced since
-                # #1155 (existing sites: permission_enforcement_notice).
-                "alerts.view",
-                "alerts.sound",
-            ],
-        )
+        # Assign defaults (core.roles: the built-in roles' definitions).
+        for role, key in ((admin_role, builtin.ADMIN), (operator_role, builtin.OPERATOR),
+                          (viewer_role, builtin.VIEWER)):
+            set_role_perms(role, sorted(builtin.default_permissions(key, existing_perms)))
 
         # The roles hold today's defaults, so every enforcement migration is
         # already as good as run: record them, or the first start announces

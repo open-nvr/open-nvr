@@ -213,12 +213,25 @@ def test_undo_one_change_then_the_rest(env):
     assert [c["n"] for c in undone] == [guards["n"]]
     assert not _role_has(env, "Guards", "search.view")
     assert _role_has(env, "operator", "search.view")
-    # The rest; the one already undone is not undone twice.
+    # The rest; the one already undone is not undone twice, and the
+    # built-in operator role is left as it is: nobody changes a built-in role.
     undone = em.revert(env.db, "test-search-view")
     assert guards["n"] not in [c["n"] for c in undone]
-    assert not _role_has(env, "operator", "search.view")
+    assert "operator" not in [c.get("role") for c in undone]
+    assert _role_has(env, "operator", "search.view")
     assert _override(env, "allowed", "search.view") is None
     assert em.revert(env.db, "test-search-view") == []
+
+
+def test_changes_to_built_in_roles_are_listed_as_such_and_not_undone(env):
+    em.run_pending(env.db, [SEARCH])
+    [entry] = em.listing(env.db)
+    by_role = {c.get("role"): c for c in entry["changes"] if c.get("role")}
+    assert by_role["operator"].get("built_in") is True
+    assert "built_in" not in by_role["Guards"]
+    with pytest.raises(em.BuiltInRole):
+        em.revert(env.db, "test-search-view", by_role["operator"]["n"])
+    assert _role_has(env, "operator", "search.view")
 
 
 def test_undo_leaves_what_an_administrator_changed_since(env):
@@ -240,7 +253,12 @@ def test_routes_list_and_revert_for_a_superuser(env, monkeypatch):
     assert r.status_code == 200
     [entry] = r.json()["migrations"]
     assert entry["id"] == "test-search-view" and entry["changes"]
-    n = entry["changes"][0]["n"]
+    builtin = next(c["n"] for c in entry["changes"] if c.get("built_in"))
+    r = env.client.post(
+        f"/api/v1/permissions/enforcement-migrations/test-search-view/revert?change={builtin}",
+        headers=_auth())
+    assert r.status_code == 403 and "Built-in roles" in r.text
+    n = next(c["n"] for c in entry["changes"] if not c.get("built_in"))
     r = env.client.post(f"/api/v1/permissions/enforcement-migrations/test-search-view/revert?change={n}",
                         headers=_auth())
     assert r.status_code == 200 and [c["n"] for c in r.json()["undone"]] == [n]

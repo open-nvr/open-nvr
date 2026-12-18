@@ -67,7 +67,8 @@ export const userService = {
   // permissions.manage act for non-superusers, and who holds full access.
   getDelegation: () => api.get('/api/v1/admin/delegation'),
   setDelegation: (enabled: boolean) => api.put('/api/v1/admin/delegation', { enabled }),
-  createRole: (payload: { name: string; description?: string }) => api.post('/api/v1/roles/', payload),
+  // copy_from: start from that role's permissions (duplicating it).
+  createRole: (payload: { name: string; description?: string; copy_from?: number }) => api.post('/api/v1/roles/', payload),
   updateRole: (roleId: number, payload: { name?: string; description?: string }) => api.put(`/api/v1/roles/${roleId}`, payload),
   deleteRole: (roleId: number) => api.delete(`/api/v1/roles/${roleId}`),
   // Camera groups: named sets of cameras ("All cameras" is built in and

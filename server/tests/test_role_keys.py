@@ -1,6 +1,6 @@
 # Copyright (c) 2026 OpenNVR
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Built-in roles have a stable key; renaming them breaks nothing."""
+"""Built-in roles have a stable key, and nobody may change them."""
 from __future__ import annotations
 
 import pytest
@@ -40,12 +40,12 @@ def test_the_built_in_roles_get_their_keys_once(ctx):
 
 
 def test_a_renamed_built_in_role_is_still_found_by_key(ctx):
-    viewer = _role(ctx, name="viewer")
-    r = ctx.client.put(f"/api/v1/roles/{viewer.id}", json={"name": "Guards"},
-                       headers=ctx.jwt("admin"))
-    assert r.status_code == 200 and r.json()["key"] == "viewer"
+    """Sites renamed built-in roles before they were locked."""
     s = ctx.Session()
     try:
+        viewer = s.query(ctx.models.Role).filter_by(name="viewer").one()
+        viewer.name = "Guards"
+        s.commit()
         assert core_roles.by_key(s, core_roles.VIEWER).id == viewer.id
         # A custom role later given the old name does not take its place.
         s.add(ctx.models.Role(name="viewer"))
@@ -53,6 +53,53 @@ def test_a_renamed_built_in_role_is_still_found_by_key(ctx):
         assert core_roles.by_key(s, core_roles.VIEWER).id == viewer.id
     finally:
         s.close()
+
+
+def test_built_in_roles_cannot_be_renamed_described_or_given_permissions(ctx):
+    _mount(ctx, "routers.permissions")
+    h = ctx.jwt("admin")
+    viewer = _role(ctx, name="viewer")
+    for body in ({"name": "Guards"}, {"description": "Guards at the gate"}):
+        r = ctx.client.put(f"/api/v1/roles/{viewer.id}", json=body, headers=h)
+        assert r.status_code == 403 and "Built-in roles cannot be changed" in r.text
+    r = ctx.client.put(f"/api/v1/permissions/roles/{viewer.id}", json={"permission_ids": []},
+                       headers=h)
+    assert r.status_code == 403 and "Built-in roles cannot be changed" in r.text
+    after = _role(ctx, id=viewer.id)
+    assert (after.name, after.description) == (viewer.name, viewer.description)
+    s = ctx.Session()
+    try:
+        held = s.query(ctx.models.RolePermission).filter_by(role_id=viewer.id).count()
+    finally:
+        s.close()
+    assert held > 0
+    # A custom role is still the site's to change.
+    made = ctx.client.post("/api/v1/roles/", json={"name": "Patrol"}, headers=h).json()
+    assert ctx.client.put(f"/api/v1/roles/{made['id']}", json={"name": "Patrol B"},
+                          headers=h).status_code == 200
+    assert ctx.client.put(f"/api/v1/permissions/roles/{made['id']}",
+                          json={"permission_ids": []}, headers=h).status_code == 204
+
+
+def test_a_new_role_can_start_as_a_copy_of_another(ctx):
+    h = ctx.jwt("admin")
+    viewer = _role(ctx, name="viewer")
+    r = ctx.client.post("/api/v1/roles/", json={"name": "Viewer plus", "copy_from": viewer.id},
+                        headers=h)
+    assert r.status_code == 201 and r.json()["key"] is None
+    s = ctx.Session()
+    try:
+        RP = ctx.models.RolePermission
+
+        def held(rid):
+            return {rp.permission_id for rp in s.query(RP).filter_by(role_id=rid).all()}
+
+        assert held(r.json()["id"]) == held(viewer.id) != set()
+    finally:
+        s.close()
+    assert ctx.client.post("/api/v1/roles/", json={"name": "Ghost", "copy_from": 9999},
+                           headers=h).status_code == 404
+    assert _role(ctx, name="Ghost") is None
 
 
 def test_built_in_roles_cannot_be_deleted_custom_ones_can(ctx):

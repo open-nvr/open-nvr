@@ -134,7 +134,14 @@ curl -X POST $NVR/api/v1/users/ -H "Authorization: Bearer $TOK" \
 Roles are named bundles of permissions; `init_db` seeds `admin`,
 `operator` and `viewer`. `GET /permissions/` lists the catalogue,
 `PUT /permissions/roles/{role_id}` sets a role's bundle, `POST /roles/`
-creates a new role.
+creates a new role (`"copy_from": <role_id>` starts it with that role's
+permissions; its cameras are not copied).
+
+The three built-in roles (`key` set in the response) are the same on every
+site: renaming one, changing its description or setting its bundle answers
+`403`, and it cannot be deleted. Duplicate it with `copy_from` to make a
+role you can change. Their cameras (`/camera-groups/access/roles/…`) are still the
+site's to give.
 
 Reading roles and the catalogue needs `roles.view` (or `roles.manage`,
 `permissions.manage`, `users.manage`); creating, renaming and deleting a
