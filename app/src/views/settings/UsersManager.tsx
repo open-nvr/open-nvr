@@ -17,7 +17,8 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarClock, Camera, KeyRound, Pencil, ShieldCheck, Trash2, UserCheck, UserPlus, UserCog } from 'lucide-react'
+import { CalendarClock, Camera, KeyRound, Lock, Pencil, ShieldCheck, Trash2, UserCheck, UserPlus, UserCog } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
@@ -598,9 +599,16 @@ export function UsersManager() {
                 <td className="p-2 whitespace-nowrap">{u.username}</td>
                 <td className="p-2 whitespace-nowrap">{u.email}</td>
                 <td className="p-2">
+                  {/* The system owner (only it sees its own row) can do everything
+                      whatever its roles, and nobody changes them: say so. */}
+                  {u.is_superuser ? (
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap" title={t('admin.ownerRoleHelp')} data-testid={`user-owner-role-${u.id}`}>
+                      <Lock size={12} className="text-[var(--text-dim)]" aria-hidden /> {t('admin.ownerRole')}
+                    </span>
+                  ) : null}
                   {/* Every role the user holds reads the same: plain names, comma-separated,
                       each one opening the user's roles editor when this admin may edit them. */}
-                  {[
+                  {!u.is_superuser && [
                     { id: u.role_id, name: roles.find(r => r.id === u.role_id)?.name ?? String(u.role_id), extra: false },
                     ...(u.extra_role_ids ?? []).map((id, i) => ({
                       id,
@@ -663,7 +671,9 @@ export function UsersManager() {
                 <td className="p-2 text-xs whitespace-nowrap">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
                 <td className="p-2">
                   {u.is_superuser ? (
-                    <span className="text-xs text-[var(--text-dim)]" title={t('admin.alarmSoundSuperuser')}>{t('common.yes')}</span>
+                    <span className="inline-flex items-center gap-1 text-xs text-[var(--text-dim)] whitespace-nowrap" title={t('admin.alarmSoundSuperuser')}>
+                      <Lock size={12} aria-hidden /> {t('admin.alarmAlwaysOn')}
+                    </span>
                   ) : (
                     <Switch
                       checked={u.alarm_sound_enabled !== false}
@@ -674,7 +684,16 @@ export function UsersManager() {
                   )}
                 </td>
                 <td className="p-2">
-                  {/* Icon actions in fixed slots, so they line up from row to row; the name is in the tooltip. */}
+                  {/* The owner changes only its own password and two-factor sign-in,
+                      on My account; nothing here applies to it. */}
+                  {u.is_superuser ? (
+                    me?.id === u.id && (
+                      <Link to="/settings/account" className="text-sm text-[var(--accent)] hover:underline whitespace-nowrap" data-testid={`user-owner-account-${u.id}`}>
+                        {t('admin.ownerAccountLink')}
+                      </Link>
+                    )
+                  ) : (
+                  /* Icon actions in fixed slots, so they line up from row to row; the name is in the tooltip. */
                   <div className="flex flex-nowrap items-center gap-0.5">
                     {act(canTouch(u), <Pencil size={16} />, t('admin.edit'), () => startEdit(u))}
                     {act(!u.is_superuser, <ShieldCheck size={16} />, t('userPerms.open').replace('…', ''), () => { setPermsOwnOnly(false); setPermsUser(u); setError(null) }, { testId: `user-perms-${u.id}`, title: t('userPerms.openHelp') })}
@@ -692,6 +711,7 @@ export function UsersManager() {
                       : act(canTouch(u), <UserCheck size={16} />, t('admin.activateUser'), () => { setConfirmAction({ kind: 'activate', user: u }); setMfaCode(''); setError(null) }, { tone: 'ok' })}
                     {!isActiveView && act(isAdmin && me?.id !== u.id && !u.is_superuser, <Trash2 size={16} />, t('admin.deletePermanently'), () => { setConfirmAction({ kind: 'permanent-delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })}
                   </div>
+                  )}
                 </td>
               </tr>
             ))}
