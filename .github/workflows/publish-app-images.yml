@@ -35,8 +35,21 @@
 # daemon error). All twelve images are python:3.11-slim + the in-repo SDK
 # with no heavy native deps, so the QEMU arm64 leg is cheap.
 #
+# Which apps a run builds (the ``plan`` job):
+#   - push to main → only the apps whose image inputs changed since the
+#     last successful run on main: examples/<app>/, or for every app
+#     sdk/opennvr-app-sdk/, .dockerignore or this workflow. Comparing with
+#     the last success, not the push's own "before", means a run that
+#     failed or was cancelled while queued (concurrency below) leaves its
+#     changes to the next run instead of losing them.
+#   - release tag, workflow_dispatch, weekly schedule → every app. The
+#     weekly run picks up python:3.11-slim security rebuilds for apps
+#     nobody touched.
+# Nothing pulls app images by :main or :sha-<short>: the catalog names
+# :latest and the installer pins the digest it resolved at install time.
+#
 # To add a new catalog app: add it to apps_index.yml, to the smoke
-# matrix in app-images-smoke.yml, and to the matrix below.
+# matrix in app-images-smoke.yml, and to the APPS list below.
 
 name: publish-app-images
 
@@ -44,12 +57,14 @@ on:
   # No ``paths`` filter on push — GitHub applies push path filters to
   # both branches AND tags, so a release tag on a commit that didn't
   # touch examples/ would silently skip publishing (same landmine
-  # publish-images.yml documents). Main-push builds are cheap with the
-  # GHA layer cache; correctness wins.
+  # publish-images.yml documents). The ``plan`` job filters instead,
+  # and builds every app for a tag.
   push:
     branches: [main]
     tags:
       - "v*"
+  schedule:
+    - cron: "47 20 * * 0"   # Monday 02:17 IST: every app, on a fresh base image
   workflow_dispatch:
 
 concurrency:
@@ -60,8 +75,98 @@ permissions:
   contents: read
 
 jobs:
+  # ── Which apps ───────────────────────────────────────────────────
+  plan:
+    name: which apps
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read     # the last successful run of this workflow
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          # One row per published app. server/tests/test_apps_ride_the_sdk.py
+          # reads these rows: keep the ``{ app: …, title: … }`` shape.
+          APPS: |
+            - { app: abandoned-object,           title: Abandoned Object }
+            - { app: alert-notifier,             title: Alert Notifier }
+            - { app: footage-search,             title: Footage Search }
+            - { app: gate-controller,            title: Gate Controller }
+            - { app: garbage-dumping,            title: Garbage Dumping }
+            - { app: ppe-check,                  title: PPE Check }
+            - { app: gate-watch,                 title: Gate Watch }
+            - { app: gold-bar-desk,              title: Gold Bar Desk }
+            - { app: home-assistant-relay,       title: Home Assistant Relay }
+            - { app: camera-tamper,              title: Camera Tamper }
+            - { app: intrusion-detection,        title: Intrusion Detection }
+            - { app: license-plate-recognition,  title: License Plate Recognition }
+            - { app: line-crossing,              title: Line Crossing }
+            - { app: loitering-detection,        title: Loitering Detection }
+            - { app: occupancy-counting,         title: Occupancy Counting }
+            - { app: package-delivery,           title: Package Delivery }
+            - { app: smart-doorbell,             title: Smart Doorbell }
+            - { app: xray-screening,             title: X-ray Screening }
+        run: |
+          set -euo pipefail
+          # $1 why; $2 a file of changed paths, or nothing for every app.
+          plan() {
+            python3 - "$1" "${2:-}" <<'PY'
+          import json, os, re, sys
+          why, changed_file = sys.argv[1], sys.argv[2]
+          rows = re.findall(r"^\s*- \{\s*app:\s*([a-z0-9._-]+),\s*title:\s*(.*?)\s*\}\s*$",
+                            os.environ["APPS"], re.M)
+          if not rows:
+              sys.exit("::error::no rows parsed from APPS")
+          apps = [{"app": a, "title": t} for a, t in rows]
+          if changed_file:
+              with open(changed_file) as f:
+                  changed = {m.group(1) for line in f if (m := re.match(r"examples/([^/]+)/", line))}
+              apps = [x for x in apps if x["app"] in changed]
+              names = ", ".join(x["app"] for x in apps)
+              msg = f"Building, {why}: {names}." if apps else f"No app image {why}: nothing to build."
+          else:
+              msg = f"Building every app: {why}."
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("include=" + json.dumps(apps, separators=(",", ":")) + "\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(msg + "\n")
+          print(msg)
+          PY
+            exit 0
+          }
+
+          [ "$GITHUB_EVENT_NAME" = push ] || plan "$GITHUB_EVENT_NAME run"
+          case "$GITHUB_REF" in refs/tags/*) plan "release tag ${GITHUB_REF#refs/tags/}" ;; esac
+
+          base=$(gh run list -R "$GITHUB_REPOSITORY" --workflow publish-app-images.yml --branch main \
+                   --status success --limit 1 --json headSha -q '.[0].headSha // ""') \
+            || plan "could not list earlier runs"
+          [ -n "$base" ] || plan "no successful run on main to compare with"
+          [ "$base" != "$HEAD_SHA" ] || plan "${HEAD_SHA:0:7} built already; rebuilding as asked"
+
+          # compare lists at most 300 files; a renamed file counts at its old path too.
+          cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" \
+                  -q '[.files[] | .filename, (.previous_filename // empty)] | length, .[]') \
+            || plan "could not compare ${base:0:7}...${HEAD_SHA:0:7}"
+          [ "$(head -n1 <<<"$cmp")" -lt 300 ] || plan "300+ files changed since ${base:0:7}"
+          tail -n +2 <<<"$cmp" > "$RUNNER_TEMP/changed"
+
+          # Inputs of every app image: the SDK it installs, the build
+          # context's ignore list, and this workflow.
+          every='^(sdk/opennvr-app-sdk/|\.dockerignore$|\.github/workflows/publish-app-images\.yml$)'
+          if hit=$(grep -m1 -E "$every" "$RUNNER_TEMP/changed"); then
+            plan "$hit changed since ${base:0:7}"
+          fi
+          plan "changed since ${base:0:7}" "$RUNNER_TEMP/changed"
+
   publish:
     name: publish ${{ matrix.app }}
+    needs: plan
+    if: needs.plan.outputs.include != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -74,25 +179,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { app: abandoned-object,           title: Abandoned Object }
-          - { app: alert-notifier,             title: Alert Notifier }
-          - { app: footage-search,             title: Footage Search }
-          - { app: gate-controller,            title: Gate Controller }
-          - { app: garbage-dumping,            title: Garbage Dumping }
-          - { app: ppe-check,                  title: PPE Check }
-          - { app: gate-watch,                 title: Gate Watch }
-          - { app: gold-bar-desk,              title: Gold Bar Desk }
-          - { app: home-assistant-relay,       title: Home Assistant Relay }
-          - { app: camera-tamper,              title: Camera Tamper }
-          - { app: intrusion-detection,        title: Intrusion Detection }
-          - { app: license-plate-recognition,  title: License Plate Recognition }
-          - { app: line-crossing,              title: Line Crossing }
-          - { app: loitering-detection,        title: Loitering Detection }
-          - { app: occupancy-counting,         title: Occupancy Counting }
-          - { app: package-delivery,           title: Package Delivery }
-          - { app: smart-doorbell,             title: Smart Doorbell }
-          - { app: xray-screening,             title: X-ray Screening }
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
