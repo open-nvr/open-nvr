@@ -31,6 +31,7 @@ import { Field, FormSection, Input } from '../../components/ui/form'
 import { OptionCard, SettingsPanel } from './SettingsPanel'
 import { StepUpCode, stepUpReady, usePasswordStepUp } from '../../components/StepUpCode'
 import { useTranslation } from '../../i18n'
+import { usePermissions } from '../../hooks/usePermissions'
 
 export type MfaPolicy = 'required' | 'admins' | 'optional'
 const POLICIES: MfaPolicy[] = ['required', 'admins', 'optional']
@@ -40,6 +41,7 @@ const input = 'w-full bg-[var(--panel)] text-[var(--text)] border border-[var(--
 export function MfaPolicySection() {
   const { t } = useTranslation()
   const { user, refreshUser } = useAuth()
+  const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const passwordOnly = usePasswordStepUp()
   const [current, setCurrent] = useState<MfaPolicy | null>(null)
@@ -61,9 +63,9 @@ export function MfaPolicySection() {
     }
   }, [showError, t])
 
-  useEffect(() => { if (user?.is_superuser) load() }, [load, user?.is_superuser])
+  useEffect(() => { if (isAdmin) load() }, [load, isAdmin])
 
-  if (!user?.is_superuser || current === null) return null
+  if (!isAdmin || !user || current === null) return null
 
   const changed = draft !== current
   // An admin without MFA, on a site that lets them, confirms with the password alone.

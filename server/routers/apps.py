@@ -52,12 +52,13 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser, principal_for_bearer
+from core.auth import get_current_active_user, get_current_admin, principal_for_bearer
 from core.database import get_db
 from core.permissions import RequirePermission
 from core.site_key import is_site_key
 from models import AppInstallIntent, InstalledApp, User
 from services.enrichment_backfill import FOOTAGE_APP_ID, forget_backfill_switch
+from services.owner import actor_label as _actor_label, is_admin as _is_admin, public_name as _public_name
 from services.app_keys import (
     AppPrincipal, issue_key, looks_like_app_key,
     resolve_app_key, revoke_key,
@@ -541,7 +542,10 @@ def _config_view(principal: Any, row: InstalledApp, db: Session,
             scope = visible_camera_ids(db, principal)
         else:
             scope = visible()
-        return _redact_config(manifest, _scope_per_camera_config(manifest, config, scope))
+        scoped = _scope_per_camera_config(manifest, config, scope)
+        # An administrator reads the app's secrets; its cameras stay those
+        # it is granted (single-superuser plan, D5).
+        return scoped if _is_admin(principal) else _redact_config(manifest, scoped)
     return {}
 
 
@@ -1334,7 +1338,7 @@ async def register_app(
 
     actor_user = principal if isinstance(principal, User) else None
     registered_by = (
-        f"user:{principal.username}" if isinstance(principal, User)
+        _actor_label(principal) if isinstance(principal, User)
         else f"app:{principal.app_id}" if isinstance(principal, AppPrincipal)
         else f"bootstrap:{app_id}" if via_bootstrap
         else "service:internal-api-key"
@@ -1543,7 +1547,7 @@ async def enable_app(
 @router.post("/{app_id}/scopes/approve")
 async def approve_app_scopes(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Approve what the app's current manifest asks for on the apps bus
@@ -2102,7 +2106,7 @@ async def delete_app_license(
 @router.post("/{app_id}/key/rotate")
 async def rotate_app_key(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Mint a NEW app key and return it once; the old one stops working
@@ -2122,7 +2126,7 @@ async def rotate_app_key(
 @router.delete("/{app_id}/key")
 async def revoke_app_key(
     app_id: str,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Revoke the app's key: it can no longer read its config, its
@@ -2432,7 +2436,7 @@ async def install_app(
     entry = _index_entry_or_404(app_id)
 
     row = _write_intent(
-        db, entry, desired="installed", actor=current_user.username
+        db, entry, desired="installed", actor=_public_name(current_user)
     )
 
     write_audit_log(
@@ -2469,7 +2473,7 @@ async def uninstall_app(
     entry = _removable_entry_or_404(app_id, db)
 
     row = _write_intent(
-        db, entry, desired="absent", actor=current_user.username
+        db, entry, desired="absent", actor=_public_name(current_user)
     )
 
     # Drop the registration row now (best-effort) so the catalog moves

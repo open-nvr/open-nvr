@@ -79,3 +79,138 @@ def test_no_files_confirms_the_stall(tmp_path):
 
 def test_no_root_trusts_db_verdict():
     assert _still_stalled_on_disk(1, None, THRESHOLD, NOW) is True
+
+
+def test_purge_does_not_open_recording_stalled_for_active_camera(tmp_path, monkeypatch):
+    """#1280: after a disk-pressure purge removes a camera's newest clip, the
+    watchdog defers its verdict instead of alarming on the gap the purge made."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from models import Camera, CameraConfig, CameraEvent, Recording
+    from services import recording_watchdog as wd, retention_service as rs
+
+    rs.reset_purge_activity()
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    for model in (Camera, CameraConfig, CameraEvent, Recording):
+        model.__table__.create(engine)
+    make_session = sessionmaker(bind=engine)
+    now = datetime.now(UTC)
+    old = now - timedelta(hours=1)
+    recent = now - timedelta(minutes=1)
+    old_file = tmp_path / "cam-1" / "old.mp4"
+    old_file.parent.mkdir(parents=True)
+    old_file.write_bytes(b"x" * 10)
+    with make_session() as db:
+        db.add(Camera(id=1, name="Front", ip_address="10.0.0.1", owner_id=1,
+                      is_active=True, created_at=old))
+        db.add(CameraConfig(camera_id=1, recording_enabled=True,
+                            recording_segment_seconds=60))
+        db.add(Recording(filename="old.mp4", file_path="cam-1/old.mp4", file_size=10,
+                         start_time=recent, camera_id=1))
+        db.commit()
+        # Run the actual pressure purge with an unreachable floor and no
+        # minimum kept: it removes the clip that closed a minute ago, the one
+        # that showed the camera recording.
+        monkeypatch.setattr(
+            rs.RetentionService, "_get_disk_free_space_gb",
+            staticmethod(lambda _p: 1.0),
+        )
+        monkeypatch.setattr(
+            rs.RetentionService, "_set_purge_exhausted",
+            staticmethod(lambda *a, **k: None),
+        )
+        rs.RetentionService._cleanup_by_space(
+            db, tmp_path, min_free_space_gb=10.0, protect_flagged=True,
+            min_retained_minutes=0,
+        )
+    assert not old_file.exists()
+    assert rs.newest_purged_footage_at(1) is not None
+
+    monkeypatch.setattr(wd, "SessionLocal", make_session)
+    monkeypatch.setattr(wd, "get_effective_recordings_base_path",
+                        lambda _db: str(tmp_path))
+    monkeypatch.setattr(wd, "is_publisher", lambda _c: False)
+    monkeypatch.setattr(wd, "_webcam_publishing_ids", lambda _cams, _now: set())
+
+    # Immediately after the purge, while the next segment has not landed yet.
+    result = wd.check_recording_health()
+    assert result["stalled"] == 0 and result["transitions"] == []
+    assert result["stalled_cameras"] == []
+
+    # The camera keeps closing segments: no recording_stalled is ever opened.
+    with make_session() as db:
+        db.add(Recording(filename="new.mp4", file_path="cam-1/new.mp4", file_size=10,
+                         start_time=datetime.now(UTC), camera_id=1))
+        db.commit()
+    result = wd.check_recording_health()
+    assert result["stalled"] == 0 and result["transitions"] == []
+    with make_session() as db:
+        assert db.query(CameraEvent).filter(
+            CameraEvent.event_type == "recording_stalled"
+        ).count() == 0
+    rs.reset_purge_activity()
+
+
+def test_rotation_of_old_footage_does_not_hide_a_real_stall(tmp_path, monkeypatch):
+    """Rotation deletes old clips of every camera on every pass. That must
+    not defer the verdict for a camera that really stopped recording: only a
+    purge that reached footage newer than the stall threshold does."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from models import Camera, CameraConfig, CameraEvent, Recording
+    from services import recording_watchdog as wd, retention_service as rs
+
+    rs.reset_purge_activity()
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    for model in (Camera, CameraConfig, CameraEvent, Recording):
+        model.__table__.create(engine)
+    make_session = sessionmaker(bind=engine)
+    now = datetime.now(UTC)
+    cam_dir = tmp_path / "cam-1"
+    cam_dir.mkdir()
+    old_file, last_file = cam_dir / "old.mp4", cam_dir / "last.mp4"
+    for f in (old_file, last_file):
+        f.write_bytes(b"x" * 10)
+    with make_session() as db:
+        db.add(Camera(id=1, name="Front", ip_address="10.0.0.1", owner_id=1,
+                      is_active=True, created_at=now - timedelta(days=1)))
+        db.add(CameraConfig(camera_id=1, recording_enabled=True,
+                            recording_segment_seconds=60))
+        db.add(Recording(filename="old.mp4", file_path="cam-1/old.mp4", file_size=1024 ** 3,
+                         start_time=now - timedelta(hours=5), camera_id=1))
+        # the camera's last segment: ten minutes ago, past the stall threshold
+        db.add(Recording(filename="last.mp4", file_path="cam-1/last.mp4", file_size=1024 ** 3,
+                         start_time=now - timedelta(minutes=10), camera_id=1))
+        db.commit()
+        # A reachable floor: deleting the old clip clears the target.
+        monkeypatch.setattr(
+            rs.RetentionService, "_get_disk_free_space_gb",
+            staticmethod(lambda _p: 1.9 + (0.0 if old_file.exists() else 1.0)),
+        )
+        monkeypatch.setattr(
+            rs.RetentionService, "_set_purge_exhausted",
+            staticmethod(lambda *a, **k: None),
+        )
+        rs.RetentionService._cleanup_by_space(
+            db, tmp_path, min_free_space_gb=2.0, protect_flagged=True,
+        )
+    assert not old_file.exists() and last_file.exists()
+
+    monkeypatch.setattr(wd, "SessionLocal", make_session)
+    monkeypatch.setattr(wd, "get_effective_recordings_base_path",
+                        lambda _db: str(tmp_path))
+    monkeypatch.setattr(wd, "is_publisher", lambda _c: False)
+    monkeypatch.setattr(wd, "_webcam_publishing_ids", lambda _cams, _now: set())
+
+    result = wd.check_recording_health()
+    assert result["stalled"] == 1, "the camera stopped ten minutes ago: say so"
+    assert [c["camera_id"] for c in result["stalled_cameras"]] == [1]
+    rs.reset_purge_activity()

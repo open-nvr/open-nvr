@@ -26,6 +26,8 @@ type Change = {
   permission: string
   reverted_at?: string
   revert_skipped?: string
+  // A change to a built-in role: built-in roles cannot be changed, so it is not undone.
+  built_in?: boolean
 }
 type Migration = { id: string; permission: string; what?: string | null; ran_at: string; changes: Change[] }
 
@@ -57,7 +59,8 @@ export function EnforcementChanges({ onChanged, role }: { onChanged?: () => void
   useEffect(() => { load() }, [load])
 
   const sig = useMemo(() => rows.map((m) => m.id).sort().join(','), [rows])
-  const open = rows.reduce((n, m) => n + m.changes.filter((c) => !c.reverted_at).length, 0)
+  const undoable = (c: Change) => !c.reverted_at && !c.built_in
+  const open = rows.reduce((n, m) => n + m.changes.filter(undoable).length, 0)
   const newest = rows.reduce((d, m) => (m.ran_at > d ? m.ran_at : d), '')
   const collapsed = isFolded(sig, hiddenSig, open, openedSig)
 
@@ -121,7 +124,7 @@ export function EnforcementChanges({ onChanged, role }: { onChanged?: () => void
           <p className="text-[var(--text-dim)]">{t('admin.enforcement.intro')}</p>
           {error && <div className="text-[var(--danger)]">{error}</div>}
           {rows.map((m) => {
-            const pending = m.changes.filter((c) => !c.reverted_at)
+            const pending = m.changes.filter(undoable)
             return (
               <div key={m.id} className="border border-[var(--border)] bg-[var(--panel)] p-2.5" title={fmt.dateTime(m.ran_at)}>
                 <div className="flex items-start gap-2">
@@ -147,7 +150,10 @@ export function EnforcementChanges({ onChanged, role }: { onChanged?: () => void
                           {c.revert_skipped ? t('admin.enforcement.changedSince') : `(${t('admin.enforcement.undoneTag')})`}
                         </span>
                       )}
-                      {!c.reverted_at && (
+                      {c.built_in && !c.reverted_at && (
+                        <span className="ml-auto shrink-0 text-xs text-[var(--text-dim)]" title={t('admin.builtinRoleHint')}>{t('admin.enforcement.builtinKept')}</span>
+                      )}
+                      {undoable(c) && (
                         <button className="ml-auto shrink-0 px-2 py-0.5 border border-[var(--border)] bg-[var(--panel-2)] whitespace-nowrap" disabled={busy}
                                 onClick={() => undo(m.id, c.n)}>{undoLabel(c)}</button>
                       )}

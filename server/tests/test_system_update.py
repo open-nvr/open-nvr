@@ -95,7 +95,7 @@ def test_request_lands_for_the_host_and_is_audited(env, host):  # noqa: F811
     r = env.client.post(f"{URL}/request", headers=env.jwt("admin"), json={"version": "9.9.9"})
     assert r.status_code == 202, r.text
     lines = dict(line.split("=", 1) for line in (req / "request.env").read_text().splitlines())
-    assert lines["TO"] == "9.9.9" and lines["ACTION"] == "update" and lines["REQUESTED_BY"] == "admin"
+    assert lines["TO"] == "9.9.9" and lines["ACTION"] == "update" and lines["REQUESTED_BY"] == "System_administrator"
     assert lines["ADOPT"] == "0"
     assert lines["ID"] == r.json()["request"]
     s = env.client.get(URL, headers=env.jwt("admin")).json()
@@ -397,8 +397,8 @@ def test_check_now_lands_for_the_host_and_is_audited(env, host):  # noqa: F811
     r = env.client.post(f"{URL}/check", headers=env.jwt("admin"))
     assert r.status_code == 202, r.text
     lines = dict(line.split("=", 1) for line in (req / "check-request.env").read_text().splitlines())
-    assert lines["ACTION"] == "check" and lines["REQUESTED_BY"] == "admin" and lines["ID"] == r.json()["request"]
-    assert env.client.get(URL, headers=env.jwt("admin")).json()["pending_check"]["requested_by"] == "admin"
+    assert lines["ACTION"] == "check" and lines["REQUESTED_BY"] == "System_administrator" and lines["ID"] == r.json()["request"]
+    assert env.client.get(URL, headers=env.jwt("admin")).json()["pending_check"]["requested_by"] == "System_administrator"
     again = env.client.post(f"{URL}/check", headers=env.jwt("admin"))
     assert again.status_code == 202 and again.json() == {"request": None, "already_requested": True}
     assert dict(line.split("=", 1) for line in (req / "check-request.env").read_text().splitlines())["ID"] == lines["ID"]

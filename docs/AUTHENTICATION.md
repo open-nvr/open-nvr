@@ -38,6 +38,13 @@ Access Control → Authentication → *Identity provider*:
   default) mapped to OpenNVR roles, one `value = role` per line;
   **superuser values** make a superuser. The mapping is applied on every
   sign-in, so a change at the provider takes effect at the next login.
+  It also takes back: a role the provider gave at an earlier sign-in and
+  no longer maps is removed, whether it is still the main role or became
+  an extra one. Someone left in no mapped group gets the default role.
+  Roles an administrator added by hand stay, unless the provider gave the
+  same role. When the provider sends no role claim at all, nothing
+  changes. After an upgrade, a role is taken back only from the second
+  sign-in on: the first one records what the provider gives.
 - **Allow password sign-in** — off makes the site single sign-on only.
   Superusers can always sign in with a password, so a broken provider
   never locks the operators out.

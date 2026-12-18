@@ -27,7 +27,7 @@ Scope: an operator sees, counts and acknowledges only the alerts raised
 on cameras they may view (``services.camera_scope``); alerts with no
 camera (a site-wide notice, a test alarm) reach everyone. The alarm
 POLICY — ring modes, call/SMS/hooter actions, test alarms — is a site
-decision and superuser-only.
+decision and needs ``alerts.manage`` (superusers pass).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user
 from core.database import get_db, release
 from core.permissions import RequirePermission
 from models import AppAlert, SecuritySetting, User
@@ -53,6 +53,7 @@ from services.alerts_inbox import (
     RING_MODES,
     normalize_ring_config,
 )
+from services.owner import public_name
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,10 @@ router = APIRouter(prefix="/alerts-inbox", tags=["alerts-inbox"])
 #: (#1155), as API tokens already did. Acknowledging stays with alerts.view:
 #: operators, who acknowledge today, do not hold alerts.manage.
 _require_alerts_view = RequirePermission("alerts.view")
+#: The alarm policy: ring modes, call/SMS/webhook actions and test alarms.
+#: Superuser-only until alerts.manage ("alarm actions and alarm settings")
+#: was enforced; the upgrade announces who now reaches it.
+_require_alerts_manage = RequirePermission("alerts.manage")
 
 _MAX_LIMIT = 200
 
@@ -373,7 +378,7 @@ class TestAlarmIn(BaseModel):
 @router.post("/test")
 async def fire_test_alarm(
     payload: TestAlarmIn,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_require_alerts_manage),
 ):
     """Fire a synthetic alarm through the REAL ingestion path.
 
@@ -396,7 +401,7 @@ async def fire_test_alarm(
         "fired_at": _dt.now(_tz.utc).replace(microsecond=0).isoformat(),
         "title": f"Test alarm ({payload.severity})",
         "description": (
-            f"Fired by {current_user.username} from the Alarms page to "
+            f"Fired by {public_name(current_user)} from the Alarms page to "
             "verify the alarm chain end to end."),
         "severity": payload.severity,
         "source": {"kind": "operator", "name": "alarm-test",
@@ -424,7 +429,7 @@ class ActionConfigIn(BaseModel):
 
 @router.get("/actions")
 async def get_alarm_actions(
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_require_alerts_manage),
     db: Session = Depends(get_db),
 ):
     """Call / SMS / hooter configuration, secret masked (set/unset)."""
@@ -436,7 +441,7 @@ async def get_alarm_actions(
 @router.put("/actions")
 async def put_alarm_actions(
     payload: ActionConfigIn,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_require_alerts_manage),
     db: Session = Depends(get_db),
 ):
     from services.alarm_actions import (
@@ -461,7 +466,7 @@ async def put_alarm_actions(
 
 @router.post("/actions/test")
 async def test_alarm_actions(
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_require_alerts_manage),
 ):
     """Run every ENABLED action once with a synthetic alarm and return
     each action's outcome — validates Twilio credentials and the relay
@@ -474,7 +479,7 @@ async def test_alarm_actions(
 
     alert = {
         "alert_id": "alrt_action_test", "severity": "critical",
-        "title": f"Test alarm action fired by {current_user.username}",
+        "title": f"Test alarm action fired by {public_name(current_user)}",
         "description": "Configuration test from the Alarms page.",
         "camera_id": None, "fired_at": "",
     }
@@ -514,7 +519,7 @@ class RingConfigIn(BaseModel):
 @router.put("/ring-config")
 async def put_ring_config(
     payload: RingConfigIn,
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(_require_alerts_manage),
     db: Session = Depends(get_db),
 ):
     """Replace the ring policy. Unknown severities/modes are rejected

@@ -34,7 +34,8 @@ def test_reading_needs_audit_view(ctx):
 def test_who_reaches_a_camera_and_why(ctx):
     body = _get(ctx, "/cameras/3").json()
     people = {p["username"]: p for p in body["people"]}
-    assert set(people) == {"admin", "vera"}          # audrey reaches nothing
+    assert set(people) == {"System administrator", "vera"}  # audrey reaches nothing;
+    # admin, a superuser, is shown unnamed (services.owner)
     vera = people["vera"]["rights"]
     assert vera["see"]["allowed"] and vera["watch_live"]["allowed"] and vera["play_back"]["allowed"]
     assert vera["watch_live"]["permission_source"] == "role"
@@ -43,14 +44,15 @@ def test_who_reaches_a_camera_and_why(ctx):
     # No live.audio on the role, no cameras.manage and no manage grant.
     assert not vera["hear"]["allowed"] and vera["hear"]["permission_source"] == "none"
     assert not vera["manage"]["allowed"]
-    assert people["admin"]["rights"]["manage"]["camera_source"] == "superuser"
+    assert people["System administrator"]["rights"]["manage"]["camera_source"] == "superuser"
+    assert people["System administrator"]["user_id"] is None
 
 
 def test_a_camera_without_a_grant_lists_only_who_reaches_it(ctx):
     body = _get(ctx, "/cameras/1").json()
-    assert [p["username"] for p in body["people"]] == ["admin"]
+    assert [p["username"] for p in body["people"]] == ["System administrator"]
     every = _get(ctx, "/cameras/1", include_none="true").json()
-    assert {p["username"] for p in every["people"]} == {"admin", "audrey", "vera"}
+    assert {p["username"] for p in every["people"]} == {"System administrator", "audrey", "vera"}
 
 
 def test_what_an_account_can_do_and_why(ctx):

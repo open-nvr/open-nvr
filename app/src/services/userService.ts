@@ -26,11 +26,10 @@ export const userService = {
   // Users
   getUsers: (params: Record<string, any> = {}) => api.get('/api/v1/users/', { params }),
   getUser: (userId: number) => api.get(`/api/v1/users/${userId}`),
-  // Changing is_superuser (or creating a superuser) requires current MFA.
+  // An admin password reset (payload.password) requires current MFA.
   updateUser: (userId: number, payload: any, mfaCode?: string) =>
     api.put(`/api/v1/users/${userId}`, payload, mfaCode ? { headers: { 'X-MFA-Code': mfaCode } } : undefined),
-  createUser: (payload: any, mfaCode?: string) =>
-    api.post('/api/v1/users/', payload, mfaCode ? { headers: { 'X-MFA-Code': mfaCode } } : undefined),
+  createUser: (payload: any) => api.post('/api/v1/users/', payload),
   // Soft deletion is reversible. Permanent deletion and reactivation require current MFA.
   deleteUser: (userId: number) => api.delete(`/api/v1/users/${userId}`),
   permanentlyDeleteUser: (userId: number, mfaCode: string) => api.delete(`/api/v1/users/${userId}/permanent`, { headers: { 'X-MFA-Code': mfaCode } }),
@@ -68,7 +67,8 @@ export const userService = {
   // permissions.manage act for non-superusers, and who holds full access.
   getDelegation: () => api.get('/api/v1/admin/delegation'),
   setDelegation: (enabled: boolean) => api.put('/api/v1/admin/delegation', { enabled }),
-  createRole: (payload: { name: string; description?: string }) => api.post('/api/v1/roles/', payload),
+  // copy_from: start from that role's permissions (duplicating it).
+  createRole: (payload: { name: string; description?: string; copy_from?: number }) => api.post('/api/v1/roles/', payload),
   updateRole: (roleId: number, payload: { name?: string; description?: string }) => api.put(`/api/v1/roles/${roleId}`, payload),
   deleteRole: (roleId: number) => api.delete(`/api/v1/roles/${roleId}`),
   // Camera groups: named sets of cameras ("All cameras" is built in and

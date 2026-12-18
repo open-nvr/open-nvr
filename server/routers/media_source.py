@@ -18,7 +18,10 @@
 Media Source settings router.
 
 Stores app-level media source configuration (MediaMTX) under SecuritySetting key 'media_source'.
-Superuser-only.
+settings.view reads it and settings.manage changes it. The TLS certificate,
+private key and CA bundle (the Customer Keys page) are also byok.manage's;
+the private key is byok.manage's alone, and the media server's tokens stay
+a superuser's.
 """
 
 import json
@@ -26,13 +29,13 @@ import json
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
 from core.config import settings
 from core.database import get_db
-from core.permissions import RequirePermission
+from core.permissions import RequireAnyPermission, RequirePermission, user_has_permission
 from models import SecuritySetting
 from schemas import MediaSourceSettings, MediaSourceSettingsUpdate
 from services.audit_service import write_audit_log
+from services.owner import is_admin as _is_admin
 
 router = APIRouter(prefix="/media-source", tags=["media-source"])
 
@@ -67,17 +70,46 @@ def _get_row(db: Session) -> SecuritySetting:
     return row
 
 
-#: Credentials for the media server and the TLS private key: read and set by
-#: superusers only. settings.view shows them masked; settings.manage changes
-#: everything else, and a masked value sent back means "unchanged".
+#: Credentials for the media server and the TLS private key: shown to
+#: superusers only, masked for everyone else; a masked value sent back means
+#: "unchanged".
 SECRET_FIELDS = ("mediamtx_token", "mediamtx_admin_token", "tls_key_pem")
 SECRET_MASK = "********"
+#: The media server's credentials: a superuser's to change.
+SUPERUSER_FIELDS = ("mediamtx_token", "mediamtx_admin_token")
+#: Customer Keys (BYOK). byok.manage sets all three; settings.manage, which
+#: set the certificate and CA bundle before byok.manage was enforced, keeps
+#: those. The private key is byok.manage's alone.
+TLS_FIELDS = ("tls_cert_pem", "tls_key_pem", "tls_ca_bundle_pem")
+BYOK_ONLY_FIELDS = ("tls_key_pem",)
+BYOK_PERMISSION = "byok.manage"
+
+_require_read = RequireAnyPermission("settings.view", BYOK_PERMISSION)
+_require_write = RequireAnyPermission("settings.manage", BYOK_PERMISSION)
+_require_byok = RequirePermission(BYOK_PERMISSION)
+
+
+def _may_change(user, key: str) -> bool:
+    if _is_admin(user):
+        return True
+    if key in SUPERUSER_FIELDS:
+        return False
+    if key in BYOK_ONLY_FIELDS:
+        return user_has_permission(user, BYOK_PERMISSION)
+    if key in TLS_FIELDS:
+        return (user_has_permission(user, BYOK_PERMISSION)
+                or user_has_permission(user, "settings.manage"))
+    return user_has_permission(user, "settings.manage")
 
 
 def _view(values: dict, user) -> dict:
-    if getattr(user, "is_superuser", False) is True:
+    if _is_admin(user):
         return values
-    return {k: (SECRET_MASK if k in SECRET_FIELDS and v else v) for k, v in values.items()}
+    shown = {k: (SECRET_MASK if k in SECRET_FIELDS and v else v) for k, v in values.items()}
+    if not user_has_permission(user, "settings.view"):
+        # byok.manage without settings.view: the keys, not the media server.
+        shown = {k: v for k, v in shown.items() if k in TLS_FIELDS}
+    return shown
 
 
 def _audit_details(update: dict) -> dict:
@@ -87,7 +119,7 @@ def _audit_details(update: dict) -> dict:
 @router.get("/settings")
 async def get_media_source_settings(
     db: Session = Depends(get_db),
-    current_user=Depends(RequirePermission("settings.view")),
+    current_user=Depends(_require_read),
 ):
     row = _get_row(db)
     try:
@@ -104,7 +136,7 @@ async def get_media_source_settings(
 async def update_media_source_settings(
     payload: MediaSourceSettingsUpdate,
     db: Session = Depends(get_db),
-    current_user=Depends(RequirePermission("settings.manage")),
+    current_user=Depends(_require_write),
     request: Request = None,
 ):
     row = _get_row(db)
@@ -118,10 +150,16 @@ async def update_media_source_settings(
     for key in SECRET_FIELDS:
         if update.get(key) == SECRET_MASK:
             update.pop(key)       # the masked value read back: unchanged
-        elif key in update and update[key] != base.get(key)                 and getattr(current_user, "is_superuser", False) is not True:
-            raise HTTPException(status_code=403,
-                                detail="Only a superuser can change the media server's "
-                                       "credentials or the TLS private key.")
+    for key, value in update.items():
+        if value == base.get(key) or _may_change(current_user, key):
+            continue
+        if key in SUPERUSER_FIELDS:
+            detail = "Only a superuser can change the media server's credentials."
+        elif key in TLS_FIELDS:
+            detail = "Changing the TLS private key needs the byok.manage permission."
+        else:
+            detail = "Changing media source settings needs the settings.manage permission."
+        raise HTTPException(status_code=403, detail=detail)
 
     def deep_merge(a, b):
         if isinstance(a, dict) and isinstance(b, dict):
@@ -159,10 +197,11 @@ async def upload_media_source_settings(
         None, description="CA bundle PEM file (optional)"
     ),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(_require_byok),
     request: Request = None,
 ):
-    """Accept PEM files and persist their text content into media_source settings.
+    """Accept PEM files and persist their text content into media_source settings
+    (byok.manage; superusers pass).
 
     This enables uploading BYOK materials directly rather than pasting PEM text.
     """
@@ -209,4 +248,5 @@ async def upload_media_source_settings(
         )
     except Exception:
         pass
-    return obj.model_dump()
+    # The private key goes back masked to all but a superuser, as on GET.
+    return _view(obj.model_dump(), current_user)

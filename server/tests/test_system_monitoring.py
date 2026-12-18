@@ -277,6 +277,8 @@ def test_cleanup_by_space_purges_fs_orphans_when_index_empty(db, tmp_path, monke
     cam_dir.mkdir(parents=True)
     orphan = cam_dir / "00-00-000000.mp4"
     orphan.write_bytes(b"x" * 1024)
+    stamp = datetime.now(UTC).timestamp() - 3600
+    os.utime(orphan, (stamp, stamp))  # older than the recent-clip safety window
 
     calls = {"n": 0}
 

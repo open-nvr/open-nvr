@@ -37,6 +37,7 @@ from core.permissions import RequirePermission
 from models import SecuritySetting, User
 from services import update_status
 from services.audit_service import audit_request
+from services.owner import public_name as _public_name
 
 router = APIRouter(prefix="/system/update", tags=["system"])
 
@@ -185,7 +186,7 @@ async def request_update(body: UpdateRequestIn, request: Request, db: Session = 
     if body.adopt and not offered:
         raise HTTPException(status_code=409, detail="Update anyway is for a site that does not match a release; "
                             "the last check did not find that here.")
-    rid = update_status.request_update(body.version, current_user.username, adopt=body.adopt)
+    rid = update_status.request_update(body.version, _public_name(current_user), adopt=body.adopt)
     audit_request(db, request, action="system.update_request", user_id=current_user.id,
                   entity_type="system", entity_id=None,
                   details={"from": version, "to": body.version, "request": rid, "adopt": body.adopt})
@@ -206,7 +207,7 @@ async def request_check(request: Request, db: Session = Depends(get_db),
         raise HTTPException(status_code=409, detail="The update runner is not running on the host.")
     if now["pending_check"]:
         return {"request": None, "already_requested": True}
-    rid = update_status.request_check(current_user.username)
+    rid = update_status.request_check(_public_name(current_user))
     audit_request(db, request, action="system.update_check", user_id=current_user.id,
                   entity_type="system", entity_id=None, details={"request": rid})
     return {"request": rid, "already_requested": False}
@@ -246,7 +247,7 @@ async def request_app_update(app_id: str, request: Request, db: Session = Depend
     if app["available"]["signature"] == "failed":
         raise HTTPException(status_code=409, detail=f"{app_id} {app['available']['version']}'s signature did not "
                             f"check out: {app['available']['signature_message']}")
-    rid = update_status.request_app_update(app_id, current_user.username)
+    rid = update_status.request_app_update(app_id, _public_name(current_user))
     audit_request(db, request, action="system.app_update_request", user_id=current_user.id,
                   entity_type="app", entity_id=None,
                   details={"app": app_id, "from": app["installed_version"], "to": app["available"]["version"],

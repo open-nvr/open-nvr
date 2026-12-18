@@ -24,7 +24,7 @@ import contextlib
 from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin
 from core.database import get_db
 from models import PasswordPolicy, User
 from schemas import (
@@ -53,7 +53,7 @@ def _get_singleton(db: Session) -> PasswordPolicy:
 @router.get("/", response_model=PasswordPolicyResponse)
 async def get_policy(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     return _get_singleton(db)
 
@@ -62,7 +62,7 @@ async def get_policy(
 async def update_policy(
     payload: PasswordPolicyUpdate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
     request: Request = None,
 ):
     policy = _get_singleton(db)
@@ -90,7 +90,7 @@ async def update_policy(
 @router.get("/mfa", response_model=MfaPolicyResponse)
 async def get_mfa_policy(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Who must use two-step sign-in: "required" (every local account),
     "admins" (superusers only) or "optional"."""
@@ -102,7 +102,7 @@ async def get_mfa_policy(
 async def update_mfa_policy(
     payload: MfaPolicyUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):

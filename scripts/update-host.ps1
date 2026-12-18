@@ -1150,8 +1150,8 @@ function Invoke-UpdRef([string]$Ref, [bool]$Unsigned, [bool]$Dry, [bool]$Yes) {
     Write-UpdSay "Migrations run on start, so going back later means restoring the backup taken now."
     if ($Dry) { Write-UpdSay "Dry run: nothing changed."; return }
     if (-not $Yes) {
-        $answer = Read-Host "  Switch this site to $Ref now? [y/N]"
-        if ($answer -notmatch '^[Yy]$') { Write-UpdSay "Nothing changed."; return }
+        $answer = Read-Host "  Switch this site to $Ref now? [Y/n]"
+        if ($answer -and $answer -notmatch '^[Yy]$') { Write-UpdSay "Nothing changed."; return }
     }
 
     # 2. Back up, then switch.

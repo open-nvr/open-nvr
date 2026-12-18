@@ -389,22 +389,26 @@ async def get_access_audit(
 
         results = query.all()
 
-        # Format results
+        from services import owner
+
+        # The system administrator shows under no id or name (services.owner).
+        mask = owner.Masker(db, current_user)
         logs = []
         for row in results:
+            actor_id, actor_name = mask.actor(row.user_id, row.username)
             logs.append(
                 {
                     "id": row.id,
                     "timestamp": row.timestamp.isoformat() if row.timestamp else None,
                     "action": row.action,
                     "entity_type": row.entity_type,
-                    "entity_id": row.entity_id,
+                    "entity_id": mask.entity(row.entity_type, row.entity_id),
                     # Credentials some rows hold are masked (RBAC P3).
-                    "details": row.details if current_user.is_superuser
-                    else redact_text(row.details),
+                    "details": mask.scrub_text(row.details if owner.is_admin(current_user)
+                                               else redact_text(row.details)),
                     "ip": row.ip,
-                    "user_id": row.user_id,
-                    "username": row.username,
+                    "user_id": actor_id,
+                    "username": actor_name,
                 }
             )
 

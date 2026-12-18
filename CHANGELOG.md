@@ -19,6 +19,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reached in time. Flown on ArduPilot's simulator only (two scripted flights, start
   to landed); it has not flown a real drone and is not in the App Catalog.
 
+- **Aerial detection model for cameras that look down.** A camera's
+  Detection model field now offers Aerial: a YOLO26n fine-tuned on drone
+  footage (SeaDronesSee, CC0, and UAV-OBB, CC BY 4.0), for a drone's video
+  feed or a mast over a car park or harbour, where the stock models find
+  little or nothing. It runs at 1280 px with a floor of 0.35 and reports its
+  own ten classes (person, car, truck, bus, motorcycle, vehicle, boat,
+  jetski, life_saving, buoy); validation mAP50 0.846. `auto` never chooses
+  it; `DETECT_PROFILE=aerial` runs it for a whole box. A profile now carries
+  its model's class names (`DETECT_ONNX_LABELS`), and the detector says once
+  when a model's class count does not match the names it was given, instead
+  of putting COCO's names on another model's boxes. The file is a pinned
+  release asset checked against its SHA-256; detect-pipeline/README.md has
+  the model card, the dataset credits and how to install it.
+
 - **Detection model on the AI page.** A new panel shows which detector the
   pipeline runs and offers the measured profiles as cards: Auto, Accurate,
   Fast and Classic, each with the model it would run on this box, the
@@ -34,12 +48,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **YOLOX-tiny has measured numbers and a checksum in the detector
   catalogue.** Scored on the labelled test set through the service's own
-  detector path on CPU: 59 % of people and 52 % of vehicles found, 1 false
-  alarm, against 64 % / 58 % / 7 for YOLO26n in the same run, at the same
-  or a higher cost per crop. It is the Apache-2.0 choice on CPU, not a
-  faster one; the CPU default stays YOLO26n. The `fast` profile on CPU now
-  refuses a `yolox_tiny.onnx` that is not the Megvii release file. Table in
-  `detect-pipeline/README.md`.
+  detector path on CPU, at a floor of 0.5: 65 % of people and 59 % of
+  vehicles found, 7 false alarms, against 64 % / 58 % / 7 for YOLO26n in
+  the same setup, at the same or a little higher cost per crop. A profile
+  that runs it refuses a `yolox_tiny.onnx` that is not the Megvii release
+  file. Table in `detect-pipeline/README.md`.
 
 - **A camera can run its own detection model.** A camera's detection
   settings gain a Detection model field (Accurate, Fast, Classic, or the
@@ -76,6 +89,70 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A role is Administrator or Custom.** Everything (`full_access`) is no
+  longer a checkbox among the permissions: the Permissions page asks first
+  what kind of role it is. Administrator gives everything, including
+  permissions added by later updates, and makes the role's people
+  administrators; the list below is then shown all allowed and read-only,
+  without the Show filter or Select all, which meant nothing for such a
+  role. Custom gives only what is ticked. Saving a role newly made
+  Administrator asks first and says how many people it applies to. The
+  Roles list reads "Administrator (everything)" for such roles. What the
+  server stores is unchanged.
+
+- **Choosing permissions is quicker and reads the same everywhere.** On
+  Access Control → Permissions each group heading has a box that ticks or
+  clears the whole group, and **Select all** / **Clear all** ticks every
+  permission shown, except Everything (full_access), which stays its own
+  choice. "Held only" is replaced by **Show: All · Allowed · Not
+  allowed**. A person's permissions dialog now lists permissions under
+  the same group headings, with their readable names, the same search box
+  and the same Show filter (plus "Set for this person").
+
+- **Built-in roles can no longer be changed.** admin, operator and viewer
+  are the same on every site: renaming one, changing its description or
+  its permissions is refused (the API answers 403), as deleting one already
+  was. The Roles page shows their permissions read-only, and every role
+  has a new **Duplicate** button that makes a role of your own starting
+  from the same permissions (`POST /roles/` with `copy_from`). Giving a
+  built-in role cameras still works. Undoing an upgrade's change to a
+  built-in role is no longer offered. **On upgrade**, once: a built-in
+  role whose permissions this site had changed is copied, as "viewer
+  (custom)" or under the name the site had given it, everyone holding it
+  is moved to the copy, and single sign-on maps, its default role and the
+  single-session policy point at the copy; then the built-in role gets its
+  default permissions back. Nobody gains or loses access, and a system
+  event names each copy. A built-in role that was only renamed gets its
+  own name back.
+
+- **A user's roles are one set (#1334).** The Roles field no longer marks
+  a "main" role or asks which role comes first: the user holds every role
+  together, as before, and the stored main role stays put while it is
+  still chosen. Roles single sign-on gave are marked **SSO**. The users
+  list marks **Administrator** anyone given full access by a role other
+  than the built-in admin one, whose name already says so. Any role can now
+  have an end date, the main one included: when it ends, another of the
+  user's roles takes its place, and a user left with no role is
+  deactivated. Changing which role is main never drops an end date. The
+  sign-in log names every role the user holds.
+
+- **The CPU detector is now YOLOX-tiny (Apache-2.0) by default.** A CPU
+  install with `DETECT_PROFILE` empty and the stock detector settings runs
+  the `auto` profile, which on a CPU is YOLOX-tiny at a confidence floor of
+  0.5 in place of YOLO26n (AGPL-3.0 weights). On our labelled footage it
+  found as much (65 % of people and 59 % of vehicles against 64 % and
+  58 %) with as many false alarms, for about the same time per crop. The
+  CPU and Intel images now carry the model file, checked against its
+  checksum at build, so nothing is downloaded on the box. **An existing
+  CPU install changes detector when it updates**, and the log says so; a
+  `DETECT_CONF` in `.env` is not used while a profile runs. To keep
+  YOLO26n set `DETECT_PROFILE=classic`; `DETECT_PROFILE=manual` keeps the
+  `DETECT_*` values as written. Installs that chose a detector by hand, the
+  Intel image (YOLOX-tiny is not measured through OpenVINO yet) and the
+  Qualcomm image are unchanged. Where the model file is missing the
+  detector keeps YOLO26n. On a CPU the Accurate and Fast profiles now run
+  the same model.
+
 - **Guard Scan Compliance in the App Catalog is now the licensed app.** It
   has a 14-day trial built in (up to 4 cameras), then needs a licence per
   server. The open-source example, OpenNVR's own Entry Screening page and
@@ -102,6 +179,54 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `detect-pipeline/models` folder. `DETECT_PROFILE=manual` keeps the
   hand-set `DETECT_*` values; `DETECT_PROFILE=classic` keeps YOLO26n.
 
+- **A superuser's account is nobody else's to see or change, and is locked
+  to itself.** A superuser is the site's system administrator. Anyone else
+  who asks about or acts on that account (edit, deactivate, delete,
+  permissions, roles, access expiry, camera access, camera groups,
+  two-factor factors, API tokens) now gets 404 "User not found", the
+  answer an unknown id gets, other superusers included. The account itself
+  reads its own records but changes only its password and two-factor
+  sign-in: its e-mail address (the recovery address), names, role,
+  permissions and active state are locked, in the API and on My account.
+  It must always have two-factor sign-in, even when the MFA policy is
+  `optional`. The Users page offers no actions on a superuser's row. This is
+  the first step towards one hidden superuser per site.
+- **Nobody else sees the system administrator.** A superuser is left out of
+  the user list and its count, the user pickers, camera grants, camera
+  groups and the access report's people. The report's camera view keeps
+  the row, unnamed, so it still shows who can see a camera. The audit log,
+  the compliance access log, footage requests, update requests, app
+  installs, timeline and workflow runs name it "System administrator", with
+  no id, username or e-mail. Asking the audit log for its id finds nothing.
+  Apps are told the same name, and its id as 0. Cameras it added show 0
+  as who added them. Its roles hold nobody back: a role it holds counts as
+  unassigned, so an administrator may change or delete it. A username or
+  e-mail already in use is refused with the same "can't be used" answer as
+  a reserved name such as `admin` or `root`. The account itself still sees
+  its own row in the user list and its own audit entries as they were
+  written.
+- **Full access makes an administrator.** Anyone whose role gives full
+  access may now use every page that was superuser-only: Sign-in &
+  security, media server, recording pause, camera groups, system shutdown
+  and the rest. They also administer users, roles and permissions whether
+  delegated administration is on or not. Administrators manage each other,
+  never themselves and never the system administrator. Mail settings stay
+  the system administrator's, because its password reset link travels
+  through them.
+  Cameras still follow grants: full access does not add cameras, and an
+  administrator groups, gives, records or purges only cameras it manages. The
+  "admins" two-step policy now covers these administrators. On upgrade,
+  a notice names every account that holds full access, and the
+  permission-changes page lists each custom role that holds it, with undo.
+- **A site has one superuser.** The account made at first-time setup is
+  the only superuser, and the database refuses a second. The users page no
+  longer offers a Superuser box, and single sign-on no longer makes
+  superusers. On upgrade, a site with several keeps the first active one;
+  the others move to the admin role and stay administrators, but now see
+  only the cameras they are granted. Single sign-on values that made
+  superusers now give the admin role. A notice lists who moved, without
+  naming the account that stayed.
+
 - **The YOLOX detector decodes a two-output head directly.** It used to
   rebuild one large array from the two outputs and scan all of it; it now
   reads the scores as the model lays them out and decodes boxes only for
@@ -110,6 +235,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   busy cameras at 4 fps the board held full rate with 16 cameras on YOLOX-m
   and 20 on YOLOX-s, where both had started dropping frames between 12 and
   16.
+
+- **Live View plays the substream in small tiles (#1297).** With more than
+  9 cameras on screen, tiles up to 640 pixels wide play the camera's
+  low-resolution substream, as camera tours already did. Before, a 4x4 or
+  8x8 wall decoded every camera's main stream. A tile changes to the main
+  stream while it is fullscreen, zoomed in or unmuted, and its picture stays
+  up during the change. Layouts of up to 9 cameras are unchanged. The new
+  **HD** button plays the main stream in every tile. With 16 cameras (720p
+  main, 360p sub) the browser received 6 Mbit/s where it had received 36,
+  and used about a third less CPU.
+
+- **Tours no longer give up on a substream that is only slow to start.** A
+  tile of a large page could be put on the main stream for ten minutes
+  because it was still waiting for its turn to connect.
 
 - **Attendly recognises faces with SFace, not InsightFace.** The
   `attendly` profile now starts `sface-attendly-adapter` (KAI-C name
@@ -180,6 +319,85 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Detection resumes after the host sleeps.** Core reused the detect
+  pipeline's MediaMTX read token for 30 minutes, timed on the monotonic
+  clock alone. On a host that sleeps (Docker Desktop on a laptop) that
+  clock stands still while the wall clock steps forward on wake, so the
+  pipeline was handed an expired token and every camera read got 401 from
+  MediaMTX for up to half an hour. The token is now re-minted as soon as
+  either clock leaves its window, as core's other MediaMTX tokens already
+  were (#1023).
+
+- **The owner's own row in the Users list explains itself.** It showed
+  the role "admin" (not clickable), alarm sound "Yes" (no switch) and no
+  actions, with nothing saying why. It now reads "Owner — full access"
+  and "Always on", each with a lock and a tooltip, and its actions are a
+  link to My account, where the owner changes its password and two-factor
+  sign-in.
+- **Search boxes are on the left on every list screen.** Users, Roles,
+  Camera groups and Configuration → Streaming & Recording had theirs on
+  the right, beside the add button, unlike Cameras, Search, the App
+  Catalog and the other Access Control tabs. The last one also gets the
+  same search box as the rest.
+
+- **Access Control page layout.** Sign-in & security no longer gives the
+  window a second scrollbar under the panel's own: two hidden headings
+  for screen readers were placed against the page instead of the panel
+  and stretched it. The tab contents now line up with the page title and
+  the tab bar, and the line before the delete buttons in the Users list
+  is left out on rows with no delete button (your own row).
+
+- **Single sign-on works on a site reached on another port (#1339).** On
+  a site published on a port other than 443 (`NGINX_HOST_HTTPS_PORT`, or a
+  router forwarding 8443), signing in with the identity provider sent the
+  browser back to port 443 and never finished. nginx now passes core the
+  port the browser used, and core also honours `X-Forwarded-Port` from
+  another reverse proxy. Nothing changes for a site on 443; one registered
+  at the identity provider with a port in its redirect URI now matches.
+- **Deleting a user permanently works again (#1338).** It was refused for
+  anyone who had ever signed in, held a camera grant or a second role
+  ("required records still reference them: user_sessions"), with no way to
+  clear those from the dashboard. The account's own rows now go with it:
+  sign-ins, password history, extra roles, per-user permissions, camera
+  grants and camera-group access. Cameras it owns, its API tokens and its
+  cloud credentials still block the delete, so nobody loses them unseen.
+
+- **Single sign-on takes back the roles it gave (#1334).** Removing someone
+  from a group at the identity provider now removes the role that group
+  gave them here, at their next sign-in. Before, sign-in only ever set the
+  main role: a role it gave stayed when the person's groups no longer
+  mapped to any role, or after an administrator made another role the
+  main one. Someone left in no mapped group gets the default role. Roles
+  an administrator added by hand stay, and a provider that sends no role
+  claim at all changes nothing. Each removal is in the audit log as
+  `user.roles.sso_removed`. Nobody loses a role at the upgrade: an
+  account's first sign-in afterwards records what the provider gives.
+
+- **A disk full of other data is now explained, once, where an operator
+  looks.** When deleting every recording would not make room (the disk is
+  taken by other software's data or by event photos), core keeps only the
+  last minutes of footage per camera. The dashboard's storage tile now says
+  so ("only about the last 30 min of recordings are kept. Free space on the
+  disk."), and its tooltip lists what takes the space: other data, event
+  photos, quarantined clips, recordings. The sizes are measured by the
+  purge, at most once an hour. The same state used to log three warnings
+  and publish a critical `disk_pressure_purge` alert every five minutes
+  while nothing could be deleted; it is now said when it begins and again
+  only when a pass deletes something, with one `disk_purge_exhausted`
+  event for the whole time (#1280).
+- **The dashboard never showed that recordings were rotating.**
+  `/system/resources` read the rotation event's stored data as a dict when
+  it is JSON text, failed, and returned no rotation at all, so the storage
+  tile never said "rotating" or how many hours of footage were kept. It
+  now does, and reads the state as it is now, not as it was when rotation
+  began.
+- **Disk-pressure purge no longer deletes the segment being recorded or
+  wipes the archive when it cannot make room, and no longer raises false
+  "recording stalled" alarms** (#1280, #1311): files MediaMTX may still be
+  writing are skipped; when the purge's target cannot be reached the last
+  `min_retained_minutes` (30) per camera are kept; the watchdog holds its
+  verdict only when the purge removed footage newer than its threshold.
+
 - **Detection notices a camera whose resolution was changed while it
   runs.** The detect pipeline read a stream's size once, when the camera's
   worker started. A camera set to another resolution dropped its stream
@@ -209,6 +427,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   days of the trial left. It now offers **Resume trial** with the days left
   and keeps the original end date, or says when the trial ended.
   Uninstalling a licensed app warns that its key has to be entered again.
+
+- **Scanning for cameras follows `onvif.discover`.** The Add Camera
+  dialog's Discover tab (the subnet sweep, its scan range and the host
+  agent's multicast probe) answered only superusers, so an Operator, who
+  holds `onvif.discover` and `cameras.manage`, saw "Not enough permissions"
+  as soon as the dialog opened. `GET /api/v1/discover`, `/discover/plan` and
+  `/discover/agent` now require `onvif.discover`. A user who can add
+  cameras without it gets the dialog on Manual, with no Discover tab.
+  Saving a new scan range to the Camera LAN still needs `network.manage`.
+  The upgrade takes nothing away: its notice names every role and user
+  that now reaches the scan through `onvif.discover`, each one-click
+  undoable under Access Control.
+
 - **The API reference says which routes an API token can call (#1293).**
   A token reaches only a fixed list of routes, but `/docs` named only the
   permission a person needs, so a token with every scope got 403 "This
@@ -218,11 +449,31 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `/openapi.json`). `docs/PLATFORM_API.md` explains token limits and how to
   script with a user sign-in instead, and the token scope `cameras.manage`
   now reads "Turn detection on or off", which is all it allows.
+- **The alarm policy follows `alerts.manage`.** Ring modes, call/SMS/webhook
+  alarm actions and test alarms were superuser-only, so `alerts.manage`
+  ("Alarm actions and alarm settings") gave a person nothing on the Alarms
+  page. These now need `alerts.manage` (superusers pass), and the Alarms
+  page shows its policy controls to whoever holds it. The upgrade takes
+  nothing away: its notice names every role and user that now reaches the
+  alarm policy, each one-click undoable under Access Control.
+
 - **Installing Docker no longer looks frozen on a slow connection.** The
   installer ran `apt-get update` silently, so a slow mirror left an
   unmoving screen for minutes. Every apt step now shows apt's own
   progress, says it can take a few minutes, and moves on from a server
   that does not answer within 20 seconds.
+- **Customer Keys (BYOK) follows `byok.manage`.** The page showed for
+  `byok.manage`, but the server never checked it: reading took
+  `settings.view`, saving `settings.manage`, and the private key and the
+  PEM upload a superuser. A `byok.manage` holder saw the page and could not
+  use it. `byok.manage` now reads the TLS fields (the private key masked),
+  sets the certificate, private key and CA bundle, and uploads PEM files.
+  `settings.manage` keeps the certificate and CA bundle it could already
+  set; the media server's tokens stay a superuser's. The upload's answer
+  now masks the private key too. `byok.manage` gated nothing until now, so
+  the upgrade takes it from every role but admin, with a one-click restore
+  under Access Control.
+
 - **A removed app or plugin no longer comes back as installed.** Removing
   one deletes its registration at once, but its container runs for a few
   more seconds, and an app that registered again in that gap stayed listed
@@ -231,6 +482,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its page and in Settings → Plugins, and offers to install it again;
   before, its page asked for a licence and answered a key with `[Errno -3]
   Temporary failure in name resolution`.
+- **Setting a camera's clock by address follows `camera_device.write`.**
+  `POST /api/v1/camera/{ip}/time/sync` was superuser-only, while its
+  twin `POST /api/v1/cameras/{id}/time/sync-manual` already took
+  `camera_device.write` and the manage right on the camera. The address
+  route now takes the same two. A superuser can still set the clock of a
+  device that isn't registered; nobody else can.
+
 - **Snapshots after a long gap are live, not minutes old (#796).** A camera
   polled only every few minutes queues every frame that arrived while nobody
   read it. The drain to the live edge is capped at 151 grabs per call, so a

@@ -16,19 +16,22 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { useSearchParams } from 'react-router-dom'
-import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useTranslation } from '../../i18n'
 import { useSnackbar } from '../../components/Snackbar'
 import { SearchBox } from '../../components/ui/SearchBox'
 import { EnforcementChanges } from './EnforcementChanges'
 import { isShownPermission } from '../../lib/hiddenFeatures'
+import { groupPermissions, WILDCARD } from '../../lib/permissionGroups'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { useConfirm } from '../../components/ui/ConfirmDialog'
 
-type Role = { id: number; name: string; description?: string }
+// key: set for the built-in roles (admin, operator, viewer), which cannot be changed.
+type Role = { id: number; name: string; description?: string; key?: string | null }
 // group, label and kind come from the server's permission catalogue
 // (core.permission_catalogue); builtin is false for a row OpenNVR does not use.
 type Permission = {
@@ -36,33 +39,24 @@ type Permission = {
   group?: string; label?: string; kind?: string; builtin?: boolean
 }
 
-// Groups in the order the catalogue lists them; anything else follows, and
-// rows OpenNVR does not use come last.
-const GROUP_ORDER = ['Admin', 'Users', 'Roles', 'Audit', 'Cameras', 'Live', 'Recordings', 'Alerts',
-  'Settings', 'Network', 'AI', 'Apps', 'Workflows', 'Integrations', 'Cloud', 'System']
-const WILDCARD = 'full_access'
-// The server refuses taking full_access from this role (routers/permissions).
-const ADMIN_ROLE = 'admin'
 
-function groupPermissions(list: Permission[]): [string, Permission[]][] {
-  const groups = new Map<string, Permission[]>()
-  for (const p of list) {
-    const g = p.builtin === false ? 'Custom' : (p.group || 'Custom')
-    if (!groups.has(g)) groups.set(g, [])
-    groups.get(g)!.push(p)
-  }
-  const rank = (g: string) => {
-    if (g === 'Custom') return GROUP_ORDER.length + 1
-    const i = GROUP_ORDER.indexOf(g)
-    return i === -1 ? GROUP_ORDER.length : i
-  }
-  return [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+// A checkbox that can also show "some of them" (a group partly given).
+function GroupCheckbox({ checked, mixed, onChange, label, testId }: {
+  checked: boolean; mixed: boolean; onChange: (on: boolean) => void; label: string; testId?: string
+}) {
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (ref.current) ref.current.indeterminate = mixed }, [mixed])
+  return (
+    <input ref={ref} type="checkbox" className="accent-[var(--accent)] mr-1.5 align-middle" checked={checked}
+      onChange={(e) => onChange(e.target.checked)} aria-label={label} title={label} data-testid={testId} />
+  )
 }
 
 export function PermissionsManager() {
   const { t } = useTranslation()
   const { showSuccess } = useSnackbar()
-  const { user: me } = useAuth()
+  const confirm = useConfirm()
+  const { isAdmin } = usePermissions()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [roles, setRoles] = useState<Role[]>([])
@@ -76,36 +70,49 @@ export function PermissionsManager() {
     setParams((cur) => { const n = new URLSearchParams(cur); n.set('role', String(id)); return n }, { replace: true })
   }
   const [assignedIds, setAssignedIds] = useState<number[]>([])
+  // What the server holds for the role, to tell a role newly made administrator.
+  const [savedIds, setSavedIds] = useState<number[]>([])
   // Bumped when an undo below changes what roles hold, to read the role again.
   const [reloads, setReloads] = useState(0)
 
   const { hasPermission, hasAnyPermission } = usePermissions()
+  const canSeeUsers = hasAnyPermission('users.view', 'users.manage')
   // Reading a role's permissions: roles.view (or neighbours); changing
   // them: permissions.manage. The server refuses giving what you lack.
   const canAdmin = hasAnyPermission('roles.view', 'roles.manage', 'permissions.manage', 'users.manage')
   const canEdit = hasPermission('permissions.manage')
+  const canDuplicate = hasPermission('roles.manage')
+  const navigate = useNavigate()
 
   const selectedRole = useMemo(() => roles.find(r => r.id === selectedRoleId) || null, [roles, selectedRoleId])
-  const grouped = useMemo(() => groupPermissions(permissions.filter(isShownPermission)), [permissions])
+  // Everything (full_access) is not a row of the list: it is the role's kind
+  // (Administrator or Custom), chosen above the list.
+  const grouped = useMemo(() => groupPermissions(permissions.filter((p) => isShownPermission(p) && p.name !== WILDCARD)), [permissions])
   // Search narrows the catalogue to the rows that match by label, name,
   // description or group; "held only" shows what the role has now.
   const [query, setQuery] = useState('')
-  const [heldOnly, setHeldOnly] = useState(false)
+  // Which rows to show: every permission, only those the role is given, or only the others.
+  const [show, setShow] = useState<'all' | 'given' | 'not'>('all')
+  const wildcardId = permissions.find(p => p.name === WILDCARD)?.id
+  const holdsEverything = wildcardId !== undefined && assignedIds.includes(wildcardId)
+  // An administrator role holds every row: the list is shown, all allowed, read-only.
+  const held = (id: number) => holdsEverything || assignedIds.includes(id)
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
     return grouped
       .map(([group, perms]) => [group, perms.filter((p) =>
-        (!heldOnly || assignedIds.includes(p.id))
+        (holdsEverything || show === 'all' || (show === 'given') === assignedIds.includes(p.id))
         && (!q || [p.label, p.name, p.description, group].some((v) => (v ?? '').toLowerCase().includes(q))),
       )] as [string, Permission[]])
       .filter(([, perms]) => perms.length > 0)
-  }, [grouped, query, heldOnly, assignedIds])
+  }, [grouped, query, show, assignedIds, holdsEverything])
   const visibleCount = visible.reduce((n, [, perms]) => n + perms.length, 0)
   // Out of the permissions this page offers (hidden features left out).
   const shownTotal = grouped.reduce((n, [, perms]) => n + perms.length, 0)
-  const wildcardId = permissions.find(p => p.name === WILDCARD)?.id
-  const holdsEverything = wildcardId !== undefined && assignedIds.includes(wildcardId)
-  const isAdminRole = selectedRole?.name === ADMIN_ROLE
+  const isAdminRole = selectedRole?.key === 'admin'
+  // A built-in role is the same on every site: shown, never changed.
+  const isBuiltin = !!selectedRole?.key
+  const canChange = canEdit && !isBuiltin
 
   useEffect(() => {
     if (!canAdmin) return
@@ -141,6 +148,7 @@ export function PermissionsManager() {
         const res = await apiService.getRolePermissions(selectedRoleId)
         const list = (res.data && (res.data as any).permissions) ? (res.data as any).permissions : (Array.isArray(res.data) ? res.data : [])
         setAssignedIds(list.map((p: Permission) => p.id))
+        setSavedIds(list.map((p: Permission) => p.id))
       } catch (e: any) {
         setError(extractApiError(e, t('admin.failedLoadRolePermissions')))
       } finally {
@@ -149,16 +157,32 @@ export function PermissionsManager() {
     })()
   }, [canAdmin, selectedRoleId, reloads])
 
+  const setMany = (ids: number[], on: boolean) => {
+    setAssignedIds((prev) => on ? [...new Set([...prev, ...ids])] : prev.filter((id) => !ids.includes(id)))
+  }
+
   const toggle = (pid: number) => {
     setAssignedIds((prev) => prev.includes(pid) ? prev.filter(id => id !== pid) : [...prev, pid])
   }
 
   const save = async () => {
     if (!selectedRoleId) return
+    // Making a role Administrator makes everyone in it an administrator: say who.
+    if (holdsEverything && wildcardId !== undefined && !savedIds.includes(wildcardId)) {
+      const people = canSeeUsers ? await countHolders(selectedRoleId) : null
+      const ok = await confirm({
+        title: t('admin.perm.kindConfirmTitle', { name: selectedRole?.name ?? '' }),
+        message: people === null ? t('admin.perm.kindConfirm') : t('admin.perm.kindConfirmCount', { count: people }),
+        confirmLabel: t('admin.perm.kindConfirmOk'),
+        danger: true,
+      })
+      if (!ok) return
+    }
     try {
       setLoading(true)
       setError(null)
       await apiService.setRolePermissions(selectedRoleId, assignedIds)
+      setSavedIds(assignedIds)
       // Saving used to give no feedback at all on success.
       showSuccess(t('admin.permissionsSaved'))
     } catch (e: any) {
@@ -168,15 +192,30 @@ export function PermissionsManager() {
     }
   }
 
+  // Active people whose main or extra role is this one (null when unknown).
+  const countHolders = async (roleId: number): Promise<number | null> => {
+    try {
+      let n = 0
+      for (let skip = 0; ; skip += 100) {
+        const { data } = await apiService.getUsers({ skip, limit: 100 })
+        const users: { role_id?: number; extra_role_ids?: number[] }[] = (data as any)?.users ?? []
+        n += users.filter((u) => u.role_id === roleId || (u.extra_role_ids ?? []).includes(roleId)).length
+        if (users.length < 100 || skip + 100 >= ((data as any)?.total ?? 0)) return n
+      }
+    } catch {
+      return null
+    }
+  }
+
   if (!canAdmin) {
-    return <div className="text-sm text-[var(--warn)]">{me?.is_superuser ? t('admin.onlyPermissions') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
+    return <div className="text-sm text-[var(--warn)]">{isAdmin ? t('admin.onlyPermissions') : t('admin.needsPermission', { perm: 'roles.view' })}</div>
   }
 
   return (
     <div className="space-y-3">
       {/* Stays at the top of the Access Control panel while the list scrolls:
           which role, the search, and Save are always in reach. */}
-      <div className="sticky -top-3 z-10 -mx-3 -mt-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
+      <div className="sticky -top-3 z-10 -mx-0.5 -mt-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-0.5 py-2">
         <h2 className="text-base font-semibold">{t('admin.permissions')}</h2>
         <label className="flex items-center gap-2 text-sm">
           <span className="text-[var(--text-dim)]">{t('admin.role')}</span>
@@ -186,12 +225,26 @@ export function PermissionsManager() {
         </label>
         <SearchBox className="flex-1 sm:max-w-xs" value={query} onChange={setQuery}
           placeholder={t('admin.perm.search')} testId="permission-search" />
-        <label className="flex items-center gap-1.5 text-sm text-[var(--text-dim)]">
-          <input type="checkbox" className="accent-[var(--accent)]" checked={heldOnly} onChange={(e) => setHeldOnly(e.target.checked)} />
-          {t('admin.perm.heldOnly')}
-        </label>
-        <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: visibleCount, total: shownTotal })}</span>
-        {canEdit && <button className="ml-auto h-8 px-3 bg-[var(--accent)] text-white text-sm disabled:opacity-50" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
+        {!holdsEverything && <SegmentedControl<'all' | 'given' | 'not'> label={t('admin.perm.show')} showLabel value={show} onChange={setShow}
+          options={[
+            { value: 'all', label: t('admin.perm.show.all') },
+            { value: 'given', label: t('admin.perm.show.given') },
+            { value: 'not', label: t('admin.perm.show.not') },
+          ]} />}
+        {!holdsEverything && <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: visibleCount, total: shownTotal })}</span>}
+        {canChange && !holdsEverything && (() => {
+          // Every permission on the page now (Everything is the role's kind, above).
+          const pickable = visible.flatMap(([, ps]) => ps)
+          const allOn = pickable.length > 0 && pickable.every((p) => assignedIds.includes(p.id))
+          return (
+            <button type="button" className="h-8 px-3 border border-[var(--border)] bg-[var(--panel-2)] text-sm disabled:opacity-50"
+              disabled={pickable.length === 0} title={t('admin.perm.selectAllHelp')} data-testid="perm-select-all"
+              onClick={() => setMany(pickable.map((p) => p.id), !allOn)}>
+              {allOn ? t('admin.perm.clearAll') : t('admin.perm.selectAll')}
+            </button>
+          )
+        })()}
+        {canChange && <button className="ml-auto h-8 px-3 bg-[var(--accent)] text-white text-sm disabled:opacity-50" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
       </div>
 
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
@@ -199,31 +252,65 @@ export function PermissionsManager() {
       <EnforcementChanges onChanged={() => setReloads(n => n + 1)}
                           role={roles.find(r => r.id === selectedRoleId)?.name} />
 
-      {isAdminRole && <div className="text-sm text-[var(--text-dim)]">{t('admin.perm.adminRoleNote')}</div>}
-      {holdsEverything && !isAdminRole && <div className="text-sm text-[var(--warn)]">{t('admin.perm.holdsEverything')}</div>}
+      {isBuiltin && selectedRole && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-dim)]" data-testid="perm-builtin-note">
+          <span>{t('admin.perm.builtinNote', { name: selectedRole.name })}</span>
+          {canDuplicate && (
+            <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => navigate(`/rbac/roles?duplicate=${selectedRole.id}`)} data-testid="perm-duplicate">
+              {t('admin.duplicateRole')}
+            </button>
+          )}
+        </div>
+      )}
+      {selectedRole && wildcardId !== undefined && (
+        <fieldset className="border border-[var(--border)] p-2 text-sm" data-testid="perm-kind">
+          <legend className="px-1 font-semibold">{t('admin.perm.kind')}</legend>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {([
+              [true, 'admin', t('admin.perm.kindAdmin'), isAdminRole ? t('admin.perm.adminRoleNote') : t('admin.perm.kindAdminHelp')],
+              [false, 'custom', t('admin.perm.kindCustom'), t('admin.perm.kindCustomHelp')],
+            ] as const).map(([admin, key, label, help]) => (
+              <label key={key} className={`flex items-start gap-2 p-2 border ${holdsEverything === admin ? 'border-[var(--accent)] bg-[var(--panel-2)]' : 'border-transparent'}`}>
+                <input type="radio" name="perm-kind" className="accent-[var(--accent)] mt-1" checked={holdsEverything === admin}
+                  disabled={!canChange} onChange={() => setMany([wildcardId], admin)} data-testid={`perm-kind-${key}`} />
+                <span className="min-w-0">
+                  <span className="font-medium">{label}</span>
+                  <span className="block text-[var(--text-dim)]">{help}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       {visible.map(([group, perms]) => {
         // The count is of the whole group, not of the rows the search left.
         const all = grouped.find(([g]) => g === group)?.[1] ?? perms
-        const held = all.filter(p => assignedIds.includes(p.id)).length
+        const heldN = all.filter(p => held(p.id)).length
+        const groupName = group === 'Custom' ? t('admin.perm.customGroup') : group
+        // The group's box ticks the rows shown.
+        const pickable = perms
+        const on = pickable.filter(p => assignedIds.includes(p.id)).length
         return (
           <fieldset key={group} className="border border-[var(--border)] p-2">
             <legend className="px-1 text-sm font-semibold">
-              {group === 'Custom' ? t('admin.perm.customGroup') : group}
-              <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{t('admin.perm.heldCount', { held, total: all.length })}</span>
+              {canChange && !holdsEverything && pickable.length > 0 && (
+                <GroupCheckbox checked={on === pickable.length} mixed={on > 0 && on < pickable.length}
+                  onChange={(v) => setMany(pickable.map(p => p.id), v)}
+                  label={t('admin.perm.selectGroup', { group: groupName })} testId={`perm-group-${group}`} />
+              )}
+              {groupName}
+              <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{t('admin.perm.heldCount', { held: heldN, total: all.length })}</span>
             </legend>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
               {perms.map(p => {
-                // The admin role never loses full_access: the server refuses it.
-                const locked = isAdminRole && p.name === WILDCARD && assignedIds.includes(p.id)
                 return (
                   <label key={p.id} className="flex items-start gap-2 bg-[var(--panel-2)] p-2">
-                    <input type="checkbox" className="accent-[var(--accent)] mt-1" checked={assignedIds.includes(p.id)}
-                      onChange={() => toggle(p.id)} disabled={!canEdit || locked} />
+                    <input type="checkbox" className="accent-[var(--accent)] mt-1" checked={held(p.id)}
+                      onChange={() => toggle(p.id)} disabled={!canChange || holdsEverything} />
                     <div className="min-w-0">
                       <div className="font-medium flex flex-wrap items-center gap-2">
                         <span>{p.label || p.name}</span>
-                        {p.kind === 'wildcard' && <span className="text-xs px-1 border border-[var(--warn)] text-[var(--warn)]">{t('admin.perm.everything')}</span>}
                         {p.kind === 'admin' && <span className="text-xs px-1 border border-[var(--border)] text-[var(--text-dim)]">{t('admin.perm.changes')}</span>}
                         {p.builtin === false && <span className="text-xs px-1 border border-[var(--border)] text-[var(--text-dim)]">{t('admin.perm.unused')}</span>}
                       </div>

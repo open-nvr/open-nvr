@@ -33,6 +33,7 @@ from core.permissions import RequirePermission
 from models import SecuritySetting
 from schemas import CloudSettings
 from services.audit_service import write_audit_log
+from services.owner import is_admin as _is_admin
 
 router = APIRouter(prefix="/cloud", tags=["cloud"])
 
@@ -80,7 +81,7 @@ async def get_cloud_settings(
     current_user=Depends(RequirePermission("cloud.view")),
 ):
     values = _stored(db).model_dump()
-    return values if current_user.is_superuser else _masked(values)
+    return values if _is_admin(current_user) else _masked(values)
 
 
 @router.put("/settings")
@@ -113,7 +114,7 @@ async def put_cloud_settings(
     except Exception:
         pass
     values = obj.model_dump()
-    return values if current_user.is_superuser else _masked(values)
+    return values if _is_admin(current_user) else _masked(values)
 
 
 @router.post("/test")

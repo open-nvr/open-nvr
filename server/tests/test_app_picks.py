@@ -140,7 +140,7 @@ def world(monkeypatch):
     who = {"user": admin}
     app.dependency_overrides[auth_mod.get_current_active_user] = lambda: who["user"]
     app.dependency_overrides[apps_router.get_read_principal] = lambda: who["user"]
-    app.dependency_overrides[auth_mod.get_current_superuser] = lambda: admin
+    app.dependency_overrides[auth_mod.get_current_admin] = lambda: admin
     with TestClient(app) as tc:
         yield {"tc": tc, "ids": ids, "Session": Session, "who": who,
                "admin": admin, "viewer": viewer}

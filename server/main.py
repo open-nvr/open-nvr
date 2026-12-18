@@ -218,6 +218,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         main_logger.error(f"All cameras group check failed: {e}", exc_info=True)
 
+    # One superuser: a create_all-bootstrapped database skips the migration
+    # that adds the index refusing a second one.
+    try:
+        from core.database import engine as _engine
+        from services.one_superuser import ensure_index
+
+        ensure_index(_engine)
+    except Exception as e:
+        main_logger.error(f"One-superuser index check failed: {e}", exc_info=True)
+
     # Integration secrets written before they were encrypted at rest are
     # sealed on the next write; do that write now, once, so no plain
     # password outlives the upgrade.
@@ -284,16 +294,18 @@ async def lifespan(app: FastAPI):
                 # install may hold a configured name that never matched its
                 # real admin; creating it now would add a second, unclaimed
                 # superuser and send the UI back to first-time setup.
+                # Any superuser, active or not: a site has one and the
+                # database refuses a second (single-superuser plan, S1).
                 has_superuser = (
                     db.query(_User.id)
-                    .filter(_User.is_superuser.is_(True), _User.is_active.is_(True))
+                    .filter(_User.is_superuser.is_(True))
                     .first()
                     is not None
                 )
                 if not admin_user and has_superuser:
                     main_logger.info(
                         f"Configured admin {settings.default_admin_username!r} "
-                        "not found, but an active superuser exists; not creating it."
+                        "not found, but a superuser exists; not creating it."
                     )
                 elif not admin_user:
                     main_logger.info(
@@ -611,7 +623,11 @@ async def lifespan(app: FastAPI):
                     stats = await asyncio.to_thread(
                         retention_service.check_disk_pressure
                     )
-                    if stats:
+                    # A pass that could not reach its target and had nothing
+                    # it may delete is not announced: the state is one
+                    # edge-triggered disk_purge_exhausted event and a line
+                    # on the dashboard, not an alert every five minutes.
+                    if stats and not stats.get("idle"):
                         main_logger.warning(f"Disk-pressure purge: {stats}")
                         # The purge thread persisted the SystemEvent rows;
                         # publish the live bus copy from async context.

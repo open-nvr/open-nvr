@@ -26,7 +26,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { FolderOpen, Lock, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { useSnackbar } from '../../components/Snackbar'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
@@ -59,10 +58,10 @@ export function CameraGroupsManager() {
   const { t } = useTranslation()
   const { showSuccess } = useSnackbar()
   const confirm = useConfirm()
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const { hasAnyPermission } = usePermissions()
   const canRead = hasAnyPermission('roles.view', 'users.view', 'cameras.assign')
-  const canEdit = !!me?.is_superuser
+  const canEdit = isAdmin
   const [groups, setGroups] = useState<Group[] | null>(null)
   const [cams, setCams] = useState<Cam[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -113,9 +112,11 @@ export function CameraGroupsManager() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-sm" data-testid="camera-groups">
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 basis-64 text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</p>
+        {/* Search on the left and actions on the right, on every list page;
+            the explanation sits between them. */}
         <SearchBox className="w-56 max-sm:w-full" value={search} onChange={(v) => { setSearch(v); pager.reset() }}
           placeholder={t('cameraGroups.searchGroups')} testId="camera-group-list-search" />
+        <p className="min-w-0 flex-1 basis-64 text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</p>
         {canEdit && (
           <Button variant="primary" className="shrink-0" onClick={() => setDraft({ name: '', description: '', cameraIds: new Set() })} data-testid="camera-group-add">
             <Plus size={16} /> {t('cameraGroups.add')}

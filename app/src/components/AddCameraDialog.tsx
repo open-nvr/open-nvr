@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import { usePermissions } from '../hooks/usePermissions'
 import { apiService } from '../lib/apiService'
 import { duplicateCameraNames, isDuplicateCameraError } from '../services/cameraService'
 import { QrScanner } from './QrScanner'
@@ -189,7 +190,11 @@ export function AddCameraDialog({
 }) {
   const { t } = useTranslation()
   const localizedTitle = title === 'Add Camera to Tile' ? t('cameraDialog.title') : title
-  const [mode, setMode] = useState<'discover' | 'select' | 'manual'>('discover')
+  // Scanning needs onvif.discover (the server refuses it otherwise): without
+  // it the dialog opens on Manual and offers no Discover tab.
+  const { hasPermission } = usePermissions()
+  const canDiscover = hasPermission('onvif.discover')
+  const [mode, setMode] = useState<'discover' | 'select' | 'manual'>(canDiscover ? 'discover' : 'manual')
   // Manual has two kinds of camera: an IP camera (address / RTSP URL) and a
   // webcam (this browser's, or a USB one on the OpenNVR server), which has
   // its own guided flow (WebcamAddPanel) with its own Add and Done.
@@ -990,15 +995,17 @@ export function AddCameraDialog({
     >
       {/* Tab Switcher */}
       <div className="flex border-b border-[var(--border)]" role="tablist">
-        <button
-          role="tab"
-          aria-selected={mode === 'discover'}
-          className={`flex-1 px-3 py-2 text-xs ${mode === 'discover' ? 'bg-[var(--accent)]/20 text-[var(--accent)] border-b-2 border-[var(--accent)]' : 'text-[var(--text-dim)] hover:bg-[var(--panel-2)]'}`}
-          onClick={() => { setMode('discover'); resetConnectStep() }}
-        >
-          <Search size={12} className="inline mr-1" />
-          {t('cameraDialog.discover')}
-        </button>
+        {canDiscover && (
+          <button
+            role="tab"
+            aria-selected={mode === 'discover'}
+            className={`flex-1 px-3 py-2 text-xs ${mode === 'discover' ? 'bg-[var(--accent)]/20 text-[var(--accent)] border-b-2 border-[var(--accent)]' : 'text-[var(--text-dim)] hover:bg-[var(--panel-2)]'}`}
+            onClick={() => { setMode('discover'); resetConnectStep() }}
+          >
+            <Search size={12} className="inline mr-1" />
+            {t('cameraDialog.discover')}
+          </button>
+        )}
         <button
           role="tab"
           aria-selected={mode === 'manual'}

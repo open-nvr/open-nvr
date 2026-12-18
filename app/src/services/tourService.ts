@@ -71,9 +71,10 @@ export const tourService = {
   deleteTour: (tourId: number) => api.delete(`/api/v1/tours/${tourId}`),
   // A small cached still for the editor's camera picker (an <img> cannot
   // carry the bearer token, so it is fetched as a blob).
-  getCameraThumbnail: (cameraId: number) =>
-    api.get(`/api/v1/tours/thumbnails/${cameraId}`, { responseType: 'blob' }),
-  // Stream info that also carries the low-res substream URL (webrtc_sub);
+  getCameraThumbnail: (cameraId: number, signal?: AbortSignal) =>
+    api.get(`/api/v1/tours/thumbnails/${cameraId}`, { responseType: 'blob', signal }),
+  // Stream info that also carries the low-res substream URL (webrtc_sub),
+  // for tours, peek and Live View's small tiles;
   // the plain getStreamInfo call is left exactly as it was.
   getTourStreamInfo: (cameraId: number) =>
     api.get(`/api/v1/streams/${cameraId}/info`, { params: { include_sub: true } }),

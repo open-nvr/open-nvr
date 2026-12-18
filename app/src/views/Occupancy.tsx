@@ -29,7 +29,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileText, Flame, RefreshCw, Settings2, Users } from 'lucide-react'
 import { api } from '../lib/api'
 import { apiService } from '../lib/apiService'
-import { useAuth } from '../auth/AuthContext'
 import { extractApiError } from '../lib/apiError'
 import { useSnackbar } from '../components/Snackbar'
 import { useTranslation, useDateFormat } from '../i18n'
@@ -41,6 +40,7 @@ import { Modal } from '../components/Modal'
 import { AppConfigModal, type RegisteredApp } from './AppCatalog'
 import { AppCamerasCard } from './apps/AppCamerasCard'
 import { AppPageHeader } from './apps/AppSetup'
+import { usePermissions } from '../hooks/usePermissions'
 
 export const OCCUPANCY_CAPABILITY = 'occupancy'
 
@@ -260,8 +260,8 @@ export function Occupancy() {
   const [draftMin, setDraftMin] = useState<string | null>(null)
   // Thresholds are the app's SITE-WIDE config — superuser-only on the
   // server; other users see them, and their own cameras' occupancy.
-  const { user: me } = useAuth()
-  const canConfigure = !!me?.is_superuser
+  const { isAdmin } = usePermissions()
+  const canConfigure = isAdmin
 
   const saveThresholds = useMutation({
     mutationFn: async () => {

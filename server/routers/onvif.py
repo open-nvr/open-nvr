@@ -29,7 +29,7 @@ import ipaddress
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user
 from core.config import _host_is_internal
 from core.database import get_db
 from core.logging_config import main_logger
@@ -201,6 +201,12 @@ def _device_error(ip: str, e: Exception) -> HTTPException:
 # path too, or the ONVIF tools page would keep steering the camera.
 require_ptz_control = RequirePermission("ptz.control")
 
+# Scanning the LAN for cameras (the sweep, its plan and the host agent's
+# multicast probe) is what ``onvif.discover`` grants. The Operator role holds
+# it with cameras.manage, so the Add Camera dialog's Discover tab works for
+# anyone who can add the cameras it finds; superusers pass as always.
+require_onvif_discover = RequirePermission("onvif.discover")
+
 
 def _authorize_camera_ip(db: Session, user, ip: str, *, action: str) -> None:
     """Raise 403 unless ``user`` may perform ``action`` ("view" |
@@ -296,7 +302,7 @@ def _resolve_scan_plan(db: Session, cidr: list[str] | None) -> tuple[list[str], 
 async def discover_plan(
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_onvif_discover),
 ):
     """Return the subnets a discovery scan would cover, without scanning.
 
@@ -355,7 +361,7 @@ async def _await_scan_or_disconnect(scan: asyncio.Task, request: Request):
 @router.get("/discover/agent")
 async def discover_via_host_agent(
     refresh: bool = Query(True, description="Ask the agent for a fresh probe and wait for it (a few seconds)."),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_onvif_discover),
 ):
     """ONVIF cameras found by the host agent's WS-Discovery (multicast).
 
@@ -396,15 +402,15 @@ async def discover(
                     "Falls back to all subnets configured in Camera LAN settings.",
     ),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_onvif_discover),
 ):
     """Discover ONVIF cameras via unicast subnet scan (works in Docker bridge mode).
 
     Scans all configured Camera LAN subnets under one concurrency bound. An
     optional ``cidr`` parameter (repeatable) overrides the configured list for
     this scan only — each must be an internal (RFC1918-class) range, but may lie
-    outside the configured Camera LAN: the caller is a superuser looking for a
-    camera before committing a Camera LAN change, and adding a camera found
+    outside the configured Camera LAN: the caller (``onvif.discover``) is looking
+    for a camera before committing a Camera LAN change, and adding a camera found
     outside the boundary still requires persisting that change first (the
     connect/add flows keep enforcing the configured subnets). Multicast
     WS-Discovery runs as a best-effort fallback.
@@ -699,17 +705,25 @@ async def camera_get_time(
         raise _device_error(ip, e) from e
 
 
+# Changing the camera's own clock is a device write, gated exactly like
+# POST /cameras/{id}/time/sync-manual: camera_device.write AND the "manage"
+# tier on the camera registered at that address.
+require_device_write = RequirePermission("camera_device.write")
+
+
 @router.post("/camera/{ip}/time/sync")
 async def camera_sync_time(
     ip: str,
     port: int = Query(80, ge=1, le=65535),
     username: str = Query(...),
     password: str = Query(...),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_device_write),
     db: Session = Depends(get_db),
 ):
-    """Push the NVR's current UTC time to the camera (superuser only)."""
+    """Push the NVR's current UTC time to the camera: camera_device.write and
+    the manage tier on the camera at ``ip`` (superusers pass)."""
     _assert_ip_in_camera_lan(ip, db)
+    _authorize_camera_ip(db, current_user, ip, action="manage")
     try:
         result = await set_system_datetime(ip, username, password, port)
         return {"ip": ip, **result}

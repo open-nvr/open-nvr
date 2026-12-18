@@ -762,8 +762,29 @@ class OnnxYoloDetector:
             size=(self.input_size, self.input_size), swapRB=True, crop=False,
         )
         output = self._backend.infer(blob)
+        if not self._classes_checked:
+            self._check_classes(output)
         return postprocess_yolo(
             output, input_size=self.input_size,
             conf_threshold=self.conf_threshold, iou_threshold=self.iou_threshold,
             labels=self.labels,
         )
+
+    _classes_checked = False
+
+    def _check_classes(self, output) -> None:
+        """Say once if the model predicts another number of classes than it
+        has names for: a model of its own (not COCO) run without its names
+        puts COCO's names on its boxes, a car reported as a bicycle."""
+        self._classes_checked = True
+        shape = np.squeeze(np.asarray(output)).shape
+        if len(shape) != 2:
+            return
+        classes = min(shape) - 4
+        if classes != len(self.labels):
+            log.error(
+                "the ONNX model predicts %d classes and %d class names are set: its "
+                "detections carry the wrong names. A model of your own needs its names "
+                "in DETECT_ONNX_LABELS, in the model's order (a profile sets them).",
+                classes, len(self.labels),
+            )

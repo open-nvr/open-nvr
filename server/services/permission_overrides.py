@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from core.permission_rule import WILDCARD
 from models import Permission, User, UserPermissionOverride
+from services.owner import is_admin as _is_admin
 
 
 class OverrideRefusedError(ValueError):
@@ -54,19 +55,18 @@ def set_override(db: Session, actor: User, user: User, permission: str,
     """Set ``permission`` for ``user``: ``True`` allows, ``False`` denies,
     ``None`` clears it (the role decides again). Returns the override now in
     force, or ``None`` when there is none. Raises ``OverrideRefusedError``."""
-    from services import delegation
+    from services import delegation, owner
 
-    delegated = not getattr(actor, "is_superuser", False)
-    if delegated:
-        try:
+    # The system administrator holds every permission and its own are locked.
+    owner.guard_target(actor, user)
+    delegated = not _is_admin(actor)
+    try:
+        if delegated:
             delegation.require(db, actor, "users.manage")
-            delegation.check_target(db, actor, user)
-        except delegation.DelegationRefusedError as e:
-            raise OverrideRefusedError(e.detail, 403) from e
-    if user.is_superuser:
-        raise OverrideRefusedError(
-            "This account is a superuser and holds every permission; "
-            "an override on it would have no effect.")
+        # Refuses yourself for everyone, administrators included (D2).
+        delegation.check_target(db, actor, user)
+    except delegation.DelegationRefusedError as e:
+        raise OverrideRefusedError(e.detail, 403) from e
     perm = db.query(Permission).filter(Permission.name == permission).first()
     if perm is None:
         raise OverrideRefusedError(f"No such permission: {permission}", 404)

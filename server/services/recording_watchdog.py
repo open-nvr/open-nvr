@@ -76,6 +76,31 @@ def _still_stalled_on_disk(
     return fs_latest is None or fs_latest[1] < threshold
 
 
+def _purged_since(camera_id: int, since: datetime) -> bool:
+    """True when a disk-pressure purge removed footage of this camera that
+    was recorded after ``since`` (the stall threshold).
+
+    Such a clip would have shown the camera recording; with it gone a camera
+    that is still closing segments would get a false ``recording_stalled``
+    in the gap before the next segment lands (#1280). A purge that only took
+    older footage (ordinary rotation) changes nothing the verdict rests on,
+    so it defers nothing: a camera that really stopped is still reported.
+    The deferral ends by itself once the threshold has moved past the
+    removed clip.
+    """
+    try:
+        from services.retention_service import newest_purged_footage_at
+
+        purged = newest_purged_footage_at(camera_id)
+    except Exception:
+        return False
+    if purged is None:
+        return False
+    if purged.tzinfo is None:
+        purged = purged.replace(tzinfo=UTC)
+    return purged >= since
+
+
 def _webcam_publishing_ids(cameras, now: datetime) -> set[int]:
     """Webcams that have had a publisher for at least the stall threshold.
 
@@ -155,6 +180,17 @@ def check_recording_health() -> dict:
             # Don't alarm on a webhook lag: confirm against the filesystem.
             if is_stalled:
                 is_stalled = _still_stalled_on_disk(cam.id, root, threshold, now)
+            if is_stalled and _purged_since(cam.id, threshold):
+                # A purge removed footage newer than the threshold: the clip
+                # this verdict would have rested on. Judge the camera on its
+                # next segment instead of opening an alarm for a gap the
+                # purge created.
+                recording_logger.info(
+                    f"Recording watchdog: camera {cam.id} "
+                    f"({cam.name or 'unnamed'}) had recent footage removed by "
+                    "a disk purge; deferring stall verdict"
+                )
+                continue
 
             # Current alarm state = the most recent stall event's state.
             last_event = (

@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user, get_current_admin
 from core.config import settings
 from core.database import get_db
 from models import Camera, User
@@ -43,6 +43,7 @@ from services.mediamtx_admin_service import (
     _pathdefaults_patch_failure,
 )
 from services.mediamtx_config_service import MediaMtxConfigService
+from services.owner import is_admin as _is_admin
 from services.storage_service import get_effective_recordings_base_path
 
 mediamtx_logger = logging.getLogger("opennvr.mediamtx")
@@ -50,6 +51,19 @@ mediamtx_logger = logging.getLogger("opennvr.mediamtx")
 router = APIRouter(
     prefix="/mediamtx", tags=["mediamtx", "control-api"]
 )  # mounted at /api/v1
+
+
+def get_current_admin_on_camera(camera_id: int, db: Session = Depends(get_db),
+                     current_user=Depends(get_current_admin)):
+    """An administrator acting on one camera's stream or recordings: full
+    access does not add cameras (D5), so the camera must be one it manages.
+    The system administrator manages every camera."""
+    from services.camera_scope import manageable_camera_ids
+
+    scope = manageable_camera_ids(db, current_user)
+    if scope is not None and camera_id not in scope:
+        raise HTTPException(status_code=403, detail="You can only do this on cameras you manage.")
+    return current_user
 
 
 # ---- Simple health endpoint (any signed-in user; details are superuser) ----
@@ -72,7 +86,7 @@ async def mediamtx_health(
     detail are the parts that are privileged, so those are returned only
     to a superuser. Everyone else gets the up/down they need.
     """
-    detailed = bool(getattr(current_user, "is_superuser", False))
+    detailed = _is_admin(current_user)
     try:
         if not MediaMtxAdminService.is_configured():
             return {
@@ -107,7 +121,7 @@ async def mediamtx_health(
 
 @router.get("/admin/global")
 async def mtx_global_get(
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     return await MediaMtxAdminService.global_get()
 
@@ -115,14 +129,14 @@ async def mtx_global_get(
 @router.patch("/admin/global")
 async def mtx_global_patch(
     payload: dict[str, Any],
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     return await MediaMtxAdminService.global_patch(payload)
 
 
 @router.get("/admin/pathdefaults")
 async def mtx_pathdefaults_get(
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     return await MediaMtxAdminService.pathdefaults_get()
 
@@ -130,7 +144,7 @@ async def mtx_pathdefaults_get(
 @router.patch("/admin/pathdefaults")
 async def mtx_pathdefaults_patch(
     payload: dict[str, Any],
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     try:
         result = await MediaMtxAdminService.pathdefaults_patch(payload)
@@ -151,7 +165,7 @@ async def mtx_paths_patch(
     camera_id: int,
     payload: dict[str, Any],
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     cam = db.query(Camera).filter(Camera.id == camera_id).first()
     if not cam:
@@ -177,7 +191,7 @@ async def mtx_paths_patch(
 
 @router.get("/admin/paths/list")
 async def mtx_paths_list(
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """List all active paths/streams."""
     return await MediaMtxAdminService.list_active_paths()
@@ -187,7 +201,7 @@ async def mtx_paths_list(
 async def mtx_paths_get(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Get active path information for a camera."""
     cam = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -202,7 +216,7 @@ async def push_rtsp_stream(
     rtsp_url: str,
     enable_recording: bool = False,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Push RTSP stream to MediaMTX.
 
@@ -243,9 +257,15 @@ async def push_rtsp_stream(
 async def mtx_recordings_list(
     camera_id: int | None = None,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """List all recordings or for a specific camera."""
+    from services.camera_scope import manageable_camera_ids
+
+    scope = manageable_camera_ids(db, current_user)
+    if scope is not None and (not camera_id or camera_id not in scope):
+        # Full access does not add cameras (D5): one managed camera at a time.
+        raise HTTPException(status_code=403, detail="You can only do this on cameras you manage.")
     camera_ip = None
     if camera_id:
         cam = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -261,7 +281,7 @@ async def mtx_recording_get(
     camera_id: int,
     segment: str,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Get recording segment information."""
     cam = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -279,7 +299,7 @@ async def mtx_recording_delete(
     segment: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Delete a recording segment (with a second person's approval when the
     site's two-person policy covers deletion, RBAC P6-5)."""
@@ -305,7 +325,7 @@ async def enable_recording(
     duration: str | None = None,
     part_duration: str | None = "1s",
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Enable recording for a camera stream with configurable duration.
 
@@ -354,7 +374,7 @@ async def enable_recording(
 async def disable_recording(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Disable recording for a camera stream."""
     cam = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -373,7 +393,7 @@ async def disable_recording(
 async def get_recording_status(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Get current recording status for a camera."""
     cam = db.query(Camera).filter(Camera.id == camera_id).first()
@@ -407,7 +427,7 @@ async def get_recording_status(
 @router.get("/setup")
 async def get_mediamtx_setup(
     request: Request,
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Get MediaMTX setup instructions and configuration."""
     base_url = f"{request.url.scheme}://{request.url.netloc}"
@@ -486,7 +506,7 @@ async def provision_all_cameras(
     delay_seconds: int = 0,
     max_retries: int = 3,
     retry_delay: int = 2,
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Manually trigger auto-provisioning of all cameras."""
     from services.mediamtx_startup_service import MediaMtxStartupService
@@ -502,7 +522,7 @@ async def provision_all_cameras(
 async def provision_single_camera(
     camera_id: int,
     force: bool = False,
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin_on_camera),
 ):
     """Manually provision a specific camera."""
     from services.mediamtx_startup_service import MediaMtxStartupService
@@ -513,7 +533,7 @@ async def provision_single_camera(
 
 @router.get("/startup/status")
 async def get_startup_status(
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Get status of all cameras and their provisioning state."""
     from services.mediamtx_startup_service import MediaMtxStartupService
@@ -523,7 +543,7 @@ async def get_startup_status(
 
 @router.post("/startup/push-path-defaults")
 async def push_path_defaults(
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """
     Manually push the recording path defaults to MediaMTX.

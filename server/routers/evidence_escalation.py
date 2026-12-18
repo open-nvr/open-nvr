@@ -18,6 +18,7 @@ from models import Camera, User
 from services import evidence_escalation as esc
 from services.audit_service import audit_request
 from services.camera_scope import can_view_camera
+from services.owner import public_name
 
 router = APIRouter(prefix="/cameras", tags=["evidence-escalation"])
 
@@ -49,7 +50,7 @@ async def accept_escalation(
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
-    rec = esc.accept(db, camera, by=current_user.username)
+    rec = esc.accept(db, camera, by=public_name(current_user))
     audit_request(db, request, action="camera.escalation.accept", user_id=current_user.id,
                   entity_type="camera", entity_id=camera.id,
                   details={"camera_id": camera.id, "previous": rec.get("previous"), "to": "main"})
@@ -66,7 +67,7 @@ async def dismiss_escalation(
     current_user: User = Depends(_manage),
 ):
     days = payload.days if payload else esc.DISMISS_DAYS_DEFAULT
-    rec = esc.dismiss(db, camera, by=current_user.username, days=days)
+    rec = esc.dismiss(db, camera, by=public_name(current_user), days=days)
     audit_request(db, request, action="camera.escalation.dismiss", user_id=current_user.id,
                   entity_type="camera", entity_id=camera.id,
                   details={"camera_id": camera.id, "until": rec.get("dismissed_until")})
@@ -81,7 +82,7 @@ async def reset_escalation(
     db: Session = Depends(get_db),
     current_user: User = Depends(_manage),
 ):
-    rec = esc.reset(db, camera, by=current_user.username)
+    rec = esc.reset(db, camera, by=public_name(current_user))
     audit_request(db, request, action="camera.escalation.reset", user_id=current_user.id,
                   entity_type="camera", entity_id=camera.id,
                   details={"camera_id": camera.id, "was": (rec or {}).get("status")})

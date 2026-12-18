@@ -38,7 +38,6 @@ import {
   ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Upload, Volume2,
 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
-import { useAuth } from '../auth/AuthContext'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { Link, useNavigate } from 'react-router-dom'
 import {
@@ -686,8 +685,8 @@ export function Vehicles() {
   // The register, monitors, barrier and alarm mode are the LPR app's
   // SITE-WIDE config — superuser-only on the server. Everyone else
   // gets the reads and alarms for their own cameras.
-  const { user: me } = useAuth()
-  const canConfigure = !!me?.is_superuser
+  const { isAdmin } = usePermissions()
+  const canConfigure = isAdmin
   // The Report tab reads GET /events/vehicle-report, gated on recordings.view.
   const { hasPermission } = usePermissions()
   const canReport = hasPermission('recordings.view')

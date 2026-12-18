@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
 export type ChipOption = { id: number; label: string; hint?: string }
@@ -18,6 +19,26 @@ type Props = {
   /** Makes a chip's label a button; ``chipClickLabel`` names what it does. */
   onChipClick?: (id: number, index: number) => void
   chipClickLabel?: (label: string, index: number) => string | undefined
+  /** Close the list once an item is added; it opens again on a click, on
+   *  typing or on ArrowDown, never on focus alone (which adding gives back). */
+  closeOnPick?: boolean
+}
+
+/** Where the list goes: under the box, or above it when there is more room
+ *  there. Fixed to the viewport, so a dialog's scrolling never clips it. */
+type Place = { left: number; width: number; top?: number; bottom?: number; maxHeight: number }
+
+const LIST_MAX = 224 // px, the old max-h-56
+const GAP = 4
+
+function placeBelowOrAbove(box: DOMRect): Place {
+  const below = window.innerHeight - box.bottom - GAP * 2
+  const above = box.top - GAP * 2
+  const up = below < Math.min(LIST_MAX, 160) && above > below
+  const room = Math.max(up ? above : below, 80)
+  return up
+    ? { left: box.left, width: box.width, bottom: window.innerHeight - box.top + GAP, maxHeight: Math.min(LIST_MAX, room) }
+    : { left: box.left, width: box.width, top: box.bottom + GAP, maxHeight: Math.min(LIST_MAX, room) }
 }
 
 /**
@@ -25,12 +46,14 @@ type Props = {
  * Keyboard: type to filter, arrows to move, Enter to add, Escape to close,
  * Backspace in an empty box removes the last chip.
  */
-export function ChipPicker({ options, value, onChange, placeholder, noMatch, removeLabel, emptyText, disabled, testId, chipTag, onChipClick, chipClickLabel }: Props) {
+export function ChipPicker({ options, value, onChange, placeholder, noMatch, removeLabel, emptyText, disabled, testId, chipTag, onChipClick, chipClickLabel, closeOnPick }: Props) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
+  const [place, setPlace] = useState<Place | null>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
   const listId = useId()
 
   const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options])
@@ -45,15 +68,36 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
   useEffect(() => {
     if (!open) return
     const outside = (e: PointerEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
+      const t = e.target as Node
+      // The list lives in document.body, outside the box: a click on it is inside.
+      if (boxRef.current?.contains(t) || listRef.current?.contains(t)) return
+      setOpen(false)
     }
     window.addEventListener('pointerdown', outside, true)
     return () => window.removeEventListener('pointerdown', outside, true)
   }, [open])
 
+  // Follow the box while the list is open: a dialog scrolling, the window
+  // resizing, chips wrapping onto a new line.
+  useLayoutEffect(() => {
+    if (!open || disabled) { setPlace(null); return }
+    const update = () => { if (boxRef.current) setPlace(placeBelowOrAbove(boxRef.current.getBoundingClientRect())) }
+    update()
+    window.addEventListener('scroll', update, true)
+    window.addEventListener('resize', update)
+    const seen = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    if (seen && boxRef.current) seen.observe(boxRef.current)
+    return () => {
+      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', update)
+      seen?.disconnect()
+    }
+  }, [open, disabled, value.length])
+
   const add = (id: number) => {
     onChange([...value, id])
     setQuery('')
+    if (closeOnPick) setOpen(false)
     inputRef.current?.focus()
   }
   const remove = (id: number) => {
@@ -63,7 +107,12 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
   }
 
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, Math.max(matches.length - 1, 0))) }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      // The first press opens the list on its first item; later ones move down.
+      if (!open) { setOpen(true); setActive(0) }
+      else setActive((a) => Math.min(a + 1, Math.max(matches.length - 1, 0)))
+    }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
     else if (e.key === 'Enter') {
       // Never submit the surrounding form from the search box.
@@ -110,7 +159,7 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
           </span>
           )
         })}
-        {!chosen.length && emptyText && !open && !query && (
+        {!chosen.length && emptyText && !open && !query && !closeOnPick && (
           <span className="text-sm text-[var(--text-dim)] pointer-events-none">{emptyText}</span>
         )}
         {!disabled && (
@@ -118,9 +167,9 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
             ref={inputRef}
             className="flex-1 min-w-[10rem] bg-transparent outline-none text-sm py-0.5"
             value={query}
-            placeholder={chosen.length || open ? placeholder : ''}
+            placeholder={chosen.length || open || closeOnPick ? placeholder : ''}
             onChange={(e) => { setQuery(e.target.value); setOpen(true) }}
-            onFocus={() => setOpen(true)}
+            onFocus={() => { if (!closeOnPick) setOpen(true) }}
             onKeyDown={onKey}
             role="combobox"
             aria-expanded={open}
@@ -130,8 +179,16 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
           />
         )}
       </div>
-      {open && !disabled && (
-        <ul id={listId} role="listbox" className="absolute z-20 left-0 right-0 mt-1 max-h-56 overflow-auto bg-[var(--panel)] border border-[var(--border)] shadow-lg">
+      {open && !disabled && place && createPortal(
+        <ul
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          data-testid={testId ? `${testId}-list` : undefined}
+          // Above dialogs (Modal is z-50); fixed, so their scrolling never clips it.
+          className="fixed z-[60] overflow-auto bg-[var(--panel)] border border-[var(--border)] shadow-lg"
+          style={place}
+        >
           {matches.length === 0 ? (
             <li className="px-3 py-2 text-sm text-[var(--text-dim)]">{noMatch}</li>
           ) : matches.map((o, i) => (
@@ -147,7 +204,8 @@ export function ChipPicker({ options, value, onChange, placeholder, noMatch, rem
               {o.hint && <div className="text-[11px] text-[var(--text-dim)] truncate">{o.hint}</div>}
             </li>
           ))}
-        </ul>
+        </ul>,
+        document.body,
       )}
     </div>
   )

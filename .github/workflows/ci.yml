@@ -1,7 +1,9 @@
 # Copyright (c) 2026 OpenNVR
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# CI for OpenNVR. Runs on every push to main / arch-rev and on every PR.
+# CI for OpenNVR. Runs on every push to main / arch-rev and on every PR,
+# each job only when something it tests changed (see the ``changes`` job),
+# plus a full run on main every night and on demand (workflow_dispatch).
 #
 # What this catches:
 #   - server pytest regressions
@@ -28,12 +30,18 @@ on:
     # ready_for_review: a draft PR runs nothing (see ``changes``), so the
     # suite runs when it is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
+  # The full suite, whatever changed: what a path filter can miss (a
+  # dependency no rule below knows about) still fails within a day.
+  schedule:
+    - cron: "17 21 * * *"   # 02:47 IST
+  workflow_dispatch:
 
 # A new PR commit cancels the old run; main / arch-rev runs each get
 # their own concurrency slot so a follow-up push doesn't cancel an
-# integration build mid-flight.
+# integration build mid-flight. The nightly run has its own group: a
+# push queued behind it must not replace it (or the other way round).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -42,12 +50,13 @@ permissions:
 jobs:
   # ── What to run ──────────────────────────────────────────────────
   # Every other job needs this one, so skipping it skips them all:
-  #   - draft PR      → nothing runs; marking it ready runs the lot.
-  #   - docs-only PR  → only the tests that read the docs (links resolve,
-  #     README app list, event contracts, APP_PLATFORM surface table,
-  #     Attendly docs entry), in the server job; every other job skips.
-  #     "Docs-only" = every changed file is *.md, or an image under docs/.
-  #   - anything else, and every push to main / arch-rev → everything.
+  #   - draft PR → nothing runs; marking it ready runs what it needs.
+  #   - PR, or push to main / arch-rev → each job runs only when a path
+  #     its suite reads changed; .github/ci-what-to-run.sh holds the
+  #     rules and says why. The server job always runs, in full or (when
+  #     every changed file is *.md or an image under docs/) only its docs
+  #     tests. A path no rule covers, ci.yml or the rules script → all.
+  #   - nightly schedule and workflow_dispatch → everything.
   # No required status checks are configured on main, so a skipped job
   # cannot leave a PR waiting.
   changes:
@@ -59,27 +68,54 @@ jobs:
       pull-requests: read
     outputs:
       docs_only: ${{ steps.decide.outputs.docs_only }}
+      sdk: ${{ steps.decide.outputs.sdk }}
+      home_assistant: ${{ steps.decide.outputs.home_assistant }}
+      kai_c: ${{ steps.decide.outputs.kai_c }}
+      detect_pipeline: ${{ steps.decide.outputs.detect_pipeline }}
+      nginx: ${{ steps.decide.outputs.nginx }}
+      frontend: ${{ steps.decide.outputs.frontend }}
+      examples: ${{ steps.decide.outputs.examples }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
       - id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "Push: running everything." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" -q '.[].filename')
-          other=$(printf '%s\n' "$files" | grep -vEi '\.md$|^docs/.*\.(png|jpe?g|gif|svg|webp)$' || true)
-          if [ -n "$files" ] && [ -z "$other" ]; then
-            echo "docs_only=true" >> "$GITHUB_OUTPUT"
-            echo "Docs-only PR: running the docs tests only." | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "Code changes: running everything." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+          decide() {
+            bash .github/ci-what-to-run.sh "$@" >> "$GITHUB_OUTPUT" 2> "$RUNNER_TEMP/why"
+            tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/why"
+          }
+          # A renamed file counts at its old path too.
+          names='.filename, (.previous_filename // empty)'
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              # The API lists at most 3000 files; past that, run it all.
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" -q ".[] | $names")
+              if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" -q .changed_files)" -ge 3000 ]; then
+                decide --all "the PR changes 3000+ files"
+              else
+                printf '%s\n' "$files" | decide
+              fi ;;
+            push)
+              # A new branch has no "before"; compare lists at most 300 files.
+              if [ -z "${BEFORE//0/}" ]; then
+                decide --all "a new branch: nothing to compare with"
+              elif ! cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER" -q "[.files[] | $names] | length, .[]"); then
+                decide --all "could not compare $BEFORE...$AFTER"
+              elif [ "$(head -n1 <<<"$cmp")" -ge 300 ]; then
+                decide --all "the push changes 300+ files"
+              else
+                tail -n +2 <<<"$cmp" | decide
+              fi ;;
+            *)
+              decide --all "$GITHUB_EVENT_NAME run" ;;
+          esac
 
   # ── Backend server ───────────────────────────────────────────────
   # server/ uses [dependency-groups] dev = [...] for test deps which
@@ -144,7 +180,7 @@ jobs:
   sdk:
     name: sdk (pytest)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -164,7 +200,7 @@ jobs:
   home-assistant:
     name: home-assistant (pytest, hassfest)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.home_assistant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -193,7 +229,7 @@ jobs:
   kai-c:
     name: kai-c (pytest)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.kai_c == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -215,7 +251,7 @@ jobs:
   detect-pipeline:
     name: detect-pipeline (pytest)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.detect_pipeline == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -245,36 +281,13 @@ jobs:
   examples:
     name: example/${{ matrix.example }} (pytest)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.examples != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        example:
-          - abandoned-object
-          - alert-notifier
-          - camera-tamper
-          - drone-dispatch
-          - alerts-subscriber
-          - camera-agent
-          - footage-search
-          - garbage-dumping
-          - ppe-check
-          - gate-watch
-          - gate-controller
-          - gold-bar-desk
-          - home-assistant-relay
-          - inference-listener
-          - intrusion-detection
-          - license-plate-recognition
-          - line-crossing
-          - loitering-detection
-          - mavlink-bridge
-          - occupancy-counting
-          - package-delivery
-          - ros2-bridge
-          - smart-doorbell
-          - xray-screening
+        # The list itself lives in .github/ci-what-to-run.sh (EXAMPLES).
+        example: ${{ fromJSON(needs.changes.outputs.examples) }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -301,7 +314,7 @@ jobs:
   nginx-layout:
     name: nginx layout (nginx -t, fallback)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.nginx == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -321,7 +334,7 @@ jobs:
   frontend:
     name: frontend (build)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

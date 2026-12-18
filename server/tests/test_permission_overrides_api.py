@@ -98,14 +98,21 @@ def test_a_refused_put_changes_nothing(ctx, changes, status, words):
 
 
 def test_overrides_on_a_superuser_are_refused(ctx):
+    # On itself: locked (services.owner). The refusal does not say "superuser".
     r = _put(ctx, "admin", {"live.view": "deny"})
-    assert r.status_code == 400 and "superuser" in r.text
+    assert r.status_code == 403 and "superuser" not in r.text, r.text
 
 
-@pytest.mark.parametrize("as_", ["wilma", "plain"])
-def test_only_superusers_see_or_set_permissions(ctx, as_):
-    assert _get(ctx, "plain", as_=as_).status_code == 403
-    assert _put(ctx, "plain", {"live.view": "allow"}, as_=as_).status_code == 403
+def test_only_administrators_see_or_set_permissions(ctx):
+    assert _get(ctx, "wilma", as_="plain").status_code == 403
+    assert _put(ctx, "wilma", {"live.view": "allow"}, as_="plain").status_code == 403
+
+
+def test_a_full_access_holder_administers_others_not_themselves(ctx):
+    """full_access makes an administrator (single-superuser plan, S4)."""
+    assert _get(ctx, "plain", as_="wilma").status_code == 200
+    assert _put(ctx, "plain", {"live.view": "allow"}, as_="wilma").status_code == 200
+    assert _put(ctx, "wilma", {"live.view": "deny"}, as_="wilma").status_code == 403
 
 
 def test_unknown_user_is_404(ctx):

@@ -18,7 +18,6 @@
 
 import { ChevronLeft, ExternalLink, Eye } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
 import { Badge, EmptyState, ErrorCard, Skeleton } from '../../components/ui'
 import { apiService } from '../../lib/apiService'
@@ -49,14 +48,14 @@ type Cam = {
  */
 export function CameraDeviceConfig() {
   const { t } = useTranslation()
-  const { user } = useAuth()
+  const { isAdmin } = usePermissions()
   // Device settings are write-gated server-side (camera_device.write; superusers
   // implicitly). For everyone else this console is READ-ONLY and the direct
   // camera-portal link (full vendor admin UI) is not offered at all.
   const { hasPermission } = usePermissions()
   const canWrite = hasPermission('camera_device.write')
   // The camera's own web portal is its full admin surface: superusers only.
-  const canOpenPortal = !!user?.is_superuser
+  const canOpenPortal = isAdmin
   const [cameras, setCameras] = useState<Cam[]>([])
   const [selected, setSelected] = useState<Cam | null>(null)
   const [loading, setLoading] = useState(true)

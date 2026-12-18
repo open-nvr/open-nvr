@@ -19,7 +19,7 @@
 import { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
-import { useAuth } from '../auth/AuthContext'
+import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation } from '../i18n'
 import { KeyRound, Upload, FileText, Shield, CheckCircle, AlertCircle, Loader2, Info } from 'lucide-react'
 import { useConfirm } from '../components/ui/ConfirmDialog'
@@ -31,8 +31,10 @@ type KeyItem = { id: string; name: string; description?: string; cert_pem?: stri
 export function BYOK() {
   const { t } = useTranslation()
   const confirm = useConfirm()
-  const { user } = useAuth()
-  const canAdmin = !!user?.is_superuser
+  // The server takes the certificate, private key and uploads from
+  // byok.manage (superusers pass); the private key reads back masked.
+  const { hasPermission } = usePermissions()
+  const canAdmin = hasPermission('byok.manage')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)

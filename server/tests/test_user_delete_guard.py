@@ -252,6 +252,61 @@ def test_permanent_delete_is_blocked_by_camera_ownership(env):
     assert env.db.get(User, env.victim.id) is not None
 
 
+def test_permanent_delete_takes_the_accounts_own_rows_with_it(env):
+    """#1338: a user who has signed in, holds a camera grant, camera-group
+    access, a second role, a per-user permission and password history is
+    deleted, and those rows go with the account. Rows of other users that
+    name it (who added a role) keep their row and lose the name."""
+    from datetime import UTC, datetime
+
+    from models import (
+        CameraGroup,
+        CameraGroupAccess,
+        CameraPermission,
+        PasswordHistory,
+        Permission,
+        UserExtraRole,
+        UserPermissionOverride,
+        UserSession,
+    )
+
+    db, victim_id = env.db, env.victim.id
+    camera = Camera(name="Lobby", ip_address="192.0.2.20", owner_id=env.admin.id)
+    group = CameraGroup(name="Front")
+    second = Role(name="second", description="another role")
+    perm = Permission(name="live.view")
+    db.add_all([camera, group, second, perm])
+    db.flush()
+    now = datetime.now(UTC)
+    db.add_all([
+        UserSession(sid="s-victim", user_id=victim_id, token_version=0, created_at=now, last_seen_at=now),
+        PasswordHistory(user_id=victim_id, hashed_password="x"),
+        CameraPermission(user_id=victim_id, camera_id=camera.id, can_view=True),
+        CameraGroupAccess(group_id=group.id, user_id=victim_id, can_view=True),
+        UserExtraRole(user_id=victim_id, role_id=second.id),
+        UserPermissionOverride(user_id=victim_id, permission_id=perm.id, allow=True),
+        # Another user's role, added by the victim: it stays, unattributed.
+        UserExtraRole(user_id=env.admin.id, role_id=second.id, created_by=victim_id),
+    ])
+    db.commit()
+
+    resp = env.client.delete(
+        f"/api/v1/users/{victim_id}/permanent",
+        headers={**_auth("admin"), "X-MFA-Code": _code(env)},
+    )
+
+    assert resp.status_code == 200, resp.text
+    db.expire_all()
+    assert db.get(User, victim_id) is None
+    for model in (UserSession, PasswordHistory, CameraPermission, CameraGroupAccess,
+                  UserExtraRole, UserPermissionOverride):
+        assert db.query(model).filter(model.user_id == victim_id).count() == 0, model.__name__
+    # No camera-group access row was left naming neither a role nor a user.
+    assert db.query(CameraGroupAccess).count() == 0
+    kept = db.query(UserExtraRole).filter(UserExtraRole.user_id == env.admin.id).one()
+    assert kept.created_by is None
+
+
 def test_superuser_without_mfa_cannot_delete(env):
     resp = env.client.delete(
         f"/api/v1/users/{env.victim.id}/permanent",
@@ -269,8 +324,9 @@ def test_self_deactivation_via_update_is_blocked(env):
         json={"is_active": False},
         headers=_auth("admin"),
     )
-    assert resp.status_code == 400
-    assert "own account" in resp.json()["detail"]
+    # A superuser: the system administrator's account is locked to itself.
+    assert resp.status_code == 403
+    assert "system administrator" in resp.json()["detail"]
     env.db.expire_all()
     assert env.db.get(User, env.admin.id).is_active is True
 

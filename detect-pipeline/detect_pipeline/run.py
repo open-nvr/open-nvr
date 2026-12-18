@@ -175,6 +175,10 @@ class ServiceConfig:
     # How much later a detect frame's stamp is than the recorder's clock
     # (the sub path's latency); the starting point of a per-camera calibration.
     evidence_stamp_lead_s: float = 0.5
+    # DETECT_ONNX_LABELS: the class names of a YOLO model not trained on
+    # COCO, in the model's order (a profile writes them; profiles.py).
+    # Empty = the 80 COCO names.
+    onnx_labels: tuple[str, ...] = ()
 
 
 def _clean_env(value: str | None) -> str:
@@ -438,6 +442,8 @@ def config_from_env(env: dict, *, cameras: int | None = None) -> ServiceConfig:
         dispatch_task=env.get("DETECT_DISPATCH_TASK", "caption"),
         face_kaic_url=_env_url(env, "DETECT_FACE_KAIC_URL"),
         detect_conf=_env_float(env, "DETECT_CONF", _default_conf(env)),
+        onnx_labels=tuple(
+            p.strip() for p in (env.get("DETECT_ONNX_LABELS") or "").split(",") if p.strip()),
     )
 
 
@@ -614,6 +620,7 @@ def _detector_factory(cfg: ServiceConfig):
                     model_path=cfg.onnx_model, input_size=cfg.onnx_input,
                     backend=backend, providers=providers,
                     conf_threshold=cfg.detect_conf,
+                    labels=list(cfg.onnx_labels) or None,
                 )
                 log.info(
                     "tier0 detector loaded: family=yolo model=%s backend=%s input=%d",

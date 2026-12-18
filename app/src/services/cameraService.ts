@@ -55,7 +55,7 @@ export type DetectionSettings = {
   /** Which stream this camera detects on: auto (sub when tall enough, else main), sub, main. */
   detect_stream?: 'auto' | 'sub' | 'main' | null
   /** The detection model for this camera alone; null = the one the system runs. */
-  profile?: 'accurate' | 'fast' | 'classic' | null
+  profile?: 'accurate' | 'fast' | 'classic' | 'aerial' | null
   /** Keep this camera's detection boxes for playback: null = follow the
    *  site setting (Settings → Recording), false = never for this camera. */
   keep_boxes?: boolean | null
@@ -163,8 +163,8 @@ export const cameraService = {
   getCamera: (cameraId: number) => api.get(`/api/v1/cameras/${cameraId}`),
   // A single JPEG still of the camera's current view — backs the App
   // Catalog geometry editors (draw a zone/tripwire on the real scene).
-  getCameraSnapshot: (cameraId: number) =>
-    api.get(`/api/v1/cameras/${cameraId}/snapshot`, { responseType: 'blob' }),
+  getCameraSnapshot: (cameraId: number, opts: { timeout?: number } = {}) =>
+    api.get(`/api/v1/cameras/${cameraId}/snapshot`, { responseType: 'blob', ...opts }),
   createCamera: (payload: any, opts: { force?: boolean } = {}) =>
     api.post('/api/v1/cameras/', payload, opts.force ? { params: { force: true } } : undefined),
   updateCamera: (cameraId: number, payload: any) => api.put(`/api/v1/cameras/${cameraId}`, payload),

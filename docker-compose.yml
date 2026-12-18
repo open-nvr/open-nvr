@@ -399,8 +399,9 @@ services:
       # One setting for the whole detector choice: auto | accurate | fast |
       # classic. Picks a measured model for this hardware and sets its file,
       # input size and confidence floor together; auto also goes by the
-      # number of cameras analysed. Empty = the hand-set DETECT_* values
-      # below (manual), except on a Qualcomm image, where it is auto.
+      # number of cameras analysed. Empty = auto on the CPU and Qualcomm
+      # images (CPU: YOLOX-tiny, which the image carries) unless a detector
+      # was chosen by hand below; on the Intel image, the DETECT_* values.
       # See detect-pipeline/README.md.
       - DETECT_PROFILE=${DETECT_PROFILE:-}
       # Where a profile looks for its model files (the weights volume).
@@ -413,6 +414,7 @@ services:
       # Only tunable with a dynamic-axes export; the shipped model is fixed
       # at 640 and the service adapts (with a warning) if this disagrees.
       - DETECT_ONNX_INPUT=${DETECT_ONNX_INPUT:-640}
+      - DETECT_ONNX_LABELS=${DETECT_ONNX_LABELS:-}
       # Inference backend: cvdnn (zero-dep CPU, default) or ort (ONNX Runtime).
       # For an accelerator, set backend=ort + providers (and install the matching
       # onnxruntime wheel in a derived image) — see detect-pipeline/README.md.

@@ -30,7 +30,7 @@ Deleting a custom row stays superuser-only.
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin
 from core.database import get_db
 from core.permission_catalogue import WILDCARD, is_builtin
 from models import Permission, Role, RolePermission
@@ -73,7 +73,7 @@ async def list_permissions(
 )
 async def create_permission(
     payload: PermissionCreate,
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_DEFINED_BY_OPENNVR)
 
@@ -82,7 +82,7 @@ async def create_permission(
 async def update_permission(
     permission_id: int,
     payload: PermissionUpdate,
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_DEFINED_BY_OPENNVR)
 
@@ -92,7 +92,7 @@ async def delete_permission(
     permission_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Delete a custom permission row (one OpenNVR does not use)."""
     perm = db.query(Permission).filter(Permission.id == permission_id).first()
@@ -144,6 +144,10 @@ async def set_role_permissions(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
+    from core.roles import LOCKED_MESSAGE, is_builtin
+
+    if is_builtin(role):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=LOCKED_MESSAGE)
     wanted = set(payload.permission_ids or [])
     found = {p.id: p.name for p in
              db.query(Permission).filter(Permission.id.in_(wanted or {-1})).all()}
@@ -179,7 +183,7 @@ async def set_role_permissions(
 @router.get("/enforcement-migrations")
 async def list_enforcement_migrations(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """What each enforcement migration gave or took on this site
     (services.enforcement_migrations), newest first."""
@@ -194,18 +198,22 @@ async def revert_enforcement_migration(
     request: Request,
     change: int | None = None,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Undo one change of an enforcement migration (``?change=<n>``), or all
     of its changes not yet undone. Only what the migration did is undone,
     and only while it is still as the migration left it."""
-    from services.enforcement_migrations import NotFound, revert
+    from core.roles import LOCKED_MESSAGE
+    from services.enforcement_migrations import BuiltInRole, NotFound, revert
 
     try:
         undone = revert(db, migration_id, change, actor_id=current_user.id)
     except NotFound:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="No such migration or change") from None
+    except BuiltInRole:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail=LOCKED_MESSAGE) from None
     if undone:
         audit_request(db, request, action="permission.migration_reverted",
                       user_id=current_user.id, entity_type="enforcement_migration",

@@ -24,7 +24,8 @@ nothing = lambda _p: False         # noqa: E731
 
 
 def test_no_profile_changes_nothing():
-    env = {"DETECT_DETECTOR": "onnx", "DETECT_CONF": "0.4", "DETECT_ONNX_INPUT": "640"}
+    env = {"DETECT_PROFILE": "manual", "DETECT_DETECTOR": "onnx", "DETECT_CONF": "0.4",
+           "DETECT_ONNX_INPUT": "640"}
     assert apply_profile(env) == env
     assert resolve(env) is None
 
@@ -67,7 +68,7 @@ def test_fast_differs_by_hardware():
         "yolox-s-qcs8275/w8a8/model.onnx")
     cpu = apply_profile({"DETECT_PROFILE": "fast"}, everything)
     assert cpu["DETECT_ONNX_MODEL"].endswith("yolox_tiny.onnx")
-    assert cpu["DETECT_ONNX_INPUT"] == "416" and cpu["DETECT_CONF"] == "0.6"
+    assert cpu["DETECT_ONNX_INPUT"] == "416" and cpu["DETECT_CONF"] == "0.5"
     # a CPU entry leaves the backend and providers as the operator set them
     assert "DETECT_ONNX_BACKEND" not in cpu and "DETECT_ONNX_PROVIDERS" not in cpu
 
@@ -236,12 +237,57 @@ def test_a_qualcomm_image_defaults_to_auto(caplog):
     assert "DETECT_PROFILE=manual" in caplog.text
 
 
-def test_other_images_have_no_default_profile():
+def test_the_intel_image_has_no_default_profile():
+    """YOLOX-tiny has not been run through OpenVINO: nothing changes there
+    until someone asks for a profile."""
     from detect_pipeline.profiles import selected_profile
 
-    assert selected_profile({}) == ("", False)
-    assert selected_profile({"OPENNVR_ACCEL_FLAVOUR": "intel"}) == ("", False)
-    assert apply_profile({"DETECT_CONF": "0.35"}) == {"DETECT_CONF": "0.35"}
+    intel = {"OPENNVR_ACCEL_FLAVOUR": "intel", "DETECT_CONF": "0.35"}
+    assert selected_profile(intel) == ("", False)
+    assert apply_profile(intel, everything) == intel
+
+
+TINY_SHA = dict(CATALOGUE["yolox-tiny"].checksums)["yolox_tiny.onnx"]
+
+
+def test_the_cpu_image_runs_yolox_tiny_by_default(caplog):
+    from detect_pipeline.profiles import selected_profile
+
+    assert selected_profile({}) == ("auto", True)
+    with caplog.at_level(logging.INFO):
+        out = apply_profile({"DETECT_CONF": "0.4"}, everything, soc="", digest=lambda _p: TINY_SHA)
+    # the 0.4 every .env starts with is replaced and said, but is no warning
+    said = [r for r in caplog.records if "DETECT_CONF=0.4 is ignored" in r.getMessage()]
+    assert [r.levelno for r in said] == [logging.INFO]
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/yolox_tiny.onnx"
+    assert (out["DETECT_ONNX_INPUT"], out["DETECT_CONF"]) == ("416", "0.5")
+    assert out["DETECT_MODEL_ID"] == "yolox-tiny"
+    # the copy the image carries is found when the weights volume has none
+    in_image = lambda p: p == "/app/models/yolox_tiny.onnx" or p.endswith("yolo26n.onnx")   # noqa: E731
+    out = apply_profile({}, in_image, soc="", digest=lambda _p: TINY_SHA)
+    assert out["DETECT_ONNX_MODEL"] == "/app/models/yolox_tiny.onnx"
+
+
+@pytest.mark.parametrize("digest", [None, lambda _p: "0" * 64])
+def test_the_cpu_default_keeps_yolo26n_when_yolox_tiny_is_missing_or_changed(digest, caplog):
+    """An older image, a source install, a replaced file: the install keeps
+    the model it has, with every hand setting, and the log says why."""
+    env = {"DETECT_CONF": "0.35"}
+    exists = (lambda p: p.endswith("yolo26n.onnx")) if digest is None else everything
+    with caplog.at_level(logging.INFO):
+        assert apply_profile(env, exists, soc="", digest=digest) == env
+    assert "YOLOX-tiny" in caplog.text and "trying the next" in caplog.text
+
+
+@pytest.mark.parametrize("hand", [
+    {"DETECT_DETECTOR": "rfdetr"},
+    {"DETECT_ONNX_MODEL": "/app/model_weights/custom.onnx"},
+    {"DETECT_PROFILE": "classic"},
+])
+def test_the_cpu_default_steps_aside_for_a_detector_chosen_by_hand(hand):
+    out = apply_profile(dict(hand), everything, soc="", digest=lambda _p: TINY_SHA)
+    assert out.get("DETECT_DETECTOR") != "yolox"
 
 
 @pytest.mark.parametrize("word", ["manual", "off", "none", "MANUAL"])
@@ -433,12 +479,15 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert by_id[M]["measured"]["people_found_pct"] == 72 and by_id[M]["max_cameras"] == 12
     assert by_id["yolo26n"]["installed"] is False and by_id["yolo26n"]["verified"] is None
     assert d["profiles"]["fast"] == [S]
-    assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n"}
+    assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n",
+                              "aerial": "aerial-26n"}
     other = describe(env, soc="QCS6490")
     assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
     cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
-    assert cpu["profile"] == "manual" and cpu["selected"] is None
-    assert [e["id"] for e in cpu["entries"]] == ["yolo26n", "yolox-tiny"]
+    # the CPU default with no YOLOX-tiny installed ends at the stock model
+    assert (cpu["profile"], cpu["implicit"], cpu["selected"]) == ("auto", True, "yolo26n")
+    assert cpu["would_run"]["accurate"] == cpu["would_run"]["fast"] == "yolox-tiny"
+    assert [e["id"] for e in cpu["entries"]] == ["yolox-tiny", "yolo26n", "aerial-26n"]
 
 
 def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
@@ -525,8 +574,8 @@ def test_the_status_document_for_a_managed_choice_and_for_hand_settings(tmp_path
     d = DetectorStatus(env, cameras=None, managed="fast", soc="QCS8275").document()
     assert (d["running"], d["profile"], d["implicit"], d["managed"]) == (S, "fast", False, "fast")
     # Hand settings: nothing from the catalogue is "running".
-    d = DetectorStatus({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, cameras=None, managed=None,
-                       detector="onnx", model_id="yolo26n", soc="").document()
+    d = DetectorStatus({"DETECT_PROFILE": "manual", "DETECT_WEIGHTS_DIR": str(tmp_path / "none")},
+                       cameras=None, managed=None, detector="onnx", model_id="yolo26n", soc="").document()
     assert (d["running"], d["profile"], d["running_model_id"]) == (None, "manual", "yolo26n")
     # The Qualcomm default that stepped aside (another chip) also runs the hand settings.
     d = DetectorStatus(dict(QC, DETECT_MODELS_DIR=REPO_MODELS, DETECT_WEIGHTS_DIR=str(tmp_path / "none")),
@@ -561,16 +610,67 @@ def test_the_status_document_says_when_the_model_did_not_load(tmp_path):
 
 
 def test_yolox_tiny_carries_its_cpu_numbers_and_is_never_called_faster(tmp_path):
-    """Measured 2026-12-17: on a CPU it finds less than YOLO26n and is not
-    quicker, so nothing may offer it as the faster model."""
+    """Measured 2026-12-17 at its own floor of 0.5: on a CPU it finds what
+    YOLO26n finds for about the same time. It is the default there, not a
+    quicker model, so nothing may step down to or from it."""
     from detect_pipeline.profiles import faster_entry, integrity
 
     tiny, stock = CATALOGUE["yolox-tiny"], CATALOGUE["yolo26n"]
-    assert tiny.measured and (tiny.measured.people_found, tiny.measured.vehicles_found) == (59, 52)
-    assert tiny.measured.people_found < stock.measured.people_found
-    assert tiny.measured.timed_on != stock.measured.timed_on      # CPU time, not the NPU's
+    m = tiny.measured
+    assert tiny.conf == 0.5 and (m.people_found, m.vehicles_found, m.false_alarms) == (65, 59, 7)
+    assert m.timed_on != stock.measured.timed_on      # CPU time, not the NPU's
     env = {"DETECT_WEIGHTS_DIR": str(tmp_path)}
     (tmp_path / "yolox_tiny.onnx").write_bytes(b"not the release file")
     (tmp_path / "yolo26n.onnx").write_bytes(b"x")
-    assert faster_entry(stock, env, soc="") is None
     assert "not the build" in integrity(tiny, str(tmp_path / "yolox_tiny.onnx"))
+    good = lambda _p: TINY_SHA          # noqa: E731
+    assert faster_entry(stock, env, soc="", digest=good) is None
+    assert faster_entry(tiny, env, soc="", digest=good) is None
+
+
+# --- aerial: a model of its own, with its own class names -------------------
+
+@pytest.mark.parametrize("hardware", [{}, QC])
+def test_the_aerial_profile_sets_the_whole_detector_and_its_names(hardware):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="aerial"), everything)
+    assert out["DETECT_DETECTOR"] == "onnx"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/aerial-26n-1280.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "1280"
+    assert out["DETECT_CONF"] == "0.35"
+    assert out["DETECT_MODEL_ID"] == "aerial-26n"
+    names = out["DETECT_ONNX_LABELS"].split(",")
+    assert names[:2] == ["person", "car"] and len(names) == 10
+
+
+def test_a_coco_profile_clears_names_left_by_another_model():
+    out = apply_profile({"DETECT_PROFILE": "classic", "DETECT_ONNX_LABELS": "person,car"}, everything)
+    assert out["DETECT_ONNX_LABELS"] == ""
+    assert config_from_env({"DETECT_PROFILE": "classic",
+                            "DETECT_ONNX_LABELS": "person,car"}).onnx_labels == ()
+
+
+def test_the_service_config_carries_the_aerial_names(tmp_path):
+    (tmp_path / "aerial-26n-1280.onnx").write_bytes(b"x")
+    cfg = config_from_env({"DETECT_PROFILE": "aerial", "DETECT_WEIGHTS_DIR": str(tmp_path)})
+    assert cfg.onnx_input == 1280
+    assert cfg.onnx_labels == CATALOGUE["aerial-26n"].labels
+
+
+def test_auto_never_runs_the_aerial_model():
+    for rows in PROFILES.values():
+        assert "aerial-26n" not in rows["auto"]
+
+
+def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
+    from detect_pipeline.profiles import camera_entry
+
+    entry, problem = camera_entry("aerial", {}, everything, soc="")
+    assert problem is None and entry.id == "aerial-26n"
+    entry, problem = camera_entry("aerial", {}, nothing, soc="")
+    assert entry is None and "not installed" in problem
+
+
+def test_only_models_of_their_own_carry_names():
+    for e in CATALOGUE.values():
+        assert bool(e.labels) == (e.id == "aerial-26n"), e.id
+        assert len(set(e.labels)) == len(e.labels)

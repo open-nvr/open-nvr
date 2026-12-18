@@ -18,11 +18,15 @@ the operator states an intent, ``DETECT_PROFILE``:
     accurate   the most accurate entry for this hardware
     fast       the cheapest entry for this hardware: more cameras per box
     classic    YOLO26n, the detector every release so far has shipped
+    aerial     a YOLO26n trained on drone footage, for a camera that looks
+               straight down (a drone, a mast over a car park); never chosen
+               by ``auto``: a model for the view from above, not a better one
 
     manual     the hand-set ``DETECT_*`` values, exactly as written
 
 ``DETECT_PROFILE`` unset means ``manual``, except on hardware with a default
-profile (``DEFAULT_PROFILE``: the Qualcomm image runs ``auto``). The default
+profile (``DEFAULT_PROFILE``: the Qualcomm and CPU images run ``auto``, the
+Intel image does not until YOLOX-tiny has been measured there). The default
 steps aside for an operator who chose a detector by hand: it applies only
 while ``DETECT_DETECTOR`` and the model file are the stock ones, and when
 all it would select is the stock model it changes nothing at all.
@@ -42,8 +46,9 @@ this file with measured numbers behind it; ``models/README.md`` has them.
 
 Model files are looked up in two places, in this order: ``DETECT_WEIGHTS_DIR``
 (default ``/app/model_weights``, the weights volume) and ``DETECT_MODELS_DIR``
-(default ``/app/models``, where the Qualcomm overlay mounts the repository's
-``detect-pipeline/models`` read-only). Of two copies, the one whose files
+(default ``/app/models``: the CPU and Intel images carry YOLOX-tiny there,
+and the Qualcomm overlay mounts the repository's ``detect-pipeline/models``
+over it read-only). Of two copies, the one whose files
 pass the checksums below is used; a copy in the volume that does not pass
 never hides a good one from the checkout.
 
@@ -74,14 +79,16 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
 MANUAL_NAMES = ("manual", "off", "none")
 STOCK_ID = "yolo26n"
-#: hardware -> the profile an unset DETECT_PROFILE means there.
-DEFAULT_PROFILE: dict[str, str] = {"qualcomm": "auto"}
+#: image flavour -> the profile an unset DETECT_PROFILE means there. The
+#: Intel image is not here: YOLOX-tiny has not been run through OpenVINO, so
+#: an install that says nothing keeps the model it has.
+DEFAULT_PROFILE: dict[str, str] = {"qualcomm": "auto", "cpu": "auto"}
 
 
 @dataclass(frozen=True)
@@ -126,6 +133,9 @@ class CatalogueEntry:
     measured: Measured | None = None
     # (file name beside ``file``, SHA-256): the build the numbers belong to.
     checksums: tuple[tuple[str, str], ...] = ()
+    # The class names, in the model's own order, for a model not trained on
+    # COCO. Empty = the 80 COCO classes the stock models predict.
+    labels: tuple[str, ...] = ()
 
 
 CATALOGUE: dict[str, CatalogueEntry] = {
@@ -142,14 +152,17 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             id="yolox-tiny",
             summary="YOLOX-tiny",
             licence="Apache-2.0 (Megvii)",
-            family="yolox", file="yolox_tiny.onnx", input=416, conf=0.6,
-            # Scored 2026-12-17 through the product's own detector path, on
-            # the default engine and on ONNX Runtime (identical detections).
-            # On the same run YOLO26n found 64 % / 58 % at 138 to 157 ms a
-            # crop: this model finds less and is not faster on a CPU. It is
-            # the Apache-2.0 choice there, not the quick one.
-            measured=Measured(59, 52, 1, (156.0, 184.0), M1_DOCKER_CPU),
-            # The Megvii release file (YOLOX 0.1.1rc0).
+            # 0.5, not the 0.6 of the larger YOLOX models: the small model
+            # scores lower, and at 0.6 it found 59 % / 52 %.
+            family="yolox", file="yolox_tiny.onnx", input=416, conf=0.5,
+            # Scored 2026-12-17 through the product's own detector path. On
+            # the same run YOLO26n at 0.4 found 64 % / 58 % with 7 false
+            # alarms at 138 to 157 ms a crop: this model finds as much, with
+            # as many false alarms, for about the same time, which makes it
+            # the CPU default.
+            measured=Measured(65, 59, 7, (156.0, 184.0), M1_DOCKER_CPU),
+            # The Megvii release file (YOLOX 0.1.1rc0); the CPU and Intel
+            # images carry it at /app/models.
             checksums=(
                 ("yolox_tiny.onnx", "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"),
             ),
@@ -182,34 +195,57 @@ CATALOGUE: dict[str, CatalogueEntry] = {
                 ("model.bin", "4d89f134df0ed3b1a50fdd4f684b4563ac18e1717c8424c7a35669a661b7294a"),
             ),
         ),
+        CatalogueEntry(
+            id="aerial-26n",
+            summary="YOLO26n trained on drone footage (aerial)",
+            # Fine-tuned from the Ultralytics YOLO26n weights on SeaDronesSee
+            # (CC0) and UAV-OBB (CC BY 4.0); models/README.md credits both.
+            licence="AGPL-3.0 (Ultralytics); data CC0 + CC BY 4.0",
+            family="onnx", file="aerial-26n-1280.onnx", input=1280, conf=0.35,
+            labels=("person", "car", "truck", "bus", "motorcycle", "vehicle",
+                    "boat", "jetski", "life_saving", "buoy"),
+            # Not timed here: no Measured until it has been through the
+            # pipeline on a labelled clip (models/README.md has the val split).
+            checksums=(
+                ("aerial-26n-1280.onnx", "a5b3caaed094fbd881518744fdf74e8231f6eff6ea9acf730a5c75d1a3951f50"),
+            ),
+        ),
     )
 }
 
 #: hardware -> profile -> catalogue ids, best first. ``auto`` walks its list
 #: and takes the first whose file is present; the others take the first.
 #:
-#: cpu: no Apache-2.0 model has beaten YOLO26n at its CPU cost on our labels
-#: yet, so ``accurate`` and ``auto`` stay on it there; YOLOX-tiny costs the
-#: same and finds somewhat less, which is why it is only ``fast``.
+#: cpu: YOLOX-tiny at 0.5 finds what YOLO26n finds for about the same time
+#: (measured 2026-12-17) and is Apache-2.0, so every profile but ``classic``
+#: runs it. No other model has been measured there, which is why
+#: ``accurate`` and ``fast`` are the same model.
 PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
     "qualcomm": {
         "auto": ("yolox-m-qcs8275-w8a8", "yolox-s-qcs8275-w8a8", "yolo26n"),
         "accurate": ("yolox-m-qcs8275-w8a8",),
         "fast": ("yolox-s-qcs8275-w8a8",),
         "classic": ("yolo26n",),
+        "aerial": ("aerial-26n",),
     },
     "cpu": {
-        "auto": ("yolo26n",),
-        "accurate": ("yolo26n",),
+        "auto": ("yolox-tiny", "yolo26n"),
+        "accurate": ("yolox-tiny",),
         "fast": ("yolox-tiny",),
         "classic": ("yolo26n",),
+        "aerial": ("aerial-26n",),
     },
 }
 
 
+def flavour_of(env: Mapping[str, str]) -> str:
+    """The flavour the image was built as (``ACCEL`` in the Dockerfile)."""
+    return (env.get("OPENNVR_ACCEL_FLAVOUR") or "cpu").strip().lower()
+
+
 def hardware_of(env: Mapping[str, str]) -> str:
     """The row of ``PROFILES`` this image belongs to."""
-    flavour = (env.get("OPENNVR_ACCEL_FLAVOUR") or "cpu").strip().lower()
+    flavour = flavour_of(env)
     return flavour if flavour in PROFILES else "cpu"
 
 
@@ -249,7 +285,7 @@ def selected_profile(env: Mapping[str, str], *, say: bool = False) -> tuple[str,
                 "DETECT_* settings as they are.", raw, ", ".join(PROFILE_NAMES),
             )
         return "", False
-    default = DEFAULT_PROFILE.get(hardware_of(env), "")
+    default = DEFAULT_PROFILE.get(flavour_of(env), "")
     if default and _stock_detector(env):
         return default, True
     return "", False
@@ -530,6 +566,9 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
         "DETECT_ONNX_MODEL": path,
         "DETECT_ONNX_INPUT": str(entry.input),
         "DETECT_CONF": str(entry.conf),
+        # Always written, so a model of the 80 COCO classes never inherits
+        # another model's names: the wrong names on the right boxes.
+        "DETECT_ONNX_LABELS": ",".join(entry.labels),
     }
     if entry.backend:
         wanted["DETECT_ONNX_BACKEND"] = entry.backend
@@ -542,10 +581,14 @@ def apply_profile(env: Mapping[str, str], exists=os.path.exists, soc: str | None
         except ValueError:
             differs = True
         if differs:
-            log.warning(
+            # The stock floor under the hardware's default is what every
+            # .env starts with, not a hand-tuned value being overruled.
+            stock_floor = implicit and previous == str(CATALOGUE[STOCK_ID].conf)
+            log.log(
+                logging.INFO if stock_floor else logging.WARNING,
                 "DETECT_CONF=%s is ignored: DETECT_PROFILE=%s runs %s at its measured "
                 "floor of %s. Set DETECT_PROFILE=manual to tune the detector by hand.",
-                previous, profile, entry.summary, entry.conf,
+                previous, profile or "auto", entry.summary, entry.conf,
             )
     out.update(wanted)
     if not (env.get("DETECT_MODEL_ID") or "").strip():

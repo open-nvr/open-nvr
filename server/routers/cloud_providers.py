@@ -38,6 +38,7 @@ from schemas import (
     TenantQuotaUpdate,
 )
 from services.credential_vault_service import CredentialVaultService
+from services.owner import is_admin as _is_admin
 from services.tenant_quota_service import TenantQuotaService
 
 logger = logging.getLogger(__name__)
@@ -282,7 +283,7 @@ async def update_quota(
 
     Requires admin privileges.
     """
-    if not current_user.is_superuser:
+    if not _is_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required"
         )

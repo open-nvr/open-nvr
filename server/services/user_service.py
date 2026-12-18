@@ -30,10 +30,36 @@ from models import PasswordPolicy, Role, User
 from schemas import UserCreate, UserUpdate
 from services import password_lifecycle
 
+# Rows that belong to the account itself, through their ``user_id``, and mean
+# nothing without it: removed with the account rather than blocking its
+# permanent deletion (#1338). Its second factors, its sign-ins, its password
+# history, the access it was given (extra roles, per-user permissions, camera
+# grants, camera-group access). Records that must outlive the account, or
+# that someone has to look at first (cameras it owns, its API tokens, cloud
+# credentials, inference jobs), still block it.
+ACCOUNT_OWNED_TABLES = (
+    "user_mfa_factors", "user_recovery_codes", "user_sessions", "password_history",
+    "user_extra_roles", "user_permission_overrides", "camera_permissions",
+    "camera_group_access",
+)
 
-# Rows that belong to the account itself (its second factors): removed with
-# the account rather than blocking its permanent deletion.
-ACCOUNT_OWNED_TABLES = ("user_mfa_factors", "user_recovery_codes")
+
+#: Usernames no new account may take, besides those already in use. The
+#: answer for both is the same, so "can't be used" does not prove that a
+#: hidden account (the system administrator, services.owner) has the name:
+#: these are the names it is most often given.
+RESERVED_USERNAMES = frozenset({
+    "admin", "administrator", "root", "superuser", "system", "owner",
+    "sysadmin", "opennvr",
+})
+USERNAME_UNAVAILABLE = "That username can't be used. Choose another."
+EMAIL_UNAVAILABLE = "That e-mail address can't be used. Choose another."
+
+
+def _username_unavailable(db: Session, username: str) -> bool:
+    if username.strip().lower() in RESERVED_USERNAMES:
+        return True
+    return db.query(User).filter(User.username == username).first() is not None
 
 
 class UserService:
@@ -42,15 +68,15 @@ class UserService:
     @staticmethod
     def create_user(db: Session, user_create: UserCreate) -> User:
         """Create a new user."""
-        if db.query(User).filter(User.username == user_create.username).first():
+        if _username_unavailable(db, user_create.username):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Username already registered",
+                detail=USERNAME_UNAVAILABLE,
             )
         if db.query(User).filter(User.email == user_create.email).first():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Email already registered",
+                detail=EMAIL_UNAVAILABLE,
             )
         role = db.query(Role).filter(Role.id == user_create.role_id).first()
         if not role:
@@ -77,7 +103,7 @@ class UserService:
                     password_set=True,  # Normal user creation has password set
                     mfa_enabled=False,  # User enrolls TOTP at first login (MFA wall)
                     role_id=user_create.role_id,
-                    is_superuser=bool(getattr(user_create, "is_superuser", False)),
+                    is_superuser=False,  # one per site, made at first-time setup
                 )
                 db.add(db_user)
                 db.flush()
@@ -109,8 +135,11 @@ class UserService:
         active_only: bool = True,
         is_active: bool | None = None,
         q: str = None,
+        viewer=None,
     ) -> list[User]:
-        query = db.query(User)
+        from services import owner
+
+        query = owner.visible_users(db.query(User), viewer)
         if is_active is not None:
             query = query.filter(User.is_active == is_active)
         elif active_only:
@@ -128,8 +157,11 @@ class UserService:
         active_only: bool = True,
         is_active: bool | None = None,
         q: str = None,
+        viewer=None,
     ) -> int:
-        query = db.query(User)
+        from services import owner
+
+        query = owner.visible_users(db.query(User), viewer)
         if is_active is not None:
             query = query.filter(User.is_active == is_active)
         elif active_only:
@@ -149,20 +181,16 @@ class UserService:
                 if not db_user:
                     return None
                 if user_update.username and user_update.username != db_user.username:
-                    if (
-                        db.query(User)
-                        .filter(User.username == user_update.username)
-                        .first()
-                    ):
+                    if _username_unavailable(db, user_update.username):
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Username already taken",
+                            detail=USERNAME_UNAVAILABLE,
                         )
                 if user_update.email and user_update.email != db_user.email:
                     if db.query(User).filter(User.email == user_update.email).first():
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Email already taken",
+                            detail=EMAIL_UNAVAILABLE,
                         )
                 if user_update.role_id:
                     role = db.query(Role).filter(Role.id == user_update.role_id).first()
@@ -180,6 +208,11 @@ class UserService:
                     )
                     password_lifecycle.set_password(db, db_user, new_password)
                     db_user.token_version = int(db_user.token_version or 0) + 1   # old sessions end
+                if update_data.get("role_id") and update_data["role_id"] != db_user.role_id:
+                    # End dates follow the roles, whichever one is main (#1334).
+                    from services.access_expiry import carry_role_end_dates
+
+                    carry_role_end_dates(db, db_user, update_data["role_id"])
                 for field, value in update_data.items():
                     setattr(db_user, field, value)
                 db.flush()
@@ -216,9 +249,13 @@ class UserService:
         nullable_references = []
         blocking_tables = set()
         for table in User.__table__.metadata.tables.values():
-            if table is User.__table__ or table.name in ACCOUNT_OWNED_TABLES:
+            if table is User.__table__:
                 continue
             for column in table.columns:
+                # Only the owning column is skipped: another user's row in an
+                # owned table can still name this one (its ``created_by``).
+                if table.name in ACCOUNT_OWNED_TABLES and column.name == "user_id":
+                    continue
                 if not any(
                     foreign_key.column.table is User.__table__
                     and foreign_key.column.name == "id"
@@ -239,18 +276,21 @@ class UserService:
             return sorted(blocking_tables)
 
         try:
+            # The account's own rows go with it (most foreign keys cascade
+            # too; this also covers backends that don't enforce them). First,
+            # so a nullable column of one of them is not set to NULL: a
+            # camera-group access row with neither a role nor a user would
+            # be left behind.
+            for name in ACCOUNT_OWNED_TABLES:
+                table = User.__table__.metadata.tables.get(name)
+                if table is not None:
+                    db.execute(delete(table).where(table.c.user_id == user_id))
             for column in nullable_references:
                 db.execute(
                     update(column.table)
                     .where(column == user_id)
                     .values({column.name: None})
                 )
-            # The account's own sign-in factors go with it (the foreign key
-            # cascades too; this also covers backends that don't enforce it).
-            for name in ACCOUNT_OWNED_TABLES:
-                table = User.__table__.metadata.tables.get(name)
-                if table is not None:
-                    db.execute(delete(table).where(table.c.user_id == user_id))
             db.delete(db_user)
             db.commit()
             return []

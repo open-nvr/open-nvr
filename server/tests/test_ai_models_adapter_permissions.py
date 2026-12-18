@@ -108,6 +108,11 @@ class _StubUser:
     is_superuser = True
 
 
+#: What KAI-C's audit is told: the superuser is named as nobody in
+#: particular (services.owner), never by its username.
+ACTOR = "System administrator"
+
+
 class _StubKaiCService:
     """Stands in for KaiCService — only the permission methods are used.
     Records the audit-relevant call args so tests can assert on them."""
@@ -219,7 +224,7 @@ def test_grant_returns_view_and_audits(make_client, audit_calls):
     assert resp.status_code == 200
     assert resp.json() == GRANT_RESULT
     # service called with actor = current user's username.
-    assert service.calls == [("grant", "yolov8", ["gpu"], "tester")]
+    assert service.calls == [("grant", "yolov8", ["gpu"], ACTOR)]
     # audit log recorded action + keys + grant_id.
     assert len(audit_calls) == 1
     a = audit_calls[0]
@@ -256,7 +261,7 @@ def test_revoke_returns_view_and_audits(make_client, audit_calls):
         "/ai-models/adapters/yolov8/permissions/revoke", json={"keys": ["gpu"]}
     )
     assert resp.status_code == 200
-    assert service.calls == [("revoke", "yolov8", ["gpu"], "tester")]
+    assert service.calls == [("revoke", "yolov8", ["gpu"], ACTOR)]
     assert audit_calls[0]["action"] == "adapter.permission.revoke"
     assert audit_calls[0]["details"]["grant_id"] == "cafe"
 
@@ -269,7 +274,7 @@ def test_approve_all_returns_view_and_audits(make_client, audit_calls):
     client = make_client(service)
     resp = client.post("/ai-models/adapters/yolov8/permissions/approve-all")
     assert resp.status_code == 200
-    assert service.calls == [("approve", "yolov8", "tester")]
+    assert service.calls == [("approve", "yolov8", ACTOR)]
     a = audit_calls[0]
     assert a["action"] == "adapter.permission.approve"
     assert a["details"]["grant_id"] == "deadbeef"

@@ -783,3 +783,32 @@ def test_plugin_registration_from_many_threads_registers_once(monkeypatch):
         t.join()
     assert calls == ["QNNExecutionProvider"]
     assert results == [{"QNNExecutionProvider"}] * 6
+
+
+def _own_output(dets, nc, n=8400):
+    arr = np.zeros((1, 4 + nc, n), np.float32)
+    for i, (cx, cy, w, h, cls, score) in enumerate(dets):
+        arr[0, :4, i] = (cx, cy, w, h)
+        arr[0, 4 + cls, i] = score
+    return arr
+
+
+def test_a_model_of_its_own_reports_its_own_names(caplog):
+    names = ["person", "car", "truck"]
+    det = OnnxYoloDetector(input_size=INPUT, labels=names,
+                           net=_FakeNet(_own_output([(320, 320, 60, 60, 1, 0.9)], nc=3)))
+    with caplog.at_level("ERROR", logger="detect_pipeline.onnx_detector"):
+        dets = det.detect(np.zeros((INPUT, INPUT, 3), np.uint8))
+    assert [d.label for d in dets] == ["car"]
+    assert "class names" not in caplog.text
+
+
+def test_names_that_do_not_fit_the_model_are_said_once(caplog):
+    # A 3-class model run with COCO's 80 names: class 1 would read "bicycle".
+    det = OnnxYoloDetector(input_size=INPUT,
+                           net=_FakeNet(_own_output([(320, 320, 60, 60, 1, 0.9)], nc=3)))
+    crop = np.zeros((INPUT, INPUT, 3), np.uint8)
+    with caplog.at_level("ERROR", logger="detect_pipeline.onnx_detector"):
+        det.detect(crop)
+        det.detect(crop)
+    assert caplog.text.count("predicts 3 classes and 80 class names") == 1

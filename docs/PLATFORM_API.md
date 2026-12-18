@@ -105,7 +105,16 @@ A user has one primary role (`role_id`) and may hold extra roles
 (`extra_role_ids` / `extra_role_names` on the user). They hold the
 permissions of all their roles added together; a per-user allow or deny
 then decides over the roles, and a deny beats `full_access`. A role held
-by anyone, as primary or extra, cannot be deleted.
+by anyone, as primary or extra, cannot be deleted. The dashboard shows
+a user's roles as one set: which one is primary only matters to single
+sign-on and end dates, and it keeps the primary role while it is still
+held. Each user also carries `full_access` (holds every permission: the
+users list marks them Administrator), `sso_role_ids` (the roles single
+sign-on gave at the last sign-in, which it takes back once the provider's
+groups no longer map them) and `role_expires_at` (when the primary role
+ends). Changing `role_id` keeps every end date: the new primary role keeps
+the one it had as an extra role, and an old primary role with an end
+date stays, as an extra role, until then.
 
 `UserCreate` / `UserUpdate` carry `is_superuser`. Minting or promoting
 a superuser, or demoting one, requires the **caller's current TOTP
@@ -125,7 +134,14 @@ curl -X POST $NVR/api/v1/users/ -H "Authorization: Bearer $TOK" \
 Roles are named bundles of permissions; `init_db` seeds `admin`,
 `operator` and `viewer`. `GET /permissions/` lists the catalogue,
 `PUT /permissions/roles/{role_id}` sets a role's bundle, `POST /roles/`
-creates a new role.
+creates a new role (`"copy_from": <role_id>` starts it with that role's
+permissions; its cameras are not copied).
+
+The three built-in roles (`key` set in the response) are the same on every
+site: renaming one, changing its description or setting its bundle answers
+`403`, and it cannot be deleted. Duplicate it with `copy_from` to make a
+role you can change. Their cameras (`/camera-groups/access/roles/…`) are still the
+site's to give.
 
 Reading roles and the catalogue needs `roles.view` (or `roles.manage`,
 `permissions.manage`, `users.manage`); creating, renaming and deleting a
@@ -170,9 +186,13 @@ Writes are superuser only and audited (`camera_group.*`); reading needs
 the group or role that gave a camera.
 
 **Time-limited access.** `GET /users/{id}/access-expiry` (`users.view`)
-lists what one person was given that can end: `kind` `override` (key: the
-permission), `extra_role`, `camera` or `camera_group` (key: the id), each
-with `expires_at`. `PUT /users/{id}/access-expiry`
+lists what one person was given that can end: `kind` `role` (the primary
+role), `override` (key: the permission), `extra_role`, `camera` or
+`camera_group` (key: the id), each with `expires_at`. When the primary
+role ends, another of the user's roles takes its place (one with no end
+date first, else the one ending last); a user with no other role is
+deactivated, audited as `user.deactivated`. A superuser's role never
+ends. `PUT /users/{id}/access-expiry`
 `{"kind", "key", "expires_at"}` sets the end (a future UTC instant) or
 clears it (`null`); audited as `user.access_expiry.set`. Ending sooner
 needs the right to change the item, ending later or never needs the right

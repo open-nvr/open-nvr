@@ -55,7 +55,7 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import joinedload, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
-from core.auth import get_current_active_user, get_current_superuser  # noqa: E402
+from core.auth import get_current_active_user, get_current_admin  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
 from models import (  # noqa: E402
     Camera,
@@ -230,6 +230,42 @@ def test_onboarding_an_unregistered_device_still_works_but_not_ptz(harness):
                        params={**_CREDS, "action": "getPresets"}).status_code == 403
 
 
+
+def test_scanning_the_lan_needs_onvif_discover(harness, monkeypatch):
+    """The Add Camera dialog's Discover tab: the sweep, its plan and the
+    host agent's multicast probe are what onvif.discover grants. They were
+    superuser-only, so an Operator (who holds onvif.discover and
+    cameras.manage) got "Not enough permissions" on opening the dialog."""
+    client, state, factory = harness
+    # Nothing to scan: /discover answers 400, which is past the gate.
+    monkeypatch.setattr(onvif_router, "get_camera_lan_subnets", lambda db: [])
+    monkeypatch.setattr(onvif_router, "detect_local_subnets", lambda: [])
+    routes = ("/discover/plan", "/discover/agent?refresh=false", "/discover")
+    _as(state, STRANGER)
+    for path in routes:
+        assert client.get(path).status_code == 403, path
+
+    def _passes():
+        assert client.get("/discover/plan").json()["scan_cidrs"] == []
+        assert client.get("/discover/agent?refresh=false").status_code == 200
+        assert client.get("/discover").status_code == 400
+
+    _as(state, ROOT)          # a superuser, before anyone holds the permission
+    _passes()
+    _grant_discover(factory)
+    _as(state, STRANGER)
+    _passes()
+
+
+def test_the_upgrade_announces_who_now_scans():
+    """onvif.discover already meant something (probing an unregistered
+    device), so the upgrade takes nothing and names who now scans."""
+    from services.enforcement_migrations import MIGRATIONS
+
+    by_id = {m.id: m for m in MIGRATIONS}
+    m = by_id["onvif-discover-scan"]
+    assert m.announce and m.permission == "onvif.discover" and not m.strip
+
 def test_a_deleted_camera_does_not_grant_or_block(harness):
     """Soft-deleted rows are not registered cameras: the IP behaves as
     unregistered (onboarding allowed, PTZ refused) even for the old owner."""
@@ -267,8 +303,40 @@ def test_every_per_camera_onvif_route_is_authorized_structurally():
         deps = {d.call for d in getattr(route, "dependant", None).dependencies} \
             if getattr(route, "dependant", None) else set()
         src = inspect.getsource(endpoint)
-        assert (get_current_superuser in deps
+        assert (get_current_admin in deps
                 or "_authorize_camera_ip(db, current_user, ip" in src), (
             f"{path} is reachable by any authenticated user with no "
             "per-camera authorization")
     assert checked >= 8, f"expected the per-camera routes to be found, saw {checked}"
+
+
+def test_setting_the_camera_clock_is_a_device_write(harness, monkeypatch):
+    """POST /camera/{ip}/time/sync was superuser-only. It now takes what
+    its id-keyed twin (/cameras/{id}/time/sync-manual) takes:
+    camera_device.write AND the manage tier on the camera at that address.
+    Nobody may set the clock of a device nobody has registered."""
+    client, state, factory = harness
+
+    async def _set(*a, **k):
+        return {"ok": True}
+
+    monkeypatch.setattr(onvif_router, "set_system_datetime", _set)
+
+    def sync(ip):
+        return client.post(f"/camera/{ip}/time/sync",
+                           params={"username": "a", "password": "b"}).status_code
+
+    _as(state, ROOT)
+    assert sync(CAM_IP) == 200 and sync(NEW_IP) == 200
+    _as(state, MANAGER)
+    assert sync(CAM_IP) == 403             # manages the camera, no device write
+    session = factory()
+    session.add(Permission(id=3, name="camera_device.write", description="device"))
+    session.add(RolePermission(role_id=1, permission_id=3))
+    session.commit()
+    session.close()
+    assert sync(CAM_IP) == 200
+    _as(state, VIEWER)
+    assert sync(CAM_IP) == 403             # views it only
+    _as(state, STRANGER)
+    assert sync(NEW_IP) == 403             # nobody registered this device

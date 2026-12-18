@@ -158,6 +158,39 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="p3-cameras-view", permission="cameras.view",
         what="list and read the cameras they are granted",
         sources=("live.view", "recordings.view", "alerts.view", "cameras.manage")),
+    # Alarm policy: ring modes, call/SMS/webhook actions and test alarms were
+    # superuser-only. alerts.manage already let API tokens acknowledge, so
+    # nothing is taken: the notice names who now sets the policy.
+    EnforcementMigration(
+        id="alerts-manage-policy", permission="alerts.manage",
+        what="change alarm actions (call, SMS, webhook) and how the site rings, "
+             "and fire test alarms", announce=True),
+    # Customer Keys (BYOK): byok.manage showed the page and gated nothing on
+    # the server. It now sets the media server's TLS private key, which was
+    # superuser-only, so it is taken from every role but admin (with a
+    # one-click restore) rather than reaching roles that carried it idle.
+    EnforcementMigration(
+        id="byok-manage-keys", permission="byok.manage",
+        what="set the media server's TLS certificate and private key (Customer Keys)",
+        strip=True),
+    # Camera discovery: onvif.discover let a user probe a device nobody had
+    # registered; the subnet sweep, its plan and the host agent's probe were
+    # superuser-only. Operator holds it with cameras.manage, so nothing is
+    # taken: the notice names who now scans, each one-click undoable.
+    EnforcementMigration(
+        id="onvif-discover-scan", permission="onvif.discover",
+        what="scan the network for cameras in the Add Camera dialog", announce=True),
+    # One hidden superuser (single-superuser plan, S4): full_access used to
+    # give every permission but no superuser-only page, and no user
+    # administration while delegation was off. It now makes its holders
+    # administrators: every superuser-only page but the mail settings, and
+    # every user but themselves and the system administrator. Roles holding
+    # it are named, each one-click undoable.
+    EnforcementMigration(
+        id="full-access-admins", permission="full_access",
+        what="administer the site: every settings page but mail, and every "
+             "other user, whether delegated administration is on or not",
+        announce=True),
 )
 
 
@@ -371,9 +404,33 @@ def listing(db: Session) -> list[dict]:
     it was stored)."""
     store = _load(db)
     whats = {m.id: m.what for m in MIGRATIONS}
-    rows = [{"id": mid, **entry, "what": entry.get("what") or whats.get(mid)}
+    builtin = _builtin_role_ids(db)
+    rows = [{"id": mid, **entry, "what": entry.get("what") or whats.get(mid),
+             "changes": [{**c, "built_in": True} if _on_builtin_role(c, builtin) else c
+                         for c in (entry.get("changes") or [])]}
             for mid, entry in store.items() if isinstance(entry, dict)]
     return sorted(rows, key=lambda r: str(r.get("ran_at") or ""), reverse=True)
+
+
+_ROLE_KINDS = (ROLE_GRANT, ROLE_HOLDS, ROLE_STRIP)
+
+
+def _builtin_role_ids(db: Session) -> set[int]:
+    from models import Role
+
+    return {rid for (rid,) in db.query(Role.id).filter(Role.key.isnot(None)).all()}
+
+
+def _on_builtin_role(change: dict, builtin: set[int]) -> bool:
+    """A change to a built-in role, which is not undone: nobody changes a
+    built-in role (core.roles). Its holders were moved to a copy of it
+    when the roles were locked (services.builtin_roles_lock) if it had
+    been changed from its defaults."""
+    return change.get("kind") in _ROLE_KINDS and change.get("role_id") in builtin
+
+
+class BuiltInRole(ValueError):
+    pass
 
 
 class NotFound(LookupError):
@@ -419,7 +476,9 @@ def revert(db: Session, migration_id: str, n: int | None = None, *,
            actor_id: int | None = None) -> list[dict]:
     """Undo change ``n`` of a migration, or every change not yet undone.
     Returns the changes undone (a change that an administrator has since
-    altered is left alone and marked as such). Raises :class:`NotFound`."""
+    altered is left alone and marked as such). A change to a built-in role
+    is never undone: undoing all of them passes it over, undoing it alone
+    raises :class:`BuiltInRole`. Raises :class:`NotFound`."""
     from models import Permission
 
     store = _load(db)
@@ -430,6 +489,10 @@ def revert(db: Session, migration_id: str, n: int | None = None, *,
     picked = [c for c in changes if not c.get("reverted_at") and (n is None or c.get("n") == n)]
     if n is not None and not any(c.get("n") == n for c in changes):
         raise NotFound(f"{migration_id}#{n}")
+    builtin = _builtin_role_ids(db)
+    if n is not None and any(_on_builtin_role(c, builtin) for c in picked):
+        raise BuiltInRole(f"{migration_id}#{n}")
+    picked = [c for c in picked if not _on_builtin_role(c, builtin)]
     target = db.query(Permission).filter(Permission.name == entry.get("permission")).first()
     undone: list[dict] = []
     for change in picked:
