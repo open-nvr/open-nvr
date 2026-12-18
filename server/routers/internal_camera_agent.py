@@ -1228,29 +1228,31 @@ def _mint_mediamtx_jwt(camera_path: str = "~.*",
 _PLATFORM_TOKEN_REUSE_S = 30 * 60
 
 
-def _platform_token_once(_cache: dict = {}) -> str | None:
+_platform_token_cache = ShortLivedTokenCache(reuse_s=_PLATFORM_TOKEN_REUSE_S)
+_platform_token_minter: list = [None]
+
+
+def _platform_token_once() -> str | None:
     """The shared wildcard read token for platform callers, minted at most
     every _PLATFORM_TOKEN_REUSE_S instead of on every roster request.
 
     Two pollers at 30 s each made this endpoint sign an RSA token 240 times
     an hour on the Ventuno Q (2026-11-09) and log every one of them — pure
     cost: every token was identical in scope and nothing ever used two at
-    once. A None from the minter (keys not configured) is never cached, so
-    the bare-URL fallback stays live. Keyed on the minter function itself so
-    a test that swaps ``_mint_mediamtx_jwt`` starts from an empty cache."""
-    import time as _time
+    once. A None from the minter (keys not configured) is never reused, so
+    the bare-URL fallback stays live. A change of minter function empties
+    the cache, so a test that swaps ``_mint_mediamtx_jwt`` starts afresh.
 
+    The reuse is timed on both clocks (ShortLivedTokenCache, issue #1023).
+    Timed on the monotonic clock alone, a host that slept — Docker Desktop
+    on a laptop: monotonic time stops, the wall clock steps forward on wake
+    — kept handing the pipeline a token whose ``exp`` had passed, and every
+    read of the camera got 401 from MediaMTX until the window ran out."""
     minter = _mint_mediamtx_jwt
-    now = _time.monotonic()
-    if (_cache.get("token") and _cache.get("minter") is minter
-            and now < _cache.get("until", 0.0)):
-        return _cache["token"]
-    token = minter()
-    if token:
-        _cache.update(token=token, minter=minter, until=now + _PLATFORM_TOKEN_REUSE_S)
-    else:
-        _cache.clear()
-    return token
+    if _platform_token_minter[0] is not minter:
+        _platform_token_cache.clear()
+        _platform_token_minter[0] = minter
+    return _platform_token_cache.get(minter)
 
 
 @router.get("/cameras")
