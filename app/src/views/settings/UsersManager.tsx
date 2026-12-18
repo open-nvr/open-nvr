@@ -681,7 +681,12 @@ export function UsersManager() {
                     {act(!u.is_superuser, <Camera size={16} />, t('userCams.open').replace('…', ''), () => { setCamsUser(u); setError(null) }, { testId: `user-cams-${u.id}`, title: t('userCams.openHelp') })}
                     {act(!u.is_superuser, <CalendarClock size={16} />, t('accessExpiry.open'), () => { setExpiryUser(u); setError(null) }, { testId: `user-expiry-${u.id}`, title: t('accessExpiry.openHelp') })}
                     {act(canTouch(u) && me?.id !== u.id && !!u.mfa_enabled && !isSsoOnly(u), <KeyRound size={16} />, t('admin.twoFactor'), () => { setMfaUser(u); setError(null) }, { title: t('admin.twoFactorHelp') })}
-                    <span className="mx-1 h-5 w-px bg-[var(--border)]" aria-hidden />
+                    {/* The divider sets the delete/restore buttons apart; with none of them
+                        in the row (your own row, the owner's) it keeps its place but not its line. */}
+                    <span
+                      className={`mx-1 h-5 w-px ${(isActiveView ? canTouch(u) && me?.id !== u.id : canTouch(u) || (isAdmin && me?.id !== u.id && !u.is_superuser)) ? 'bg-[var(--border)]' : ''}`}
+                      aria-hidden
+                    />
                     {isActiveView
                       ? act(canTouch(u) && me?.id !== u.id, <Trash2 size={16} />, t('admin.delete'), () => { setConfirmAction({ kind: 'delete', user: u }); setMfaCode(''); setError(null) }, { tone: 'danger' })
                       : act(canTouch(u), <UserCheck size={16} />, t('admin.activateUser'), () => { setConfirmAction({ kind: 'activate', user: u }); setMfaCode(''); setError(null) }, { tone: 'ok' })}
