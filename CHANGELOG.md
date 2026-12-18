@@ -64,6 +64,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A role is Administrator or Custom.** Everything (`full_access`) is no
+  longer a checkbox among the permissions: the Permissions page asks first
+  what kind of role it is. Administrator gives everything, including
+  permissions added by later updates, and makes the role's people
+  administrators; the list below is then shown all allowed and read-only,
+  without the Show filter or Select all, which meant nothing for such a
+  role. Custom gives only what is ticked. Saving a role newly made
+  Administrator asks first and says how many people it applies to. The
+  Roles list reads "Administrator (everything)" for such roles. What the
+  server stores is unchanged.
+
 - **Choosing permissions is quicker and reads the same everywhere.** On
   Access Control → Permissions each group heading has a box that ticks or
   clears the whole group, and **Select all** / **Clear all** ticks every
