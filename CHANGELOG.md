@@ -64,6 +64,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Choosing permissions is quicker and reads the same everywhere.** On
+  Access Control → Permissions each group heading has a box that ticks or
+  clears the whole group, and **Select all** / **Clear all** ticks every
+  permission shown, except Everything (full_access), which stays its own
+  choice. "Held only" is replaced by **Show: All · Allowed · Not
+  allowed**. A person's permissions dialog now lists permissions under
+  the same group headings, with their readable names, the same search box
+  and the same Show filter (plus "Set for this person").
+
 - **Built-in roles can no longer be changed.** admin, operator and viewer
   are the same on every site: renaming one, changing its description or
   its permissions is refused (the API answers 403), as deleting one already

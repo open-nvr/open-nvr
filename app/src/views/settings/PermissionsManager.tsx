@@ -17,7 +17,7 @@
  */
 
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
@@ -26,6 +26,8 @@ import { useSnackbar } from '../../components/Snackbar'
 import { SearchBox } from '../../components/ui/SearchBox'
 import { EnforcementChanges } from './EnforcementChanges'
 import { isShownPermission } from '../../lib/hiddenFeatures'
+import { groupPermissions, WILDCARD } from '../../lib/permissionGroups'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 
 // key: set for the built-in roles (admin, operator, viewer), which cannot be changed.
 type Role = { id: number; name: string; description?: string; key?: string | null }
@@ -36,25 +38,17 @@ type Permission = {
   group?: string; label?: string; kind?: string; builtin?: boolean
 }
 
-// Groups in the order the catalogue lists them; anything else follows, and
-// rows OpenNVR does not use come last.
-const GROUP_ORDER = ['Admin', 'Users', 'Roles', 'Audit', 'Cameras', 'Live', 'Recordings', 'Alerts',
-  'Settings', 'Network', 'AI', 'Apps', 'Workflows', 'Integrations', 'Cloud', 'System']
-const WILDCARD = 'full_access'
 
-function groupPermissions(list: Permission[]): [string, Permission[]][] {
-  const groups = new Map<string, Permission[]>()
-  for (const p of list) {
-    const g = p.builtin === false ? 'Custom' : (p.group || 'Custom')
-    if (!groups.has(g)) groups.set(g, [])
-    groups.get(g)!.push(p)
-  }
-  const rank = (g: string) => {
-    if (g === 'Custom') return GROUP_ORDER.length + 1
-    const i = GROUP_ORDER.indexOf(g)
-    return i === -1 ? GROUP_ORDER.length : i
-  }
-  return [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+// A checkbox that can also show "some of them" (a group partly given).
+function GroupCheckbox({ checked, mixed, onChange, label, testId }: {
+  checked: boolean; mixed: boolean; onChange: (on: boolean) => void; label: string; testId?: string
+}) {
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (ref.current) ref.current.indeterminate = mixed }, [mixed])
+  return (
+    <input ref={ref} type="checkbox" className="accent-[var(--accent)] mr-1.5 align-middle" checked={checked}
+      onChange={(e) => onChange(e.target.checked)} aria-label={label} title={label} data-testid={testId} />
+  )
 }
 
 export function PermissionsManager() {
@@ -90,16 +84,17 @@ export function PermissionsManager() {
   // Search narrows the catalogue to the rows that match by label, name,
   // description or group; "held only" shows what the role has now.
   const [query, setQuery] = useState('')
-  const [heldOnly, setHeldOnly] = useState(false)
+  // Which rows to show: every permission, only those the role is given, or only the others.
+  const [show, setShow] = useState<'all' | 'given' | 'not'>('all')
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
     return grouped
       .map(([group, perms]) => [group, perms.filter((p) =>
-        (!heldOnly || assignedIds.includes(p.id))
+        (show === 'all' || (show === 'given') === assignedIds.includes(p.id))
         && (!q || [p.label, p.name, p.description, group].some((v) => (v ?? '').toLowerCase().includes(q))),
       )] as [string, Permission[]])
       .filter(([, perms]) => perms.length > 0)
-  }, [grouped, query, heldOnly, assignedIds])
+  }, [grouped, query, show, assignedIds])
   const visibleCount = visible.reduce((n, [, perms]) => n + perms.length, 0)
   // Out of the permissions this page offers (hidden features left out).
   const shownTotal = grouped.reduce((n, [, perms]) => n + perms.length, 0)
@@ -152,6 +147,10 @@ export function PermissionsManager() {
     })()
   }, [canAdmin, selectedRoleId, reloads])
 
+  const setMany = (ids: number[], on: boolean) => {
+    setAssignedIds((prev) => on ? [...new Set([...prev, ...ids])] : prev.filter((id) => !ids.includes(id)))
+  }
+
   const toggle = (pid: number) => {
     setAssignedIds((prev) => prev.includes(pid) ? prev.filter(id => id !== pid) : [...prev, pid])
   }
@@ -189,11 +188,26 @@ export function PermissionsManager() {
         </label>
         <SearchBox className="flex-1 sm:max-w-xs" value={query} onChange={setQuery}
           placeholder={t('admin.perm.search')} testId="permission-search" />
-        <label className="flex items-center gap-1.5 text-sm text-[var(--text-dim)]">
-          <input type="checkbox" className="accent-[var(--accent)]" checked={heldOnly} onChange={(e) => setHeldOnly(e.target.checked)} />
-          {t('admin.perm.heldOnly')}
-        </label>
+        <SegmentedControl<'all' | 'given' | 'not'> label={t('admin.perm.show')} showLabel value={show} onChange={setShow}
+          options={[
+            { value: 'all', label: t('admin.perm.show.all') },
+            { value: 'given', label: t('admin.perm.show.given') },
+            { value: 'not', label: t('admin.perm.show.not') },
+          ]} />
         <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: visibleCount, total: shownTotal })}</span>
+        {canChange && (() => {
+          // Every permission on the page now, except Everything (full_access),
+          // which makes the role an administrator and is ticked on its own.
+          const pickable = visible.flatMap(([, ps]) => ps).filter((p) => p.name !== WILDCARD)
+          const allOn = pickable.length > 0 && pickable.every((p) => assignedIds.includes(p.id))
+          return (
+            <button type="button" className="h-8 px-3 border border-[var(--border)] bg-[var(--panel-2)] text-sm disabled:opacity-50"
+              disabled={pickable.length === 0} title={t('admin.perm.selectAllHelp')} data-testid="perm-select-all"
+              onClick={() => setMany(pickable.map((p) => p.id), !allOn)}>
+              {allOn ? t('admin.perm.clearAll') : t('admin.perm.selectAll')}
+            </button>
+          )
+        })()}
         {canChange && <button className="ml-auto h-8 px-3 bg-[var(--accent)] text-white text-sm disabled:opacity-50" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
       </div>
 
@@ -219,10 +233,19 @@ export function PermissionsManager() {
         // The count is of the whole group, not of the rows the search left.
         const all = grouped.find(([g]) => g === group)?.[1] ?? perms
         const held = all.filter(p => assignedIds.includes(p.id)).length
+        const groupName = group === 'Custom' ? t('admin.perm.customGroup') : group
+        // The group's box ticks the rows shown, Everything (full_access) left out.
+        const pickable = perms.filter(p => p.name !== WILDCARD)
+        const on = pickable.filter(p => assignedIds.includes(p.id)).length
         return (
           <fieldset key={group} className="border border-[var(--border)] p-2">
             <legend className="px-1 text-sm font-semibold">
-              {group === 'Custom' ? t('admin.perm.customGroup') : group}
+              {canChange && pickable.length > 0 && (
+                <GroupCheckbox checked={on === pickable.length} mixed={on > 0 && on < pickable.length}
+                  onChange={(v) => setMany(pickable.map(p => p.id), v)}
+                  label={t('admin.perm.selectGroup', { group: groupName })} testId={`perm-group-${group}`} />
+              )}
+              {groupName}
               <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{t('admin.perm.heldCount', { held, total: all.length })}</span>
             </legend>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
