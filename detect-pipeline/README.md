@@ -459,6 +459,7 @@ provider together, so they cannot disagree:
 | `accurate` | YOLOX-m 8-bit | YOLOX-tiny |
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
+| `aerial` | YOLO26n trained on drone footage (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -498,8 +499,8 @@ that cannot keep up among many that can does not count as the box. The
 overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
-Detection) have a Detection model field: Accurate, Fast or Classic, or
-empty for the model the system runs. `auto` is not offered per camera,
+Detection) have a Detection model field: Accurate, Fast, Classic or
+Aerial, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -518,6 +519,75 @@ on the next tick, like any other change to its settings.
 - The camera-count lines of `auto` and the overload verdict above are
   about the whole box and do not look at which camera runs which model. A
   step down by `auto` moves only the cameras without a choice of their own.
+
+**The aerial model.** The stock models learned from photos taken at eye
+level. Seen from a drone, a car is a small rectangle from above and they
+find nothing, or call it something else (bushes came out as "broccoli" on a
+survey clip). `aerial` runs a YOLO26n fine-tuned on footage from drones, for
+a camera that looks down: a drone's video feed, or a mast over a car park
+or a harbour. `auto` never chooses it; it is a model for another view, not
+a better one. It is usually a camera's own choice. `DETECT_PROFILE=aerial`
+runs it for the whole box.
+
+| | |
+| --- | --- |
+| File | `aerial-26n-1280.onnx` in the weights volume (`DETECT_WEIGHTS_DIR`), checked against its SHA-256 |
+| Input | 1280 pixels: objects seen from above are small |
+| Floor | 0.35 (best mean F1 on the validation split) |
+| Classes | `person`, `car`, `truck`, `bus`, `motorcycle`, `vehicle`, `boat`, `jetski`, `life_saving`, `buoy` |
+| Validation | mAP50 0.846, mAP50-95 0.579 (1,765 images: 218 UAV-OBB, 1,547 SeaDronesSee) |
+| Training | from the COCO YOLO26n weights, 73 epochs (early stop), 1280 px, seed 0, Ultralytics 8.4.200 |
+
+Per class (mAP50 on validation): boat 0.97, truck 0.99, bus 0.93, car 0.93,
+buoy 0.92, jetski 0.88, vehicle 0.83, person 0.81, motorcycle 0.70,
+life_saving 0.51. How far to trust these:
+
+- UAV-OBB's images are frames of a few videos (roads in India), so its
+  validation frames resemble its training frames. Its numbers are likely
+  higher than on footage the model has never seen.
+- `motorcycle` is UAV-OBB's "bike" class, mostly motorbikes on these roads;
+  `vehicle` is its "other vehicle" (auto-rickshaws and the like); its
+  "taxi" class is counted as `car`.
+- Life-saving gear (rings, vests) is found less than half the time.
+- Not yet timed through this pipeline on a labelled clip, so the catalogue
+  carries no measured numbers for it and the AI page shows none.
+
+The model's own class names travel with the profile
+(`DETECT_ONNX_LABELS`), because the detector otherwise reads every model's
+classes as COCO's 80: with them, class 1 would come out as "bicycle". The
+detector says once in the log when a model's class count does not match the
+names it was given. The tracked classes are still `DETECT_LABELS` (default
+`person,car,truck,bus,motorcycle,bicycle,cat,dog`) or the camera's own
+assignment: add `boat`, `jetski`, `life_saving`, `buoy` there for a camera
+over water.
+
+**Installing it.** The file is a release asset, pinned by tag so one tag
+always carries one graph:
+<https://github.com/open-nvr/ai-adapter/releases/download/aerial-detection-v1.0.0/aerial-26n-1280.onnx>
+(10.3 MB; SHA-256 `a5b3caae…3951f50`, the full value is in `profiles.py`).
+Until it ships in a weights image, copy it into
+the weights volume the detector reads (through the weights service, which
+mounts it writable) and restart the detector:
+
+```bash
+docker compose run --rm --no-deps -v "$PWD":/src --entrypoint sh \
+  yolov8-weights-init -c 'cp /src/aerial-26n-1280.onnx /weights/'
+docker compose restart detect-pipeline
+```
+
+Data (both credited as their licences ask):
+
+- SeaDronesSee object detection v2, CC0 1.0. Varga, Kiefer, Messmer,
+  Zell: *SeaDronesSee: A Maritime Benchmark for Detecting Humans in Open
+  Water*, WACV 2022. 8,930 training and 1,547 validation images; its
+  "swimmer" class is `person` here.
+- UAV-OBB v4, CC BY 4.0 (Mendeley Data, doi:10.17632/6snrjwcpkh.4), annotated
+  on Roboflow Universe ("My First Project", user bobo-48pem). 1,383
+  training, 218 validation and 16 test images at 1920 x 1080; its oriented
+  boxes were turned into the upright box around them.
+
+The weights are a derivative of Ultralytics YOLO26n and so AGPL-3.0, like
+the stock model.
 
 **Chosen in the web interface.** The AI page has a Detection model panel
 with one card per profile. A profile chosen there is stored by core and

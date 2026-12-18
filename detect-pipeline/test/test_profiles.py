@@ -479,14 +479,15 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert by_id[M]["measured"]["people_found_pct"] == 72 and by_id[M]["max_cameras"] == 12
     assert by_id["yolo26n"]["installed"] is False and by_id["yolo26n"]["verified"] is None
     assert d["profiles"]["fast"] == [S]
-    assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n"}
+    assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n",
+                              "aerial": "aerial-26n"}
     other = describe(env, soc="QCS6490")
     assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
     cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
     # the CPU default with no YOLOX-tiny installed ends at the stock model
     assert (cpu["profile"], cpu["implicit"], cpu["selected"]) == ("auto", True, "yolo26n")
     assert cpu["would_run"]["accurate"] == cpu["would_run"]["fast"] == "yolox-tiny"
-    assert [e["id"] for e in cpu["entries"]] == ["yolox-tiny", "yolo26n"]
+    assert [e["id"] for e in cpu["entries"]] == ["yolox-tiny", "yolo26n", "aerial-26n"]
 
 
 def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
@@ -625,3 +626,51 @@ def test_yolox_tiny_carries_its_cpu_numbers_and_is_never_called_faster(tmp_path)
     good = lambda _p: TINY_SHA          # noqa: E731
     assert faster_entry(stock, env, soc="", digest=good) is None
     assert faster_entry(tiny, env, soc="", digest=good) is None
+
+
+# --- aerial: a model of its own, with its own class names -------------------
+
+@pytest.mark.parametrize("hardware", [{}, QC])
+def test_the_aerial_profile_sets_the_whole_detector_and_its_names(hardware):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="aerial"), everything)
+    assert out["DETECT_DETECTOR"] == "onnx"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/aerial-26n-1280.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "1280"
+    assert out["DETECT_CONF"] == "0.35"
+    assert out["DETECT_MODEL_ID"] == "aerial-26n"
+    names = out["DETECT_ONNX_LABELS"].split(",")
+    assert names[:2] == ["person", "car"] and len(names) == 10
+
+
+def test_a_coco_profile_clears_names_left_by_another_model():
+    out = apply_profile({"DETECT_PROFILE": "classic", "DETECT_ONNX_LABELS": "person,car"}, everything)
+    assert out["DETECT_ONNX_LABELS"] == ""
+    assert config_from_env({"DETECT_PROFILE": "classic",
+                            "DETECT_ONNX_LABELS": "person,car"}).onnx_labels == ()
+
+
+def test_the_service_config_carries_the_aerial_names(tmp_path):
+    (tmp_path / "aerial-26n-1280.onnx").write_bytes(b"x")
+    cfg = config_from_env({"DETECT_PROFILE": "aerial", "DETECT_WEIGHTS_DIR": str(tmp_path)})
+    assert cfg.onnx_input == 1280
+    assert cfg.onnx_labels == CATALOGUE["aerial-26n"].labels
+
+
+def test_auto_never_runs_the_aerial_model():
+    for rows in PROFILES.values():
+        assert "aerial-26n" not in rows["auto"]
+
+
+def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
+    from detect_pipeline.profiles import camera_entry
+
+    entry, problem = camera_entry("aerial", {}, everything, soc="")
+    assert problem is None and entry.id == "aerial-26n"
+    entry, problem = camera_entry("aerial", {}, nothing, soc="")
+    assert entry is None and "not installed" in problem
+
+
+def test_only_models_of_their_own_carry_names():
+    for e in CATALOGUE.values():
+        assert bool(e.labels) == (e.id == "aerial-26n"), e.id
+        assert len(set(e.labels)) == len(e.labels)

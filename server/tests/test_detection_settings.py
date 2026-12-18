@@ -161,3 +161,13 @@ def test_a_camera_may_choose_its_own_detection_model(env):  # noqa: F811
     # A value this version does not know, left in the column by another one,
     # reads as no overrides and never reaches the pipeline.
     assert ds.for_pipeline({"profile": "turbo"}) == {}
+
+
+def test_a_camera_that_looks_down_may_choose_the_aerial_model(env):  # noqa: F811
+    """``aerial`` is a camera's own choice only (a drone among fixed cameras),
+    passed to the pipeline like the others."""
+    from services import detection_settings as ds
+
+    r = _put(env, profile="aerial")
+    assert r.status_code == 200 and r.json()["detection"] == {"profile": "aerial"}
+    assert ds.for_pipeline({"profile": "aerial"}) == {"profile": "aerial"}
