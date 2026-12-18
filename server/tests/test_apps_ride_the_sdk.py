@@ -68,6 +68,7 @@ EXCLUDED = frozenset({
     "yolo-pose-weights",
     "package-detection-weights",
     "fastsam-weights",
+    "aerial-detection-weights",
 })
 
 # Gap 8's VISIBILITY debt is retired: the agent now serves /manifest and

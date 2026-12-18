@@ -8,6 +8,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The aerial model installs with one command.** It now ships in its own
+  weights image, `ghcr.io/open-nvr/aerial-detection-weights`, pinned to the
+  release asset and to the checksum the detector checks.
+  `docker compose run --rm aerial-weights-init` copies it into the weights
+  volume. It is not pulled by `up`, because most sites have no camera that
+  looks down.
 - **Aerial detection model for cameras that look down.** A camera's
   Detection model field now offers Aerial: a YOLO26n fine-tuned on drone
   footage (SeaDronesSee, CC0, and UAV-OBB, CC BY 4.0), for a drone's video

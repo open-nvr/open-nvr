@@ -321,6 +321,34 @@ services:
     volumes:
       - opennvr_yolov8_weights:/weights
 
+  # Aerial model for cameras that look down (the detect pipeline's
+  # `aerial` profile, detect-pipeline/README.md → "The aerial model").
+  # Not started by `up`: most sites have no such camera. Install it with
+  #     docker compose run --rm aerial-weights-init
+  #     docker compose restart detect-pipeline
+  # Same list-form entrypoint as yolov8-weights-init above, for the same
+  # reason. A copy already there that differs (an older or a damaged one)
+  # is replaced; the detector checks the checksum either way.
+  aerial-weights-init:
+    image: ${AERIAL_WEIGHTS_IMAGE:-ghcr.io/open-nvr/aerial-detection-weights:v1.0.0}
+    pull_policy: missing
+    profiles: [aerial]
+    logging: *svc-logs
+    restart: "no"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        WEIGHTS=/weights/aerial-26n-1280.onnx
+        if [ -s "$$WEIGHTS" ] && cmp -s /aerial-26n-1280.onnx "$$WEIGHTS"; then
+          echo "aerial-26n-1280.onnx already present at $$WEIGHTS; nothing to do."
+          exit 0
+        fi
+        cp /aerial-26n-1280.onnx "$$WEIGHTS.tmp"
+        mv "$$WEIGHTS.tmp" "$$WEIGHTS"
+        echo "Wrote $$(wc -c < $$WEIGHTS) bytes to $$WEIGHTS. Restart detect-pipeline to load it."
+    volumes:
+      - opennvr_yolov8_weights:/weights
+
   # ──────────────────────────────────────────────────────────────
   # YOLOv8 adapter — object detection (boxes + class labels).
   # The standard stack default. Comment out the entire block if you want
