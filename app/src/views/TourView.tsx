@@ -32,7 +32,7 @@ import { apiService } from '../lib/apiService'
 import { rebaseToCurrentOrigin } from '../lib/streamUrl'
 import { useCameras, type CameraItem, useCameraAudio } from '../lib/queries'
 import { resolveLayout, type LayoutDefinition, type WindowLayoutSettings } from '../lib/liveLayouts'
-import { autoGrid, buildPages, camerasOf, formatDuration, wrapIndex, type TourPage } from '../lib/tourPlan'
+import { autoGrid, buildPages, camerasOf, formatDuration, preloadLeadMs, wrapIndex, type TourPage } from '../lib/tourPlan'
 import type { ActiveAlert } from '../lib/tourAlerts'
 import { DEFAULT_TOUR_SETTINGS, type Tour } from '../services/tourService'
 import { useCameraStatus } from '../hooks/useCameraStatus'
@@ -49,9 +49,6 @@ import { OverlayLayersButton } from '../components/live/OverlayLayersButton'
 
 /** The bar hides after this long without the mouse moving. */
 const BAR_HIDE_MS = 3_000
-/** Fetch the next page's stream tokens this long before it shows; with
- *  "start the next page early", start its players hidden then too. */
-const PREFETCH_LEAD_MS = 5_000
 /** The crossfade's length; .tour-fade-out in index.css runs the same. */
 const FADE_MS = 600
 /** The stream token lives 60 minutes; reuse the info a little under that. */
@@ -173,6 +170,8 @@ export function TourView({ display = false }: { display?: boolean }) {
     const remaining = Math.max(0, page.durationMs - elapsed.current)
     setDeadline(started + remaining)
     const next = pages[wrapIndex(current, 1, pages.length)]
+    // The more cameras the next page has, the earlier it starts.
+    const lead = preloadLeadMs(camerasOf(next.cameraIds).length, page.durationMs)
     const prefetch = window.setTimeout(() => {
       // Early start: the next page's players mount hidden under this one and
       // fetch their own tokens, so the page is playing when it shows.
@@ -180,7 +179,7 @@ export function TourView({ display = false }: { display?: boolean }) {
       for (const cid of camerasOf(next.cameraIds)) {
         qc.prefetchQuery({ queryKey: streamKey(cid), queryFn: () => fetchStream(cid), staleTime: STREAM_STALE_MS })
       }
-    }, Math.max(0, remaining - PREFETCH_LEAD_MS))
+    }, Math.max(0, remaining - lead))
     const advance = window.setTimeout(() => go(1), remaining)
     return () => {
       window.clearTimeout(prefetch)

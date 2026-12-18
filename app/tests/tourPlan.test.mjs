@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { autoGrid, buildPages, cycleSeconds, formatDuration, pageGroups, wrapIndex } from '../src/lib/tourPlan.ts'
+import { autoGrid, buildPages, cycleSeconds, formatDuration, pageGroups, preloadLeadMs, wrapIndex } from '../src/lib/tourPlan.ts'
 
 const grid = (cols, rows) => ({
   name: `${cols}x${rows}`,
@@ -119,4 +119,16 @@ test('consecutive pages under one label are listed as one group', () => {
     { first: 5, count: 1, label: 'South', cameras: 1, layoutMissing: true },
     { first: 6, count: 1, label: 'North', cameras: 1, layoutMissing: false },
   ])
+})
+
+test('the next page starts earlier the more cameras it has, within half the page', () => {
+  // A small page: about today's 5 s.
+  assert.equal(preloadLeadMs(4, 30_000), 5_400)
+  // A 64-tile wall on 30 s pages: 11.4 s, so 64 connections have time.
+  assert.equal(preloadLeadMs(64, 30_000), 11_400)
+  // Capped at half the page: two pages never overlap for longer than that.
+  assert.equal(preloadLeadMs(64, 20_000), 10_000)
+  // Never less than 5 s, however short the page.
+  assert.equal(preloadLeadMs(64, 6_000), 5_000)
+  assert.equal(preloadLeadMs(0, 60_000), 5_000)
 })

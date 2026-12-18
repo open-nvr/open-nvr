@@ -130,6 +130,21 @@ export function wrapIndex(i: number, delta: number, n: number): number {
   return (((i + delta) % n) + n) % n
 }
 
+/** The head start the next page always gets. */
+export const PRELOAD_BASE_MS = 5_000
+/** And this much more for each camera on it: a 64-tile page opens 64
+ *  connections at once, which a remote browser does not finish in 5 s. */
+export const PRELOAD_PER_CAMERA_MS = 100
+
+/** How long before the page turns the next page starts (its stream tokens,
+ *  and with "start the next page early" its hidden players): 5 s plus 0.1 s
+ *  for each of its cameras, at most half of the page on screen, so the two
+ *  pages overlap for no more than half the time. Never under 5 s. */
+export function preloadLeadMs(nextCameras: number, pageMs: number): number {
+  const wanted = PRELOAD_BASE_MS + Math.max(0, nextCameras) * PRELOAD_PER_CAMERA_MS
+  return Math.min(wanted, Math.max(PRELOAD_BASE_MS, pageMs / 2))
+}
+
 /** How long one full cycle of the tour takes, in seconds. */
 export function cycleSeconds(pages: readonly TourPage[]): number {
   return pages.reduce((sum, p) => sum + p.durationMs / 1000, 0)
