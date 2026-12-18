@@ -112,9 +112,11 @@ export function CameraGroupsManager() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-sm" data-testid="camera-groups">
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 basis-64 text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</p>
+        {/* Search on the left and actions on the right, on every list page;
+            the explanation sits between them. */}
         <SearchBox className="w-56 max-sm:w-full" value={search} onChange={(v) => { setSearch(v); pager.reset() }}
           placeholder={t('cameraGroups.searchGroups')} testId="camera-group-list-search" />
+        <p className="min-w-0 flex-1 basis-64 text-xs text-[var(--text-dim)]">{t('cameraGroups.intro')}</p>
         {canEdit && (
           <Button variant="primary" className="shrink-0" onClick={() => setDraft({ name: '', description: '', cameraIds: new Set() })} data-testid="camera-group-add">
             <Plus size={16} /> {t('cameraGroups.add')}

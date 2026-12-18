@@ -289,6 +289,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and "Always on", each with a lock and a tooltip, and its actions are a
   link to My account, where the owner changes its password and two-factor
   sign-in.
+- **Search boxes are on the left on every list screen.** Users, Roles,
+  Camera groups and Configuration → Streaming & Recording had theirs on
+  the right, beside the add button, unlike Cameras, Search, the App
+  Catalog and the other Access Control tabs. The last one also gets the
+  same search box as the rest.
 
 - **Access Control page layout.** Sign-in & security no longer gives the
   window a second scrollbar under the panel's own: two hidden headings
