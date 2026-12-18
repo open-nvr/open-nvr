@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin
 from core.database import get_db
 from core.permissions import RequireAnyPermission, RequirePermission
 from models import User
@@ -77,7 +77,7 @@ def deny(request_id: int, request: Request, body: Decision | None = None,
 
 @router.put("/policy")
 def set_policy(body: Policy, request: Request, db: Session = Depends(get_db),
-               user: User = Depends(get_current_superuser)):
+               user: User = Depends(get_current_admin)):
     """Turn two-person approval on or off for exports and for deletions."""
     from services.audit_service import audit_request
 

@@ -19,13 +19,13 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useTranslation } from '../i18n'
-import { useAuth } from '../auth/AuthContext'
 import { durationFieldError } from '../utils/mediamtxDuration'
 import { Link } from 'react-router-dom'
 import { Check, X, RotateCcw, AlertTriangle, FileText, Settings } from 'lucide-react'
 import { PageHeader } from '../components/ui'
 import { Pagination } from '../components/ui/Pagination'
 import { useClientPager } from '../hooks/useClientPager'
+import { usePermissions } from '../hooks/usePermissions'
 
 type Jsonish = any
 type ConfigSection = 'global' | 'defaults' | 'streams'
@@ -244,8 +244,8 @@ function GlobalForm({ config, onChange, disabled }: { config: any; onChange: (ne
 
 export function Updates() {
   const { t } = useTranslation()
-  const { user } = useAuth()
-  const canAdmin = !!user?.is_superuser
+  const { isAdmin } = usePermissions()
+  const canAdmin = isAdmin
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   

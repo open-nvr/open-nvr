@@ -132,20 +132,25 @@ def test_allow_on_full_access_is_refused(ctx):
 
 
 def test_overrides_on_a_superuser_are_refused(ctx):
-    from services.permission_overrides import OverrideRefusedError
+    """The system administrator's own permissions are locked, to itself too
+    (services.owner); the refusal does not say "superuser"."""
+    from fastapi import HTTPException
 
-    with pytest.raises(OverrideRefusedError, match="superuser"):
+    with pytest.raises(HTTPException) as e:
         _set(ctx, "admin", "live.view", False)
+    assert e.value.status_code == 403 and "system administrator" in e.value.detail
 
 
-def test_only_a_superuser_sets_overrides(ctx):
+def test_administrators_set_overrides_but_never_on_themselves(ctx):
+    """full_access makes an administrator (single-superuser plan, S4)."""
     from services.permission_overrides import OverrideRefusedError
 
+    _set(ctx, "plain", "live.view", True, actor="wilma")       # full_access: allowed
     with pytest.raises(OverrideRefusedError) as e:
-        _set(ctx, "plain", "live.view", True, actor="wilma")   # full_access, not superuser
+        _set(ctx, "wilma", "live.view", False, actor="wilma")  # never on yourself
     assert e.value.status_code == 403
     with pytest.raises(OverrideRefusedError):
-        _set(ctx, "plain", "live.view", True, actor="plain")   # never on yourself either
+        _set(ctx, "plain", "live.view", True, actor="plain")   # nor anyone else
 
 
 def test_unknown_permission_is_refused(ctx):

@@ -5,7 +5,9 @@
 Each route is classified by what its dependencies check:
 
 * ``permission:<name>`` — ``RequirePermission`` (the target for people);
-* ``superuser``          — ``get_current_superuser``;
+* ``admin``              — ``get_current_admin`` (the system administrator or
+  a ``full_access`` holder);
+* ``owner``              — ``get_current_owner`` (the system administrator);
 * ``signed-in``          — any active user, nothing more;
 * ``machine:<dep>``      — a service credential (site key, app key, host
   agent, media server hook, provider);
@@ -70,8 +72,10 @@ def _gate(path: str, deps: set[str]) -> str:
     perms = sorted(d for d in deps if d.startswith("permission:"))
     if perms:
         return " + ".join(perms)
-    if "get_current_superuser" in deps:
-        return "superuser"
+    if "get_current_owner" in deps:
+        return "owner"
+    if "get_current_admin" in deps:
+        return "admin"
     machine = sorted(deps & MACHINE)
     if machine:
         return "machine:" + machine[0]
@@ -149,8 +153,8 @@ def test_no_route_has_an_unknown_gate(report):
 def test_no_new_route_skips_a_permission(report, kind):
     _gates, current, base = report
     new = sorted(set(current[kind]) - set(base[kind]))
-    assert not new, (f"New {kind} route(s): give each a RequirePermission (or a "
-                     f"superuser gate) rather than adding it to {BASELINE.name}: {new}")
+    assert not new, (f"New {kind} route(s): give each a RequirePermission (or an "
+                     f"admin gate) rather than adding it to {BASELINE.name}: {new}")
 
 
 @pytest.mark.parametrize("kind", ["signed-in", "own-check", "public"])

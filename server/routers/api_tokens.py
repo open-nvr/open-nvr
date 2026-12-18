@@ -65,11 +65,21 @@ def _view(row: ApiToken) -> dict:
 
 @router.get("")
 async def list_tokens(db: Session = Depends(get_db), current_user=Depends(_manage)):
-    """The caller's own tokens (a superuser sees every user's), newest first.
-    Card session tokens (short-lived children of a token) are not listed."""
+    """The caller's own tokens (an administrator sees every user's but the
+    system administrator's), newest first. Card session tokens (short-lived
+    children of a token) are not listed."""
+    from services.owner import is_admin
+
     q = db.query(ApiToken).filter(ApiToken.parent_id.is_(None))
-    if not current_user.is_superuser:
+    if not is_admin(current_user):
         q = q.filter(ApiToken.owner_user_id == current_user.id)
+    else:
+        # Another superuser's tokens are theirs alone (services.owner).
+        from models import User
+
+        others = db.query(User.id).filter(User.is_superuser.is_(True),
+                                          User.id != current_user.id)
+        q = q.filter(ApiToken.owner_user_id.notin_(others))
     return {"tokens": [_view(r) for r in q.order_by(ApiToken.id.desc()).all()]}
 
 
@@ -139,10 +149,18 @@ async def revoke_token(
     db: Session = Depends(get_db),
     current_user=Depends(_manage),
 ):
+    from services.owner import is_admin
+
     row = db.query(ApiToken).filter(ApiToken.id == token_id).first()
     if row is None or (row.owner_user_id != current_user.id
-                       and not current_user.is_superuser):
+                       and not is_admin(current_user)):
         raise HTTPException(status_code=404, detail="Token not found")
+    if row.owner_user_id != current_user.id:
+        from models import User
+
+        tok_owner = db.get(User, row.owner_user_id)
+        if tok_owner is not None and tok_owner.is_superuser:
+            raise HTTPException(status_code=404, detail="Token not found")
     if row.revoked_at is None:
         row.revoked_at = datetime.now(UTC)
         # Its card sessions go with it.

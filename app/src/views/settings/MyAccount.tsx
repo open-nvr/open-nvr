@@ -81,6 +81,9 @@ export function MyAccount() {
   if (!me) return <div className="text-sm text-[var(--text-dim)]">{t('common.loading')}</div>
 
   const sso = me.auth_provider === 'oidc'
+  // The system administrator changes only its password and two-factor
+  // sign-in: its e-mail (the recovery address) and names are locked.
+  const locked = !!me.is_superuser
   const emailChanged = email.trim().toLowerCase() !== (me.email || '').toLowerCase()
   const namesChanged = firstName !== (me.first_name || '') || lastName !== (me.last_name || '')
   const credentialChange = emailChanged || !!newPassword
@@ -133,11 +136,11 @@ export function MyAccount() {
         </div>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-[var(--text-dim)]">{t('account.firstName')}</span>
-          <input className={input} value={firstName} maxLength={50} onChange={(e) => setFirstName(e.target.value)} />
+          <input className={input} value={firstName} maxLength={50} readOnly={locked} disabled={locked} onChange={(e) => setFirstName(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-[var(--text-dim)]">{t('account.lastName')}</span>
-          <input className={input} value={lastName} maxLength={50} onChange={(e) => setLastName(e.target.value)} />
+          <input className={input} value={lastName} maxLength={50} readOnly={locked} disabled={locked} onChange={(e) => setLastName(e.target.value)} />
         </label>
       </div>
 
@@ -151,8 +154,11 @@ export function MyAccount() {
           <legend className="px-1 font-semibold">{t('account.signIn')}</legend>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-[var(--text-dim)]">{t('account.email')}</span>
-            <input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            <input className={input} type="email" value={email} readOnly={locked} disabled={locked} onChange={(e) => setEmail(e.target.value)} required />
           </label>
+          {locked && (
+            <div className="text-xs text-[var(--text-dim)]" data-testid="my-account-owner-locked">{t('account.ownerLocked')}</div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
               <span className="text-xs text-[var(--text-dim)]">{t('account.newPassword')}</span>

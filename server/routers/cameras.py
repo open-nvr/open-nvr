@@ -42,7 +42,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user, get_current_admin
 from core.client_ip import get_client_ip
 from urllib.parse import urlparse
 
@@ -73,9 +73,11 @@ from schemas import (
     DeletedCameraList,
     TransportSecurityUpdate,
 )
+from services import owner
 from services.audit_service import audit_request, write_audit_log
 from services.camera_identity import path_name_for_camera, read_marker
 from services.camera_service import CameraService, camera_location_filter, camera_search_filter
+from services.owner import actor_label as _actor_label
 from services.camera_status_service import get_camera_status_service
 from services.mediamtx_admin_service import MediaMtxAdminService
 from services.recording_watchdog import (
@@ -317,6 +319,18 @@ require_ptz_control = RequirePermission("ptz.control")
 # A camera's live picture (stream URLs, current still) needs live.view AND
 # the camera grant (#1155).
 require_live_view = RequirePermission("live.view")
+
+
+def _shown(db: Session, viewer, cameras) -> list[CameraResponse]:
+    """``cameras`` as ``viewer`` may see them: the system administrator's id
+    never shows as who added a camera (services.owner.PUBLIC_ID)."""
+    hidden = owner.hidden_ids(db, viewer)
+    out = []
+    for cam in cameras:
+        resp = CameraResponse.model_validate(cam)
+        resp.owner_id = owner.public_id(cam.owner_id, hidden)
+        out.append(resp)
+    return out
 
 
 def _camera_at(db: Session, user, camera_id: int, tier: str) -> Camera:
@@ -960,10 +974,12 @@ def get_cameras(
         return None
 
     # Populate extra fields for response
+    hidden = owner.hidden_ids(db, current_user)
     results = []
     for c in cameras:
         # Create response object from ORM model
         c_resp = CameraResponse.model_validate(c)
+        c_resp.owner_id = owner.public_id(c.owner_id, hidden)
 
         # Set computed fields
         c_resp.mediamtx_provisioned = c.status == "provisioned"
@@ -1061,7 +1077,7 @@ def get_cameras_by_ip(
             ip_address=request.client.host if request and request.client else None,
         )
 
-    return cameras
+    return _shown(db, current_user, cameras)
 
 
 # ── Import and export (the Cameras page's spreadsheet round trip) ──────
@@ -1346,6 +1362,7 @@ def get_deleted_cameras(
         if scope is not None:
             query = query.filter(Camera.id.in_(scope or {-1}))
     cameras = query.order_by(Camera.deleted_at.desc()).all()
+    hidden = owner.hidden_ids(db, current_user)
 
     items = [
         DeletedCameraInfo(
@@ -1353,7 +1370,7 @@ def get_deleted_cameras(
             name=c.name,
             ip_address=c.ip_address,
             location=c.location,
-            owner_id=c.owner_id,
+            owner_id=owner.public_id(c.owner_id, hidden),
             deleted_at=c.deleted_at,
             path=path_name_for_camera(c),
         )
@@ -1422,7 +1439,7 @@ def get_camera(
         extra_data={"camera_name": camera.name, "camera_ip": camera.ip_address},
         ip_address=request.client.host if request and request.client else None,
     )
-    return camera
+    return _shown(db, current_user, [camera])[0]
 
 
 #: Fields that describe where an IP camera is. A webcam has none of them.
@@ -2024,6 +2041,7 @@ async def update_camera(
         # two fields describe THIS request, not the camera row.
         return CameraResponse.model_validate(camera).model_copy(
             update={
+                "owner_id": owner.public_id(camera.owner_id, owner.hidden_ids(db, current_user)),
                 "mediamtx_provisioned": camera.status == "provisioned",
                 "stream_action": stream_action,
                 "stream_warning": stream_warning,
@@ -2166,13 +2184,14 @@ async def hard_delete_camera(
     camera_id: int,
     payload: CameraHardDeleteRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_superuser),
+    current_user: User = Depends(get_current_admin),
     request: Request = None,
     mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
     """Permanently delete a binned camera: its DB rows and its recordings.
 
-    Superuser only, and deliberately hard to trigger by accident:
+    Administrators only, on cameras they manage (full access adds no
+    cameras, D5), and deliberately hard to trigger by accident:
     - the camera must already be in the bin (soft-deleted) — 409 otherwise;
     - the caller's current TOTP code must be in the X-MFA-Code header;
     - the body must carry the exact phrase
@@ -2184,6 +2203,12 @@ async def hard_delete_camera(
     """
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    from services.camera_scope import can_manage_camera
+
+    if not can_manage_camera(db, current_user, camera.id):
+        # The bin lists only an administrator's own cameras: a camera it
+        # cannot see is "not found" here too.
         raise HTTPException(status_code=404, detail="Camera not found")
     if camera.deleted_at is None:
         raise HTTPException(
@@ -2377,7 +2402,10 @@ def list_camera_permissions(
     rows = (
         db.query(CameraPermission, User.username)
         .join(User, User.id == CameraPermission.user_id)
-        .filter(CameraPermission.camera_id == camera.id)
+        .filter(CameraPermission.camera_id == camera.id,
+                # The system administrator reaches every camera without a
+                # grant and is nobody else's to see (services.owner).
+                User.is_superuser.isnot(True))
         .order_by(User.username.asc())
         .all()
     )
@@ -2763,7 +2791,7 @@ async def set_camera_recording(
         raise HTTPException(status_code=403, detail="Needs recordings.pause or cameras.manage")
 
     ctx = current_ctx()
-    actor = (ctx.actor if ctx is not None and ctx.actor else None) or f"user:{current_user.username}"
+    actor = (ctx.actor if ctx is not None and ctx.actor else None) or _actor_label(current_user)
     try:
         if payload.enabled:
             await recording_pause.resume(db, camera.id, actor=actor, reason=payload.reason)

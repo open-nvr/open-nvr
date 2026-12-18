@@ -139,7 +139,7 @@ def env(monkeypatch):
             sess.close()
 
     app.dependency_overrides[get_db] = _db
-    app.dependency_overrides[auth_mod.get_current_superuser] = lambda: admin
+    app.dependency_overrides[auth_mod.get_current_admin] = lambda: admin
     # Permission-gated routes (RBAC P3) read the active user.
     app.dependency_overrides[auth_mod.get_current_active_user] = lambda: admin
     with TestClient(app) as tc:
@@ -1047,7 +1047,7 @@ def test_new_sdk_apps_get_a_call_token_and_never_the_site_key(env, monkeypatch):
     _enable_actions(SessionLocal, entitlement="license_key")
     seen = _proxy_capture(monkeypatch)
     tc.app.dependency_overrides[auth_mod.get_current_active_user] = \
-        tc.app.dependency_overrides[auth_mod.get_current_superuser]
+        tc.app.dependency_overrides[auth_mod.get_current_admin]
 
     assert tc.post("/apps/loitering-detection/actions/reset", json={}).status_code == 200
     assert "X-Internal-Api-Key" not in seen["reset"]
@@ -1082,7 +1082,7 @@ def test_old_sdk_apps_still_receive_the_site_key(env, monkeypatch):
     _enable_actions(SessionLocal)
     seen = _proxy_capture(monkeypatch)
     tc.app.dependency_overrides[auth_mod.get_current_active_user] = \
-        tc.app.dependency_overrides[auth_mod.get_current_superuser]
+        tc.app.dependency_overrides[auth_mod.get_current_admin]
     assert tc.post("/apps/loitering-detection/actions/reset", json={}).status_code == 200
     assert seen["reset"].get("X-Internal-Api-Key") == SITE_KEY
     assert "X-OpenNVR-Call" in seen["reset"]
@@ -1149,7 +1149,7 @@ def test_bus_users_file_renders_every_keyed_app_with_scoped_permissions(env, mon
 
     # Revoke drops the user from the file; rotate replaces the hash.
     tc.app.dependency_overrides[auth_mod.get_current_active_user] = \
-        tc.app.dependency_overrides[auth_mod.get_current_superuser]
+        tc.app.dependency_overrides[auth_mod.get_current_admin]
     assert tc.delete("/apps/loitering-detection/key").status_code == 200
     assert 'user: "loitering-detection"' not in target.read_text()
     new_key = tc.post("/apps/license-plate-recognition/key/rotate").json()["api_key"]
@@ -1258,7 +1258,7 @@ def test_narrowing_needs_no_approval_and_approving_needs_a_superuser(env, monkey
     def _no():
         raise HTTPException(status_code=403, detail="Not enough permissions")
 
-    tc.app.dependency_overrides[auth_mod.get_current_superuser] = _no
+    tc.app.dependency_overrides[auth_mod.get_current_admin] = _no
     assert tc.post("/apps/loitering-detection/scopes/approve").status_code == 403
 
 

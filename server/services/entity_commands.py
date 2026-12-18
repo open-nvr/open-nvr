@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from models import Camera
 from services import entity_descriptors as ed
+from services.owner import actor_label as _actor_label
 
 #: Direction → (pan, tilt, zoom) velocity for a short PTZ nudge.
 _PTZ_VECTORS = {"up": (0, 0.5, 0), "down": (0, -0.5, 0), "left": (-0.5, 0, 0),
@@ -71,7 +72,7 @@ def _actor(principal) -> str:
     from core.request_context import current as current_ctx
 
     ctx = current_ctx()
-    return (ctx.actor if ctx is not None and ctx.actor else None) or f"user:{principal.username}"
+    return (ctx.actor if ctx is not None and ctx.actor else None) or _actor_label(principal)
 
 
 async def _core_control(db: Session, principal, desc: ed.Descriptor,

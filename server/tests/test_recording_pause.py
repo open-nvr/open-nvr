@@ -89,7 +89,7 @@ def test_pause_is_durable_listed_and_audited_then_resumes(env, mtx):  # noqa: F8
     _allow(env)
     r = _pause(env, env.jwt("admin"), reason="someone home", resume_after_s=3600)
     assert r.status_code == 200, r.text
-    assert r.json()["paused"]["by"] == "user:admin"
+    assert r.json()["paused"]["by"] == "user:System administrator"  # admin is the superuser
     paused, cfg = _state(env)
     assert set(paused) == {"1"} and paused["1"]["reason"] == "someone home"
     assert paused["1"]["resume_at"] is not None
@@ -262,7 +262,7 @@ def test_the_camera_list_says_who_paused_a_camera_and_until_when(env, mtx):  # n
     cams = env.client.get("/api/v1/cameras/", headers=env.jwt("admin")).json()["cameras"]
     by_id = {c["id"]: c for c in cams}
     pause = by_id[1]["recording_pause"]
-    assert pause["by"] == "user:admin" and pause["reason"] == "cleaning crew"
+    assert pause["by"] == "user:System administrator" and pause["reason"] == "cleaning crew"
     assert pause["resume_at"] is not None
     assert by_id[1]["recording_state"] == "off"
     assert all(c["recording_pause"] is None for c in cams if c["id"] != 1)

@@ -41,6 +41,7 @@ from core.pagination import resolve_total
 from core.database import get_db, release
 from models import TimelineEvent, User
 from services.camera_scope import visible_camera_ids
+from services.owner import actor_label as _actor_label
 
 router = APIRouter(tags=["timeline"])
 #: Visits, plate reads and their photos are recorded history: the role's
@@ -266,7 +267,7 @@ async def create_manual_event(
     ended = started + timedelta(seconds=payload.duration_s) if payload.duration_s else None
 
     ctx = current_ctx()
-    actor = (ctx.actor if ctx is not None and ctx.actor else None) or f"user:{current_user.username}"
+    actor = (ctx.actor if ctx is not None and ctx.actor else None) or _actor_label(current_user)
     row = record_manual_event(
         db, camera_id=payload.camera_id, label=payload.label, started_at=started,
         ended_at=ended, note=payload.note, actor=actor,

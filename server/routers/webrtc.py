@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user
 from core.config import settings
 from core.database import get_db
 from core.permissions import RequirePermission

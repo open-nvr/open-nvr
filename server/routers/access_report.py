@@ -108,8 +108,11 @@ def _audit_export(db: Session, request: Request, actor: User, entity: str, entit
 @router.get("/subjects")
 def subjects(db: Session = Depends(get_db), _actor: User = Depends(_AUDIT)):
     """The users and cameras a report can be about, for the pickers (the
-    report does not ask for users.view or a grant on every camera)."""
-    users = db.query(User).order_by(User.username).all()
+    report does not ask for users.view or a grant on every camera). The
+    system administrator is no subject for anyone else (services.owner)."""
+    from services import owner
+
+    users = owner.visible_users(db.query(User), _actor).order_by(User.username).all()
     cameras = db.query(Camera).filter(Camera.deleted_at.is_(None)).order_by(Camera.name).all()
     return {
         "users": [{"id": u.id, "username": u.username, "is_active": bool(u.is_active)}
@@ -134,10 +137,19 @@ def camera_report(
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if camera is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Camera not found")
+    from services import owner
+
+    hidden = owner.hidden_ids(db, actor)
     people = []
     for user in db.query(User).filter(User.is_active.is_(True)).order_by(User.username).all():
         rights = _camera_rights(db, user, camera)
         if not include_none and not any(r["allowed"] for r in rights.values()):
+            continue
+        if user.id in hidden:
+            # The report stays complete, the account stays anonymous: the
+            # system administrator reaches every camera, under no name.
+            people.append({"user_id": None, "username": owner.DISPLAY_NAME,
+                           "is_superuser": True, "roles": [], "rights": rights})
             continue
         people.append({"user_id": user.id, "username": user.username,
                        "is_superuser": bool(user.is_superuser), "roles": _roles(user),
@@ -173,6 +185,9 @@ def user_report(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    from services import owner
+
+    owner.guard_target(actor, user, self_ok=True)
     names = [p.name for p in CATALOGUE]
     names += sorted({p.name for p in db.query(Permission).all()} - set(names))
     permissions = []

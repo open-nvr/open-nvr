@@ -64,7 +64,11 @@ export function AccessControl() {
         ))}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-auto thin-scroll p-3 bg-[var(--panel)]">
+      {/* relative: the panel is the box anything positioned inside it is placed
+          in (such as a screen-reader-only legend), so nothing can reach past it
+          and give the window a second scrollbar. Side padding only for focus
+          rings: the content lines up with the title and the tab bar. */}
+      <div className="relative flex-1 min-h-0 overflow-auto thin-scroll px-0.5 py-3 bg-[var(--panel)]">
         {active === 'users' ? (
           <UsersManager />
         ) : active === 'roles' ? (

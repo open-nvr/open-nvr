@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser, get_current_user, principal_for_bearer
+from core.auth import get_current_admin, get_current_user, principal_for_bearer
 from core.config import settings
 from core.database import get_db
 from core.logging_config import recording_logger
@@ -653,7 +653,7 @@ async def update_retention(
 async def start_recording(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Start recording for a camera via MediaMTX. (Route disabled — see above.)"""
     try:
@@ -674,7 +674,7 @@ async def start_recording(
 async def stop_recording(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Stop recording for a camera via MediaMTX. (Route disabled — see above.)"""
     try:

@@ -43,6 +43,7 @@ from core.auth import (
 from core.config import settings
 from core.database import get_db
 from core.logging_config import auth_logger
+from core.permission_rule import roles_of
 from models import PasswordPolicy, User
 from schemas import (
     FirstTimeSetupCheckResponse,
@@ -142,9 +143,13 @@ async def first_time_setup(
     # failing with "token missing or invalid" until a restart (issue #632).
     try:
         # Find user that needs setup
+        # Only the superuser waiting for setup: any other account without
+        # a password (an imported or SSO-made one) is not first-time setup's
+        # to claim, and claiming it would not make a superuser anyway.
         user = (
             db.query(User)
-            .filter(User.username == payload.username, User.password_set == False)
+            .filter(User.username == payload.username, User.password_set == False,  # noqa: E712
+                    User.is_superuser.is_(True))
             .first()
         )
 
@@ -642,6 +647,9 @@ async def login_for_access_token(
             "method": "form",
             "token_expires_minutes": settings.access_token_expire_minutes,
             "user_role": user.role.name if user.role else None,
+            # Every role, not only the main one (#1334): together they are
+            # what the user may do.
+            "user_roles": sorted({r.name for r in roles_of(user)}),
         },
         ip_address=request.client.host if request and request.client else None,
         user_agent=request.headers.get("user-agent") if request else None,

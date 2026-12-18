@@ -20,12 +20,12 @@ import { useEffect, useState } from 'react'
 import { LockKeyhole } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { useSnackbar } from '../../components/Snackbar'
 import { useTranslation } from '../../i18n'
 import { Field, FormSection, Input, Select } from '../../components/ui/form'
 import { Switch } from '../../components/ui/Switch'
 import { SettingsFooter, SettingsPanel, SwitchRow } from './SettingsPanel'
+import { usePermissions } from '../../hooks/usePermissions'
 
 type Policy = {
   min_length: number
@@ -82,12 +82,12 @@ function NumberField({ label, hint, value, min, max, unit, disabled, onChange }:
  */
 export function PasswordPolicySection() {
   const { t } = useTranslation()
-  const { user: me } = useAuth()
+  const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [saved, setSaved] = useState<Policy | null>(null)
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [busy, setBusy] = useState(false)
-  const isSuper = !!me?.is_superuser
+  const isSuper = isAdmin
 
   useEffect(() => {
     if (!isSuper) return

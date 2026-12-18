@@ -353,12 +353,12 @@ SCAN = {"scanned_at": 0.0, "devices": [
 
 @pytest.fixture
 def discover_app(env):
-    import core.auth as auth
     from routers import onvif as onvif_router
 
     app = FastAPI()
     app.include_router(onvif_router.router, prefix="/api/v1")
-    app.dependency_overrides[auth.get_current_superuser] = lambda: env.users["operator"]
+    # Discovery follows onvif.discover (test_onvif_authz covers the gate).
+    app.dependency_overrides[onvif_router.require_onvif_discover] = lambda: env.users["operator"]
     with TestClient(app) as tc:
         yield tc
 

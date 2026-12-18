@@ -10,13 +10,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
-import { useAuth } from '../auth/AuthContext'
 import { useSnackbar } from '../components/Snackbar'
 import { Switch } from '../components/ui/Switch'
 import { EmptyState, PageHeader, Table, THead, TBody, TR, TH, TD } from '../components/ui'
 import { Pagination } from '../components/ui/Pagination'
 import { useClientPager } from '../hooks/useClientPager'
 import { useDateFormat, useTranslation } from '../i18n'
+import { usePermissions } from '../hooks/usePermissions'
 
 type Req = {
   id: number
@@ -42,7 +42,7 @@ type Listing = {
 export function FootageApprovals() {
   const { t } = useTranslation()
   const fmt = useDateFormat()
-  const { user } = useAuth()
+  const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [data, setData] = useState<Listing | null>(null)
   const [notes, setNotes] = useState<Record<number, string>>({})
@@ -127,7 +127,7 @@ export function FootageApprovals() {
       {data && (
         <section className="space-y-2 border border-[var(--border)] bg-[var(--panel)] p-3 text-sm">
           <h2 className="font-semibold">{t('footage.policy')}</h2>
-          {user?.is_superuser ? (
+          {isAdmin ? (
             <div className="flex flex-wrap gap-6">
               <div className="flex items-center gap-2">
                 <Switch checked={data.policy.export} disabled={busy} label={t('footage.policyExport')}

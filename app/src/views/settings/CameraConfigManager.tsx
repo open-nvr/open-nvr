@@ -22,6 +22,7 @@ import { apiService } from '../../lib/apiService'
 import { useSnackbar } from '../../components/Snackbar'
 import { useTranslation } from '../../i18n'
 import { extractApiError } from '../../lib/apiError'
+import { SearchBox } from '../../components/ui/SearchBox'
 
 type Camera = {
   id: number
@@ -193,8 +194,10 @@ export function CameraConfigManager() {
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <h2 className="text-base font-semibold">{t('nav.configuration')}</h2>
+        {/* Search on the left, like every list page, with the same search box. */}
+        <SearchBox className="w-56 max-sm:w-full" value={q} onChange={(v) => { setPage(1); setQ(v) }}
+          placeholder={t('camera.search')} testId="camera-config-search" />
         <div className="ml-auto flex items-center gap-2 text-sm">
-          <input className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" placeholder={t('camera.search')} value={q} onChange={(e) => { setPage(1); setQ(e.target.value) }} />
           <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }}>
             {[10, 20, 50].map(n => <option key={n} value={n}>{n}/page</option>)}
           </select>

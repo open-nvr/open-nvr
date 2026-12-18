@@ -36,6 +36,7 @@ import { autoGrid, buildPages, camerasOf, formatDuration, wrapIndex, type TourPa
 import type { ActiveAlert } from '../lib/tourAlerts'
 import { DEFAULT_TOUR_SETTINGS, type Tour } from '../services/tourService'
 import { useCameraStatus } from '../hooks/useCameraStatus'
+import { useSubstream } from '../hooks/useSubstream'
 import { useFullscreen } from '../hooks/useFullscreen'
 import { usePageVisible } from '../hooks/usePageVisible'
 import { usePermissions } from '../hooks/usePermissions'
@@ -53,25 +54,8 @@ const BAR_HIDE_MS = 3_000
 const PREFETCH_LEAD_MS = 5_000
 /** The crossfade's length; .tour-fade-out in index.css runs the same. */
 const FADE_MS = 600
-/** A substream that has not played after this long is treated as broken. */
-const SUB_STALL_MS = 12_000
 /** The stream token lives 60 minutes; reuse the info a little under that. */
 const STREAM_STALE_MS = 45 * 60_000
-
-/** How long a camera whose substream failed stays on the main stream before
- *  the substream is tried again: a slow start once must not cost a 20-tile
- *  wall its cheap streams for the rest of the day. */
-const SUB_RETRY_MS = 10 * 60_000
-
-/** Cameras whose substream failed, and until when they start on the main stream. */
-const NO_SUB = new Map<number, number>()
-const subBlocked = (cameraId: number) => {
-  const until = NO_SUB.get(cameraId)
-  if (until == null) return false
-  if (Date.now() < until) return true
-  NO_SUB.delete(cameraId)
-  return false
-}
 
 type StreamInfo = { urls?: { webrtc?: string; webrtc_sub?: string; hls?: string }; token?: string }
 
@@ -602,9 +586,7 @@ function WallMessage({ icon, title, detail, children }: { icon: React.ReactNode;
 
 /**
  * One tour tile. Plays the substream when the server offers one and it
- * works; any failure of the substream that is not an expired token (which
- * only needs a fresh token) moves this camera to the main stream for
- * SUB_RETRY_MS, after which a new page tries the substream again.
+ * works, the main stream otherwise (hooks/useSubstream).
  */
 function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelClass, shown, alert, onDismissAlert, onSpotlight }: {
   cameraId: number
@@ -631,7 +613,6 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
   const state = cam ? cameraState(cam) : 'degraded'
   const isPaused = pausedCamera || cam?.is_active === false
   const live = !isPaused && (state === 'online' || state === 'degraded')
-  const [preferSub, setPreferSub] = useState(() => !subBlocked(cameraId))
 
   const info = useQuery({
     queryKey: streamKey(cameraId),
@@ -649,37 +630,18 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
     qc.invalidateQueries({ queryKey: streamKey(cameraId) })
   }, [qc, cameraId])
 
-  const sub = info.data?.urls?.webrtc_sub
-  const usingSub = preferSub && !!sub
-  const whep = rebaseToCurrentOrigin(usingSub ? sub : info.data?.urls?.webrtc)
   const hls = rebaseToCurrentOrigin(info.data?.urls?.hls)
-
-  const dropSub = useCallback(() => {
-    NO_SUB.set(cameraId, Date.now() + SUB_RETRY_MS)
-    setPreferSub(false)
-  }, [cameraId])
-  const onError = useCallback((msg: string) => {
-    if (!usingSub || cam?.live_online === false) return
-    if (/WHEP connection failed: 40[013]\b/.test(msg)) return // expired token, not a broken path
-    dropSub()
-  }, [usingSub, cam?.live_online, dropSub])
-
-  // Backstop for a substream that neither plays nor errors: give it a
-  // while, then use the main stream.
   const canHear = useCameraAudio()
   const boxRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const box = boxRef.current
-    if (!usingSub || !live || !playing || !box) return
-    const timer = window.setTimeout(dropSub, SUB_STALL_MS)
-    // Media events do not bubble, but they do pass through the capture phase.
-    const onPlaying = () => window.clearTimeout(timer)
-    box.addEventListener('playing', onPlaying, true)
-    return () => {
-      window.clearTimeout(timer)
-      box.removeEventListener('playing', onPlaying, true)
-    }
-  }, [usingSub, live, playing, whep, version, dropSub])
+  const { whep, onError } = useSubstream({
+    cameraId,
+    main: rebaseToCurrentOrigin(info.data?.urls?.webrtc),
+    sub: rebaseToCurrentOrigin(info.data?.urls?.webrtc_sub),
+    want: true,
+    active: live && playing,
+    cameraOnline: cam?.live_online,
+    boxRef,
+  })
 
   // The camera's last frame (lib/lastFrame) is drawn by the player itself
   // until its video plays.
@@ -691,7 +653,7 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
       {live && playing && (whep || hls) ? (
         <VideoPlayer
           noAudio={!canHear(cameraId)}
-          key={`${cameraId}-${version}-${usingSub ? 's' : 'm'}`}
+          key={`${cameraId}-${version}`}
           mode="live"
           chrome="none"
           keepWarm={leavingTour}

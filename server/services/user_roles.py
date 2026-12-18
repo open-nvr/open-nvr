@@ -18,6 +18,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from models import Role, User, UserExtraRole
+from services.owner import is_admin as _is_admin
 
 
 class RolesRefusedError(ValueError):
@@ -33,15 +34,17 @@ def set_extra_roles(db: Session, actor: User, user: User, role_ids: list[int], *
     """Make ``role_ids`` the user's extra roles, exactly. The primary role in
     the list is ignored (it is held already). Returns the extra role names
     now in force. Raises ``RolesRefusedError``."""
-    from services import delegation
+    from services import delegation, owner
 
-    delegated = not getattr(actor, "is_superuser", False)
-    if delegated:
-        try:
+    owner.guard_target(actor, user)
+    delegated = not _is_admin(actor)
+    try:
+        if delegated:
             delegation.require(db, actor, "users.manage")
-            delegation.check_target(db, actor, user)
-        except delegation.DelegationRefusedError as e:
-            raise RolesRefusedError(e.detail, 403) from e
+        # Refuses yourself for everyone, administrators included (D2).
+        delegation.check_target(db, actor, user)
+    except delegation.DelegationRefusedError as e:
+        raise RolesRefusedError(e.detail, 403) from e
     wanted = {int(r) for r in role_ids} - {user.role_id}
     found = {r.id: r for r in db.query(Role).filter(Role.id.in_(wanted or {-1})).all()}
     missing = sorted(wanted - set(found))
@@ -152,8 +155,33 @@ def redundant_roles(db: Session, role_ids: list[int]) -> list[dict]:
 
 
 def users_holding(db: Session, role_id: int) -> int:
-    """How many users hold ``role_id``, as their primary role or an extra one."""
-    primary = {uid for (uid,) in db.query(User.id).filter(User.role_id == role_id).all()}
+    """How many users hold ``role_id``, as their primary role or an extra one.
+
+    The system administrator is not counted: it holds every permission
+    whatever its roles, and nobody else may learn which ones it has
+    (services.owner). :func:`release_superusers` lets go of them."""
+    people = db.query(User.id).filter(User.is_superuser.isnot(True))
+    primary = {uid for (uid,) in people.filter(User.role_id == role_id).all()}
     extra = {uid for (uid,) in db.query(UserExtraRole.user_id)
-             .filter(UserExtraRole.role_id == role_id).all()}
+             .join(User, User.id == UserExtraRole.user_id)
+             .filter(UserExtraRole.role_id == role_id, User.is_superuser.isnot(True)).all()}
     return len(primary | extra)
+
+
+def release_superusers(db: Session, role_id: int) -> None:
+    """Take ``role_id`` off every superuser, before the role is deleted: an
+    extra role is dropped, a primary one becomes the built-in admin role.
+    Their permissions do not change (a superuser holds all of them)."""
+    from core.roles import ADMIN, by_key
+
+    supers = db.query(User).filter(User.is_superuser.is_(True)).all()
+    if not supers:
+        return
+    ids = [u.id for u in supers]
+    db.query(UserExtraRole).filter(UserExtraRole.role_id == role_id,
+                                   UserExtraRole.user_id.in_(ids)).delete(
+        synchronize_session=False)
+    admin = by_key(db, ADMIN)
+    for user in supers:
+        if user.role_id == role_id and admin is not None and admin.id != role_id:
+            user.role_id = admin.id

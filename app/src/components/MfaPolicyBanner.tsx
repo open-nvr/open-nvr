@@ -23,18 +23,18 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ShieldAlert, X } from 'lucide-react'
-import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
 import { useTranslation } from '../i18n'
+import { usePermissions } from '../hooks/usePermissions'
 
 const DISMISS_KEY = 'mfa-policy-banner-dismissed'
 
 export function MfaPolicyBanner() {
   const { t } = useTranslation()
-  const { user } = useAuth()
+  const { isAdmin } = usePermissions()
   const [count, setCount] = useState(0)
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(DISMISS_KEY) === '1')
-  const admin = !!user?.is_superuser
+  const admin = isAdmin
 
   useEffect(() => {
     if (!admin || dismissed) return

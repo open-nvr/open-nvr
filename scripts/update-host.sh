@@ -1149,8 +1149,8 @@ upd_ref() {
     [ "$dry" = 1 ] && { upd_say "Dry run: nothing changed."; return 0; }
     if [ "$yes" != 1 ]; then
         [ -t 0 ] || { upd_fail "No terminal to ask on; add --yes."; exit 1; }
-        read -rp "  Switch this site to $ref now? [y/N]: " answer
-        [[ "$answer" =~ ^[Yy]$ ]] || { upd_say "Nothing changed."; return 0; }
+        read -rp "  Switch this site to $ref now? [Y/n]: " answer
+        [[ -z "$answer" || "$answer" =~ ^[Yy]$ ]] || { upd_say "Nothing changed."; return 0; }
     fi
 
     # 2. Back up, then switch.

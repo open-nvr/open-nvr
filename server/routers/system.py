@@ -30,13 +30,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_active_user, get_current_superuser
+from core.auth import get_current_active_user, get_current_admin
 from core.config import settings
 from core.database import get_db
 from core.policy import current_posture
 from models import Camera, CameraEvent, SecuritySetting, SystemEvent
 from routers.internal_camera_agent import _platform_only, _require_internal_key
 from schemas import SystemMonitoringSettings
+from services.owner import actor_label as _actor_label
 
 router = APIRouter(prefix="/system", tags=["system"])  # mounted at /api/v1
 
@@ -367,7 +368,7 @@ class RecordingPauseSetting(BaseModel):
 @router.get("/settings/recording-pause")
 async def get_recording_pause_setting(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Whether recording may be paused on this site, and what is paused."""
     from services import recording_pause, site_settings
@@ -381,7 +382,7 @@ async def set_recording_pause_setting(
     payload: RecordingPauseSetting,
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Allow or forbid pausing recording (off by default: this is a
     recorder). Forbidding it resumes every camera paused through it."""
@@ -392,7 +393,7 @@ async def set_recording_pause_setting(
     resumed: list[int] = []
     if not payload.enabled:
         resumed = await recording_pause.resume_all(
-            db, actor=f"user:{current_user.username}", reason="recording pause turned off")
+            db, actor=_actor_label(current_user), reason="recording pause turned off")
     audit_request(
         db, request, action="settings.recording_pause", user_id=current_user.id,
         entity_type="setting", entity_id=None,
@@ -405,7 +406,7 @@ async def set_recording_pause_setting(
 @router.get("/monitoring-settings")
 async def get_monitoring_settings(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Get host monitoring thresholds."""
     from services.system_monitor_service import load_monitoring_settings
@@ -418,7 +419,7 @@ async def get_monitoring_settings(
 async def update_monitoring_settings(
     payload: SystemMonitoringSettings,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(get_current_admin),
 ):
     """Update host monitoring thresholds."""
     row = _get_or_init_monitoring(db)
@@ -446,7 +447,7 @@ def _run_command(cmd: list[str]):
 
 
 @router.post("/shutdown")
-async def shutdown(current_user=Depends(get_current_superuser)):
+async def shutdown(current_user=Depends(get_current_admin)):
     if settings.debug:
         return {"accepted": True, "message": "Shutdown requested (debug mode: no-op)"}
     system = platform.system().lower()
@@ -458,7 +459,7 @@ async def shutdown(current_user=Depends(get_current_superuser)):
 
 
 @router.post("/reboot")
-async def reboot(current_user=Depends(get_current_superuser)):
+async def reboot(current_user=Depends(get_current_admin)):
     if settings.debug:
         return {"accepted": True, "message": "Reboot requested (debug mode: no-op)"}
     system = platform.system().lower()

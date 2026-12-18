@@ -61,7 +61,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 import core.auth as core_auth  # noqa: E402
 from core.auth import create_access_token, get_password_hash  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Role, User  # noqa: E402
+from models import Permission, Role, User  # noqa: E402
 from routers import (
     auth as auth_router,  # noqa: E402
     auth_settings as settings_router,  # noqa: E402
@@ -96,7 +96,10 @@ def env(monkeypatch):
 
     app.dependency_overrides[get_db] = _get_db
     db = session_factory()
+    # Like the built-in admin role, it gives full access: its holders are
+    # administrators (single-superuser plan, S4).
     admin_role = Role(name="admin", description="admins")
+    admin_role.permissions.append(Permission(name="full_access", description="all"))
     viewer_role = Role(name="viewer", description="viewers")
     db.add_all([admin_role, viewer_role])
     db.flush()
@@ -367,8 +370,9 @@ def idp(env, monkeypatch):
     r = env.client.put("/api/v1/auth-settings/oidc",
                        json={"enabled": True, "issuer": ISSUER, "client_id": CLIENT_ID, "client_secret": "cs",
                              "button_label": "Company login", "default_role_id": env.viewer_role.id,
-                             "role_claim": "groups", "role_map": {"nvr-admins": "admin"},
-                             "superuser_values": ["nvr-superusers"]},
+                             "role_claim": "groups",
+                             # What the S1 upgrade made of the old "superuser values".
+                             "role_map": {"nvr-admins": "admin", "nvr-superusers": "admin"}},
                        headers=_auth("root"))
     assert r.status_code == 200, r.text
     assert r.json()["has_client_secret"] is True and "client_secret" not in r.json()
@@ -394,6 +398,57 @@ def _finish(env, fake, state):
     return parse_qs(urlparse(r.headers["location"]).query)
 
 
+def test_sso_keeps_the_port_the_site_is_reached_on(env, idp):
+    """#1339: a site reached on another port than 443 (a router forwarding
+    8443) sends the provider, and then the browser, back to that port."""
+    idp.claims = {"sub": "u-port", "email": "port@example.com", "groups": ["nvr-admins"]}
+    via_8443 = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "nvr.example.test:8443"}
+    r = env.client.get("/api/v1/auth/oidc/start", headers=via_8443, follow_redirects=False)
+    assert r.status_code == 302, r.text
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    assert q["redirect_uri"] == ["https://nvr.example.test:8443/api/v1/auth/oidc/callback"]
+    idp.pending_nonce = q["nonce"][0]
+    r = env.client.get("/api/v1/auth/oidc/callback", params={"code": "abc", "state": q["state"][0]},
+                       headers=via_8443, follow_redirects=False)
+    assert r.status_code == 302, r.text
+    assert r.headers["location"].startswith("https://nvr.example.test:8443/login?sso=")
+
+
+def test_public_origin_takes_the_port_a_proxy_sends_apart():
+    from starlette.requests import Request
+
+    from routers.sso import _public_origin
+
+    def origin(**headers):
+        scope = {"type": "http", "scheme": "http", "server": ("core", 8000), "path": "/",
+                 "headers": [(k.lower().replace("_", "-").encode(), v.encode()) for k, v in headers.items()]}
+        return _public_origin(Request(scope))
+
+    fwd = {"X_Forwarded_Proto": "https", "X_Forwarded_Host": "nvr.example.test"}
+    assert origin(**fwd) == "https://nvr.example.test"
+    assert origin(**fwd, X_Forwarded_Port="8443") == "https://nvr.example.test:8443"
+    # The scheme's own port is left out, as browsers do: nothing changes on 443.
+    assert origin(**fwd, X_Forwarded_Port="443") == "https://nvr.example.test"
+    # A port in the host wins; a chain of proxies gives the first hop.
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="nvr.example.test:9443",
+                  X_Forwarded_Port="443") == "https://nvr.example.test:9443"
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="a.example:8443, b.internal",
+                  X_Forwarded_Port="8443, 443") == "https://a.example:8443"
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="[2001:db8::5]",
+                  X_Forwarded_Port="8443") == "https://[2001:db8::5]:8443"
+    assert origin(X_Forwarded_Proto="https", X_Forwarded_Host="[2001:db8::5]:9443") == "https://[2001:db8::5]:9443"
+    assert origin(**fwd, X_Forwarded_Port="not-a-port") == "https://nvr.example.test"
+
+
+def test_nginx_forwards_the_host_with_its_port():
+    """$host drops the port; $http_host is what the browser sent (#1339)."""
+    import re
+
+    conf = (_HERE.parent / "nginx" / "opennvr.conf").read_text(encoding="utf-8")
+    assert re.search(r"proxy_set_header\s+X-Forwarded-Host\s+\$http_host;", conf)
+    assert not re.search(r"proxy_set_header\s+X-Forwarded-Host\s+\$host;", conf)
+
+
 def test_login_page_sees_the_offer_only_when_configured(env, idp):
     opts = env.client.get("/api/v1/auth/recovery-options").json()
     assert opts["oidc"] == {"enabled": True, "label": "Company login", "allow_local_login": True}
@@ -416,11 +471,26 @@ def test_oidc_creates_a_user_with_the_mapped_role_and_hands_off_a_one_time_code(
     # The code is one-time.
     assert env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]}).status_code == 401
     # Signing in again finds the same account by subject, even with a new e-mail.
+    # Single sign-on never makes a superuser, whatever the claim says.
     idp.claims = {**idp.claims, "email": "jane.doe@example.com", "groups": ["nvr-superusers"]}
     q = _finish(env, idp, _start(env, idp))
     r = env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]})
     me = env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
-    assert me["username"] == "jane" and me["is_superuser"] is True
+    assert me["username"] == "jane" and me["is_superuser"] is False
+    assert me["role_id"] == env.admin_role.id
+
+
+def test_a_role_giving_full_access_wins_whatever_the_claim_order(env, idp):
+    r = env.client.put("/api/v1/auth-settings/oidc",
+                       json={"role_map": {"staff": "viewer", "nvr-admins": "admin"}},
+                       headers=_auth("root"))
+    assert r.status_code == 200, r.text
+    idp.claims = {"sub": "u-kim", "email": "kim@example.com", "email_verified": True,
+                  "preferred_username": "kim", "groups": ["staff", "nvr-admins"]}
+    q = _finish(env, idp, _start(env, idp))
+    r = env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]})
+    me = env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
+    assert me["role_id"] == env.admin_role.id and me["is_superuser"] is False
 
 
 def test_oidc_links_an_existing_local_account_by_verified_email(env, idp):
@@ -561,3 +631,96 @@ def test_oidc_with_no_viewer_role_and_no_default_refuses_rather_than_guess(env, 
                   "preferred_username": "nomap2", "groups": []}
     q = _finish(env, idp, _start(env, idp))
     assert "sso_error" in q and "sso" not in q, q
+
+
+# ── single sign-on takes back the roles it gave (#1334) ───────────────
+
+
+def _sso_user(env, idp, claims):
+    """Sign in through the provider with ``claims``; the account as stored."""
+    from models import User
+
+    idp.claims = {"sub": "u-take", "email": "take@example.com", "email_verified": True,
+                  "preferred_username": "take", **claims}
+    q = _finish(env, idp, _start(env, idp))
+    assert "sso" in q, q
+    env.db.expire_all()
+    return env.db.query(User).filter(User.oidc_subject == "u-take").one()
+
+
+def _extra(env, user):
+    from models import UserExtraRole
+
+    return sorted(r.role_id for r in env.db.query(UserExtraRole).filter_by(user_id=user.id))
+
+
+def test_sso_takes_back_a_role_the_groups_no_longer_map(env, idp):
+    from models import AuditLog
+
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    assert user.role_id == env.admin_role.id and user.sso_role_ids == [env.admin_role.id]
+    user = _sso_user(env, idp, {"groups": []})
+    assert user.role_id == env.viewer_role.id and user.sso_role_ids == []
+    row = env.db.query(AuditLog).filter_by(action="user.roles.sso_removed").one()
+    assert "admin" in row.details and "single sign-on" in row.details
+
+
+def test_sso_takes_back_its_role_after_an_administrator_moved_it_to_the_extra_roles(env, idp):
+    from models import UserExtraRole
+
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    # Made another role the main one: the role SSO gave is now an extra one.
+    user.role_id = env.viewer_role.id
+    env.db.add(UserExtraRole(user_id=user.id, role_id=env.admin_role.id))
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": ["somewhere-else"]})
+    assert _extra(env, user) == [] and user.role_id == env.viewer_role.id
+
+
+def test_sso_keeps_roles_an_administrator_added_by_hand(env, idp):
+    from models import Role, UserExtraRole
+
+    night = Role(name="night shift")
+    env.db.add(night)
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    env.db.add(UserExtraRole(user_id=user.id, role_id=night.id))
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": []})
+    assert _extra(env, user) == [night.id] and user.role_id == env.viewer_role.id
+
+
+def test_sso_changes_nothing_when_the_provider_sends_no_role_claim(env, idp):
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    # No "groups" in the id_token, nor in userinfo, where providers often put them.
+    user = _sso_user(env, idp, {"_userinfo_groups": None})
+    assert user.role_id == env.admin_role.id and user.sso_role_ids == [env.admin_role.id]
+    # Userinfo saying "no groups" is an answer: the role goes.
+    user = _sso_user(env, idp, {})
+    assert user.role_id == env.viewer_role.id
+
+
+def test_an_account_linked_before_the_upgrade_loses_nothing_at_its_first_sign_in(env, idp):
+    # Linked before sso_role_ids existed: its role may be the administrator's
+    # doing, so the first sign-in only records what the provider gives.
+    env.plain.role_id = env.admin_role.id
+    env.plain.oidc_issuer, env.plain.oidc_subject = ISSUER, "u-take"
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": []})
+    assert user.id == env.plain.id and user.role_id == env.admin_role.id
+    assert user.sso_role_ids == []
+
+
+def test_sso_role_ids_migration_chains_off_one_superuser():
+    text = (_HERE / "migrations" / "versions" / "d4f6a8c0e2b4_sso_role_ids.py").read_text()
+    assert 'revision = "d4f6a8c0e2b4"' in text and 'down_revision = "c3e5a7b9d1f2"' in text
+
+
+def test_a_role_the_provider_gives_has_no_end_date(env, idp):
+    from datetime import UTC, datetime, timedelta
+
+    user = _sso_user(env, idp, {"groups": []})            # the default role
+    user.role_expires_at = datetime.now(UTC) + timedelta(days=1)
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    assert user.role_id == env.admin_role.id and user.role_expires_at is None

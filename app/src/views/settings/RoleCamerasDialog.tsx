@@ -14,8 +14,8 @@ import { AccessRows, sameAccess, type AccessItem, type AccessOption } from '../.
 import { CameraThumb } from '../../components/live/CameraThumb'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { useTranslation } from '../../i18n'
+import { usePermissions } from '../../hooks/usePermissions'
 
 type GroupRow = { group_id: number; name: string; key?: string | null; camera_count: number; view: boolean; manage: boolean; hear: boolean }
 type CamRow = { camera_id: number; name: string; view: boolean; manage: boolean; hear: boolean }
@@ -43,8 +43,8 @@ export function RoleCamerasDialog({ role, onClose, onSaved }: {
   onSaved?: () => void
 }) {
   const { t } = useTranslation()
-  const { user: me } = useAuth()
-  const canEdit = !!me?.is_superuser
+  const { isAdmin } = usePermissions()
+  const canEdit = isAdmin
   const [groups, setGroups] = useState<Group[]>([])
   const [cams, setCams] = useState<Cam[]>([])
   const [given, setGiven] = useState<{ groups: AccessItem[]; cameras: AccessItem[] } | null>(null)

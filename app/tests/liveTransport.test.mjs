@@ -10,6 +10,7 @@ import {
   candidateLines,
   clearMemory,
   forgetProbe,
+  hlsEngine,
   hostCandidates,
   initialTransport,
   insertCandidates,
@@ -354,4 +355,13 @@ test('a WHEP refusal for codecs is told apart from an expired token (#1084)', ()
   // Only a 400 is a codec refusal.
   assert.equal(isCodecRefusal(401, '{"error":"codecs not supported by client"}'), false)
   assert.equal(isCodecRefusal(500, 'codecs not supported'), false)
+})
+
+test('live HLS plays in hls.js wherever it runs, natively only where it cannot (#1332)', () => {
+  // Chrome and Edge report native HLS too: hls.js must still win, since the
+  // native player never renews its token and draws the browser's sign-in box.
+  assert.equal(hlsEngine(true, true), 'hls.js')
+  assert.equal(hlsEngine(true, false), 'hls.js')
+  assert.equal(hlsEngine(false, true), 'native')
+  assert.equal(hlsEngine(false, false), null)
 })

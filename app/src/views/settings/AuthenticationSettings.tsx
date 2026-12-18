@@ -18,7 +18,7 @@ import { Badge, Button } from '../../components/ui'
 import { Field, FormSection, Input, Select, Textarea } from '../../components/ui/form'
 import { Switch } from '../../components/ui/Switch'
 import type { MailSettings, OidcSettings } from '../../services/authSettingsService'
-import { useAuth } from '../../auth/AuthContext'
+import { usePermissions } from '../../hooks/usePermissions'
 import { PasswordPolicySection } from './PasswordPolicy'
 import { MfaPolicySection } from './MfaPolicySection'
 import { SingleSessionSection } from './SingleSessionSection'
@@ -28,14 +28,14 @@ import { SettingsFooter, SettingsPanel, SwitchRow } from './SettingsPanel'
 
 export function AuthenticationSettings() {
   const { t } = useTranslation()
-  const { user } = useAuth()
-  if (!user?.is_superuser) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
+  const { isAdmin, isSuperuser } = usePermissions()
+  if (!isAdmin) return <div className="text-sm text-[var(--warn)]">{t('admin.only')}</div>
   return (
     // Six sections in one long page: the search narrows it to the ones that
     // mention what is typed (a setting's name, its help, a field label).
     <SearchableSections
       className="max-w-5xl"
-      barClassName="sticky -top-3 z-10 -mx-3 -mt-3 mb-3 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2"
+      barClassName="sticky -top-3 z-10 -mx-0.5 -mt-3 mb-3 border-b border-[var(--border)] bg-[var(--panel)] px-0.5 py-2"
       placeholder={t('authSettings.search')}
       noMatch={t('authSettings.searchNoMatch')}
       testId="sign-in-security"
@@ -44,7 +44,9 @@ export function AuthenticationSettings() {
       <MfaPolicySection />
       <SingleSessionSection />
       <OidcSection />
-      <MailSection />
+      {/* The system administrator's alone: its password reset link travels
+          through this relay (single-superuser plan, D1). */}
+      {isSuperuser && <MailSection />}
       <DelegationSwitch />
     </SearchableSections>
   )
@@ -72,12 +74,11 @@ function CopyField({ value }: { value: string }) {
   )
 }
 
-type OidcDraft = OidcSettings & { roleMapText: string; superText: string }
+type OidcDraft = OidcSettings & { roleMapText: string }
 
 const oidcDraft = (data: OidcSettings): OidcDraft => ({
   ...data,
   roleMapText: Object.entries(data.role_map || {}).map(([k, v]) => `${k} = ${v}`).join('\n'),
-  superText: (data.superuser_values || []).join(', '),
 })
 
 // What Save sends; also what "changed" compares.
@@ -91,7 +92,6 @@ const oidcPayload = (d: OidcDraft) => {
     enabled: d.enabled, issuer: d.issuer, client_id: d.client_id, scopes: d.scopes,
     button_label: d.button_label, auto_create: d.auto_create, default_role_id: d.default_role_id,
     role_claim: d.role_claim, role_map,
-    superuser_values: d.superText.split(',').map((s) => s.trim()).filter(Boolean),
     allow_local_login: d.allow_local_login,
   }
 }
@@ -228,9 +228,6 @@ function OidcSection() {
           <Field label={t('authSettings.roleMap')} hint={t('authSettings.roleMapHint')} className="md:col-span-2">
             <Textarea className="font-mono" placeholder={'nvr-operators = operator\nnvr-viewers = viewer'}
               value={cfg.roleMapText} onChange={(e) => set({ roleMapText: e.target.value })} />
-          </Field>
-          <Field label={t('authSettings.superuserValues')} hint={t('authSettings.superuserHint')} className="md:col-span-2">
-            <Input placeholder="nvr-admins" value={cfg.superText} onChange={(e) => set({ superText: e.target.value })} />
           </Field>
         </div>
       </FormSection>

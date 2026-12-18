@@ -163,7 +163,7 @@ def env():
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[auth_mod.get_current_active_user] = lambda: current["user"]
-    app.dependency_overrides[auth_mod.get_current_superuser] = _as_superuser
+    app.dependency_overrides[auth_mod.get_current_admin] = _as_superuser
     app.dependency_overrides[get_read_principal] = lambda: current["user"]
     with TestClient(app) as tc:
         yield tc, current, admin, guard, ids

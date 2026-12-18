@@ -60,18 +60,29 @@ def _token_owner(db: Session, config: dict | None) -> int | None:
 
 def _guard_token(db: Session, config: dict | None, user) -> None:
     """MQTT commands run with the rights of the API token the integration
-    names. Someone who is not a superuser may name only their own token,
+    names. Someone who is not an administrator may name only their own token,
     and may not change an integration that acts as another user's token:
     pointing its broker elsewhere would hand that user's rights to whoever
-    runs the broker (RBAC P3)."""
-    if user.is_superuser:
-        return
+    runs the broker (RBAC P3). Nobody but the system administrator may name
+    its token: the integration would act with every right there is."""
+    from services.owner import is_admin
+
     owner = _token_owner(db, config)
+    if owner is not None and owner != user.id:
+        from models import User
+
+        named = db.get(User, owner)
+        # Another superuser's token is never anyone else's to name, a
+        # superuser's included; the refusal is the same as for any token.
+        if is_admin(user) and not (named is not None and named.is_superuser):
+            return
+    elif is_admin(user):
+        return
     if owner is not None and owner != user.id:
         raise HTTPException(
             status_code=403,
-            detail="This MQTT integration acts as another user's API token: only a "
-                   "superuser or that user can set or change it.")
+            detail="This MQTT integration acts as another user's API token: only an "
+                   "administrator or that user can set or change it.")
 
 
 def _check_mqtt(db: Session, config: dict | None) -> None:

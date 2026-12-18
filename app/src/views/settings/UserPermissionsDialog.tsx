@@ -17,6 +17,13 @@ import { extractApiError } from '../../lib/apiError'
 import { useTranslation } from '../../i18n'
 import { pendingChanges, type OverrideWord, type PermissionRow } from '../../lib/permissionOverrides'
 import { isShownPermission } from '../../lib/hiddenFeatures'
+import { groupPermissions } from '../../lib/permissionGroups'
+import { SearchBox } from '../../components/ui/SearchBox'
+
+// The catalogue's group and readable label for each permission (GET
+// /permissions/), so this dialog lists them like the role Permissions page.
+type CatalogueEntry = { name: string; group?: string | null; label?: string | null; builtin?: boolean }
+type Show = 'all' | 'allowed' | 'not' | 'own'
 
 type Props = {
   user: { id: number; username: string }
@@ -26,6 +33,9 @@ type Props = {
   ownOnly?: boolean
 }
 
+// Permission | Has it | For this user, the same widths in every group.
+const ROW = 'grid grid-cols-[minmax(0,1fr)_8rem_13rem] items-center gap-3'
+
 export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = false }: Props) {
   const { t } = useTranslation()
   const [rows, setRows] = useState<PermissionRow[] | null>(null)
@@ -33,7 +43,8 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
   const [role, setRole] = useState<string | null>(null)
   const [edits, setEdits] = useState<Record<string, OverrideWord>>({})
   const [filter, setFilter] = useState('')
-  const [onlyOwn, setOnlyOwn] = useState(ownOnly)
+  const [show, setShow] = useState<Show>(ownOnly ? 'own' : 'all')
+  const [catalogue, setCatalogue] = useState<Record<string, CatalogueEntry>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -54,6 +65,13 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
   }, [user.id, t])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    // Only for grouping and labels: without it the rows still list, ungrouped.
+    apiService.getPermissions().then(({ data }) => {
+      const list: CatalogueEntry[] = (data as { permissions?: CatalogueEntry[] })?.permissions ?? (Array.isArray(data) ? data : [])
+      setCatalogue(Object.fromEntries(list.map((p) => [p.name, p])))
+    }).catch(() => { /* ungrouped */ })
+  }, [])
 
   const changes = useMemo(() => pendingChanges(rows ?? [], edits), [rows, edits])
   const changed = Object.keys(changes).length
@@ -61,11 +79,15 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
   // not vanish while you switch it back to Role).
   const isOwn = useCallback((r: PermissionRow) => r.override !== 'inherit' || r.name in edits, [edits])
   const ownCount = useMemo(() => (rows ?? []).filter((r) => r.override !== 'inherit').length, [rows])
+  const shownTotal = useMemo(() => (rows ?? []).filter(isShownPermission).length, [rows])
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase()
-    return (rows ?? []).filter((r) => isShownPermission(r) && (!onlyOwn || isOwn(r)) && (!q || r.name.toLowerCase().includes(q)
-      || (r.description ?? '').toLowerCase().includes(q)))
-  }, [rows, filter, onlyOwn, isOwn])
+    const pass = (r: PermissionRow) => show === 'all' || (show === 'own' ? isOwn(r) : (show === 'allowed') === r.effective)
+    return (rows ?? []).filter((r) => isShownPermission(r) && pass(r) && (!q || [r.name, r.description, catalogue[r.name]?.label,
+      catalogue[r.name]?.group].some((v) => (v ?? '').toLowerCase().includes(q))))
+  }, [rows, filter, show, isOwn, catalogue])
+  const grouped = useMemo(() => groupPermissions(shown.map((r) => ({ ...r, group: catalogue[r.name]?.group,
+    builtin: catalogue[r.name]?.builtin, label: catalogue[r.name]?.label }))), [shown, catalogue])
 
   const save = async () => {
     setBusy(true)
@@ -123,69 +145,77 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
         <p className="text-xs text-[var(--text-dim)]">
           {superuser ? t('userPerms.superuserNote') : t('userPerms.intro', { role: role ?? '—' })}
         </p>
-        <input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder={t('userPerms.search')}
-          aria-label={t('userPerms.search')}
-          className="w-full bg-[var(--bg-2)] border border-[var(--border)] px-3 py-1.5 text-sm"
-        />
-        {!superuser && (
-          <label className="inline-flex items-center gap-2 text-sm" data-testid="user-perms-own-only">
-            <input type="checkbox" className="accent-[var(--accent)]" checked={onlyOwn} onChange={(e) => setOnlyOwn(e.target.checked)} />
-            {t('userPerms.ownOnly', { count: ownCount })}
-          </label>
-        )}
+        {/* The same controls, in the same places, as the role Permissions page. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchBox className="flex-1 sm:max-w-xs" value={filter} onChange={setFilter}
+            placeholder={t('admin.perm.search')} testId="user-perms-search" />
+          <SegmentedControl<Show> label={t('admin.perm.show')} showLabel value={show} onChange={setShow}
+            options={[
+              { value: 'all', label: t('admin.perm.show.all') },
+              { value: 'allowed', label: t('admin.perm.show.given') },
+              { value: 'not', label: t('admin.perm.show.not') },
+              ...(superuser ? [] : [{ value: 'own' as const, label: t('userPerms.showOwn', { count: ownCount }), title: t('userPerms.showOwnHelp') }]),
+            ]} />
+          <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: shown.length, total: shownTotal })}</span>
+        </div>
         {rows === null ? (
           <div className="text-sm text-[var(--text-dim)]">{t('userPerms.loading')}</div>
         ) : (
-          <div className="border border-[var(--border)]">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-[var(--panel-2)] text-left">
-                <tr>
-                  <th className="p-2">{t('userPerms.permission')}</th>
-                  <th className="p-2">{t('userPerms.result')}</th>
-                  <th className="p-2">{t('userPerms.setting')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r) => {
-                  const value = edits[r.name] ?? r.override
-                  const dirty = value !== r.override
-                  return (
-                    <tr key={r.name} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]" data-testid={`perm-row-${r.name}`}>
-                      <td className="p-2">
-                        <div className="font-mono text-xs">{r.name}</div>
-                        {r.description && r.description !== r.name && (
-                          <div className="text-[11px] text-[var(--text-dim)]">{r.description}</div>
-                        )}
-                      </td>
-                      <td className="p-2 whitespace-nowrap">
-                        <Badge variant={r.effective ? 'success' : 'neutral'}>{r.effective ? t('userPerms.yes') : t('userPerms.no')}</Badge>
-                        <div className="text-[11px] text-[var(--text-dim)]">{dirty ? t('userPerms.unsaved') : sourceText(r)}</div>
-                      </td>
-                      <td className="p-2">
-                        {superuser ? (
-                          <span className="text-xs text-[var(--text-dim)]">—</span>
-                        ) : (
-                          <SegmentedControl<OverrideWord>
-                            label={t('userPerms.settingFor', { permission: r.name })}
-                            value={value}
-                            onChange={(v) => setEdits((e) => ({ ...e, [r.name]: v }))}
-                            options={[
-                              { value: 'inherit', label: t('userPerms.inherit'), title: t('userPerms.inheritHelp') },
-                              // Full access is given through a role, never to one user.
-                              ...(r.name === 'full_access' ? [] : [{ value: 'allow' as const, label: t('userPerms.allow') }]),
-                              { value: 'deny', label: t('userPerms.deny') },
-                            ]}
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+          <div className="space-y-3">
+            {/* One column header for every group, so the columns line up. */}
+            <div className={`${ROW} px-2 text-xs font-semibold text-[var(--text-dim)]`}>
+              <span>{t('userPerms.permission')}</span><span>{t('userPerms.result')}</span><span>{t('userPerms.setting')}</span>
+            </div>
+            {grouped.map(([group, perms]) => {
+              const allowed = perms.filter((r) => r.effective).length
+              return (
+                <fieldset key={group} className="border border-[var(--border)] p-2" data-testid={`user-perms-group-${group}`}>
+                  <legend className="px-1 text-sm font-semibold">
+                    {group === 'Custom' ? t('admin.perm.customGroup') : group}
+                    <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{t('admin.perm.heldCount', { held: allowed, total: perms.length })}</span>
+                  </legend>
+                  <div className="space-y-1">
+                    {perms.map((r) => {
+                      const value = edits[r.name] ?? r.override
+                      const dirty = value !== r.override
+                      return (
+                        <div key={r.name} className={`${ROW} bg-[var(--panel-2)] p-2 text-sm`} data-testid={`perm-row-${r.name}`}>
+                          <div className="min-w-0">
+                            <div className="font-medium">{r.label || r.name}</div>
+                            <div className="font-mono text-xs text-[var(--text-dim)]">{r.name}</div>
+                            {r.description && r.description !== r.name && r.description !== r.label && (
+                              <div className="text-xs text-[var(--text-dim)]">{r.description}</div>
+                            )}
+                          </div>
+                          <div className="whitespace-nowrap">
+                            <Badge variant={r.effective ? 'success' : 'neutral'}>{r.effective ? t('userPerms.yes') : t('userPerms.no')}</Badge>
+                            <div className="text-[11px] text-[var(--text-dim)]">{dirty ? t('userPerms.unsaved') : sourceText(r)}</div>
+                          </div>
+                          <div>
+                            {superuser ? (
+                              <span className="text-xs text-[var(--text-dim)]">—</span>
+                            ) : (
+                              <SegmentedControl<OverrideWord>
+                                label={t('userPerms.settingFor', { permission: r.name })}
+                                value={value}
+                                onChange={(v) => setEdits((e) => ({ ...e, [r.name]: v }))}
+                                options={[
+                                  { value: 'inherit', label: t('userPerms.inherit'), title: t('userPerms.inheritHelp') },
+                                  // Full access is given through a role, never to one user.
+                                  ...(r.name === 'full_access' ? [] : [{ value: 'allow' as const, label: t('userPerms.allow') }]),
+                                  { value: 'deny', label: t('userPerms.deny') },
+                                ]}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </fieldset>
+              )
+            })}
+            {shown.length === 0 && <div className="text-sm text-[var(--text-dim)]">{t('admin.perm.noMatch')}</div>}
           </div>
         )}
       </div>

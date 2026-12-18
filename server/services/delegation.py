@@ -1,14 +1,19 @@
 # Copyright (c) 2026 OpenNVR
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Delegated administration: what a non-superuser holding ``users.manage``
-(and later ``roles.manage``, ``permissions.manage``) may do to other people.
+"""Delegated administration: what someone holding ``users.manage`` (and
+``roles.manage``, ``permissions.manage``) but not ``full_access`` may do to
+other people.
 
-The rules (docs/design/rbac-review-and-plan.md, section 3.2):
+Administrators (the system administrator, and anyone whose roles give
+``full_access``) are not delegated: they pass every check here whether the
+switch is on or not, and may manage each other, but never themselves nor
+the system administrator account (docs/design/single-superuser-plan.md, D2).
 
-* **Switched on by a superuser.** Until a superuser turns delegated
-  administration on, these permissions do nothing for a non-superuser, as
-  before. Turning it on is the moment to look at who holds an all-access role
-  by accident: :func:`all_access_people` lists them.
+The rules for everyone else (docs/design/rbac-review-and-plan.md, 3.2):
+
+* **Switched on by an administrator.** Until delegated administration is
+  turned on, these permissions do nothing for a non-administrator, as
+  before.
 * **Not above me.** An actor A manages a target T only when T is not a
   superuser, holds no ``full_access``, is not A, and T's permissions and
   cameras (view and manage tiers) are within A's and not all of them: a
@@ -35,6 +40,7 @@ from core.permission_catalogue import NAMES, WILDCARD
 from core.permission_rule import holds
 from core.permissions import RequirePermission
 from models import Role, SecuritySetting, User
+from services.owner import is_admin as _is_admin
 
 SETTING_KEY = "delegated_admin_enabled"
 EVENT_TYPE = "delegated_admin_action"
@@ -67,15 +73,15 @@ def set_enabled(db: Session, on: bool) -> None:
 
 
 def all_access_people(db: Session) -> list[User]:
-    """Active non-superusers who hold full_access through a role: they become
-    real administrators once delegation is on. Shown before switching it on."""
+    """Active non-superusers who hold full_access through a role: the
+    site's administrators. Listed on the switch's panel."""
     people = (db.query(User)
               .filter(User.is_active == True, User.is_superuser == False)  # noqa: E712
               .order_by(User.username).all())
     return [u for u in people if holds(u, WILDCARD)]
 
 
-#: The names that do nothing for a non-superuser until delegation is on.
+#: The names that do nothing for a non-administrator until delegation is on.
 ADMINISTRATION = ("users.view", "users.manage", "roles.view", "roles.manage",
                   "permissions.manage")
 
@@ -142,9 +148,11 @@ def is_above_or_equal(db: Session, actor: User, target: User) -> tuple[bool, str
 # ── checks the routes call ─────────────────────────────────────────────
 
 def require(db: Session, actor: User, permission: str, *also: str) -> None:
-    """The route-level gate: a superuser, or a holder of ``permission`` (or
-    any of ``also``) on a site where delegated administration is on."""
-    if getattr(actor, "is_superuser", False):
+    """The route-level gate: an administrator (the system administrator or a
+    full_access holder, whatever the switch says), or a holder of
+    ``permission`` (or any of ``also``) on a site where delegated
+    administration is on."""
+    if _is_admin(actor):
         return
     from services.api_tokens import is_token_principal
 
@@ -154,7 +162,7 @@ def require(db: Session, actor: User, permission: str, *also: str) -> None:
         raise DelegationRefusedError(f"This needs the {permission} permission.")
     if not enabled(db):
         raise DelegationRefusedError(
-            "Delegated administration is off on this site; a superuser can turn it on "
+            "Delegated administration is off on this site; an administrator can turn it on "
             "under Users.")
 
 
@@ -176,11 +184,16 @@ class RequireDelegated(RequirePermission):
 def check_target(db: Session, actor: User, target: User) -> None:
     """Refuse unless ``actor`` may act on ``target``: target strictly below
     actor. Peers are refused for every action, not only credential ones
-    (D14): an equal gains nothing a delegated admin should hand out."""
-    if getattr(actor, "is_superuser", False):
-        return
+    (D14): an equal gains nothing a delegated admin should hand out.
+    The system administrator account is nobody's to act on (services.owner)."""
+    from services import owner
+
+    owner.guard_target(actor, target)
     if target.id == actor.id:
         raise DelegationRefusedError("You cannot change your own account here.")
+    if _is_admin(actor):
+        # Administrators manage each other (D2), never themselves.
+        return
     above, why = is_above_or_equal(db, actor, target)
     if above:
         raise DelegationRefusedError(f"You cannot manage {target.username}: they are {why}.")
@@ -188,11 +201,11 @@ def check_target(db: Session, actor: User, target: User) -> None:
 
 def check_role_assignable(db: Session, actor: User, role: Role) -> None:
     """Refuse a role ``actor`` may not hand out."""
-    if getattr(actor, "is_superuser", False):
+    if _is_admin(actor):
         return
     names = {p.name for p in (role.permissions or [])}
     if WILDCARD in names or getattr(role, "key", None) == "admin":
-        raise DelegationRefusedError(f"Only a superuser can give the {role.name} role.")
+        raise DelegationRefusedError(f"Only an administrator can give the {role.name} role.")
     missing = sorted(names - expanded(actor))
     if missing:
         raise DelegationRefusedError(
@@ -202,10 +215,10 @@ def check_role_assignable(db: Session, actor: User, role: Role) -> None:
 
 def check_override(actor: User, permission: str, allow: bool | None, before: bool | None) -> None:
     """An allow, or clearing a deny, is a grant: ``actor`` must hold it."""
-    if getattr(actor, "is_superuser", False):
+    if _is_admin(actor):
         return
     if permission == WILDCARD:
-        raise DelegationRefusedError("Only a superuser can change full access.")
+        raise DelegationRefusedError("Only an administrator can change full access.")
     grants = allow is True or (allow is None and before is False)
     if grants and permission not in expanded(actor):
         raise DelegationRefusedError(f"You cannot give {permission}: you do not hold it.")
@@ -255,11 +268,15 @@ def check_role_editable(db: Session, actor: User, role: Role, *, renaming: bool 
     """Refuse unless ``actor`` may change ``role`` (rename, delete, set its
     permissions). A role is shared: every holder must be strictly below the
     actor, the actor must not hold it, and its permissions must be within
-    the actor's. Single sign-on's roles keep their name (D-section 3.2)."""
-    if getattr(actor, "is_superuser", False):
+    the actor's. Single sign-on's roles keep their name (D-section 3.2).
+    Administrators may change any role."""
+    if _is_admin(actor):
         return
     check_role_assignable(db, actor, role)
-    holders = role_holders(db, role)
+    # The system administrator holds every permission whatever its roles,
+    # so a role it holds changes nothing for it, and nobody else may learn
+    # which roles those are (services.owner).
+    holders = [u for u in role_holders(db, role) if getattr(u, "is_superuser", False) is not True]
     if any(u.id == actor.id for u in holders):
         raise DelegationRefusedError(f"You hold the {role.name} role, so you cannot change it.")
     for holder in holders:
@@ -270,18 +287,18 @@ def check_role_editable(db: Session, actor: User, role: Role, *, renaming: bool 
                 f"they are {why}.")
     if renaming and sso_references(db, role):
         raise DelegationRefusedError(
-            f"Single sign-on gives the {role.name} role; only a superuser can rename or "
+            f"Single sign-on gives the {role.name} role; only an administrator can rename or "
             "delete it.")
 
 
 def check_role_permissions(db: Session, actor: User, role: Role, after: set[str]) -> None:
     """Refuse setting ``role``'s permissions to ``after`` unless the role is
     editable and ``after`` is within what ``actor`` holds."""
-    if getattr(actor, "is_superuser", False):
+    if _is_admin(actor):
         return
     check_role_editable(db, actor, role)
     if WILDCARD in after:
-        raise DelegationRefusedError("Only a superuser can give a role full access.")
+        raise DelegationRefusedError("Only an administrator can give a role full access.")
     missing = sorted(after - expanded(actor))
     if missing:
         raise DelegationRefusedError(

@@ -25,7 +25,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Trash2, Film, ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
-import { useAuth } from '../../auth/AuthContext'
 import { useSnackbar } from '../../components/Snackbar'
 import { Modal } from '../../components/Modal'
 import { StepUpCode, stepUpReady, useSsoStepUp } from '../../components/StepUpCode'
@@ -33,6 +32,7 @@ import { PlaybackConsole } from '../../components/PlaybackConsole'
 import { useDateFormat, useTranslation, type DateFormatters } from '../../i18n'
 import { Pagination } from '../../components/ui/Pagination'
 import { useClientPager } from '../../hooks/useClientPager'
+import { usePermissions } from '../../hooks/usePermissions'
 
 type DeletedCamera = {
   id: number
@@ -48,9 +48,9 @@ type DayEntry = { date: string; total_duration?: number; segment_count?: number 
 
 export function DeletedCameras() {
   const fmt = useDateFormat()
-  const { user } = useAuth()
+  const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
-  const isSuperuser = !!user?.is_superuser
+  const isSuperuser = isAdmin
 
   const [loading, setLoading] = useState(true)
   const [cameras, setCameras] = useState<DeletedCamera[]>([])

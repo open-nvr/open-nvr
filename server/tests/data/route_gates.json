@@ -40,12 +40,9 @@
   "WS /api/v1/events/ws"
  ],
  "permissions_no_route_checks": [
-  "alerts.manage",
   "alerts.sound",
-  "byok.manage",
   "cameras.assign",
   "live.audio",
-  "onvif.discover",
   "recordings.export",
   "recordings.pause"
  ],

@@ -367,11 +367,27 @@ def get_current_active_user(current_user: User = Depends(get_current_user)) -> U
     return current_user
 
 
-def get_current_superuser(current_user: User = Depends(get_current_user)) -> User:
-    """Get current superuser."""
-    if not current_user.is_superuser:
+def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
+    """An administrator: the system administrator, or a person holding
+    ``full_access`` (services.owner.is_admin). API tokens never pass."""
+    from services.owner import is_admin
+
+    if not is_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
+        )
+    return current_user
+
+
+def get_current_owner(current_user: User = Depends(get_current_user)) -> User:
+    """The system administrator only: the few settings an administrator
+    could use to take that account over (the mail relay its password
+    reset link travels through)."""
+    from services.owner import is_owner
+
+    if not is_owner(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only the system administrator can do this."
         )
     return current_user
 

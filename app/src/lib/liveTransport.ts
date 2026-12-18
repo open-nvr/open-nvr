@@ -470,3 +470,16 @@ export function initialTransport(
   }
   return { start: 'hls', probing: false, fallenBack: true }
 }
+
+export type HlsEngine = 'hls.js' | 'native' | null
+
+/** Which player plays a live HLS stream: hls.js wherever it runs, the
+ * browser's own only where it cannot (iOS Safari without MSE). Current
+ * Chrome and Edge say they play HLS natively too, but the <video> element
+ * carries the stream token only in ?jwt= and never renews it, so the
+ * request after it expires drew the browser's sign-in box (issue #1332).
+ * hls.js reports the expired token and the tile fetches a fresh one. */
+export function hlsEngine(hlsJsSupported: boolean, nativeSupported: boolean): HlsEngine {
+  if (hlsJsSupported) return 'hls.js'
+  return nativeSupported ? 'native' : null
+}

@@ -96,8 +96,18 @@ def test_users_view_lists_people(ctx):
 
 # ── whom ───────────────────────────────────────────────────────────────
 
+def test_the_superuser_does_not_exist_for_a_delegated_admin(ctx):
+    """The system administrator account answers 404, as an unknown id does
+    (services.owner): the refusal never says who or what it is."""
+    _switch(ctx, True)
+    r = _put(ctx, "admin", {"first_name": "X"})
+    assert r.status_code == 404 and r.json()["detail"] == "User not found", r.text
+    r = ctx.client.delete(f"/api/v1/users/{ctx.uid['admin']}", headers=ctx.jwt("dee"))
+    assert r.status_code == 404, r.text
+
+
 @pytest.mark.parametrize("who, why", [
-    ("admin", "superuser"), ("wilma", "full access"), ("peer", "exactly what you hold"),
+    ("wilma", "full access"), ("peer", "exactly what you hold"),
     ("wide", "settings.manage"), ("dee", "your own account"),
 ])
 def test_never_above_equal_or_self(ctx, who, why):
@@ -145,14 +155,15 @@ def test_someone_below_can_be_edited_deactivated_and_reactivated(ctx):
 
 def test_superuser_status_username_and_permanent_delete_stay_with_superusers(ctx):
     _switch(ctx, True)
-    assert _put(ctx, "low", {"is_superuser": True}).status_code == 403
+    # A site has one superuser: nobody is made one (422, not merely refused).
+    assert _put(ctx, "low", {"is_superuser": True}).status_code == 422
     assert _put(ctx, "low", {"username": "lowly"}).status_code == 403
     r = ctx.client.delete(f"/api/v1/users/{ctx.uid['low']}/permanent", headers=ctx.jwt("dee"))
     assert r.status_code == 403
     r = ctx.client.post("/api/v1/users/", headers=ctx.jwt("dee"), json={
         "username": "boss", "email": "boss@example.com", "password": "Passw0rdXyz!",
         "role_id": ctx.rid["role-low"], "is_superuser": True})
-    assert r.status_code == 403
+    assert r.status_code == 422
 
 
 def test_roles_given_must_be_within_the_actor(ctx):

@@ -105,7 +105,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from core.auth import (  # noqa: E402
-    create_access_token, get_current_active_user, get_current_superuser,
+    create_access_token, get_current_active_user, get_current_admin,
 )
 from core.database import Base, get_db  # noqa: E402
 from models import (  # noqa: E402
@@ -197,7 +197,7 @@ def client():
     re-proven per route."""
     app, _session_factory, engine = _make_app()
     app.dependency_overrides[get_current_active_user] = lambda: _StubUser()
-    app.dependency_overrides[get_current_superuser] = lambda: _StubUser()
+    app.dependency_overrides[get_current_admin] = lambda: _StubUser()
     app.dependency_overrides[get_register_principal] = lambda: _StubUser()
     app.dependency_overrides[get_read_principal] = lambda: _StubUser()
 
@@ -231,7 +231,7 @@ def auth_client(monkeypatch):
     app, session_factory, engine = _make_app()
     # Operator routes stay overridden — only registration auth is real.
     app.dependency_overrides[get_current_active_user] = lambda: _StubUser()
-    app.dependency_overrides[get_current_superuser] = lambda: _StubUser()
+    app.dependency_overrides[get_current_admin] = lambda: _StubUser()
 
     session = session_factory()
     role = Role(name="admin")

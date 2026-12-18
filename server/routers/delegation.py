@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from core.auth import get_current_superuser
+from core.auth import get_current_admin
 from core.database import get_db
 from services import delegation
 from services.audit_service import audit_request
@@ -39,13 +39,13 @@ def _view(db: Session) -> dict:
 
 
 @router.get("")
-def get_delegation(db: Session = Depends(get_db), _=Depends(get_current_superuser)):
+def get_delegation(db: Session = Depends(get_db), _=Depends(get_current_admin)):
     return _view(db)
 
 
 @router.put("")
 def put_delegation(body: DelegationSwitch, request: Request, db: Session = Depends(get_db),
-                   current_user=Depends(get_current_superuser)):
+                   current_user=Depends(get_current_admin)):
     before = delegation.enabled(db)
     delegation.set_enabled(db, body.enabled)
     if before != body.enabled:

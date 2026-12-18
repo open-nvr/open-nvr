@@ -2,12 +2,17 @@
 # Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
 """Time-limited access (RBAC P6-4): an end date on what one person was given.
 
-Four kinds of row can carry ``expires_at``:
+Five kinds of access can carry an end date:
 
+* ``role``          the user's main role (``users.role_expires_at``, key: role id)
 * ``override``      a per-user permission allow or deny (key: permission name)
-* ``extra_role``    a role held besides the primary one (key: role id)
+* ``extra_role``    a role held besides the main one (key: role id)
 * ``camera``        a per-camera grant (key: camera id)
 * ``camera_group``  a person's tiers on a camera group (key: group id)
+
+When the main role ends, another of the user's roles takes its place (one
+with no end date first, else the one that ends last); a user with no other
+role is deactivated, since an account always has a role.
 
 No row ever lapses at read time: :func:`sweep` deletes the expired rows,
 audits each one (``user.access_expired``) and drops the token caches. The
@@ -40,11 +45,12 @@ from models import (
     UserExtraRole,
     UserPermissionOverride,
 )
+from services.owner import is_admin as _is_admin
 
 logger = logging.getLogger(__name__)
 
 SWEEP_INTERVAL_S = 30
-KINDS = ("override", "extra_role", "camera", "camera_group")
+KINDS = ("role", "override", "extra_role", "camera", "camera_group")
 
 
 class ExpiryRefusedError(ValueError):
@@ -93,6 +99,9 @@ def _tiers(row) -> str:
 def list_for(db: Session, user: User) -> list[Entry]:
     """Everything ``user`` was given that can carry an end date."""
     out: list[Entry] = []
+    main = db.get(Role, user.role_id) if user.role_id else None
+    if main is not None and not user.is_superuser:
+        out.append(Entry("role", str(main.id), main.name, "role", _iso(user.role_expires_at)))
     for row in (db.query(UserPermissionOverride, Permission)
                 .join(Permission, Permission.id == UserPermissionOverride.permission_id)
                 .filter(UserPermissionOverride.user_id == user.id)
@@ -121,10 +130,29 @@ def list_for(db: Session, user: User) -> list[Entry]:
     return out
 
 
+class _MainRole:
+    """The main role's end date, read and written like a row's."""
+
+    def __init__(self, user: User):
+        self.user = user
+
+    @property
+    def expires_at(self):
+        return self.user.role_expires_at
+
+    @expires_at.setter
+    def expires_at(self, value):
+        self.user.role_expires_at = value
+
+
 def _find(db: Session, user: User, kind: str, key: str):
     """The row and a label for it, or 404."""
     try:
-        if kind == "override":
+        if kind == "role":
+            if user.is_superuser:
+                raise ExpiryRefusedError("A superuser's role does not end.", 422)
+            row = _MainRole(user) if str(user.role_id) == str(int(key)) else None
+        elif kind == "override":
             row = (db.query(UserPermissionOverride)
                    .join(Permission, Permission.id == UserPermissionOverride.permission_id)
                    .filter(UserPermissionOverride.user_id == user.id, Permission.name == key)
@@ -166,9 +194,13 @@ def _widens(kind: str, row, before: datetime | None, after: datetime | None) -> 
 
 
 def _check(db: Session, actor: User, user: User, kind: str, key: str, row, widens: bool) -> None:
-    from services import camera_grants, delegation
+    from services import camera_grants, delegation, owner
 
-    if actor.is_superuser:
+    owner.guard_target(actor, user)
+    if _is_admin(actor):
+        # Administrators manage each other, never themselves (D2).
+        if user.id == actor.id:
+            raise ExpiryRefusedError("You cannot change your own account here.", 403)
         return
     try:
         if kind == "camera_group":
@@ -198,7 +230,7 @@ def _check(db: Session, actor: User, user: User, kind: str, key: str, row, widen
                 delegation.check_override(actor, key, True, None)
             else:
                 delegation.check_override(actor, key, None, False)
-        elif kind == "extra_role":
+        elif kind in ("role", "extra_role"):
             delegation.check_role_assignable(db, actor, db.get(Role, int(key)))
     except delegation.DelegationRefusedError as e:
         raise ExpiryRefusedError(e.detail, 403) from e
@@ -245,6 +277,13 @@ def sweep(db: Session, now: datetime | None = None) -> int:
         for row in q.all():
             gone.append((row.user_id, kind, key_of(row), _iso(row.expires_at)))
             db.delete(row)
+    db.flush()
+    deactivated: list[int] = []
+    for user in (db.query(User).filter(User.role_expires_at.isnot(None),
+                                       User.role_expires_at <= now).all()):
+        gone.append((user.id, "role", str(user.role_id), _iso(user.role_expires_at)))
+        if not _replace_main_role(db, user):
+            deactivated.append(user.id)
     if not gone:
         return 0
     db.commit()
@@ -262,8 +301,51 @@ def sweep(db: Session, now: datetime | None = None) -> int:
         except Exception:  # the removal stands even if the audit row fails
             db.rollback()
             logger.exception("access expiry: audit row failed for user %s", user_id)
+    for user_id in deactivated:
+        try:
+            write_audit_log(db, action="user.deactivated", user_id=None, entity_type="user",
+                            entity_id=user_id, details={"reason": "their only role ended"})
+        except Exception:
+            db.rollback()
+            logger.exception("access expiry: audit row failed for user %s", user_id)
     logger.info("access expiry: removed %d expired item(s)", len(gone))
     return len(gone)
+
+
+def _replace_main_role(db: Session, user: User) -> bool:
+    """Put another of ``user``'s roles in place of the main role that ended:
+    one with no end date first, else the one that ends last, keeping its
+    end date. False, with the account deactivated, when there is none."""
+    rows = (db.query(UserExtraRole).filter(UserExtraRole.user_id == user.id,
+                                           UserExtraRole.role_id != user.role_id).all())
+    if not rows:
+        user.role_expires_at = None
+        user.is_active = False
+        user.token_version = int(user.token_version or 0) + 1   # sessions end now
+        return False
+    far = datetime.max.replace(tzinfo=UTC)
+    pick = max(rows, key=lambda row: as_utc(row.expires_at) or far)
+    user.role_id, user.role_expires_at = pick.role_id, pick.expires_at
+    db.delete(pick)
+    return True
+
+
+def carry_role_end_dates(db: Session, user: User, new_role_id: int) -> None:
+    """Before ``user``'s main role becomes ``new_role_id``: the new main role
+    keeps the end date it had as an extra role, and an old main role with
+    an end date stays, as an extra role, until then. Neither end date is
+    lost, so changing which role is main never makes access last longer."""
+    if new_role_id == user.role_id:
+        return
+    row = (db.query(UserExtraRole).filter(UserExtraRole.user_id == user.id,
+                                          UserExtraRole.role_id == new_role_id).first())
+    new_end = row.expires_at if row is not None else None
+    if row is not None:
+        db.delete(row)
+    old_end = user.role_expires_at
+    if old_end is not None and user.role_id:
+        db.add(UserExtraRole(user_id=user.id, role_id=user.role_id, expires_at=old_end))
+    user.role_expires_at = new_end
 
 
 async def run_forever() -> None:

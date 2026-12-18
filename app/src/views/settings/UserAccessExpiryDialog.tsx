@@ -15,7 +15,7 @@ import { extractApiError } from '../../lib/apiError'
 import { useDateFormat, useTranslation } from '../../i18n'
 
 type Item = {
-  kind: 'override' | 'extra_role' | 'camera' | 'camera_group'
+  kind: 'role' | 'override' | 'extra_role' | 'camera' | 'camera_group'
   key: string
   label: string
   detail: string

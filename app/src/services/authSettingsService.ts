@@ -32,7 +32,6 @@ export type OidcSettings = {
   default_role_id: number | null
   role_claim: string
   role_map: Record<string, string>
-  superuser_values: string[]
   allow_local_login: boolean
   has_client_secret: boolean
   roles: { id: number; name: string }[]

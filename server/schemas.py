@@ -40,7 +40,16 @@ from core.camera_source import PUBLISHER_IP_SENTINEL, SOURCE_PUBLISHER
 from core.config import settings
 
 
+def _no_new_superuser(v):
+    """A site has one superuser, made at first-time setup: refuse ``true``."""
+    if v:
+        raise ValueError("A site has one superuser, made at first-time setup; "
+                         "give this account the admin role instead.")
+    return v
+
+
 # Base schemas
+
 class RoleBase(BaseModel):
     """Base role schema with common fields."""
 
@@ -158,6 +167,10 @@ class RecordingBase(BaseModel):
 class RoleCreate(RoleBase):
     """Schema for creating a new role."""
 
+    #: Start from this role's permissions (duplicating it). Its cameras are
+    #: not copied: they are given under the new role's camera access.
+    copy_from: int | None = None
+
     # Escaped on the way IN only. The response models share the base class,
     # and escaping there too sent "person's" out as "person&#x27;s" (and
     # "&" as "&amp;"): the dashboard renders text, it does not parse HTML.
@@ -194,11 +207,15 @@ class UserCreate(UserBase):
 
     password: str = Field(..., min_length=8)
     role_id: int
-    # Only ``POST /users`` (superuser) honours this; self-registration
-    # never passes it. A superuser holds every permission and sees every
-    # camera, so minting one is the most privileged write in the API —
-    # the route requires the caller's current TOTP code for it.
+    # A site has one superuser, made at first-time setup (single-superuser
+    # plan, S1): nothing makes another. ``false`` is accepted for older
+    # clients; ``true`` is refused.
     is_superuser: bool = False
+
+    @field_validator("is_superuser")
+    @classmethod
+    def no_new_superuser(cls, v: bool) -> bool:
+        return _no_new_superuser(v)
 
     @field_validator("password")
     @classmethod
@@ -434,20 +451,22 @@ class UserUpdate(BaseModel):
     last_name: str | None = Field(None, max_length=50)
     is_active: bool | None = None
     role_id: int | None = None
-    # Promote/demote. Superuser-only route; changing it requires the
-    # caller's TOTP code (X-MFA-Code) like delete/reactivate, and the
-    # last active superuser can never be demoted (nor can you demote
-    # yourself) — a site with no superuser has no way back.
+    # Nobody is promoted or demoted any more (single-superuser plan, S1):
+    # ``true`` is refused; ``false`` is accepted for older clients and
+    # changes nothing.
     is_superuser: bool | None = None
-    # Set a new password for the user (an admin reset: there is no
-    # self-service recovery without mail). Superuser-only route; requires
-    # the caller's TOTP code (X-MFA-Code) like promote/demote. The site
-    # password policy applies.
+    # Set a new password for the user (an admin reset). Requires the
+    # caller's TOTP code (X-MFA-Code). The site password policy applies.
     password: str | None = Field(None, min_length=8, max_length=128)
     # Alarm sounds on this account's dashboard: a shortcut over the
     # alerts.sound permission (services/alarm_sound). Administrators only:
     # ``PUT /users/{id}`` is superuser-only and ``PUT /users/me`` refuses it.
     alarm_sound_enabled: bool | None = None
+
+    @field_validator("is_superuser")
+    @classmethod
+    def no_new_superuser(cls, v: bool | None) -> bool | None:
+        return _no_new_superuser(v)
 
     @field_validator("alarm_sound_enabled")
     @classmethod
@@ -467,6 +486,13 @@ class SelfUserUpdate(UserUpdate):
     over. The username cannot be changed here."""
 
     current_password: str | None = Field(None, max_length=128)
+
+    @field_validator("is_superuser")
+    @classmethod
+    def no_new_superuser(cls, v: bool | None) -> bool | None:
+        # The handler drops admin fields sent here (role, active, superuser),
+        # as it always has: no 422 for a field that changes nothing.
+        return v
 
 class CameraAssignment(BaseModel):
     """One per-camera capability assignment — "this camera does <skill>".
@@ -907,6 +933,13 @@ class UserResponse(UserBase):
     auth_provider: str | None = None
     # Linked to the site's identity provider (models.User.sso_linked).
     sso_linked: bool = False
+    # The roles single sign-on gave at the last sign-in (#1334): it takes
+    # them back when the provider's groups stop mapping them.
+    sso_role_ids: list[int] | None = None
+    # When the main role ends, if it does (#1334).
+    role_expires_at: datetime | None = None
+    # Holds every permission (models.User.full_access): an administrator.
+    full_access: bool = False
     # Whether this account's dashboard plays alarm sounds (visual alerts
     # always show): the account holds alerts.sound.
     alarm_sound_enabled: bool = True

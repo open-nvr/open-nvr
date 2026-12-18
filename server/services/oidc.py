@@ -62,7 +62,9 @@ DEFAULTS: dict[str, Any] = {
     "default_role_id": None,
     "role_claim": "groups",
     "role_map": {},            # claim value -> role name
-    "superuser_values": [],    # claim values that make a superuser
+    # No "superuser_values": a site has one superuser, made at first-time
+    # setup; single sign-on never makes one (single-superuser plan, S1).
+    # The upgrade mapped the old values onto the admin role.
     "allow_local_login": True,
 }
 
@@ -84,8 +86,6 @@ def load(db) -> dict[str, Any]:
             logger.warning("oidc: stored client secret could not be decrypted")
     if not isinstance(cfg["role_map"], dict):
         cfg["role_map"] = {}
-    if not isinstance(cfg["superuser_values"], list):
-        cfg["superuser_values"] = []
     return cfg
 
 
@@ -304,9 +304,9 @@ def _email_verified(claims: dict[str, Any]) -> bool:
 
 def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
     """The local account for these claims: by issuer+subject, else linked by
-    e-mail, else created. Role and superuser follow the claim mapping on
-    every sign-in. Returns the User, or raises ValueError when sign-in
-    must be refused.
+    e-mail, else created. The role follows the claim mapping on every
+    sign-in; single sign-on never makes or unmakes a superuser. Returns
+    the User, or raises ValueError when sign-in must be refused.
 
     Linking by e-mail hands an existing account, and its sessions, to
     whoever controls that address at the provider, without that account's
@@ -329,31 +329,23 @@ def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
             if not _email_verified(claims):
                 raise ValueError("the identity provider has not verified this e-mail address, "
                                  "so it cannot be linked to an existing account")
-    mapped_role, make_superuser = _role_from_claims(db, claims, cfg, Role)
+    mapped_role = _role_from_claims(db, claims, cfg, Role)
     if user is None:
         if not cfg.get("auto_create", True):
             raise ValueError("no OpenNVR account is linked to this identity; ask an administrator")
         if not email:
             raise ValueError("the identity provider sent no e-mail address")
-        role_id = mapped_role.id if mapped_role else cfg.get("default_role_id")
-        if not role_id:
-            # No mapping matched and no default role is set: the least
-            # privileged built-in role, never "whichever role came first"
-            # (on every install that is the admin role).
-            # By its built-in key, which a rename keeps; by name only on a
-            # site whose roles carry no key yet.
-            fallback = (db.query(Role).filter(Role.key == NO_MATCH_ROLE).first()
-                        or db.query(Role).filter(Role.name == NO_MATCH_ROLE).first())
-            role_id = fallback.id if fallback else None
+        role_id = mapped_role.id if mapped_role else _no_match_role_id(db, cfg, Role)
         if not role_id:
             raise ValueError("no role to give new single sign-on users; set a default role")
         user = User(username=_username_for(claims, db, User), email=email,
                     hashed_password=get_password_hash(secrets.token_urlsafe(32)),
                     first_name=str(claims.get("given_name") or "")[:50] or None,
                     last_name=str(claims.get("family_name") or "")[:50] or None,
-                    is_active=True, is_superuser=make_superuser, password_set=True,
+                    is_active=True, is_superuser=False, password_set=True,
                     mfa_enabled=False, role_id=role_id, auth_provider="oidc",
-                    oidc_issuer=issuer, oidc_subject=sub)
+                    oidc_issuer=issuer, oidc_subject=sub,
+                    sso_role_ids=[mapped_role.id] if mapped_role is not None else [])
         db.add(user)
         db.commit()
         db.refresh(user)
@@ -372,13 +364,89 @@ def resolve_user(db, claims: dict[str, Any], cfg: dict[str, Any]):
     # A linked account keeps its kind (auth_provider): one that had a password
     # stays local, so its e-mailed reset and password sign-in keep working.
     user.oidc_issuer, user.oidc_subject = issuer, sub
-    if mapped_role is not None:
-        user.role_id = mapped_role.id
-    if cfg.get("superuser_values"):
-        user.is_superuser = make_superuser or bool(user.is_superuser and not _claim_values(claims, cfg))
+    _sync_sso_roles(db, user, mapped_role, claims, cfg)
     db.commit()
     db.refresh(user)
     return user
+
+
+def _no_match_role_id(db, cfg: dict[str, Any], role_model) -> int | None:
+    """The role for someone no mapping matches: the default role, else the
+    least privileged built-in role, never "whichever role came first" (on
+    every install that is the admin role). By its built-in key, which a
+    rename keeps; by name only on a site whose roles carry no key yet."""
+    if cfg.get("default_role_id"):
+        return cfg["default_role_id"]
+    fallback = (db.query(role_model).filter(role_model.key == NO_MATCH_ROLE).first()
+                or db.query(role_model).filter(role_model.name == NO_MATCH_ROLE).first())
+    return fallback.id if fallback else None
+
+
+def _sync_sso_roles(db, user, mapped_role, claims: dict[str, Any], cfg: dict[str, Any]) -> None:
+    """Give ``user`` the role the provider maps now, and take back the roles
+    an earlier sign-in gave that it no longer maps (#1334), wherever they
+    sit: as the main role, or as an extra role after an administrator made
+    another role the main one. Roles an administrator added by hand stay.
+
+    Nothing changes without a role map, or when the provider sent no role
+    claim at all: that says nothing about the user's groups. A claim that
+    is there but empty does: the user is in no group any more."""
+    from models import Role, UserExtraRole
+
+    if not cfg.get("role_map") or not _claim_sent(claims, cfg):
+        return
+    given = {int(r) for r in (user.sso_role_ids or [])}
+    now = [mapped_role.id] if mapped_role is not None else []
+    gone = given - set(now)
+    taken: list[int] = []
+    if gone:
+        for row in (db.query(UserExtraRole)
+                    .filter(UserExtraRole.user_id == user.id, UserExtraRole.role_id.in_(gone)).all()):
+            taken.append(row.role_id)
+            db.delete(row)
+    if mapped_role is not None:
+        if user.role_id != mapped_role.id:
+            # The provider's role holds while the groups map it: no end date.
+            user.role_expires_at = None
+        user.role_id = mapped_role.id
+    elif user.role_id in gone:
+        # What someone in no mapped group gets, as at their first sign-in.
+        fallback = _no_match_role_id(db, cfg, Role)
+        if not fallback:
+            # Keeping the role would keep what the provider took away.
+            raise ValueError("your identity provider no longer gives you a role here, and no "
+                             "default role is set; ask an administrator")
+        if fallback != user.role_id:
+            taken.append(user.role_id)
+            user.role_id, user.role_expires_at = fallback, None
+    user.sso_role_ids = now
+    if not taken:
+        return
+    from services import api_tokens
+    from services.audit_service import write_audit_log
+
+    names = dict(db.query(Role.id, Role.name).filter(Role.id.in_(taken)).all())
+    write_audit_log(db, action="user.roles.sso_removed", user_id=user.id, entity_type="user",
+                    entity_id=user.id,
+                    details={"username": user.username, "by": "single sign-on",
+                             "removed": sorted(names.get(r, str(r)) for r in taken),
+                             "role": user.role_id})
+    api_tokens.invalidate_caches()
+
+
+def _claim_sent(claims: dict[str, Any], cfg: dict[str, Any]) -> bool:
+    """Whether the provider sent the role claim at all (possibly empty)."""
+    return _raw_claim(claims, cfg) is not None
+
+
+def _raw_claim(claims: dict[str, Any], cfg: dict[str, Any]):
+    name = cfg.get("role_claim") or "groups"
+    raw = claims.get(name)
+    if raw is None and "." in name:
+        raw = claims
+        for part in name.split("."):
+            raw = raw.get(part) if isinstance(raw, dict) else None
+    return raw
 
 
 def _claim_values(claims: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
@@ -390,12 +458,7 @@ def _claim_values(claims: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
     The claim may also be a dotted path into nested claims, for Keycloak's
     ``realm_access.roles`` or ``resource_access.<client>.roles``. A claim whose
     own name has dots (``https://example.com/roles``) is found by name first."""
-    name = cfg.get("role_claim") or "groups"
-    raw = claims.get(name)
-    if raw is None and "." in name:
-        raw = claims
-        for part in name.split("."):
-            raw = raw.get(part) if isinstance(raw, dict) else None
+    raw = _raw_claim(claims, cfg)
     if raw is None:
         return []
     if isinstance(raw, dict):
@@ -421,16 +484,28 @@ def _mapped_role(db, role_model, target):
 
 
 def _role_from_claims(db, claims, cfg, role_model):
-    values = _claim_values(claims, cfg)
-    role = None
-    for value in values:
+    """The role the claim maps to. When it carries several mapped values,
+    a role giving full access wins over the claim's order: someone in both
+    a staff group and an admin group is an administrator (sites whose old
+    "superuser values" the S1 upgrade mapped to the admin role rely on it).
+    Otherwise the first mapped value in the claim decides, as before."""
+    first = None
+    for value in _claim_values(claims, cfg):
         target = (cfg.get("role_map") or {}).get(value)
-        if target:
-            role = _mapped_role(db, role_model, target)
-            if role is not None:
-                break
-    superuser = any(v in (cfg.get("superuser_values") or []) for v in values)
-    return role, superuser
+        role = _mapped_role(db, role_model, target) if target else None
+        if role is None:
+            continue
+        if _gives_full_access(role):
+            return role
+        first = first or role
+    return first
+
+
+def _gives_full_access(role) -> bool:
+    try:
+        return any(getattr(p, "name", None) == "full_access" for p in role.permissions)
+    except Exception:
+        return False
 
 
 # ── the hand-off to the browser ─────────────────────────────────────

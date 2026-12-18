@@ -186,7 +186,9 @@ def gate(db: Session, user: User, kind: str, camera_id: int | None, params: dict
     what = {"export": "export footage", "delete_segment": "delete a recording",
             "delete_orphan": "delete orphaned footage"}[kind]
     record_system_event(db, event_type=EVENT_TYPE, state="pending", severity="info",
-                        description=f"{user.username} asks to {what} (request {row.id})"[:300],
+                        # Read by every signed-in user: the system administrator
+                        # asks under no name (services.owner).
+                        description=f"{_public_name(user)} asks to {what} (request {row.id})"[:300],
                         data={"request_id": row.id, "kind": kind, "camera_id": camera_id})
     raise ApprovalNeededError(row.id, True, (
         f"This site needs a second person to approve this. Request {row.id} was sent; "
@@ -243,6 +245,12 @@ def visible(db: Session, user: User) -> tuple[list[FootageRequest], list[Footage
     return mine, others
 
 
+def _public_name(user) -> str | None:
+    from services.owner import public_name
+
+    return public_name(user)
+
+
 def out(db: Session, row: FootageRequest) -> dict:
     from models import Camera
 
@@ -257,8 +265,8 @@ def out(db: Session, row: FootageRequest) -> dict:
     return {
         "id": row.id, "kind": row.kind, "camera_id": row.camera_id,
         "camera_name": cam.name if cam else None, "params": row.params,
-        "requested_by": who.username if who else None, "state": row.state,
-        "decided_by": decider.username if decider else None, "note": row.note,
+        "requested_by": _public_name(who), "state": row.state,
+        "decided_by": _public_name(decider), "note": row.note,
         "created_at": iso(row.created_at), "decided_at": iso(row.decided_at),
         "use_by": iso(row.use_by), "used_at": iso(row.used_at),
     }

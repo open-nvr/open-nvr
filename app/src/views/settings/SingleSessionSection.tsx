@@ -9,13 +9,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { MonitorSmartphone } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useAuth } from '../../auth/AuthContext'
 import { useSnackbar } from '../../components/Snackbar'
 import { useTranslation } from '../../i18n'
 import { Badge } from '../../components/ui'
 import { Chip } from '../../components/ui/layout'
 import { FormSection } from '../../components/ui/form'
 import { OptionCard, SettingsFooter, SettingsPanel } from './SettingsPanel'
+import { usePermissions } from '../../hooks/usePermissions'
 
 type Mode = 'off' | 'newest_wins' | 'ask'
 const MODES: Mode[] = ['off', 'newest_wins', 'ask']
@@ -23,7 +23,7 @@ type Policy = { mode: Mode; role_ids: number[] }
 
 export function SingleSessionSection() {
   const { t } = useTranslation()
-  const { user } = useAuth()
+  const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [saved, setSaved] = useState<Policy | null>(null)
   const [draft, setDraft] = useState<Policy>({ mode: 'off', role_ids: [] })
@@ -44,9 +44,9 @@ export function SingleSessionSection() {
     }
   }, [showError, t])
 
-  useEffect(() => { if (user?.is_superuser) void load() }, [load, user?.is_superuser])
+  useEffect(() => { if (isAdmin) void load() }, [load, isAdmin])
 
-  if (!user?.is_superuser || saved === null) return null
+  if (!isAdmin || saved === null) return null
 
   const everyone = draft.role_ids.length === 0
   const changed = JSON.stringify(draft) !== JSON.stringify(saved)

@@ -22,10 +22,11 @@ import { useAuth } from '../auth/AuthContext'
 import { setAccountAlarmSound } from '../lib/alarmSound'
 
 /**
- * Administration permissions act for a non-superuser only while a superuser
- * has switched delegated administration on (server/services/delegation.py).
+ * Administration permissions act for a non-administrator only while
+ * delegated administration is switched on (server/services/delegation.py).
  * With it off the server refuses them, so the dashboard treats them as not
- * held.
+ * held. Administrators (the system administrator, or anyone holding
+ * full_access) hold them either way.
  */
 export const DELEGATED_PERMISSIONS: ReadonlySet<string> = new Set([
   'users.view', 'users.manage', 'roles.view', 'roles.manage', 'permissions.manage',
@@ -34,6 +35,10 @@ export const DELEGATED_PERMISSIONS: ReadonlySet<string> = new Set([
 type PermissionsState = {
   permissions: string[]
   isSuperuser: boolean
+  /** The system administrator, or a full_access holder: every
+   *  administration page (server/services/owner.is_admin). Cameras still
+   *  follow grants: use canManageCamera, not this. */
+  isAdmin: boolean
   delegatedAdmin: boolean
   /** Cameras the account may configure; null = every camera. */
   manageableCameraIds: number[] | null
@@ -70,6 +75,7 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   const [state, setState] = useState<PermissionsState>({
     permissions: [],
     isSuperuser: false,
+    isAdmin: false,
     delegatedAdmin: false,
     manageableCameraIds: [],
     loading: true,
@@ -84,7 +90,7 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   const fetchPermissions = useCallback(async () => {
     if (!token) {
       loadedFor.current = null
-      setState({ permissions: [], isSuperuser: false, delegatedAdmin: false, manageableCameraIds: [], loading: false, error: null })
+      setState({ permissions: [], isSuperuser: false, isAdmin: false, delegatedAdmin: false, manageableCameraIds: [], loading: false, error: null })
       return
     }
     lastFetch.current = Date.now()
@@ -97,6 +103,8 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
       setState({
         permissions: data.permissions || [],
         isSuperuser: data.is_superuser || false,
+        // Absent (an older server): only a superuser administered.
+        isAdmin: data.is_admin ?? (data.is_superuser || false),
         delegatedAdmin: data.delegated_admin || false,
         // Absent (an older server): only a superuser counts as managing all.
         manageableCameraIds: data.manageable_camera_ids === undefined
@@ -146,11 +154,16 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   const hasPermission = useCallback(
     (permission: string) => {
       if (state.isSuperuser) return true
-      if (DELEGATED_PERMISSIONS.has(permission) && !state.delegatedAdmin) return false
+      if (DELEGATED_PERMISSIONS.has(permission)) {
+        // Administrators pass user administration on the server even with
+        // a deny on one of these (services.delegation.require).
+        if (state.isAdmin) return true
+        if (!state.delegatedAdmin) return false
+      }
       if (state.permissions.includes('full_access')) return true
       return state.permissions.includes(permission)
     },
-    [state.permissions, state.isSuperuser, state.delegatedAdmin]
+    [state.permissions, state.isSuperuser, state.isAdmin, state.delegatedAdmin]
   )
 
   const hasAnyPermission = useCallback(
