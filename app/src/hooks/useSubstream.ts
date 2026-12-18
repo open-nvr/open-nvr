@@ -5,16 +5,20 @@
  * Play a camera's low-res substream, with the main stream as the fallback.
  * Shared by the tour wall (views/TourView) and Live View (views/LiveView).
  *
- * A substream that fails, or that does not play within SUB_STALL_MS, puts
- * its camera on the main stream for SUB_RETRY_MS on every surface; then it
- * is tried again. An expired token is not a broken substream: the caller
- * fetches a new token and the player tries again.
+ * A broken substream puts its camera on the main stream for SUB_RETRY_MS on
+ * every surface; then it is tried again. A slow one (an error that is not
+ * the server's "no", or no picture within SUB_STALL_MS) does so only while
+ * few cameras are on the main stream for being slow (lib/subFallback): a
+ * busy server must not push a whole wall onto heavier streams. An expired
+ * token is not a broken substream: the caller fetches a new token and the
+ * player tries again.
  */
 
 import { useCallback, useEffect, useReducer, useRef, type RefObject } from 'react'
+import { classifySubError, maySlowDrop } from '../lib/subFallback'
 
 /** A substream that neither plays nor errors for this long is treated as
- *  broken. Long, because a tile of a big wall first waits its turn: browsers
+ *  slow. Long, because a tile of a big wall first waits its turn: browsers
  *  send about six requests at a time, and an idle substream takes a second or
  *  two to start. Shorter than the player's own wait for a first frame. */
 const SUB_STALL_MS = 25_000
@@ -30,10 +34,22 @@ const PATIENCE = 3
  *  wall its cheap streams for the rest of the day. */
 const SUB_RETRY_MS = 10 * 60_000
 
-/** Cameras whose substream failed, and until when they use the main stream. */
-const NO_SUB = new Map<number, number>()
+/** Cameras whose substream failed, until when they use the main stream,
+ *  and whether they were only slow. */
+const NO_SUB = new Map<number, { until: number; slow: boolean }>()
 const blockedForMs = (cameraId: number | null) =>
-  cameraId == null ? 0 : Math.max(0, (NO_SUB.get(cameraId) ?? 0) - Date.now())
+  cameraId == null ? 0 : Math.max(0, (NO_SUB.get(cameraId)?.until ?? 0) - Date.now())
+
+/** Put a camera on the main stream; false when a slow one may not go. */
+function block(cameraId: number, slow: boolean): boolean {
+  const now = Date.now()
+  if (slow) {
+    const slowUntil = [...NO_SUB.entries()].filter(([id, b]) => b.slow && id !== cameraId).map(([, b]) => b.until)
+    if (!maySlowDrop(slowUntil, now)) return false
+  }
+  NO_SUB.set(cameraId, { until: now + SUB_RETRY_MS, slow })
+  return true
+}
 
 export function useSubstream({ cameraId, main, sub, want, active, cameraOnline, boxRef }: {
   cameraId: number | null
@@ -61,10 +77,11 @@ export function useSubstream({ cameraId, main, sub, want, active, cameraOnline, 
     return () => window.clearTimeout(timer)
   }, [blocked, cameraId])
 
-  const dropSub = useCallback(() => {
-    if (cameraId == null) return
-    NO_SUB.set(cameraId, Date.now() + SUB_RETRY_MS)
+  /** Move to the main stream; false when a slow substream may not. */
+  const dropSub = useCallback((slow: boolean) => {
+    if (cameraId == null || !block(cameraId, slow)) return false
     refresh()
+    return true
   }, [cameraId])
 
   // Read through a ref: the player rebuilds its stream when onError changes.
@@ -74,12 +91,14 @@ export function useSubstream({ cameraId, main, sub, want, active, cameraOnline, 
   const onError = useCallback((message: string) => {
     const s = now.current
     if (!s.usingSub || s.cameraOnline === false) return
-    if (/WHEP connection failed: 40[013]\b/.test(message)) {
+    const failure = classifySubError(message)
+    if (failure === 'ignore') return
+    if (failure === 'refused') {
       refusals.current += 1
       if (refusals.current < MAX_REFUSALS) return
     }
-    if (message.startsWith('HLS')) return // HLS always plays the main stream
-    s.dropSub()
+    // Slow and not allowed to move: the player retries the substream.
+    s.dropSub(failure === 'slow')
   }, [])
 
   // Backstop for a substream that neither plays nor errors.
@@ -95,7 +114,9 @@ export function useSubstream({ cameraId, main, sub, want, active, cameraOnline, 
         if (document.visibilityState === 'hidden' || now.current.cameraOnline === false) return arm()
         waited += 1
         if ((box.querySelector('video')?.readyState ?? 0) >= 2 && waited < PATIENCE) return arm()
-        dropSub()
+        // No picture yet is slow, not broken: keep waiting when too many
+        // cameras are on the main stream for that already.
+        if (!dropSub(true)) arm()
       }, SUB_STALL_MS)
     }
     arm()
