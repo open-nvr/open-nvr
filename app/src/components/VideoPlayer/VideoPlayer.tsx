@@ -45,6 +45,7 @@ import {
   addressBarHost,
   candidateLines,
   clearMemory,
+  noteWebRtcConnected,
   forgetProbe,
   hostCandidates,
   initialTransport,
@@ -807,8 +808,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         disconnectGraceRef.current = null
       }
       // WebRTC works from here for this path: forget its earlier
-      // fallback so its new tiles start on it again.
-      clearMemory(transportMemory(), memoryKey)
+      // fallback so its new tiles start on it again, and count it.
+      noteWebRtcConnected(transportMemory(), memoryKey, Date.now())
       setAutoHls(false)
       startStallWatch(pc, adopted)
       // Every other tile on HLS by fallback runs its own probe now: WebRTC
