@@ -16,7 +16,7 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState } from 'react'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
@@ -27,7 +27,8 @@ import { SearchBox } from '../../components/ui/SearchBox'
 import { EnforcementChanges } from './EnforcementChanges'
 import { isShownPermission } from '../../lib/hiddenFeatures'
 
-type Role = { id: number; name: string; description?: string }
+// key: set for the built-in roles (admin, operator, viewer), which cannot be changed.
+type Role = { id: number; name: string; description?: string; key?: string | null }
 // group, label and kind come from the server's permission catalogue
 // (core.permission_catalogue); builtin is false for a row OpenNVR does not use.
 type Permission = {
@@ -40,8 +41,6 @@ type Permission = {
 const GROUP_ORDER = ['Admin', 'Users', 'Roles', 'Audit', 'Cameras', 'Live', 'Recordings', 'Alerts',
   'Settings', 'Network', 'AI', 'Apps', 'Workflows', 'Integrations', 'Cloud', 'System']
 const WILDCARD = 'full_access'
-// The server refuses taking full_access from this role (routers/permissions).
-const ADMIN_ROLE = 'admin'
 
 function groupPermissions(list: Permission[]): [string, Permission[]][] {
   const groups = new Map<string, Permission[]>()
@@ -83,6 +82,8 @@ export function PermissionsManager() {
   // them: permissions.manage. The server refuses giving what you lack.
   const canAdmin = hasAnyPermission('roles.view', 'roles.manage', 'permissions.manage', 'users.manage')
   const canEdit = hasPermission('permissions.manage')
+  const canDuplicate = hasPermission('roles.manage')
+  const navigate = useNavigate()
 
   const selectedRole = useMemo(() => roles.find(r => r.id === selectedRoleId) || null, [roles, selectedRoleId])
   const grouped = useMemo(() => groupPermissions(permissions.filter(isShownPermission)), [permissions])
@@ -104,7 +105,10 @@ export function PermissionsManager() {
   const shownTotal = grouped.reduce((n, [, perms]) => n + perms.length, 0)
   const wildcardId = permissions.find(p => p.name === WILDCARD)?.id
   const holdsEverything = wildcardId !== undefined && assignedIds.includes(wildcardId)
-  const isAdminRole = selectedRole?.name === ADMIN_ROLE
+  const isAdminRole = selectedRole?.key === 'admin'
+  // A built-in role is the same on every site: shown, never changed.
+  const isBuiltin = !!selectedRole?.key
+  const canChange = canEdit && !isBuiltin
 
   useEffect(() => {
     if (!canAdmin) return
@@ -190,7 +194,7 @@ export function PermissionsManager() {
           {t('admin.perm.heldOnly')}
         </label>
         <span className="text-xs text-[var(--text-dim)] tabular-nums">{t('admin.perm.shown', { shown: visibleCount, total: shownTotal })}</span>
-        {canEdit && <button className="ml-auto h-8 px-3 bg-[var(--accent)] text-white text-sm disabled:opacity-50" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
+        {canChange && <button className="ml-auto h-8 px-3 bg-[var(--accent)] text-white text-sm disabled:opacity-50" onClick={save} disabled={loading || !selectedRoleId}>{t('admin.save')}</button>}
       </div>
 
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
@@ -198,6 +202,16 @@ export function PermissionsManager() {
       <EnforcementChanges onChanged={() => setReloads(n => n + 1)}
                           role={roles.find(r => r.id === selectedRoleId)?.name} />
 
+      {isBuiltin && selectedRole && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-dim)]" data-testid="perm-builtin-note">
+          <span>{t('admin.perm.builtinNote', { name: selectedRole.name })}</span>
+          {canDuplicate && (
+            <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => navigate(`/rbac/roles?duplicate=${selectedRole.id}`)} data-testid="perm-duplicate">
+              {t('admin.duplicateRole')}
+            </button>
+          )}
+        </div>
+      )}
       {isAdminRole && <div className="text-sm text-[var(--text-dim)]">{t('admin.perm.adminRoleNote')}</div>}
       {holdsEverything && !isAdminRole && <div className="text-sm text-[var(--warn)]">{t('admin.perm.holdsEverything')}</div>}
 
@@ -213,12 +227,10 @@ export function PermissionsManager() {
             </legend>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
               {perms.map(p => {
-                // The admin role never loses full_access: the server refuses it.
-                const locked = isAdminRole && p.name === WILDCARD && assignedIds.includes(p.id)
                 return (
                   <label key={p.id} className="flex items-start gap-2 bg-[var(--panel-2)] p-2">
                     <input type="checkbox" className="accent-[var(--accent)] mt-1" checked={assignedIds.includes(p.id)}
-                      onChange={() => toggle(p.id)} disabled={!canEdit || locked} />
+                      onChange={() => toggle(p.id)} disabled={!canChange} />
                     <div className="min-w-0">
                       <div className="font-medium flex flex-wrap items-center gap-2">
                         <span>{p.label || p.name}</span>

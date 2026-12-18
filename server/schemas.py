@@ -167,6 +167,10 @@ class RecordingBase(BaseModel):
 class RoleCreate(RoleBase):
     """Schema for creating a new role."""
 
+    #: Start from this role's permissions (duplicating it). Its cameras are
+    #: not copied: they are given under the new role's camera access.
+    copy_from: int | None = None
+
     # Escaped on the way IN only. The response models share the base class,
     # and escaping there too sent "person's" out as "person&#x27;s" (and
     # "&" as "&amp;"): the dashboard renders text, it does not parse HTML.

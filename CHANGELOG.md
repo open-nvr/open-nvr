@@ -64,6 +64,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Built-in roles can no longer be changed.** admin, operator and viewer
+  are the same on every site: renaming one, changing its description or
+  its permissions is refused (the API answers 403), as deleting one already
+  was. The Roles page shows their permissions read-only, and every role
+  has a new **Duplicate** button that makes a role of your own starting
+  from the same permissions (`POST /roles/` with `copy_from`). Giving a
+  built-in role cameras still works. Undoing an upgrade's change to a
+  built-in role is no longer offered. **On upgrade**, once: a built-in
+  role whose permissions this site had changed is copied, as "viewer
+  (custom)" or under the name the site had given it, everyone holding it
+  is moved to the copy, and single sign-on maps, its default role and the
+  single-session policy point at the copy; then the built-in role gets its
+  default permissions back. Nobody gains or loses access, and a system
+  event names each copy. A built-in role that was only renamed gets its
+  own name back.
+
 - **A user's roles are one set (#1334).** The Roles field no longer marks
   a "main" role or asks which role comes first: the user holds every role
   together, as before, and the stored main role stays put while it is

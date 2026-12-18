@@ -17,8 +17,8 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { Pencil, Shield, ShieldCheck, ShieldPlus, Trash2, Video } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Copy, Lock, Pencil, Shield, ShieldCheck, ShieldPlus, Trash2, Video } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { usePermissions } from '../../hooks/usePermissions'
@@ -66,6 +66,8 @@ export function RolesManager() {
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [showEditDialog, setShowEditDialog] = useState(false)
   const [editing, setEditing] = useState<Role | null>(null)
+  // Duplicating: the role the new one starts from (its permissions).
+  const [copyFrom, setCopyFrom] = useState<Role | null>(null)
   const [form, setForm] = useState<RoleForm>({ name: '', description: '' })
   const [camerasFor, setCamerasFor] = useState<Role | null>(null)
   const [camSummary, setCamSummary] = useState<Record<number, CamSummary>>({})
@@ -107,9 +109,32 @@ export function RolesManager() {
   const startCreate = () => {
     setShowCreateDialog(true)
     setEditing(null)
+    setCopyFrom(null)
     resetForm()
     setError(null)
   }
+
+  // Built-in roles cannot be changed; a copy of one can.
+  const startDuplicate = (r: Role) => {
+    setShowCreateDialog(true)
+    setEditing(null)
+    setCopyFrom(r)
+    setForm({ name: t('admin.duplicateRoleName', { name: r.name }).slice(0, 50), description: r.description || '' })
+    setError(null)
+  }
+  const closeCreate = () => { setShowCreateDialog(false); setCopyFrom(null); resetForm(); setError(null) }
+
+  // The Permissions page links here (?duplicate=<id>) from a built-in role.
+  const [params, setParams] = useSearchParams()
+  const duplicateId = Number(params.get('duplicate')) || null
+  useEffect(() => {
+    if (!duplicateId || !canManage) return
+    const r = roles.find((x) => x.id === duplicateId)
+    if (!r) return
+    startDuplicate(r)
+    setParams((cur) => { const n = new URLSearchParams(cur); n.delete('duplicate'); return n }, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duplicateId, roles, canManage])
 
   // Count each role's permissions for the table (a role with full_access
   // holds everything, shown as such). Few roles, so one call each is fine.
@@ -172,11 +197,15 @@ export function RolesManager() {
     try {
       setLoading(true)
       setError(null)
-      const { data: created } = await apiService.createRole({ name: form.name.trim(), description: form.description?.trim() || undefined })
+      const { data: created } = await apiService.createRole({
+        name: form.name.trim(), description: form.description?.trim() || undefined,
+        ...(copyFrom ? { copy_from: copyFrom.id } : {}),
+      })
       setShowCreateDialog(false)
+      setCopyFrom(null)
       resetForm()
       await refresh()
-      // A new role holds nothing yet: the next step is giving it permissions.
+      // Next: giving the new role permissions (or changing the copied ones).
       if ((created as any)?.id) openPermissions((created as any).id)
     } catch (e: any) {
       setError(extractApiError(e, t('admin.failedCreateRole')))
@@ -241,8 +270,10 @@ export function RolesManager() {
       {showCreateDialog && (
         <Modal
           open
-          title={<><ShieldPlus size={18} /> {t('admin.addNewRole')}</>}
-          onClose={() => { setShowCreateDialog(false); resetForm(); setError(null) }}
+          title={copyFrom
+            ? <><Copy size={18} /> {t('admin.duplicateRoleTitle', { name: copyFrom.name })}</>
+            : <><ShieldPlus size={18} /> {t('admin.addNewRole')}</>}
+          onClose={closeCreate}
           widthClassName="w-[calc(100vw-2rem)] max-w-md"
           bodyClassName="p-0 flex flex-col"
           closeOnBackdrop={false}
@@ -260,9 +291,10 @@ export function RolesManager() {
               <span className="text-xs text-[var(--text-dim)]">{t('admin.description')}</span>
               <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.description || ''} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </label>
+            {copyFrom && <p className="text-xs text-[var(--text-dim)]" data-testid="role-duplicate-note">{t('admin.duplicateRoleNote', { name: copyFrom.name })}</p>}
           </div>
           <div className="flex items-center justify-end gap-2 p-4 border-t border-[var(--border)]">
-            <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setShowCreateDialog(false); resetForm(); setError(null) }}>{t('admin.cancel')}</button>
+            <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={closeCreate}>{t('admin.cancel')}</button>
             <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading}>{loading ? `${t('common.loading')}` : t('admin.createRole')}</button>
           </div>
         </form>
@@ -337,15 +369,24 @@ export function RolesManager() {
                   </button>
                 </td>
                 <td className="p-2">
+                  {/* Fixed slots, so the icons line up from row to row. A built-in
+                      role is the same on every site: its permissions can be seen
+                      and duplicated, not changed; its cameras are the site's. */}
                   <div className="flex flex-nowrap items-center gap-0.5">
-                    {canManage ? (
-                      <button type="button" className={iconBtn} title={t('admin.edit')} aria-label={t('admin.edit')} onClick={() => startEdit(r)}><Pencil size={16} /></button>
+                    {canManage && !r.key ? (
+                      <button type="button" className={iconBtn} title={t('admin.edit')} aria-label={t('admin.edit')} onClick={() => startEdit(r)} data-testid={`role-edit-${r.id}`}><Pencil size={16} /></button>
                     ) : <span className="h-8 w-8" aria-hidden />}
-                    <button type="button" className={iconBtn} title={t('admin.rolePermissionsLink')} aria-label={t('admin.rolePermissionsLink')} onClick={() => openPermissions(r.id)} data-testid={`role-perms-${r.id}`}><ShieldCheck size={16} /></button>
+                    {(() => {
+                      const label = r.key ? t('admin.viewPermissions') : t('admin.rolePermissionsLink')
+                      return <button type="button" className={iconBtn} title={label} aria-label={label} onClick={() => openPermissions(r.id)} data-testid={`role-perms-${r.id}`}><ShieldCheck size={16} /></button>
+                    })()}
                     <button type="button" className={iconBtn} title={t('access.roleLink')} aria-label={t('access.roleLink')} onClick={() => setCamerasFor(r)} data-testid={`role-cams-${r.id}`}><Video size={16} /></button>
-                    <span className="mx-1 h-5 w-px bg-[var(--border)]" aria-hidden />
+                    {canManage ? (
+                      <button type="button" className={iconBtn} title={`${t('admin.duplicateRole')}: ${t('admin.duplicateRoleHelp')}`} aria-label={t('admin.duplicateRole')} onClick={() => startDuplicate(r)} data-testid={`role-duplicate-${r.id}`}><Copy size={16} /></button>
+                    ) : <span className="h-8 w-8" aria-hidden />}
+                    <span className={`mx-1 h-5 w-px ${r.key || canManage ? 'bg-[var(--border)]' : ''}`} aria-hidden />
                     {r.key
-                      ? <span className="px-1 text-xs text-[var(--text-dim)] whitespace-nowrap" title={t('admin.builtinRoleHint')}>{t('admin.builtinRole')}</span>
+                      ? <span className="inline-flex items-center gap-1 px-1 text-xs text-[var(--text-dim)] whitespace-nowrap" title={t('admin.builtinRoleHint')} data-testid={`role-builtin-${r.id}`}><Lock size={12} aria-hidden /> {t('admin.builtinRole')}</span>
                       : canManage && (
                         <button type="button" className={`${iconBtn} !text-[var(--danger)] hover:!bg-[color-mix(in_oklab,var(--danger)_12%,transparent)]`} title={t('admin.delete')} aria-label={t('admin.delete')} onClick={() => onDelete(r)}><Trash2 size={16} /></button>
                       )}

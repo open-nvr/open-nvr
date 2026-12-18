@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from core.database import get_db
+from core.roles import LOCKED_MESSAGE, is_builtin
 from models import Role, User
 from schemas import RoleCreate, RoleList, RoleResponse, RoleUpdate
 from services import delegation
@@ -108,12 +109,37 @@ async def create_role(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Role name already exists"
         )
+    source = None
+    if payload.copy_from is not None:
+        source = db.query(Role).filter(Role.id == payload.copy_from).first()
+        if source is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                                detail="The role to copy was not found")
     role = Role(name=payload.name, description=payload.description)
     db.add(role)
+    db.flush()
+    copied: list[str] = []
+    if source is not None:
+        from models import RolePermission
+
+        rows = db.query(RolePermission).filter(RolePermission.role_id == source.id).all()
+        copied = sorted({rp.permission.name for rp in rows if rp.permission is not None})
+        # Only what the actor may give: a delegated administrator copies
+        # no permission they do not hold themselves.
+        delegation.check_role_permissions(db, current_user, role, set(copied))
+        for rp in rows:
+            db.add(RolePermission(role_id=role.id, permission_id=rp.permission_id))
     db.commit()
     db.refresh(role)
+    details = {"name": role.name}
+    if source is not None:
+        details.update(copied_from=source.name, permissions=copied)
     audit_request(db, request, action="role.create", user_id=current_user.id,
-                  entity_type="role", entity_id=role.id, details={"name": role.name})
+                  entity_type="role", entity_id=role.id, details=details)
+    if source is not None:
+        from services import api_tokens
+
+        api_tokens.invalidate_caches()
     return role
 
 
@@ -131,6 +157,8 @@ async def update_role(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Role not found"
         )
+    if is_builtin(role):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=LOCKED_MESSAGE)
     old_name = role.name
     delegation.check_role_editable(
         db, current_user, role, renaming=bool(payload.name and payload.name != role.name))
@@ -148,8 +176,6 @@ async def update_role(
     db.commit()
     db.refresh(role)
     if role.name != old_name:
-        # A built-in role keeps its key, so code and single sign-on maps
-        # that use the key or the id still find it.
         audit_request(db, request, action="role.rename", user_id=current_user.id,
                       entity_type="role", entity_id=role.id,
                       details={"from": old_name, "to": role.name, "key": role.key})
@@ -172,7 +198,7 @@ async def delete_role(
     if role.key:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Built-in roles cannot be deleted; rename the role instead.",
+            detail="Built-in roles cannot be deleted.",
         )
     delegation.check_role_editable(db, current_user, role, renaming=True)
     # Prevent deleting if any users hold it, as their primary role or an

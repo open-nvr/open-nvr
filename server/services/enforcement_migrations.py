@@ -404,9 +404,33 @@ def listing(db: Session) -> list[dict]:
     it was stored)."""
     store = _load(db)
     whats = {m.id: m.what for m in MIGRATIONS}
-    rows = [{"id": mid, **entry, "what": entry.get("what") or whats.get(mid)}
+    builtin = _builtin_role_ids(db)
+    rows = [{"id": mid, **entry, "what": entry.get("what") or whats.get(mid),
+             "changes": [{**c, "built_in": True} if _on_builtin_role(c, builtin) else c
+                         for c in (entry.get("changes") or [])]}
             for mid, entry in store.items() if isinstance(entry, dict)]
     return sorted(rows, key=lambda r: str(r.get("ran_at") or ""), reverse=True)
+
+
+_ROLE_KINDS = (ROLE_GRANT, ROLE_HOLDS, ROLE_STRIP)
+
+
+def _builtin_role_ids(db: Session) -> set[int]:
+    from models import Role
+
+    return {rid for (rid,) in db.query(Role.id).filter(Role.key.isnot(None)).all()}
+
+
+def _on_builtin_role(change: dict, builtin: set[int]) -> bool:
+    """A change to a built-in role, which is not undone: nobody changes a
+    built-in role (core.roles). Its holders were moved to a copy of it
+    when the roles were locked (services.builtin_roles_lock) if it had
+    been changed from its defaults."""
+    return change.get("kind") in _ROLE_KINDS and change.get("role_id") in builtin
+
+
+class BuiltInRole(ValueError):
+    pass
 
 
 class NotFound(LookupError):
@@ -452,7 +476,9 @@ def revert(db: Session, migration_id: str, n: int | None = None, *,
            actor_id: int | None = None) -> list[dict]:
     """Undo change ``n`` of a migration, or every change not yet undone.
     Returns the changes undone (a change that an administrator has since
-    altered is left alone and marked as such). Raises :class:`NotFound`."""
+    altered is left alone and marked as such). A change to a built-in role
+    is never undone: undoing all of them passes it over, undoing it alone
+    raises :class:`BuiltInRole`. Raises :class:`NotFound`."""
     from models import Permission
 
     store = _load(db)
@@ -463,6 +489,10 @@ def revert(db: Session, migration_id: str, n: int | None = None, *,
     picked = [c for c in changes if not c.get("reverted_at") and (n is None or c.get("n") == n)]
     if n is not None and not any(c.get("n") == n for c in changes):
         raise NotFound(f"{migration_id}#{n}")
+    builtin = _builtin_role_ids(db)
+    if n is not None and any(_on_builtin_role(c, builtin) for c in picked):
+        raise BuiltInRole(f"{migration_id}#{n}")
+    picked = [c for c in picked if not _on_builtin_role(c, builtin)]
     target = db.query(Permission).filter(Permission.name == entry.get("permission")).first()
     undone: list[dict] = []
     for change in picked:

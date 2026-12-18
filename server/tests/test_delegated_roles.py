@@ -71,6 +71,20 @@ def test_create_rename_delete_a_custom_role(ctx):
     assert ctx.client.delete(f"/api/v1/roles/{rid}", headers=ctx.jwt("rae")).status_code == 204
 
 
+def test_a_copy_gives_only_what_the_actor_holds(ctx):
+    r = ctx.client.post("/api/v1/roles/", json={"name": "wide copy", "copy_from": ctx.rid["role-wide"]},
+                        headers=ctx.jwt("rae"))
+    assert r.status_code == 403 and "settings.manage" in r.json()["detail"]
+    s = ctx.Session()
+    try:
+        assert s.query(ctx.models.Role).filter_by(name="wide copy").first() is None
+    finally:
+        s.close()
+    r = ctx.client.post("/api/v1/roles/", json={"name": "low copy", "copy_from": ctx.rid["role-low"]},
+                        headers=ctx.jwt("rae"))
+    assert r.status_code == 201, r.text
+
+
 def test_role_permissions_only_within_the_actor(ctx):
     assert _set(ctx, "role-low", ["cameras.view", "live.view"]).status_code == 204
     r = _set(ctx, "role-low", ["cameras.view", "settings.manage"])
