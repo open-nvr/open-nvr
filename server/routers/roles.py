@@ -177,7 +177,7 @@ async def delete_role(
     delegation.check_role_editable(db, current_user, role, renaming=True)
     # Prevent deleting if any users hold it, as their primary role or an
     # extra one (#1154 step 6): deleting it would silently take permissions.
-    from services.user_roles import users_holding
+    from services.user_roles import release_superusers, users_holding
 
     assigned_count = users_holding(db, role_id)
     if assigned_count > 0:
@@ -186,6 +186,9 @@ async def delete_role(
             detail="Cannot delete role assigned to users",
         )
     name = role.name
+    # The system administrator's roles change nothing it may do, and an
+    # administrator who sees nobody holding the role may delete it.
+    release_superusers(db, role_id)
     # Its camera groups and cameras: explicit, as SQLite enforces ON
     # DELETE CASCADE only when asked to.
     from models import CameraGroupAccess, RoleCameraAccess

@@ -224,6 +224,10 @@ exposes it as `current_user()` — see
 [APP_SURFACES.md](APP_SURFACES.md#who-is-asking-current_user). No key
 issued → no identity forwarded.
 
+The deployment's superuser is named to apps as "System administrator",
+with user id `0`: its own id and username are hidden from everyone else.
+Keep `0` as its key like any other id; it is always the same account.
+
 The token is a versioned contract (claim `v`). Version 2 adds
 `permissions`: every permission the operator holds, after their role and
 their own allow/deny. Ask `current_user().has_permission("apps.install")`

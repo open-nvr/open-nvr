@@ -27,8 +27,8 @@ from sqlalchemy.orm import Session
 
 from core.auth import get_current_active_user, get_current_superuser
 from core.database import get_db
-from core.permissions import RequireAnyPermission
 from core.logging_config import main_logger
+from core.permissions import RequireAnyPermission
 from models import Camera, CameraPermission, Permission, User
 from routers.mfa import factor_out
 from schemas import (
@@ -41,8 +41,8 @@ from schemas import (
     UserUpdate,
 )
 from services import delegation, mailer, mfa_policy, mfa_service, owner
-from services.delegation import RequireDelegated
 from services.audit_service import write_audit_log
+from services.delegation import RequireDelegated
 from services.user_service import UserService
 from utils.mfa_guard import require_mfa_code, require_reauth
 
@@ -139,9 +139,10 @@ def get_users(
         active_only=active_only,
         is_active=is_active,
         q=q,
+        viewer=current_user,
     )
     total = UserService.count_users(
-        db=db, active_only=active_only, is_active=is_active, q=q
+        db=db, active_only=active_only, is_active=is_active, q=q, viewer=current_user
     )
     return UserList(users=users, total=total, sso_role_map=_sso_maps_roles(db))
 
@@ -206,7 +207,8 @@ def get_assignable_users(
 
     if not may_assign_anywhere(db, current_user):
         raise HTTPException(status_code=403, detail="Not enough permissions")
-    query = db.query(User).filter(User.is_active.is_(True), User.id != current_user.id)
+    query = owner.visible_users(db.query(User), current_user).filter(
+        User.is_active.is_(True), User.id != current_user.id)
     if q:
         like = f"%{q.strip()}%"
         query = query.filter(User.username.ilike(like) | User.first_name.ilike(like)
@@ -706,7 +708,7 @@ async def reset_user_mfa(
                 await mailer.send(
                     db, target.email, "Your OpenNVR two-factor sign-in was reset",
                     f"Hello {target.first_name or target.username},\n\n"
-                    f"An OpenNVR administrator ({current_user.username}) reset the two-factor "
+                    f"An OpenNVR administrator ({owner.public_name(current_user)}) reset the two-factor "
                     f"sign-in for your account '{target.username}'. You have been signed out.\n\n"
                     + ("The next time you sign in with your password, OpenNVR asks you to set up "
                        "an authenticator app again.\n\n"

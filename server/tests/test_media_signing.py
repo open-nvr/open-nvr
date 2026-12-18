@@ -183,7 +183,8 @@ def test_fetches_are_audited_but_rate_limited(env, media):  # noqa: F811
     signs = s.query(env.models.AuditLog).filter_by(action="media.sign").count()
     s.close()
     assert len(rows) == 1 and signs == 1
-    assert json.loads(rows[0].details)["actor"] == "user:admin"
+    # "admin" is the superuser: the audit trail never names it (S3).
+    assert json.loads(rows[0].details)["actor"] == "user:System administrator"
 
 
 def test_only_signed_media_bypasses_the_device_firewall():

@@ -53,6 +53,7 @@ from services.alerts_inbox import (
     RING_MODES,
     normalize_ring_config,
 )
+from services.owner import public_name
 
 logger = logging.getLogger(__name__)
 
@@ -400,7 +401,7 @@ async def fire_test_alarm(
         "fired_at": _dt.now(_tz.utc).replace(microsecond=0).isoformat(),
         "title": f"Test alarm ({payload.severity})",
         "description": (
-            f"Fired by {current_user.username} from the Alarms page to "
+            f"Fired by {public_name(current_user)} from the Alarms page to "
             "verify the alarm chain end to end."),
         "severity": payload.severity,
         "source": {"kind": "operator", "name": "alarm-test",
@@ -478,7 +479,7 @@ async def test_alarm_actions(
 
     alert = {
         "alert_id": "alrt_action_test", "severity": "critical",
-        "title": f"Test alarm action fired by {current_user.username}",
+        "title": f"Test alarm action fired by {public_name(current_user)}",
         "description": "Configuration test from the Alarms page.",
         "camera_id": None, "fired_at": "",
     }

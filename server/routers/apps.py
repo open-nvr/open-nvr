@@ -58,6 +58,7 @@ from core.permissions import RequirePermission
 from core.site_key import is_site_key
 from models import AppInstallIntent, InstalledApp, User
 from services.enrichment_backfill import FOOTAGE_APP_ID, forget_backfill_switch
+from services.owner import actor_label as _actor_label, public_name as _public_name
 from services.app_keys import (
     AppPrincipal, issue_key, looks_like_app_key,
     resolve_app_key, revoke_key,
@@ -1334,7 +1335,7 @@ async def register_app(
 
     actor_user = principal if isinstance(principal, User) else None
     registered_by = (
-        f"user:{principal.username}" if isinstance(principal, User)
+        _actor_label(principal) if isinstance(principal, User)
         else f"app:{principal.app_id}" if isinstance(principal, AppPrincipal)
         else f"bootstrap:{app_id}" if via_bootstrap
         else "service:internal-api-key"
@@ -2432,7 +2433,7 @@ async def install_app(
     entry = _index_entry_or_404(app_id)
 
     row = _write_intent(
-        db, entry, desired="installed", actor=current_user.username
+        db, entry, desired="installed", actor=_public_name(current_user)
     )
 
     write_audit_log(
@@ -2469,7 +2470,7 @@ async def uninstall_app(
     entry = _removable_entry_or_404(app_id, db)
 
     row = _write_intent(
-        db, entry, desired="absent", actor=current_user.username
+        db, entry, desired="absent", actor=_public_name(current_user)
     )
 
     # Drop the registration row now (best-effort) so the catalog moves

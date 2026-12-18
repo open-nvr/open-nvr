@@ -40,6 +40,7 @@ from core.permissions import RequireAnyPermission, RequirePermission
 from core.database import get_db
 from core.logging_config import main_logger
 from models import AIDetectionResult, Camera, User
+from services import owner
 from services.audit_service import write_audit_log
 from services.camera_scope import can_view_camera, visible_camera_ids
 from services.kai_c_service import get_kai_c_service
@@ -717,7 +718,7 @@ async def grant_adapter_permissions(
     kai_c_service = get_kai_c_service()
     try:
         result = await kai_c_service.grant_adapter_permissions(
-            adapter_name, request.keys, actor=current_user.username
+            adapter_name, request.keys, actor=owner.public_name(current_user)
         )
     except Exception as e:
         raise _map_kai_c_permission_error(e, adapter_name)
@@ -752,7 +753,7 @@ async def revoke_adapter_permissions(
     kai_c_service = get_kai_c_service()
     try:
         result = await kai_c_service.revoke_adapter_permissions(
-            adapter_name, request.keys, actor=current_user.username
+            adapter_name, request.keys, actor=owner.public_name(current_user)
         )
     except Exception as e:
         raise _map_kai_c_permission_error(e, adapter_name)
@@ -785,7 +786,7 @@ async def approve_all_adapter_permissions(
     kai_c_service = get_kai_c_service()
     try:
         result = await kai_c_service.approve_all_adapter_permissions(
-            adapter_name, actor=current_user.username
+            adapter_name, actor=owner.public_name(current_user)
         )
     except Exception as e:
         raise _map_kai_c_permission_error(e, adapter_name)

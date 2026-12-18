@@ -13,6 +13,7 @@ from core.permissions import RequirePermission
 from models import User
 from services import site_mode
 from services.audit_service import audit_request
+from services.owner import actor_label as _actor_label
 
 router = APIRouter(tags=["site-mode"])
 
@@ -42,7 +43,7 @@ async def put_site_mode(
     from services.event_bus_service import publish_site_mode
 
     ctx = current_ctx()
-    actor = (ctx.actor if ctx is not None and ctx.actor else None) or f"user:{current_user.username}"
+    actor = (ctx.actor if ctx is not None and ctx.actor else None) or _actor_label(current_user)
     before = site_mode.current_mode(db)
     try:
         value = site_mode.set_mode(db, payload.mode, actor)

@@ -37,6 +37,7 @@ from core.policy import current_posture
 from models import Camera, CameraEvent, SecuritySetting, SystemEvent
 from routers.internal_camera_agent import _platform_only, _require_internal_key
 from schemas import SystemMonitoringSettings
+from services.owner import actor_label as _actor_label
 
 router = APIRouter(prefix="/system", tags=["system"])  # mounted at /api/v1
 
@@ -392,7 +393,7 @@ async def set_recording_pause_setting(
     resumed: list[int] = []
     if not payload.enabled:
         resumed = await recording_pause.resume_all(
-            db, actor=f"user:{current_user.username}", reason="recording pause turned off")
+            db, actor=_actor_label(current_user), reason="recording pause turned off")
     audit_request(
         db, request, action="settings.recording_pause", user_id=current_user.id,
         entity_type="setting", entity_id=None,
