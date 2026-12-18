@@ -55,13 +55,19 @@ async def list_audit_logs(
     db: Session = Depends(get_db),
     current_user=Depends(RequirePermission("audit.view")),
 ):
+    from services import owner
+
+    # The system administrator shows as "System administrator", never by id
+    # or name, to anyone but itself (services.owner).
+    mask = owner.Masker(db, current_user)
     filters = []
     if action and action.strip():
         filters.append(_contains_ci(AuditLog.action, action.strip()))
     if entity_type and entity_type.strip():
         filters.append(_contains_ci(AuditLog.entity_type, entity_type.strip()))
     if user_id is not None:
-        filters.append(AuditLog.user_id == user_id)
+        # Asking for a hidden account's id finds nothing, as an unknown id does.
+        filters.append(AuditLog.user_id == (-1 if mask.hides(user_id) else user_id))
     if start is not None:
         filters.append(AuditLog.timestamp >= start)
     if end is not None:
@@ -99,15 +105,16 @@ async def list_audit_logs(
         # audit.view is not superuser: credentials some rows hold are masked.
         if not current_user.is_superuser:
             details_obj = redact(details_obj)
+        actor_id, actor_name = mask.actor(al.user_id, username)
         return AuditLogResponse(
             id=al.id,
             timestamp=al.timestamp,
             action=al.action,
             entity_type=al.entity_type,
-            entity_id=al.entity_id,
-            user_id=al.user_id,
-            username=username,
-            details=details_obj,
+            entity_id=mask.entity(al.entity_type, al.entity_id),
+            user_id=actor_id,
+            username=actor_name,
+            details=mask.scrub(details_obj),
             ip=al.ip,
             user_agent=al.user_agent,
             correlation_id=getattr(al, "correlation_id", None),

@@ -176,7 +176,7 @@ def test_manual_event_lifecycle(env):  # noqa: F811
     assert r.status_code == 201, r.text
     ev = r.json()
     assert ev["source"] == "manual" and ev["label"] == "doorbell" and ev["ended_at"] is None
-    assert ev["payload"] == {"note": "pressed", "created_by": "user:admin"}
+    assert ev["payload"] == {"note": "pressed", "created_by": "user:System administrator"}
     listed = env.client.get("/api/v1/events?source=manual", headers=A).json()["events"]
     assert [e["id"] for e in listed] == [ev["id"]]
 

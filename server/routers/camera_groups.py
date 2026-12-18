@@ -160,8 +160,12 @@ def _out(db: Session, group: CameraGroup) -> dict:
     access = db.query(CameraGroupAccess).filter(CameraGroupAccess.group_id == group.id).all()
     roles = {r.id: r.name for r in db.query(Role).filter(
         Role.id.in_([a.role_id for a in access if a.role_id] or [-1])).all()}
+    # A group given to the system administrator lists no one for it: the
+    # account is nobody else's to see (services.owner), and holds every
+    # camera anyway.
     users = {u.id: u.username for u in db.query(User).filter(
-        User.id.in_([a.user_id for a in access if a.user_id] or [-1])).all()}
+        User.id.in_([a.user_id for a in access if a.user_id] or [-1]),
+        User.is_superuser.isnot(True)).all()}
 
     tiers = _tiers
     return {
@@ -172,7 +176,7 @@ def _out(db: Session, group: CameraGroup) -> dict:
         "roles": sorted(({"role_id": a.role_id, "role_name": roles.get(a.role_id, ""), **tiers(a)}
                          for a in access if a.role_id), key=lambda r: r["role_name"]),
         "users": sorted(({"user_id": a.user_id, "username": users.get(a.user_id, ""), **tiers(a)}
-                         for a in access if a.user_id), key=lambda u: u["username"]),
+                         for a in access if a.user_id in users), key=lambda u: u["username"]),
     }
 
 

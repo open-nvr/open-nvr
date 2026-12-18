@@ -26,6 +26,7 @@ from models import AppAlert, Camera, TimelineEvent, User
 from services import api_tokens, media_signing
 from services.audit_service import audit_request, write_audit_log
 from services.camera_scope import can_view_camera
+from services.owner import actor_label as _actor_label
 
 router = APIRouter(prefix="/media", tags=["media"])
 
@@ -153,7 +154,7 @@ async def fetch_signed_media(token: str, db: Session = Depends(get_db)):
                         details={"camera_id": camera_id, "name": claims.get("n"),
                                  "actor": (f"token:{principal.token_name}"
                                            if api_tokens.is_token_principal(principal)
-                                           else f"user:{principal.username}")})
+                                           else _actor_label(principal))})
     if what == "clip":
         from routers.recordings import _build_stream_name, settings, stream_playback_clip
 

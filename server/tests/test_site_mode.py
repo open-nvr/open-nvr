@@ -31,7 +31,7 @@ def test_default_is_armed_away_and_changes_are_audited(env, monkeypatch):  # noq
     A = env.jwt("admin")
     assert env.client.get("/api/v1/site-mode", headers=A).json()["mode"] == "armed_away"
     r = env.client.put("/api/v1/site-mode", headers=A, json={"mode": "disarmed", "reason": "home"})
-    assert r.status_code == 200 and r.json()["changed_by"] == "user:admin"
+    assert r.status_code == 200 and r.json()["changed_by"] == "user:System administrator"
     assert env.client.get("/api/v1/site-mode", headers=A).json()["mode"] == "disarmed"
     assert env.client.put("/api/v1/site-mode", headers=A, json={"mode": "party"}).status_code == 422
     s = env.Session()

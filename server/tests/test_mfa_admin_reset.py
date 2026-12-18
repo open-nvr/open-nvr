@@ -200,7 +200,9 @@ def test_reset_emails_the_user_when_mail_is_configured(env, monkeypatch):
     monkeypatch.setattr(users_router.mailer, "send", _send)
     r = _reset(env, _session(env, "root"), env.alice, _code(env, "root"))
     assert r.status_code == 200 and r.json()["notified"] is True
-    assert sent and sent[0][0] == "alice@example.com" and "root" in sent[0][2]
+    # root is the superuser: the mail names the System administrator (S3).
+    assert sent and sent[0][0] == "alice@example.com"
+    assert "System administrator" in sent[0][2] and "root" not in sent[0][2]
 
 
 def test_a_failing_mail_does_not_undo_the_reset(env, monkeypatch):

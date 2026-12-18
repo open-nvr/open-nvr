@@ -328,7 +328,9 @@ async def press_button(workflow_id: int, request: Request, db: Session = Depends
         raise HTTPException(status_code=409, detail="This workflow is not started by a button")
     if wf.state == "off":
         raise HTTPException(status_code=409, detail="This workflow is Off")
-    runs = engine().start_from_button(wf.id, getattr(user, "username", None) or str(user.id))
+    from services.owner import public_name
+
+    runs = engine().start_from_button(wf.id, public_name(user) or str(user.id))
     if not runs:
         raise HTTPException(status_code=409, detail=(
             "Not started: its if: guards do not hold now, or a limit (cooldown, one at a "

@@ -55,6 +55,7 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
     from core.permissions import user_has_permission
     from models import Permission
     from services.camera_scope import manageable_camera_ids, visible_camera_ids
+    from services.owner import public_name, subject
 
     view = visible_camera_ids(db, user)
     manage = manageable_camera_ids(db, user)
@@ -64,8 +65,10 @@ def mint_user_context(db: Session, row, user, *, purpose: str) -> str | None:
         "v": USER_CONTEXT_VERSION,
         "iss": ISSUER,
         "aud": row.id,
-        "sub": str(user.id),
-        "username": user.username,
+        # Apps show who is signed in: the system administrator under no name
+        # and no id of its own (services.owner.PUBLIC_ID).
+        "sub": subject(user),
+        "username": public_name(user),
         "is_superuser": bool(getattr(user, "is_superuser", False)),
         "cameras": None if view is None else sorted(view),
         "manage": None if manage is None else sorted(manage),
@@ -107,8 +110,11 @@ def _grant_key(app_id: str) -> str:
 
 
 def mint_user_grant(row, user) -> str:
+    from services.owner import subject
+
     now = datetime.now(UTC)
-    claims = {"iss": ISSUER, "aud": row.id, "sub": str(user.id), "purpose": "gateway",
+    # The plugin can read a grant: it names the user as the context does.
+    claims = {"iss": ISSUER, "aud": row.id, "sub": subject(user), "purpose": "gateway",
               "jti": secrets.token_hex(8), "iat": now,
               "exp": now + timedelta(seconds=USER_GRANT_TTL_SECONDS)}
     return jwt.encode(claims, _grant_key(row.id), algorithm="HS256")

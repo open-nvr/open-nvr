@@ -18,6 +18,7 @@ from core.database import get_db
 from models import Role
 from services import mailer, oidc
 from services.audit_service import write_audit_log
+from services.owner import public_name
 
 router = APIRouter(prefix="/auth-settings", tags=["auth-settings"])
 
@@ -70,7 +71,7 @@ class MailTest(BaseModel):
 async def test_mail(body: MailTest, db: Session = Depends(get_db), user: Any = Depends(get_current_superuser)):
     try:
         await mailer.send(db, str(body.to), "OpenNVR test message",
-                          f"This is a test message from OpenNVR, sent by {user.username}. Mail is configured.\n")
+                          f"This is a test message from OpenNVR, sent by {public_name(user)}. Mail is configured.\n")
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Sending failed: {exc}") from exc
     return {"ok": True}

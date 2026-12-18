@@ -43,7 +43,8 @@ type Rights = Record<string, Right>
 type CameraReport = {
   camera: { id: number; name: string }
   actions: string[]
-  people: { user_id: number; username: string; is_superuser: boolean; roles: string[]; rights: Rights }[]
+  // user_id is null on the system administrator's row: it is shown, unnamed.
+  people: { user_id: number | null; username: string; is_superuser: boolean; roles: string[]; rights: Rights }[]
 }
 type UserReport = {
   user: { id: number; username: string; is_active: boolean; is_superuser: boolean; roles: string[] }
@@ -265,8 +266,8 @@ export function AccessReport() {
                 </tr>
               </thead>
               <tbody>
-                {cameraReport.people.map((p) => (
-                  <tr key={p.user_id}>
+                {cameraReport.people.map((p, i) => (
+                  <tr key={p.user_id ?? `system-${i}`}>
                     <td className={cell}>
                       <div className="font-medium">{p.username}</div>
                       <div className="text-xs text-[var(--text-dim)]">{p.is_superuser ? SOURCES.superuser : p.roles.join(', ')}</div>

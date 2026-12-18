@@ -263,7 +263,10 @@ def check_role_editable(db: Session, actor: User, role: Role, *, renaming: bool 
     if getattr(actor, "is_superuser", False):
         return
     check_role_assignable(db, actor, role)
-    holders = role_holders(db, role)
+    # The system administrator holds every permission whatever its roles,
+    # so a role it holds changes nothing for it, and nobody else may learn
+    # which roles those are (services.owner).
+    holders = [u for u in role_holders(db, role) if getattr(u, "is_superuser", False) is not True]
     if any(u.id == actor.id for u in holders):
         raise DelegationRefusedError(f"You hold the {role.name} role, so you cannot change it.")
     for holder in holders:

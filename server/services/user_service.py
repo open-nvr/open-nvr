@@ -30,10 +30,27 @@ from models import PasswordPolicy, Role, User
 from schemas import UserCreate, UserUpdate
 from services import password_lifecycle
 
-
 # Rows that belong to the account itself (its second factors): removed with
 # the account rather than blocking its permanent deletion.
 ACCOUNT_OWNED_TABLES = ("user_mfa_factors", "user_recovery_codes")
+
+
+#: Usernames no new account may take, besides those already in use. The
+#: answer for both is the same, so "can't be used" does not prove that a
+#: hidden account (the system administrator, services.owner) has the name:
+#: these are the names it is most often given.
+RESERVED_USERNAMES = frozenset({
+    "admin", "administrator", "root", "superuser", "system", "owner",
+    "sysadmin", "opennvr",
+})
+USERNAME_UNAVAILABLE = "That username can't be used. Choose another."
+EMAIL_UNAVAILABLE = "That e-mail address can't be used. Choose another."
+
+
+def _username_unavailable(db: Session, username: str) -> bool:
+    if username.strip().lower() in RESERVED_USERNAMES:
+        return True
+    return db.query(User).filter(User.username == username).first() is not None
 
 
 class UserService:
@@ -42,15 +59,15 @@ class UserService:
     @staticmethod
     def create_user(db: Session, user_create: UserCreate) -> User:
         """Create a new user."""
-        if db.query(User).filter(User.username == user_create.username).first():
+        if _username_unavailable(db, user_create.username):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Username already registered",
+                detail=USERNAME_UNAVAILABLE,
             )
         if db.query(User).filter(User.email == user_create.email).first():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Email already registered",
+                detail=EMAIL_UNAVAILABLE,
             )
         role = db.query(Role).filter(Role.id == user_create.role_id).first()
         if not role:
@@ -109,8 +126,11 @@ class UserService:
         active_only: bool = True,
         is_active: bool | None = None,
         q: str = None,
+        viewer=None,
     ) -> list[User]:
-        query = db.query(User)
+        from services import owner
+
+        query = owner.visible_users(db.query(User), viewer)
         if is_active is not None:
             query = query.filter(User.is_active == is_active)
         elif active_only:
@@ -128,8 +148,11 @@ class UserService:
         active_only: bool = True,
         is_active: bool | None = None,
         q: str = None,
+        viewer=None,
     ) -> int:
-        query = db.query(User)
+        from services import owner
+
+        query = owner.visible_users(db.query(User), viewer)
         if is_active is not None:
             query = query.filter(User.is_active == is_active)
         elif active_only:
@@ -149,20 +172,16 @@ class UserService:
                 if not db_user:
                     return None
                 if user_update.username and user_update.username != db_user.username:
-                    if (
-                        db.query(User)
-                        .filter(User.username == user_update.username)
-                        .first()
-                    ):
+                    if _username_unavailable(db, user_update.username):
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Username already taken",
+                            detail=USERNAME_UNAVAILABLE,
                         )
                 if user_update.email and user_update.email != db_user.email:
                     if db.query(User).filter(User.email == user_update.email).first():
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Email already taken",
+                            detail=EMAIL_UNAVAILABLE,
                         )
                 if user_update.role_id:
                     role = db.query(Role).filter(Role.id == user_update.role_id).first()

@@ -119,6 +119,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It must always have two-factor sign-in, even when the MFA policy is
   `optional`. The Users page offers no actions on a superuser's row. This is
   the first step towards one hidden superuser per site.
+- **Nobody else sees the system administrator.** A superuser is left out of
+  the user list and its count, the user pickers, camera grants, camera
+  groups and the access report's people. The report's camera view keeps
+  the row, unnamed, so it still shows who can see a camera. The audit log,
+  the compliance access log, footage requests, update requests, app
+  installs, timeline and workflow runs name it "System administrator", with
+  no id, username or e-mail. Asking the audit log for its id finds nothing.
+  Apps are told the same name, and its id as 0. Cameras it added show 0
+  as who added them. Its roles hold nobody back: a role it holds counts as
+  unassigned, so an administrator may change or delete it. A username or
+  e-mail already in use is refused with the same "can't be used" answer as
+  a reserved name such as `admin` or `root`. The account itself still sees
+  its own row in the user list and its own audit entries as they were
+  written.
 
 - **The YOLOX detector decodes a two-output head directly.** It used to
   rebuild one large array from the two outputs and scan all of it; it now

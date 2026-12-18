@@ -93,10 +93,9 @@ def _acting_user(
     claims = verify_user_grant(caller.row, x_grant)
     if claims is None:
         raise HTTPException(status_code=401, detail="no valid user context for this request")
-    try:
-        user = db.get(User, int(claims.get("sub")))
-    except (TypeError, ValueError):
-        user = None
+    from services.owner import user_for_subject
+
+    user = user_for_subject(db, claims.get("sub"))
     if user is None or not getattr(user, "is_active", True):
         raise HTTPException(status_code=401, detail="no valid user context for this request")
     if not (user.is_superuser or user_has_permission(user, "cameras.manage")):
@@ -358,12 +357,14 @@ def audit(body: AuditIn, request: Request, caller: ProviderCaller = Depends(_pro
     claims = verify_user_grant(caller.row, x_grant) if x_grant else None
     if x_grant and claims is None:
         raise HTTPException(status_code=401, detail="no valid user grant for this request")
-    try:
-        user_id = int(claims["sub"]) if claims else None
-    except (KeyError, TypeError, ValueError):
-        user_id = None
-    if user_id is not None and db.get(User, user_id) is None:
-        raise HTTPException(status_code=401, detail="no valid user grant for this request")
+    from services.owner import user_for_subject
+
+    user_id = None
+    if claims:
+        named = user_for_subject(db, claims.get("sub"))
+        if named is None:
+            raise HTTPException(status_code=401, detail="no valid user grant for this request")
+        user_id = named.id
     from services.audit_service import audit_request
 
     details = body.details or {}

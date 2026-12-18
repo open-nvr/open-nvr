@@ -153,8 +153,33 @@ def redundant_roles(db: Session, role_ids: list[int]) -> list[dict]:
 
 
 def users_holding(db: Session, role_id: int) -> int:
-    """How many users hold ``role_id``, as their primary role or an extra one."""
-    primary = {uid for (uid,) in db.query(User.id).filter(User.role_id == role_id).all()}
+    """How many users hold ``role_id``, as their primary role or an extra one.
+
+    The system administrator is not counted: it holds every permission
+    whatever its roles, and nobody else may learn which ones it has
+    (services.owner). :func:`release_superusers` lets go of them."""
+    people = db.query(User.id).filter(User.is_superuser.isnot(True))
+    primary = {uid for (uid,) in people.filter(User.role_id == role_id).all()}
     extra = {uid for (uid,) in db.query(UserExtraRole.user_id)
-             .filter(UserExtraRole.role_id == role_id).all()}
+             .join(User, User.id == UserExtraRole.user_id)
+             .filter(UserExtraRole.role_id == role_id, User.is_superuser.isnot(True)).all()}
     return len(primary | extra)
+
+
+def release_superusers(db: Session, role_id: int) -> None:
+    """Take ``role_id`` off every superuser, before the role is deleted: an
+    extra role is dropped, a primary one becomes the built-in admin role.
+    Their permissions do not change (a superuser holds all of them)."""
+    from core.roles import ADMIN, by_key
+
+    supers = db.query(User).filter(User.is_superuser.is_(True)).all()
+    if not supers:
+        return
+    ids = [u.id for u in supers]
+    db.query(UserExtraRole).filter(UserExtraRole.role_id == role_id,
+                                   UserExtraRole.user_id.in_(ids)).delete(
+        synchronize_session=False)
+    admin = by_key(db, ADMIN)
+    for user in supers:
+        if user.role_id == role_id and admin is not None and admin.id != role_id:
+            user.role_id = admin.id
