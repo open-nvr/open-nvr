@@ -369,9 +369,10 @@ export function UsersManager() {
             </button>
           ))}
         </div>
+        {/* Search on the left and actions on the right, on every list page. */}
+        <SearchBox className="w-56 max-sm:w-full pb-1" value={search} onChange={setSearch}
+          placeholder={t('admin.searchUsers')} testId="users-search" />
         <div className="ml-auto flex flex-wrap items-center gap-2 pb-1 text-sm">
-          <SearchBox className="w-56 max-sm:w-full" value={search} onChange={setSearch}
-            placeholder={t('admin.searchUsers')} testId="users-search" />
           {canManage && <button className="h-8 px-3 bg-[var(--accent)] text-white whitespace-nowrap" onClick={() => { setShowCreateDialog(true); setEditing(null); resetForm(); setError(null) }}>{t('admin.addUser')}</button>}
         </div>
       </div>

@@ -257,9 +257,10 @@ export function RolesManager() {
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">{t('admin.roles')}</h2>
+        {/* Search on the left and actions on the right, on every list page. */}
+        <SearchBox className="w-56 max-sm:w-full" value={search} onChange={(v) => { setSearch(v); pager.reset() }}
+          placeholder={t('admin.searchRoles')} testId="roles-search" />
         <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
-          <SearchBox className="w-56 max-sm:w-full" value={search} onChange={(v) => { setSearch(v); pager.reset() }}
-            placeholder={t('admin.searchRoles')} testId="roles-search" />
           {canManage && <button className="h-8 px-3 bg-[var(--accent)] text-white" onClick={startCreate}>{t('admin.addRole')}</button>}
         </div>
       </div>
