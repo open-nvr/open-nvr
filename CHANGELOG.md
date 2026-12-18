@@ -253,6 +253,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   days of the trial left. It now offers **Resume trial** with the days left
   and keeps the original end date, or says when the trial ended.
   Uninstalling a licensed app warns that its key has to be entered again.
+
+- **Scanning for cameras follows `onvif.discover`.** The Add Camera
+  dialog's Discover tab (the subnet sweep, its scan range and the host
+  agent's multicast probe) answered only superusers, so an Operator, who
+  holds `onvif.discover` and `cameras.manage`, saw "Not enough permissions"
+  as soon as the dialog opened. `GET /api/v1/discover`, `/discover/plan` and
+  `/discover/agent` now require `onvif.discover`. A user who can add
+  cameras without it gets the dialog on Manual, with no Discover tab.
+  Saving a new scan range to the Camera LAN still needs `network.manage`.
+  The upgrade takes nothing away: its notice names every role and user
+  that now reaches the scan through `onvif.discover`, each one-click
+  undoable under Access Control.
+
 - **The API reference says which routes an API token can call (#1293).**
   A token reaches only a fixed list of routes, but `/docs` named only the
   permission a person needs, so a token with every scope got 403 "This

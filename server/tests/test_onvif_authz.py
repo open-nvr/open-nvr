@@ -230,6 +230,42 @@ def test_onboarding_an_unregistered_device_still_works_but_not_ptz(harness):
                        params={**_CREDS, "action": "getPresets"}).status_code == 403
 
 
+
+def test_scanning_the_lan_needs_onvif_discover(harness, monkeypatch):
+    """The Add Camera dialog's Discover tab: the sweep, its plan and the
+    host agent's multicast probe are what onvif.discover grants. They were
+    superuser-only, so an Operator (who holds onvif.discover and
+    cameras.manage) got "Not enough permissions" on opening the dialog."""
+    client, state, factory = harness
+    # Nothing to scan: /discover answers 400, which is past the gate.
+    monkeypatch.setattr(onvif_router, "get_camera_lan_subnets", lambda db: [])
+    monkeypatch.setattr(onvif_router, "detect_local_subnets", lambda: [])
+    routes = ("/discover/plan", "/discover/agent?refresh=false", "/discover")
+    _as(state, STRANGER)
+    for path in routes:
+        assert client.get(path).status_code == 403, path
+
+    def _passes():
+        assert client.get("/discover/plan").json()["scan_cidrs"] == []
+        assert client.get("/discover/agent?refresh=false").status_code == 200
+        assert client.get("/discover").status_code == 400
+
+    _as(state, ROOT)          # a superuser, before anyone holds the permission
+    _passes()
+    _grant_discover(factory)
+    _as(state, STRANGER)
+    _passes()
+
+
+def test_the_upgrade_announces_who_now_scans():
+    """onvif.discover already meant something (probing an unregistered
+    device), so the upgrade takes nothing and names who now scans."""
+    from services.enforcement_migrations import MIGRATIONS
+
+    by_id = {m.id: m for m in MIGRATIONS}
+    m = by_id["onvif-discover-scan"]
+    assert m.announce and m.permission == "onvif.discover" and not m.strip
+
 def test_a_deleted_camera_does_not_grant_or_block(harness):
     """Soft-deleted rows are not registered cameras: the IP behaves as
     unregistered (onboarding allowed, PTZ refused) even for the old owner."""
