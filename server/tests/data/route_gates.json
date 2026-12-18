@@ -43,7 +43,6 @@
   "alerts.sound",
   "cameras.assign",
   "live.audio",
-  "onvif.discover",
   "recordings.export",
   "recordings.pause"
  ],

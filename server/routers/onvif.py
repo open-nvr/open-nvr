@@ -201,6 +201,12 @@ def _device_error(ip: str, e: Exception) -> HTTPException:
 # path too, or the ONVIF tools page would keep steering the camera.
 require_ptz_control = RequirePermission("ptz.control")
 
+# Scanning the LAN for cameras (the sweep, its plan and the host agent's
+# multicast probe) is what ``onvif.discover`` grants. The Operator role holds
+# it with cameras.manage, so the Add Camera dialog's Discover tab works for
+# anyone who can add the cameras it finds; superusers pass as always.
+require_onvif_discover = RequirePermission("onvif.discover")
+
 
 def _authorize_camera_ip(db: Session, user, ip: str, *, action: str) -> None:
     """Raise 403 unless ``user`` may perform ``action`` ("view" |
@@ -296,7 +302,7 @@ def _resolve_scan_plan(db: Session, cidr: list[str] | None) -> tuple[list[str], 
 async def discover_plan(
     request: Request,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_onvif_discover),
 ):
     """Return the subnets a discovery scan would cover, without scanning.
 
@@ -355,7 +361,7 @@ async def _await_scan_or_disconnect(scan: asyncio.Task, request: Request):
 @router.get("/discover/agent")
 async def discover_via_host_agent(
     refresh: bool = Query(True, description="Ask the agent for a fresh probe and wait for it (a few seconds)."),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_onvif_discover),
 ):
     """ONVIF cameras found by the host agent's WS-Discovery (multicast).
 
@@ -396,15 +402,15 @@ async def discover(
                     "Falls back to all subnets configured in Camera LAN settings.",
     ),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_onvif_discover),
 ):
     """Discover ONVIF cameras via unicast subnet scan (works in Docker bridge mode).
 
     Scans all configured Camera LAN subnets under one concurrency bound. An
     optional ``cidr`` parameter (repeatable) overrides the configured list for
     this scan only — each must be an internal (RFC1918-class) range, but may lie
-    outside the configured Camera LAN: the caller is a superuser looking for a
-    camera before committing a Camera LAN change, and adding a camera found
+    outside the configured Camera LAN: the caller (``onvif.discover``) is looking
+    for a camera before committing a Camera LAN change, and adding a camera found
     outside the boundary still requires persisting that change first (the
     connect/add flows keep enforcing the configured subnets). Multicast
     WS-Discovery runs as a best-effort fallback.

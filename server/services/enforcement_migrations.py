@@ -173,6 +173,13 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="byok-manage-keys", permission="byok.manage",
         what="set the media server's TLS certificate and private key (Customer Keys)",
         strip=True),
+    # Camera discovery: onvif.discover let a user probe a device nobody had
+    # registered; the subnet sweep, its plan and the host agent's probe were
+    # superuser-only. Operator holds it with cameras.manage, so nothing is
+    # taken: the notice names who now scans, each one-click undoable.
+    EnforcementMigration(
+        id="onvif-discover-scan", permission="onvif.discover",
+        what="scan the network for cameras in the Add Camera dialog", announce=True),
 )
 
 
