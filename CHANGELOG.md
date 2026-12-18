@@ -185,6 +185,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Detection resumes after the host sleeps.** Core reused the detect
+  pipeline's MediaMTX read token for 30 minutes, timed on the monotonic
+  clock alone. On a host that sleeps (Docker Desktop on a laptop) that
+  clock stands still while the wall clock steps forward on wake, so the
+  pipeline was handed an expired token and every camera read got 401 from
+  MediaMTX for up to half an hour. The token is now re-minted as soon as
+  either clock leaves its window, as core's other MediaMTX tokens already
+  were (#1023).
+
 - **A disk full of other data is now explained, once, where an operator
   looks.** When deleting every recording would not make room (the disk is
   taken by other software's data or by event photos), core keeps only the
