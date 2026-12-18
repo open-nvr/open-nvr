@@ -66,7 +66,8 @@ def test_settings_manage_changes_them_but_not_the_secrets(ctx):
     full = ctx.client.get("/api/v1/media-source/settings", headers=ctx.jwt("admin")).json()
     assert full["hls_enabled"] is False and full["mediamtx_token"] == "tok-secret"
     assert full["tls_key_pem"].startswith("-----BEGIN PRIVATE KEY")
-    # A new credential or key is a superuser's to set.
+    # A new credential is a superuser's to set, the private key byok.manage's
+    # (tests/test_byok_enforced.py).
     assert put("changer", {"mediamtx_token": "mine"}).status_code == 403
     assert put("changer", {"tls_key_pem": "-----BEGIN PRIVATE KEY-----y"}).status_code == 403
     r = ctx.client.post("/api/v1/media-source/settings/upload", headers=ctx.jwt("changer"),

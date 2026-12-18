@@ -41,7 +41,6 @@
  ],
  "permissions_no_route_checks": [
   "alerts.sound",
-  "byok.manage",
   "cameras.assign",
   "live.audio",
   "onvif.discover",

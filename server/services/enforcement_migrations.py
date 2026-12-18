@@ -165,6 +165,14 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="alerts-manage-policy", permission="alerts.manage",
         what="change alarm actions (call, SMS, webhook) and how the site rings, "
              "and fire test alarms", announce=True),
+    # Customer Keys (BYOK): byok.manage showed the page and gated nothing on
+    # the server. It now sets the media server's TLS private key, which was
+    # superuser-only, so it is taken from every role but admin (with a
+    # one-click restore) rather than reaching roles that carried it idle.
+    EnforcementMigration(
+        id="byok-manage-keys", permission="byok.manage",
+        what="set the media server's TLS certificate and private key (Customer Keys)",
+        strip=True),
 )
 
 
