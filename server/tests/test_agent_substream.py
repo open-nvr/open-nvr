@@ -203,6 +203,81 @@ def test_provision_substream_replaces_on_conflict(monkeypatch):
     assert posts[1][1]["record"] is False
 
 
+def _sub_client(posts, gets, current):
+    """A MediaMTX stand-in: add says "already exists", get returns ``current``."""
+
+    class _Resp:
+        def __init__(self, status, body):
+            self.status_code = status
+            self.is_success = status < 400
+            self.text = body if isinstance(body, str) else "{}"
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    class _Client:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, json=None, headers=None):
+            posts.append((url, json))
+            if "/add/" in url:
+                return _Resp(400, '{"error": "path already exists"}')
+            return _Resp(200, {})
+        async def get(self, url, headers=None):
+            gets.append(url)
+            return _Resp(200, current)
+
+    return _Client()
+
+
+def _patch_mtx(monkeypatch, client):
+    monkeypatch.setattr(mmadmin.httpx, "AsyncClient", lambda *a, **k: client)
+    monkeypatch.setattr(mmadmin.MediaMtxAdminService, "_base", staticmethod(lambda: "http://mtx/v3"))
+    monkeypatch.setattr(mmadmin.MediaMtxAdminService, "_headers", staticmethod(lambda: {}))
+    monkeypatch.setattr(mmadmin.settings, "mediamtx_stream_prefix", "cam-")
+    monkeypatch.setattr(mmadmin.settings, "mediamtx_path_mode", "id", raising=False)
+
+
+_HIK_CFG = {"source_url": "rtsp://1.2.3.4:554/Streaming/Channels/101", "rtsp_transport": "tcp"}
+
+
+def test_an_unchanged_substream_is_left_alone(monkeypatch):
+    # Every core start re-provisions every camera; rewriting an unchanged sub
+    # cost a full MediaMTX config reload per camera (#1367).
+    posts, gets = [], []
+    running = {"name": "cam-1-sub", "source": "rtsp://1.2.3.4:554/Streaming/Channels/102",
+               "rtspTransport": "tcp", "sourceOnDemand": True, "record": False,
+               "sourceOnDemandStartTimeout": "10s", "readTimeout": "10s"}
+    _patch_mtx(monkeypatch, _sub_client(posts, gets, running))
+    asyncio.run(mmadmin.MediaMtxAdminService._provision_substream(1, "1.2.3.4", _HIK_CFG))
+    assert [u for u, _ in posts] == ["http://mtx/v3/config/paths/add/cam-1-sub"]
+    assert gets == ["http://mtx/v3/config/paths/get/cam-1-sub"]
+
+
+def test_a_changed_substream_is_still_replaced(monkeypatch):
+    posts, gets = [], []
+    running = {"source": "rtsp://1.2.3.4:554/old-sub", "rtspTransport": "tcp",
+               "sourceOnDemand": True, "record": False}
+    _patch_mtx(monkeypatch, _sub_client(posts, gets, running))
+    asyncio.run(mmadmin.MediaMtxAdminService._provision_substream(1, "1.2.3.4", _HIK_CFG))
+    assert posts[-1][0] == "http://mtx/v3/config/paths/replace/cam-1-sub"
+    assert posts[-1][1]["source"] == "rtsp://1.2.3.4:554/Streaming/Channels/102"
+
+
+def test_path_configs_compare_durations_by_value():
+    match = mmadmin._path_conf_matches
+    # MediaMTX hands "60s" back as "1m0s": the same value, not a change.
+    assert match({"recordSegmentDuration": "1m0s", "record": True},
+                 {"recordSegmentDuration": "60s", "record": True})
+    assert match({"sourceOnDemandCloseAfter": "10s"}, {"sourceOnDemandCloseAfter": "10000ms"})
+    assert not match({"recordSegmentDuration": "2m0s"}, {"recordSegmentDuration": "60s"})
+    assert not match({"source": "rtsp://a/1"}, {"source": "rtsp://a/2"})
+    # A key MediaMTX does not hold is a change.
+    assert not match({}, {"record": False})
+    assert not match(None, {"record": False})
+
+
 def test_provision_substream_skips_when_not_derivable(monkeypatch):
     mod = mmadmin
     MediaMtxAdminService = mmadmin.MediaMtxAdminService
