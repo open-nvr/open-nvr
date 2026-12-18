@@ -274,6 +274,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **The owner's own row in the Users list explains itself.** It showed
+  the role "admin" (not clickable), alarm sound "Yes" (no switch) and no
+  actions, with nothing saying why. It now reads "Owner — full access"
+  and "Always on", each with a lock and a tooltip, and its actions are a
+  link to My account, where the owner changes its password and two-factor
+  sign-in.
+
 - **Access Control page layout.** Sign-in & security no longer gives the
   window a second scrollbar under the panel's own: two hidden headings
   for screen readers were placed against the page instead of the panel
