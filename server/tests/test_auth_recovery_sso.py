@@ -61,7 +61,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 import core.auth as core_auth  # noqa: E402
 from core.auth import create_access_token, get_password_hash  # noqa: E402
 from core.database import Base, get_db  # noqa: E402
-from models import Role, User  # noqa: E402
+from models import Permission, Role, User  # noqa: E402
 from routers import (
     auth as auth_router,  # noqa: E402
     auth_settings as settings_router,  # noqa: E402
@@ -96,7 +96,10 @@ def env(monkeypatch):
 
     app.dependency_overrides[get_db] = _get_db
     db = session_factory()
+    # Like the built-in admin role, it gives full access: its holders are
+    # administrators (single-superuser plan, S4).
     admin_role = Role(name="admin", description="admins")
+    admin_role.permissions.append(Permission(name="full_access", description="all"))
     viewer_role = Role(name="viewer", description="viewers")
     db.add_all([admin_role, viewer_role])
     db.flush()
@@ -367,8 +370,9 @@ def idp(env, monkeypatch):
     r = env.client.put("/api/v1/auth-settings/oidc",
                        json={"enabled": True, "issuer": ISSUER, "client_id": CLIENT_ID, "client_secret": "cs",
                              "button_label": "Company login", "default_role_id": env.viewer_role.id,
-                             "role_claim": "groups", "role_map": {"nvr-admins": "admin"},
-                             "superuser_values": ["nvr-superusers"]},
+                             "role_claim": "groups",
+                             # What the S1 upgrade made of the old "superuser values".
+                             "role_map": {"nvr-admins": "admin", "nvr-superusers": "admin"}},
                        headers=_auth("root"))
     assert r.status_code == 200, r.text
     assert r.json()["has_client_secret"] is True and "client_secret" not in r.json()
@@ -416,11 +420,26 @@ def test_oidc_creates_a_user_with_the_mapped_role_and_hands_off_a_one_time_code(
     # The code is one-time.
     assert env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]}).status_code == 401
     # Signing in again finds the same account by subject, even with a new e-mail.
+    # Single sign-on never makes a superuser, whatever the claim says.
     idp.claims = {**idp.claims, "email": "jane.doe@example.com", "groups": ["nvr-superusers"]}
     q = _finish(env, idp, _start(env, idp))
     r = env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]})
     me = env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
-    assert me["username"] == "jane" and me["is_superuser"] is True
+    assert me["username"] == "jane" and me["is_superuser"] is False
+    assert me["role_id"] == env.admin_role.id
+
+
+def test_a_role_giving_full_access_wins_whatever_the_claim_order(env, idp):
+    r = env.client.put("/api/v1/auth-settings/oidc",
+                       json={"role_map": {"staff": "viewer", "nvr-admins": "admin"}},
+                       headers=_auth("root"))
+    assert r.status_code == 200, r.text
+    idp.claims = {"sub": "u-kim", "email": "kim@example.com", "email_verified": True,
+                  "preferred_username": "kim", "groups": ["staff", "nvr-admins"]}
+    q = _finish(env, idp, _start(env, idp))
+    r = env.client.post("/api/v1/auth/oidc/exchange", json={"code": q["sso"][0]})
+    me = env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
+    assert me["role_id"] == env.admin_role.id and me["is_superuser"] is False
 
 
 def test_oidc_links_an_existing_local_account_by_verified_email(env, idp):

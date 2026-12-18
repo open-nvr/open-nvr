@@ -71,7 +71,11 @@ def run(db: Session) -> None:
         log.warning("Alarm sound repair failed", exc_info=True)
         db.rollback()
     from services.admin_role_notice import announce_once as announce_all_access
+    from services.one_superuser import announce_once as announce_one_superuser
 
+    # Superusers moved to the admin role by the S1 upgrade; the all-access
+    # notice after it names them among the administrators too.
+    announce_one_superuser(db)
     announce_all_access(db)
 
 

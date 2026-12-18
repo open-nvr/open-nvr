@@ -69,36 +69,18 @@ _SUPERUSER_SOUND = ("A superuser holds every permission and always hears alarm s
                     "Mute this browser from the alert bell instead.")
 
 
-def _active_superusers(db: Session, *, excluding: int | None = None) -> int:
-    q = db.query(User).filter(User.is_superuser == True,  # noqa: E712
-                              User.is_active == True)  # noqa: E712
-    if excluding is not None:
-        q = q.filter(User.id != excluding)
-    return q.count()
-
-
 @router.post("/", response_model=UserResponse)
 def create_user(
     user_create: UserCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(_MANAGE),
     request: Request = None,
-    mfa_code: str | None = Header(None, alias="X-MFA-Code"),
 ):
     """Create a new user (an administrator, or a delegated ``users.manage``
-    holder giving a role whose permissions they hold).
-
-    ``is_superuser: true`` creates another superuser — the API's most
-    privileged write (every permission, every camera), so it takes the
-    caller's current TOTP code in ``X-MFA-Code`` like permanent deletion does.
-    """
-    if user_create.is_superuser and not owner.is_owner(current_user):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Only a superuser can create a superuser.")
+    holder giving a role whose permissions they hold). Never a superuser:
+    a site has one, made at first-time setup (UserCreate refuses it)."""
     if not owner.is_admin(current_user):
         _check_role(db, current_user, user_create.role_id)
-    if user_create.is_superuser:
-        _require_mfa_code(current_user, mfa_code)
     user = UserService.create_user(db=db, user_create=user_create)
     try:
         write_audit_log(
@@ -111,7 +93,6 @@ def create_user(
                 "username": user.username,
                 "email": user.email,
                 "role_id": user.role_id,
-                "is_superuser": bool(user.is_superuser),
             },
             ip=request.client.host if request and request.client else None,
             user_agent=request.headers.get("user-agent") if request else None,
@@ -154,7 +135,7 @@ def _sso_maps_roles(db: Session) -> bool:
         cfg = oidc.load(db)
     except Exception:
         return False
-    return bool(cfg.get("enabled")) and bool(cfg.get("role_map") or cfg.get("superuser_values"))
+    return bool(cfg.get("enabled")) and bool(cfg.get("role_map"))
 
 
 @router.get("/me", response_model=UserResponse)
@@ -361,22 +342,14 @@ def update_user(
 ):
     """Update user information (an administrator, or a delegated
     ``users.manage`` holder on someone below them: not the username, and
-    only a role whose permissions they hold). Superuser status is the
-    system administrator's alone to change.
-
-    Changing ``is_superuser`` (promote or demote) requires the caller's
-    current TOTP code in ``X-MFA-Code``; you cannot demote yourself, and
-    the last active superuser cannot be demoted or deactivated.
+    only a role whose permissions they hold). Nobody is made or unmade a
+    superuser (UserUpdate refuses it).
 
     The system administrator account is nobody's to change here, its own
     included (services.owner): it changes its password from My account.
     """
     owner.guard_target_id(db, current_user, user_id)
     sent = user_update.model_fields_set
-    if "is_superuser" in sent and user_update.is_superuser is not None \
-            and not owner.is_owner(current_user):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Only a superuser can change superuser status.")
     delegated = not owner.is_admin(current_user)
     # Administrators manage each other but never themselves (D2), so the
     # target check runs for everyone.
@@ -393,33 +366,10 @@ def update_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You cannot deactivate your own account.",
         )
-    if user_update.is_superuser is not None:
-        target = db.query(User).filter(User.id == user_id).first()
-        if target is not None and bool(target.is_superuser) != user_update.is_superuser:
-            _require_mfa_code(current_user, mfa_code)
-            if not user_update.is_superuser:
-                if user_id == current_user.id:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="You cannot remove your own superuser status.",
-                    )
-                if _active_superusers(db, excluding=user_id) == 0:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Cannot demote the last active superuser.",
-                    )
     if user_update.password:
-        # A reset is as sensitive as a promotion: whoever holds the admin
-        # session could otherwise take over any account. Audited below.
+        # Whoever holds an administrator's session could otherwise take
+        # over any account. Audited below.
         _require_mfa_code(current_user, mfa_code)
-    if user_update.is_active is False:
-        target = db.query(User).filter(User.id == user_id).first()
-        if target is not None and target.is_superuser \
-                and _active_superusers(db, excluding=user_id) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot deactivate the last active superuser.",
-            )
     # Reactivation is MFA-gated via /users/{id}/activate; without this guard
     # the plain update would be a bypass around that check.
     if user_update.is_active is True:
@@ -539,12 +489,6 @@ def delete_user(
     owner.guard_target(current_user, target)
     if target is not None:
         delegation.check_target(db, current_user, target)
-    if target is not None and target.is_superuser and target.is_active \
-            and _active_superusers(db, excluding=user_id) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot delete the last active superuser.",
-        )
 
     success = UserService.delete_user(db=db, user_id=user_id)
     if not success:
@@ -586,13 +530,6 @@ def permanently_delete_user(
     target = db.query(User).filter(User.id == user_id).first()
     owner.guard_target(current_user, target)
     _require_mfa_code(current_user, mfa_code)
-
-    if target is not None and target.is_superuser and target.is_active \
-            and _active_superusers(db, excluding=user_id) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot delete the last active superuser.",
-        )
 
     username = target.username if target else None
     references = UserService.permanently_delete_user(db=db, user_id=user_id)

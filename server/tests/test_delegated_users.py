@@ -155,14 +155,15 @@ def test_someone_below_can_be_edited_deactivated_and_reactivated(ctx):
 
 def test_superuser_status_username_and_permanent_delete_stay_with_superusers(ctx):
     _switch(ctx, True)
-    assert _put(ctx, "low", {"is_superuser": True}).status_code == 403
+    # A site has one superuser: nobody is made one (422, not merely refused).
+    assert _put(ctx, "low", {"is_superuser": True}).status_code == 422
     assert _put(ctx, "low", {"username": "lowly"}).status_code == 403
     r = ctx.client.delete(f"/api/v1/users/{ctx.uid['low']}/permanent", headers=ctx.jwt("dee"))
     assert r.status_code == 403
     r = ctx.client.post("/api/v1/users/", headers=ctx.jwt("dee"), json={
         "username": "boss", "email": "boss@example.com", "password": "Passw0rdXyz!",
         "role_id": ctx.rid["role-low"], "is_superuser": True})
-    assert r.status_code == 403
+    assert r.status_code == 422
 
 
 def test_roles_given_must_be_within_the_actor(ctx):

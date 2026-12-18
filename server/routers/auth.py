@@ -142,9 +142,13 @@ async def first_time_setup(
     # failing with "token missing or invalid" until a restart (issue #632).
     try:
         # Find user that needs setup
+        # Only the superuser waiting for setup: any other account without
+        # a password (an imported or SSO-made one) is not first-time setup's
+        # to claim, and claiming it would not make a superuser anyway.
         user = (
             db.query(User)
-            .filter(User.username == payload.username, User.password_set == False)
+            .filter(User.username == payload.username, User.password_set == False,  # noqa: E712
+                    User.is_superuser.is_(True))
             .first()
         )
 

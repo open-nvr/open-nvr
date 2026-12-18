@@ -59,13 +59,16 @@ def test_mail_settings_stay_the_system_administrators(ctx):
 
 
 def test_single_sign_on_cannot_be_made_to_mint_superusers(ctx):
-    r = _r(ctx, "ada", "put", "/api/v1/auth-settings/oidc", {"superuser_values": ["root"]})
-    assert r.status_code == 403
-    # The rest of the single sign-on settings are an administrator's.
+    # There are no "superuser values" any more: the field is ignored, for
+    # the system administrator too, and nothing of it is stored.
+    for who in ("ada", "admin"):
+        r = _r(ctx, who, "put", "/api/v1/auth-settings/oidc", {"superuser_values": ["root"]})
+        assert r.status_code == 200, r.text
+        assert "superuser_values" not in r.json()
+    assert "superuser_values" not in _r(ctx, "admin", "get", "/api/v1/auth-settings/oidc").json()
+    # The single sign-on settings are an administrator's.
     assert _r(ctx, "ada", "put", "/api/v1/auth-settings/oidc",
               {"button_label": "Company sign-in"}).status_code == 200
-    assert _r(ctx, "admin", "put", "/api/v1/auth-settings/oidc",
-              {"superuser_values": ["root"]}).status_code == 200
 
 
 def test_administrators_manage_each_other_whatever_the_switch(ctx):
@@ -85,13 +88,14 @@ def test_administrators_manage_each_other_whatever_the_switch(ctx):
     assert r.status_code == 404
 
 
-def test_only_the_system_administrator_makes_superusers(ctx):
-    r = _r(ctx, "ada", "put", f"/api/v1/users/{ctx.uid['abe']}", {"is_superuser": True})
-    assert r.status_code == 403
-    r = _r(ctx, "ada", "post", "/api/v1/users/",
-           {"username": "sam", "email": "sam@example.com", "password": "Str0ng!Passw0rd#",
-            "role_id": 1, "is_superuser": True})
-    assert r.status_code == 403
+def test_nobody_makes_another_superuser(ctx):
+    for who in ("ada", "admin"):
+        r = _r(ctx, who, "put", f"/api/v1/users/{ctx.uid['abe']}", {"is_superuser": True})
+        assert r.status_code == 422
+        r = _r(ctx, who, "post", "/api/v1/users/",
+               {"username": "sam", "email": "sam@example.com", "password": "Str0ng!Passw0rd#",
+                "role_id": 1, "is_superuser": True})
+        assert r.status_code == 422
 
 
 def test_no_camera_group_for_yourself(ctx):
@@ -210,18 +214,11 @@ def test_an_administrator_acts_on_media_only_for_cameras_it_manages(ctx):
     assert r.status_code == 403
 
 
-def test_while_sign_on_makes_superusers_its_provider_is_the_system_administrators(ctx):
-    assert _r(ctx, "admin", "put", "/api/v1/auth-settings/oidc",
-              {"superuser_values": ["nvr-root"]}).status_code == 200
-    for body in ({"issuer": "https://idp.attacker.example"}, {"client_id": "x"},
-                 {"client_secret": "y"}, {"role_claim": "roles"},
-                 {"auto_create": not _r(ctx, "admin", "get", "/api/v1/auth-settings/oidc").json()
-                  .get("auto_create", False)}):
-        r = _r(ctx, "ada", "put", "/api/v1/auth-settings/oidc", body)
-        assert r.status_code == 403, (body, r.text)
-    # The rest stays an administrator's, and the secret read back is "keep".
-    assert _r(ctx, "ada", "put", "/api/v1/auth-settings/oidc",
-              {"button_label": "Company", "client_secret": ""}).status_code == 200
-    assert _r(ctx, "admin", "put", "/api/v1/auth-settings/oidc",
-              {"issuer": "https://idp.example"}).status_code == 200
+def test_an_administrator_sets_up_single_sign_on(ctx):
+    # Single sign-on makes no superuser (S1), so its provider is an
+    # administrator's to set like the rest.
+    r = _r(ctx, "ada", "put", "/api/v1/auth-settings/oidc",
+           {"issuer": "https://idp.example", "client_id": "x", "client_secret": "y",
+            "role_claim": "roles", "auto_create": True})
+    assert r.status_code == 200, r.text
 

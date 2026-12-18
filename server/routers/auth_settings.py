@@ -93,7 +93,6 @@ class OidcSettingsUpdate(BaseModel):
     default_role_id: int | None = None
     role_claim: str | None = Field(None, max_length=100)
     role_map: dict[str, str] | None = None
-    superuser_values: list[str] | None = None
     allow_local_login: bool | None = None
 
 
@@ -111,33 +110,10 @@ async def get_oidc(db: Session = Depends(get_db), _: Any = Depends(get_current_a
     return _oidc_view(db)
 
 
-#: What decides who single sign-on lets in, and with which claims.
-_PROVIDER_KEYS = ("issuer", "client_id", "client_secret", "role_claim", "auto_create")
-
-
 @router.put("/oidc")
 async def put_oidc(payload: OidcSettingsUpdate, request: Request, db: Session = Depends(get_db),
                    user: Any = Depends(get_current_admin)):
     patch = payload.model_dump(exclude_unset=True)
-    from services.owner import is_owner
-
-    if "superuser_values" in patch and not is_owner(user) and \
-            sorted(patch["superuser_values"] or []) != sorted(oidc.load(db).get("superuser_values") or []):
-        # Single sign-on must not make a second system administrator.
-        raise HTTPException(status_code=403,
-                            detail="Only the system administrator can change which sign-in values make a superuser.")
-    current = oidc.load(db)
-    if current.get("superuser_values") and not is_owner(user):
-        # While sign-in values make superusers, who answers for them is the
-        # system administrator's too: a provider an administrator points
-        # this at could send those values and make a superuser.
-        changed = [k for k in _PROVIDER_KEYS if k in patch and (
-            patch[k] != "" if k == "client_secret" else patch[k] != current.get(k))]
-        if changed:
-            raise HTTPException(
-                status_code=403,
-                detail="While single sign-on makes superusers, only the system administrator "
-                       f"can change {', '.join(changed)}.")
     if patch.get("default_role_id") is not None and \
             db.query(Role).filter(Role.id == patch["default_role_id"]).first() is None:
         raise HTTPException(status_code=422, detail="default_role_id is not a role")

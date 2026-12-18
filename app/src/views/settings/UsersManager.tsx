@@ -80,7 +80,6 @@ type UserForm = {
   role_id: number
   extra_role_ids?: number[]
   is_active?: boolean
-  is_superuser?: boolean
 }
 
 type Role = {
@@ -133,7 +132,7 @@ export function UsersManager() {
   const blankForm = (list: Role[]): UserForm => ({
     username: '', email: '', password: '',
     role_id: (list.find((r) => r.key === 'viewer') ?? list.find((r) => r.name === 'viewer'))?.id ?? 0,
-    first_name: '', last_name: '', is_superuser: false,
+    first_name: '', last_name: '',
   })
   const [form, setForm] = useState<UserForm>(() => blankForm([]))
   // TOTP code for the MFA-gated writes inside the create/edit dialogs
@@ -147,8 +146,6 @@ export function UsersManager() {
   // An administrator, or (with delegated administration on) users.view to
   // see people and users.manage to change those below you. The server
   // decides who is below; these only hide what it would refuse anyway.
-  // Making superusers stays with the system administrator.
-  const isSuper = !!me?.is_superuser
   const canAdmin = hasPermission('users.view')
   const canManage = hasPermission('users.manage')
   // A superuser's account is nobody's to change here, its own included: the
@@ -194,9 +191,8 @@ export function UsersManager() {
         first_name: form.first_name || null,
         last_name: form.last_name || null,
         is_active: true,
-        is_superuser: !!form.is_superuser,
       }
-      const { data: created } = await apiService.createUser(payload, form.is_superuser ? formMfaCode.trim() : undefined)
+      const { data: created } = await apiService.createUser(payload)
       // Roles besides the main one have their own call.
       const extra = (form.extra_role_ids ?? []).filter((id) => id !== Number(form.role_id))
       if (extra.length && created?.id) await apiService.setUserExtraRoles(created.id, extra)
@@ -229,14 +225,12 @@ export function UsersManager() {
         role_id: Number(form.role_id),
         is_active: form.is_active,
       }
-      const superuserChanged = !!form.is_superuser !== !!editing.is_superuser
-      if (superuserChanged) payload.is_superuser = !!form.is_superuser
-      // An admin password reset rides the same update; MFA-gated like a promotion.
+      // An admin password reset rides the same update; MFA-gated.
       const passwordReset = !!(form.password && form.password.length > 0)
       if (passwordReset) payload.password = form.password
       // Remove undefined fields
       Object.keys(payload).forEach((k) => payload[k] === undefined && delete payload[k])
-      await apiService.updateUser(editing.id, payload, superuserChanged || passwordReset ? formMfaCode.trim() : undefined)
+      await apiService.updateUser(editing.id, payload, passwordReset ? formMfaCode.trim() : undefined)
       // Extra roles have their own call; only sent when they changed.
       const wantExtra = (form.extra_role_ids ?? []).filter((id) => id !== Number(form.role_id)).sort((a, b) => a - b)
       const hadExtra = [...(editing.extra_role_ids ?? [])].sort((a, b) => a - b)
@@ -315,7 +309,6 @@ export function UsersManager() {
       role_id: u.role_id,
       extra_role_ids: u.extra_role_ids ?? [],
       is_active: u.is_active,
-      is_superuser: u.is_superuser,
     })
     setFormMfaCode('')
     setShowEditDialog(true)
@@ -413,21 +406,12 @@ export function UsersManager() {
                 <input type="password" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={8} />
                 <span className="text-[10px] text-[var(--text-dim)]">At least 8 characters, with an uppercase letter, a lowercase letter, and a number.</span>
               </label>
-              <UserRolesField roles={roles} value={formRoleIds(form)} onChange={(ids) => setForm(withRoleIds(form, ids))} checkOverlap={!form.is_superuser} />
-              {isSuper && <label className="flex items-center gap-2 mt-5 text-sm" title="A superuser holds every permission and sees every camera, regardless of role">
-                <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_superuser} onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })} /> Superuser
-              </label>}
-              {form.is_superuser && (
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you' : 'Your MFA code'} * (required to create a superuser)</span>
-                  <StepUpCode className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm font-mono" value={formMfaCode} onChange={setFormMfaCode} required />
-                </label>
-              )}
+              <UserRolesField roles={roles} value={formRoleIds(form)} onChange={(ids) => setForm(withRoleIds(form, ids))} checkOverlap />
             </div>
           </div>
           <div className="flex items-center justify-end gap-2 p-4 border-t border-[var(--border)]">
             <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setShowCreateDialog(false); resetForm(); setError(null) }}>{t('admin.cancel')}</button>
-            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || !form.role_id || (!!form.is_superuser && !stepUpReady(formMfaCode))}>{loading ? t('common.loading') : t('admin.createUser')}</button>
+            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || !form.role_id}>{loading ? t('common.loading') : t('admin.createUser')}</button>
           </div>
         </form>
         </Modal>
@@ -470,21 +454,18 @@ export function UsersManager() {
                 value={formRoleIds(form)}
                 onChange={(ids) => setForm(withRoleIds(form, ids))}
                 ssoSetsMain={roleFromSso(editing, ssoRoleMap)}
-                checkOverlap={!form.is_superuser}
+                checkOverlap
               />
               <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot deactivate your own account' : !editing.is_active ? 'Use the Activate button to reactivate (requires MFA code)' : undefined}>
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} disabled={me?.id === editing.id || !editing.is_active} /> Active
               </label>
-              {isSuper && <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot change your own superuser status' : 'A superuser holds every permission and sees every camera, regardless of role'}>
-                <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_superuser} onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })} disabled={me?.id === editing.id} /> Superuser
-              </label>}
               <label className="flex flex-col gap-1 col-span-2">
                 <span className="text-xs text-[var(--text-dim)]">{t('admin.newPassword')}</span>
                 <input type="password" autoComplete="new-password" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder={t('admin.newPasswordHint')} value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} minLength={8} />
               </label>
-              {(!!form.is_superuser !== !!editing.is_superuser || !!form.password) && (
+              {!!form.password && (
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you' : 'Your MFA code'} * (required to {form.password ? 'reset the password' : form.is_superuser ? 'promote' : 'demote'})</span>
+                  <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you' : 'Your MFA code'} * (required to reset the password)</span>
                   <StepUpCode className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm font-mono" value={formMfaCode} onChange={setFormMfaCode} required />
                 </label>
               )}
@@ -492,7 +473,7 @@ export function UsersManager() {
           </div>
           <div className="flex items-center justify-end gap-2 p-4 border-t border-[var(--border)]">
             <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setShowEditDialog(false); setEditing(null); resetForm(); setError(null) }}>{t('admin.cancel')}</button>
-            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || !form.role_id || ((!!form.is_superuser !== !!editing.is_superuser || !!form.password) && !stepUpReady(formMfaCode))}>{loading ? t('common.loading') : t('admin.updateUser')}</button>
+            <button type="submit" className="px-4 py-2 text-sm bg-[var(--accent)] text-white disabled:opacity-50" disabled={loading || !form.role_id || (!!form.password && !stepUpReady(formMfaCode))}>{loading ? t('common.loading') : t('admin.updateUser')}</button>
           </div>
         </form>
         </Modal>
@@ -591,7 +572,6 @@ export function UsersManager() {
               <th className="p-2">{t('admin.email')}</th>
               <th className="p-2">{t('admin.role')}</th>
               <th className="p-2">{t('admin.active')}</th>
-              <th className="p-2">{t('admin.superuser')}</th>
               <th className="p-2">2FA</th>
               <th className="p-2">
                 <span className="inline-flex items-center gap-1">
@@ -658,7 +638,6 @@ export function UsersManager() {
                     {u.is_active ? t('admin.active') : t('admin.inactive')}
                   </span>
                 </td>
-                <td className="p-2">{u.is_superuser ? t('common.yes') : t('common.no')}</td>
                 <td className="p-2 text-xs whitespace-nowrap">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
                 <td className="p-2">
                   {u.is_superuser ? (
@@ -691,7 +670,7 @@ export function UsersManager() {
             ))}
             {users.length === 0 && (
               <tr>
-                <td colSpan={8} className="p-3 text-center text-[var(--text-dim)]">{t('admin.noUsers')}</td>
+                <td colSpan={7} className="p-3 text-center text-[var(--text-dim)]">{t('admin.noUsers')}</td>
               </tr>
             )}
           </tbody>

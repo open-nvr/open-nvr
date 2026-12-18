@@ -52,6 +52,7 @@ def test_no_role_map_until_single_sign_on_maps_roles(ctx, monkeypatch):
     monkeypatch.setattr(oidc, "load",
                         lambda db: {**real(db), "enabled": True, "role_map": {"g": "viewer"}})
     assert _listed(ctx)["sso_role_map"] is True
+    # Old "superuser values" make no one anything any more (plan S1).
     monkeypatch.setattr(oidc, "load",
                         lambda db: {**real(db), "enabled": True, "superuser_values": ["ops"]})
-    assert _listed(ctx)["sso_role_map"] is True
+    assert _listed(ctx)["sso_role_map"] is False

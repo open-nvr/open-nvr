@@ -3,11 +3,9 @@
 """``is_superuser`` on the users API, and the seeded permission
 catalogue wired to the writes that were open to any signed-in user.
 
-Until now ``is_superuser`` was a database column with no API: the
-first-time-setup admin was the only superuser a deployment could ever
-have without a SQL edit. ``POST /users`` and ``PUT /users/{id}`` now
-carry the flag, MFA-gated like delete, with the last active superuser
-protected from demotion, deactivation and deletion.
+A site has one superuser, made at first-time setup (single-superuser
+plan, S1). ``POST /users`` and ``PUT /users/{id}`` refuse to make
+another (422), and the superuser cannot demote itself.
 
 Run with:
     cd server && pytest tests/test_user_superuser_flag.py -v
@@ -118,18 +116,13 @@ def _code(env):
 # ── create ─────────────────────────────────────────────────────────────
 
 
-def test_create_superuser_needs_mfa_and_sets_the_flag(env):
+def test_no_second_superuser_is_created(env):
     body = {"username": "second", "email": "second@example.com",
             "password": PASSWORD, "role_id": env.role.id, "is_superuser": True}
-    r = env.client.post("/api/v1/users/", json=body, headers=_auth("root"))
-    assert r.status_code == 401 and "MFA" in r.json()["detail"]   # no code
-
-    r = env.client.post("/api/v1/users/", json=body,
-                        headers={**_auth("root"), "X-MFA-Code": _code(env)})
-    assert r.status_code == 200, r.text
-    assert r.json()["is_superuser"] is True
-    env.db.expire_all()
-    assert env.db.query(User).filter_by(username="second").one().is_superuser is True
+    for headers in (_auth("root"), {**_auth("root"), "X-MFA-Code": _code(env)}):
+        r = env.client.post("/api/v1/users/", json=body, headers=headers)
+        assert r.status_code == 422 and "one superuser" in r.text, r.text
+    assert env.db.query(User).filter_by(username="second").count() == 0
 
 
 def test_create_plain_user_needs_no_mfa_and_defaults_to_not_superuser(env):
@@ -143,20 +136,16 @@ def test_create_plain_user_needs_no_mfa_and_defaults_to_not_superuser(env):
 # ── promote / demote ───────────────────────────────────────────────────
 
 
-def test_promote_is_mfa_gated_and_a_superuser_is_then_nobody_elses(env):
-    """Promotion still works until sites keep a single superuser (plan S1).
-    Once promoted, the account is a system administrator: nobody else edits
-    or demotes it, the promoter included (services.owner)."""
+def test_nobody_is_promoted(env):
     url = f"/api/v1/users/{env.plain.id}"
-    assert env.client.put(url, json={"is_superuser": True},
-                          headers=_auth("root")).status_code == 401
-    r = env.client.put(url, json={"is_superuser": True},
-                       headers={**_auth("root"), "X-MFA-Code": _code(env)})
-    assert r.status_code == 200 and r.json()["is_superuser"] is True
-    for body in ({"first_name": "P"}, {"is_superuser": False}, {"is_active": False}):
-        r = env.client.put(url, json=body, headers={**_auth("root"), "X-MFA-Code": _code(env)})
-        assert r.status_code == 404 and r.json()["detail"] == "User not found", (body, r.text)
-    assert env.client.delete(url, headers=_auth("root")).status_code == 404
+    for headers in (_auth("root"), {**_auth("root"), "X-MFA-Code": _code(env)}):
+        r = env.client.put(url, json={"is_superuser": True}, headers=headers)
+        assert r.status_code == 422 and "one superuser" in r.text, r.text
+    env.db.expire_all()
+    assert env.db.get(User, env.plain.id).is_superuser is False
+    # "Not a superuser" is what everyone else already is: no change, no MFA.
+    r = env.client.put(url, json={"is_superuser": False, "first_name": "P"}, headers=_auth("root"))
+    assert r.status_code == 200 and r.json()["is_superuser"] is False, r.text
 
 
 def test_cannot_demote_yourself(env):

@@ -140,12 +140,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   delegated administration is on or not. Administrators manage each other,
   never themselves and never the system administrator. Mail settings stay
   the system administrator's, because its password reset link travels
-  through them; so does deciding who single sign-on makes a superuser.
+  through them.
   Cameras still follow grants: full access does not add cameras, and an
   administrator groups, gives, records or purges only cameras it manages. The
   "admins" two-step policy now covers these administrators. On upgrade,
   a notice names every account that holds full access, and the
   permission-changes page lists each custom role that holds it, with undo.
+- **A site has one superuser.** The account made at first-time setup is
+  the only superuser, and the database refuses a second. The users page no
+  longer offers a Superuser box, and single sign-on no longer makes
+  superusers. On upgrade, a site with several keeps the first active one;
+  the others move to the admin role and stay administrators, but now see
+  only the cameras they are granted. Single sign-on values that made
+  superusers now give the admin role. A notice lists who moved, without
+  naming the account that stayed.
 
 - **The YOLOX detector decodes a two-output head directly.** It used to
   rebuild one large array from the two outputs and scan all of it; it now

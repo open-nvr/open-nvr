@@ -333,11 +333,12 @@ def create_initial_data():
             "qwerty",
         })
 
-        # Never bootstrap a second admin next to an existing one; see the
-        # matching guard in main.py's startup re-seed (#632).
+        # Never bootstrap a second superuser next to an existing one, active
+        # or not: a site has one (single-superuser plan, S1; the database
+        # refuses a second). See the matching guard in main.py (#632).
         has_superuser = (
             db.query(User.id)
-            .filter(User.is_superuser.is_(True), User.is_active.is_(True))
+            .filter(User.is_superuser.is_(True))
             .first()
             is not None
         )
@@ -345,7 +346,7 @@ def create_initial_data():
         if not admin_user and has_superuser:
             print(
                 f"Configured admin {settings.default_admin_username!r} not found; "
-                "an active superuser already exists, so none was created."
+                "a superuser already exists, so none was created."
             )
         elif not admin_user:
             initial_password = settings.default_admin_password
@@ -415,8 +416,11 @@ def create_initial_data():
             db.commit()
             print(f"Created admin user: {settings.default_admin_username}")
             print(f"IMPORTANT: {bootstrap_msg}")
-        else:
-            # Ensure admin role and superuser flag
+        elif not has_superuser:
+            # The configured admin exists but nobody is the superuser (a
+            # site from before #632 lost it): that account becomes it. When
+            # a superuser exists the configured account is left alone: it
+            # may be an administrator the upgrade moved off superuser.
             admin_user.role_id = admin_role.id
             admin_user.is_superuser = True
             db.commit()
