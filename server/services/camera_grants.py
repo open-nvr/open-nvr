@@ -110,6 +110,10 @@ def _check_target(db: Session, requester, camera: Camera, target_user_id: int) -
     target = db.query(User).filter(User.id == target_user_id).first()
     if target is None:
         raise GrantRefusedError("User not found", 404)
+    from services import owner
+
+    # The system administrator sees every camera; nobody grants it any.
+    owner.guard_target(requester, target)
     if target.id == requester.id and not requester.is_superuser:
         raise GrantRefusedError("You cannot change your own access to a camera")
     return target

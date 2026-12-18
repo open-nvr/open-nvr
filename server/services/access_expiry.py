@@ -166,8 +166,9 @@ def _widens(kind: str, row, before: datetime | None, after: datetime | None) -> 
 
 
 def _check(db: Session, actor: User, user: User, kind: str, key: str, row, widens: bool) -> None:
-    from services import camera_grants, delegation
+    from services import camera_grants, delegation, owner
 
+    owner.guard_target(actor, user)
     if actor.is_superuser:
         return
     try:

@@ -96,9 +96,15 @@ def is_sso(user: User) -> bool:
 
 
 def mfa_required_for(db: Session | None, user: User) -> bool:
-    """Whether this account must have a second factor on this site."""
+    """Whether this account must have a second factor on this site.
+
+    The system administrator always must, whatever the policy: an
+    administrator who sets the policy to ``optional`` cannot weaken the one
+    account that holds everything (docs/design/single-superuser-plan.md, D4)."""
     if is_sso(user):
         return False
+    if getattr(user, "is_superuser", False) is True:
+        return True
     policy = get_policy(db) if db is not None else DEFAULT_POLICY
     if policy == "required":
         return True

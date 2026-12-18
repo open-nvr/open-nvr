@@ -54,8 +54,10 @@ def set_override(db: Session, actor: User, user: User, permission: str,
     """Set ``permission`` for ``user``: ``True`` allows, ``False`` denies,
     ``None`` clears it (the role decides again). Returns the override now in
     force, or ``None`` when there is none. Raises ``OverrideRefusedError``."""
-    from services import delegation
+    from services import delegation, owner
 
+    # The system administrator holds every permission and its own are locked.
+    owner.guard_target(actor, user)
     delegated = not getattr(actor, "is_superuser", False)
     if delegated:
         try:
@@ -63,10 +65,6 @@ def set_override(db: Session, actor: User, user: User, permission: str,
             delegation.check_target(db, actor, user)
         except delegation.DelegationRefusedError as e:
             raise OverrideRefusedError(e.detail, 403) from e
-    if user.is_superuser:
-        raise OverrideRefusedError(
-            "This account is a superuser and holds every permission; "
-            "an override on it would have no effect.")
     perm = db.query(Permission).filter(Permission.name == permission).first()
     if perm is None:
         raise OverrideRefusedError(f"No such permission: {permission}", 404)

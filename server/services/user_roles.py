@@ -33,8 +33,9 @@ def set_extra_roles(db: Session, actor: User, user: User, role_ids: list[int], *
     """Make ``role_ids`` the user's extra roles, exactly. The primary role in
     the list is ignored (it is held already). Returns the extra role names
     now in force. Raises ``RolesRefusedError``."""
-    from services import delegation
+    from services import delegation, owner
 
+    owner.guard_target(actor, user)
     delegated = not getattr(actor, "is_superuser", False)
     if delegated:
         try:

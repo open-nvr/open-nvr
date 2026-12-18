@@ -107,6 +107,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `detect-pipeline/models` folder. `DETECT_PROFILE=manual` keeps the
   hand-set `DETECT_*` values; `DETECT_PROFILE=classic` keeps YOLO26n.
 
+- **A superuser's account is nobody else's to see or change, and is locked
+  to itself.** A superuser is the site's system administrator. Anyone else
+  who asks about or acts on that account (edit, deactivate, delete,
+  permissions, roles, access expiry, camera access, camera groups,
+  two-factor factors, API tokens) now gets 404 "User not found", the
+  answer an unknown id gets, other superusers included. The account itself
+  reads its own records but changes only its password and two-factor
+  sign-in: its e-mail address (the recovery address), names, role,
+  permissions and active state are locked, in the API and on My account.
+  It must always have two-factor sign-in, even when the MFA policy is
+  `optional`. The Users page offers no actions on a superuser's row. This is
+  the first step towards one hidden superuser per site.
+
 - **The YOLOX detector decodes a two-output head directly.** It used to
   rebuild one large array from the two outputs and scan all of it; it now
   reads the scores as the model lays them out and decodes boxes only for
