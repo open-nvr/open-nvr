@@ -332,6 +332,11 @@ services:
   aerial-weights-init:
     image: ${AERIAL_WEIGHTS_IMAGE:-ghcr.io/open-nvr/aerial-detection-weights:v1.0.0}
     pull_policy: missing
+    # When the published image cannot be pulled (offline mirror, or before
+    # its first publish), compose builds it: the Dockerfile downloads the
+    # release asset and checks the same SHA-256.
+    build:
+      context: ./examples/aerial-detection-weights
     profiles: [aerial]
     logging: *svc-logs
     restart: "no"
