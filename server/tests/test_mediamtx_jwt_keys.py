@@ -43,6 +43,7 @@ def _reset_class_state() -> None:
     Svc._private_key = None
     Svc._public_key = None
     Svc._kid = None
+    Svc._signer = None
 
 
 @pytest.fixture
@@ -224,3 +225,47 @@ def test_load_is_idempotent_once_loaded(keys_dir: Path) -> None:
     (keys_dir / "mediamtx_public.pem").unlink()
     Svc._load_keys()
     assert Svc._private_key is first
+
+
+def _verify(token: str) -> dict:
+    from jose import jwt
+
+    public_pem = Svc.PUBLIC_KEY_PATH.read_bytes().decode()
+    assert jwt.get_unverified_header(token)["kid"] == Svc._kid
+    return jwt.decode(token, public_pem, algorithms=["RS256"], audience="mediamtx")
+
+
+def test_the_signing_key_is_parsed_once_not_per_token(
+    keys_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Parsing the PEM per token cost ~100 ms of CPU each on a busy server,
+    # which held a 64-tile tour page to ~7 stream tokens a second.
+    import services.mediamtx_jwt_service as mod
+
+    built = []
+    real = mod.jwk.construct
+    monkeypatch.setattr(mod.jwk, "construct", lambda *a, **k: built.append(1) or real(*a, **k))
+    tokens = [
+        Svc.create_stream_token(user_id=1, username="u", camera_id=i, camera_path=f"cam-{i}")
+        for i in range(5)
+    ]
+    tokens.append(Svc.create_publish_token(camera_id=9, camera_path="cam-9"))
+    tokens.append(Svc.create_admin_token())
+    assert len(built) == 1
+    for t in tokens:
+        _verify(t)
+
+
+def test_a_replaced_private_key_signs_with_the_new_key(
+    keys_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = Svc.create_stream_token(user_id=1, username="u", camera_id=1, camera_path="cam-1")
+    _verify(old)
+    # A different pair: the cached signer must not outlive its key.
+    d = tmp_path / "other-keys"
+    monkeypatch.setattr(Svc, "KEYS_DIR", d)
+    monkeypatch.setattr(Svc, "PRIVATE_KEY_PATH", d / "mediamtx_private.pem")
+    monkeypatch.setattr(Svc, "PUBLIC_KEY_PATH", d / "mediamtx_public.pem")
+    Svc._private_key = None
+    new = Svc.create_stream_token(user_id=1, username="u", camera_id=1, camera_path="cam-1")
+    assert _verify(new)["camera_id"] == 1
