@@ -76,6 +76,11 @@ autopilot's reason each time.
    which records where the drone was.
 2. Add the drone's video as a camera (RTSP or WHIP), and name that camera
    in the bridge's config.
+   Set that camera's Detection model to **Aerial** (Settings, Detection):
+   the stock models learned from photos taken at eye level and find
+   little or nothing from above. The model file has to be installed
+   first; the steps and what the model was measured to find are in
+   [detect-pipeline/README.md](https://github.com/open-nvr/open-nvr/blob/main/detect-pipeline/README.md).
 3. Survey one point per fixed camera into `points`.
 4. Save `demo/workflow.example.yml` as a workflow. It starts in Test,
    where it asks nobody and sends nothing; an admin turns it On.
@@ -83,8 +88,10 @@ autopilot's reason each time.
 ## Where the drone is sent
 
 Version one flies to **one surveyed point per fixed camera**: accurate
-to the size of what that camera watches. The drone then finds the person
-with its own camera. Placing the incident exactly needs a calibration
+to the size of what that camera watches. The drone then looks for the person
+with its own camera. With the Aerial model on that camera a person seen
+from above can be detected; it is not found every time, so the operator
+watches the feed. Placing the incident exactly needs a calibration
 from a camera's pixels to the ground, which OpenNVR does not have yet;
 when it does, `dispatch` already takes a new point for a drone that is
 out (the retarget path), so the app follows a subject who moves.
