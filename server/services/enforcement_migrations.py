@@ -158,6 +158,13 @@ MIGRATIONS: tuple[EnforcementMigration, ...] = (
         id="p3-cameras-view", permission="cameras.view",
         what="list and read the cameras they are granted",
         sources=("live.view", "recordings.view", "alerts.view", "cameras.manage")),
+    # Alarm policy: ring modes, call/SMS/webhook actions and test alarms were
+    # superuser-only. alerts.manage already let API tokens acknowledge, so
+    # nothing is taken: the notice names who now sets the policy.
+    EnforcementMigration(
+        id="alerts-manage-policy", permission="alerts.manage",
+        what="change alarm actions (call, SMS, webhook) and how the site rings, "
+             "and fire test alarms", announce=True),
 )
 
 
