@@ -119,6 +119,18 @@ WebRTC is the default transport. If the browser can't establish a WebRTC
 connection (corporate networks, restrictive firewalls), the player falls
 back to HLS — same content, ~3 second latency penalty.
 
+**Many cameras on screen.** With more than 9 cameras on screen, small
+tiles play each camera's low-resolution substream, which is much lighter on
+the viewing PC and the network. Large tiles stay on the main stream, and a
+small tile changes to it while you have it fullscreen, zoomed in or unmuted;
+the picture stays up during the change. A camera without a working substream
+plays its main stream. Snapshots are always taken from the main stream, as
+long as the server can reach it. The **HD** button in the toolbar plays the
+main stream in every tile; each browser remembers its own choice. Use it too
+if a recorder allows few connections: a tile on the substream can open a
+second connection to the recorder. A viewer whose network cannot use WebRTC
+gets HLS, which is always the main stream.
+
 ### Camera tours (display boards)
 
 A tour cycles a screen through sets of cameras, for example 20 North-zone

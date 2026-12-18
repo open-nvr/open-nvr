@@ -319,7 +319,7 @@ export const translations: TranslationCatalog = {
   'live.hideToolbar': 'Hide toolbar',
   'live.showToolbar': 'Show toolbar',
   'live.layouts': 'Layouts',
-  'live.menu': 'Menu', 'live.fill': 'Fill', 'live.fit': 'Fit', 'live.boxes': 'Detections', 'live.fullscreen': 'Fullscreen', 'live.configureLayouts': 'Configure Layouts…',
+  'live.menu': 'Menu', 'live.fill': 'Fill', 'live.fit': 'Fit', 'live.boxes': 'Detections', 'live.fullQuality': 'Full quality in every tile', 'live.fullQualityOn': 'Full quality: on. Every tile plays the main stream, which is heavy with many cameras', 'live.fullQualityOff': 'Full quality: off. With more than 9 cameras on screen, small tiles play the low-resolution stream', 'live.fullscreen': 'Fullscreen', 'live.configureLayouts': 'Configure Layouts…',
   'login.setupRequired': 'First-time setup required. Please complete setup before logging in.',
   'login.tooManyAttempts': 'Too many failed attempts. Try again in',
   'login.username': 'Username',

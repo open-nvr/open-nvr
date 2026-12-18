@@ -69,6 +69,7 @@ import { AlertCircle } from 'lucide-react'
 import { useTranslation } from '../../i18n'
 import { LAST_FRAME_EVERY_MS, keepFrame, lastFrameOf } from '../../lib/lastFrame'
 import { adopt as adoptParked, canAdopt, park, parkKey } from '../../lib/liveStreams'
+import { takeTurn } from '../../lib/switchSlots'
 
 export type VideoPlayerMode = 'live' | 'playback'
 export type StreamType = 'webrtc' | 'hls' | 'mp4'
@@ -198,7 +199,18 @@ export interface VideoPlayerProps {
   /** The camera's stream version: a warm connection made before the camera
       changed is never picked up. */
   warmKey?: string | number | null
+  /** Live: told when the viewer starts or stops looking at this one tile
+      (it is fullscreen, zoomed in, or unmuted), so a wall that plays small
+      tiles from the substream can give this one the main stream. */
+  onAttention?: (attention: boolean) => void
 }
+
+/** A switch between two streams of one camera waits this long for the new
+ *  one's first picture before it goes over on packets alone (some cameras
+ *  send a keyframe only every ten seconds). */
+const SWITCH_PICTURE_WAIT_MS = 8_000
+/** The switch itself, when no spinner is drawn, takes far less than this. */
+const SWITCH_QUIET_MS = 1_500
 
 /** An on-screen live tile in a hidden tab stops streaming after this long
  *  and starts again when the tab is shown. */
@@ -217,7 +229,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
   function VideoPlayer(
     {
       mode,
-      whepUrl,
+      whepUrl: wantedWhepUrl,
       hlsUrl,
       mp4Url,
       hlsPlaybackUrl,
@@ -245,6 +257,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       offlineLabel,
       keepWarm = false,
       warmKey = null,
+      onAttention,
     },
     ref
   ) {
@@ -256,6 +269,19 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     const hlsInstanceRef = useRef<Hls | null>(null)
     const pcRef = useRef<RTCPeerConnection | null>(null)
     const whepResourceRef = useRef<string | null>(null)
+
+    // The stream this tile plays. A new `whepUrl` for a tile that is playing
+    // (main stream <-> substream) is connected in the background first; this
+    // follows once it has a picture (the switch effect below).
+    const [whepUrl, setWhepUrl] = useState(wantedWhepUrl)
+    // The newest token, for every request. `tokenInUse` is what rebuilds the
+    // connection: it stays put while WebRTC plays, because an open session
+    // does not need the new token and must not be dropped for it.
+    const tokenRef = useRef(mediamtxToken)
+    tokenRef.current = mediamtxToken
+    const [tokenInUse, setTokenInUse] = useState(mediamtxToken)
+    // A switch is going over now: the last frame stands in, no spinner.
+    const [switching, setSwitching] = useState(false)
 
     // Live tiles climb a ladder (lib/liveTransport): WebRTC first, HLS when
     // it cannot connect. The session remembers a fallback so later tiles
@@ -314,6 +340,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     const [duration, setDuration] = useState(0)
     const [buffered, setBuffered] = useState(0)
     const [isFullscreen, setIsFullscreen] = useState(false)
+    // This tile is the fullscreen element, not a page around it.
+    const [ownFullscreen, setOwnFullscreen] = useState(false)
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [showControls, setShowControls] = useState(true)
@@ -348,7 +376,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     // Until the picture arrives, the camera's last frame in this tab
     // (lib/lastFrame) stands in for it under the spinner: a tile coming
     // back after a page change or a reconnect is never a black box.
-    const poster = waitingForPicture ? lastFrameOf(cameraId) : undefined
+    // A switch draws it before the old stream goes, so not one frame is black.
+    const poster = waitingForPicture || switching ? lastFrameOf(cameraId) : undefined
     // For cleanup(), which keeps the frame before it tears the element down.
     const frameCameraRef = useRef<number | null>(null)
     frameCameraRef.current = mode === 'live' ? cameraId : null
@@ -652,18 +681,20 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     // Throws 'Camera offline' on 404; an auth failure asks the parent for a
     // fresh token before throwing. Used by the tile and by the probe below.
     const negotiateWhep = useCallback(
-      async (pc: RTCPeerConnection, alive: () => boolean): Promise<{ resource: string | null } | null> => {
-        if (!whepUrl) return null
+      async (
+        pc: RTCPeerConnection, alive: () => boolean, url: string | undefined = whepUrl,
+      ): Promise<{ resource: string | null } | null> => {
+        if (!url) return null
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
         await waitForIceGathering(pc, GATHER_WAIT_MS)
         if (!alive()) return null
 
         const headers: Record<string, string> = { 'Content-Type': 'application/sdp' }
-        if (mediamtxToken) {
-          headers['Authorization'] = `Bearer ${mediamtxToken}`
+        if (tokenRef.current) {
+          headers['Authorization'] = `Bearer ${tokenRef.current}`
         }
-        const resp = await fetch(whepUrl, {
+        const resp = await fetch(url, {
           method: 'POST',
           headers,
           body: pc.localDescription?.sdp || offer.sdp || '',
@@ -692,7 +723,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           throw new Error(`WHEP connection failed: ${resp.status}`)
         }
 
-        const resource = resolveWhepSessionUrl(resp.headers.get('Location'), whepUrl)
+        const resource = resolveWhepSessionUrl(resp.headers.get('Location'), url)
         // The address this page was opened on is proven reachable from
         // here, which is more than any configured list can say. Add it to
         // MediaMTX's answer as host candidates; ICE tries them alongside the
@@ -710,7 +741,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp })
         return { resource }
       },
-      [whepUrl, mediamtxToken],
+      // tokenInUse is not read here: a new one must rebuild a tile that is
+      // not playing, which is how it recovers from an expired token.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [whepUrl, tokenInUse],
     )
 
     // The frame watchdog. ICE can report "connected" long after a route
@@ -1244,6 +1278,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       }
     }, [mode])
 
+    // On HLS the WHEP URL is only where a probe would look, so a new one must
+    // not restart the picture.
+    const rtcUrl = streamType === 'webrtc' ? whepUrl : undefined
+    const startWebRTC = streamType === 'webrtc' ? setupWebRTC : null
+
     // Initialize player based on mode and stream type
     useEffect(() => {
       cleanup()
@@ -1258,8 +1297,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           } else if (mp4Url) {
             setupMP4()
           }
-        } else if (streamType === 'webrtc' && whepUrl) {
-          setupWebRTC()
+        } else if (rtcUrl && startWebRTC) {
+          startWebRTC()
         } else if (streamType === 'hls' && hlsUrl) {
           setupHLS()
         }
@@ -1269,7 +1308,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         clearTimeout(timeoutId)
         cleanup()
       }
-    }, [mode, streamType, whepUrl, hlsUrl, mp4Url, hlsPlaybackUrl, suspended, cleanup, setupWebRTC, setupHLS, setupMP4, setupHLSPlayback])
+    }, [mode, streamType, rtcUrl, hlsUrl, mp4Url, hlsPlaybackUrl, suspended, cleanup, startWebRTC, setupHLS, setupMP4, setupHLSPlayback])
 
     // While a live picture plays, keep its last frame fresh.
     useEffect(() => {
@@ -1311,6 +1350,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         setIsReconnecting(false)
         setIsLoading(false)
         setHasPicture(true)
+        setSwitching(false)
         setError(null)
       }
       const onTimeUpdate = () => setCurrentTime(el.currentTime)
@@ -1318,6 +1358,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       const onLoadedData = () => {
         setIsLoading(false)
         setHasPicture(true)
+        setSwitching(false)
       }
       const onWaiting = () => setIsLoading(true)
       const onCanPlay = () => setIsLoading(false)
@@ -1391,10 +1432,16 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     useEffect(() => {
       const onFullscreenChange = () => {
         setIsFullscreen(!!document.fullscreenElement)
+        setOwnFullscreen(!!document.fullscreenElement && document.fullscreenElement === containerRef.current)
       }
       document.addEventListener('fullscreenchange', onFullscreenChange)
       return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
     }, [])
+
+    const attention = isLive && (ownFullscreen || zoom.view.s > 1 || (!isMuted && !noAudio))
+    const onAttentionRef = useRef(onAttention)
+    onAttentionRef.current = onAttention
+    useEffect(() => { onAttentionRef.current?.(attention) }, [attention])
 
     // Auto-hide controls
     useEffect(() => {
@@ -1583,6 +1630,157 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         finish(false, codec ? PROBE_INTERVAL_MS : SLOW_RETRY_MS)
       }
     }, [whepUrl, rtcConfig, negotiateWhep, backToWebRTC])
+
+    const hasPictureRef = useRef(hasPicture)
+    hasPictureRef.current = hasPicture
+    const onErrorRef = useRef(onError)
+    onErrorRef.current = onError
+    // The camera the stream in `whepUrl` belongs to: another camera's picture
+    // must never stay up while the new one connects.
+    const playedCameraRef = useRef(cameraId)
+    const playsWebRTC = useCallback(
+      () => pcRef.current?.connectionState === 'connected' && hasPictureRef.current,
+      [],
+    )
+
+    // A new token reaches an idle or failing tile at once (see tokenRef).
+    useEffect(() => {
+      if (mediamtxToken !== tokenInUse && !playsWebRTC()) setTokenInUse(mediamtxToken)
+    }, [mediamtxToken, tokenInUse, playsWebRTC])
+
+    // The caller asks for another stream. If this tile is playing one of the
+    // same camera, connect the new one beside it and go over when it has a
+    // picture; a failure leaves the picture alone, tells the caller and is
+    // tried again. In every other case there is nothing to keep: change now.
+    useEffect(() => {
+      if (wantedWhepUrl === whepUrl) {
+        playedCameraRef.current = cameraId
+        return
+      }
+      const change = () => {
+        retryCountRef.current = 0
+        offlinePollingRef.current = false
+        // On HLS because the other stream's WebRTC failed (its codec, say):
+        // this one may well work, so look at once.
+        if (autoHlsRef.current) nextProbeInRef.current = 0
+        playedCameraRef.current = cameraId
+        setWhepUrl(wantedWhepUrl)
+      }
+      const sameCamera = cameraId != null && playedCameraRef.current === cameraId
+      if (!wantedWhepUrl || !sameCamera || streamType !== 'webrtc' || !playsWebRTC()) {
+        change()
+        return
+      }
+
+      let over = false // switched, or no longer wanted
+      let pc: RTCPeerConnection | null = null
+      let resource: string | null = null
+      let timer = 0
+      let giveBack = () => {}
+      const sink = document.createElement('video')
+      sink.muted = true
+      const drop = () => {
+        window.clearTimeout(timer)
+        sink.srcObject = null
+        if (pc) {
+          pc.onconnectionstatechange = null
+          pc.ontrack = null
+          pc.close()
+        }
+        pc = null
+        if (resource) fetch(resource, { method: 'DELETE' }).catch(() => {})
+        resource = null
+        giveBack()
+      }
+      const fail = (message: string) => {
+        if (over) return
+        drop()
+        if (message === CODEC_REFUSED) {
+          // This browser plays that stream over HLS only: let the ladder do it.
+          over = true
+          change()
+          return
+        }
+        timer = window.setTimeout(begin, SLOW_RETRY_MS)
+        onErrorRef.current?.(message)
+      }
+      const connect = async () => {
+        try {
+          const mine = new RTCPeerConnection(await rtcConfig())
+          if (over) {
+            mine.close()
+            return
+          }
+          pc = mine
+          mine.addTransceiver('video', { direction: 'recvonly' })
+          mine.addTransceiver('audio', { direction: 'recvonly' })
+          let stream: MediaStream | null = null
+          mine.ontrack = (ev) => {
+            if (stream || !ev.streams[0]) return
+            stream = ev.streams[0]
+            // Something has to play the track for it to be decoded everywhere.
+            sink.srcObject = stream
+            sink.play().catch(() => {})
+          }
+          const goOver = () => {
+            if (over || pc !== mine || !stream) return
+            over = true
+            sink.srcObject = null
+            mine.onconnectionstatechange = null
+            // setupWebRTC adopts it from there.
+            park(parkKey(wantedWhepUrl, warmKey), mine, stream, resource)
+            pc = null
+            resource = null
+            giveBack()
+            if (cameraId != null) keepFrame(cameraId, videoRef.current)
+            setSwitching(true)
+            change()
+          }
+          const awaitPicture = (since: number) => {
+            if (over || pc !== mine) return
+            if (sink.readyState >= 2 || Date.now() - since > SWITCH_PICTURE_WAIT_MS) goOver()
+            else timer = window.setTimeout(() => awaitPicture(since), 100)
+          }
+          mine.onconnectionstatechange = () => {
+            if (pc !== mine) return
+            if (mine.connectionState === 'connected') {
+              window.clearTimeout(timer)
+              awaitPicture(Date.now())
+            } else if (mine.connectionState === 'failed' || mine.connectionState === 'closed') {
+              fail('WebRTC connection failed')
+            }
+          }
+          const done = await negotiateWhep(mine, () => !over && pc === mine, wantedWhepUrl)
+          if (!done) return
+          if (over || pc !== mine) {
+            // Given up while the answer was being applied.
+            if (done.resource) fetch(done.resource, { method: 'DELETE' }).catch(() => {})
+            return
+          }
+          resource = done.resource
+          if (mine.connectionState !== 'connected') {
+            timer = window.setTimeout(() => fail('WebRTC connection timed out'), ICE_GIVE_UP_MS)
+          }
+        } catch (e: unknown) {
+          fail(e instanceof Error ? e.message : 'WebRTC setup failed')
+        }
+      }
+      const begin = () => { giveBack = takeTurn(() => void connect()) }
+      begin()
+      return () => {
+        if (over) return
+        over = true
+        drop()
+      }
+      // mediamtxToken: an attempt refused for an expired token starts again
+      // with the new one.
+    }, [wantedWhepUrl, whepUrl, cameraId, warmKey, streamType, mediamtxToken, negotiateWhep, rtcConfig, playsWebRTC])
+
+    useEffect(() => {
+      if (!switching) return
+      const timer = window.setTimeout(() => setSwitching(false), SWITCH_QUIET_MS)
+      return () => window.clearTimeout(timer)
+    }, [switching])
 
     // A tile on HLS by fallback keeps looking for the way back: a probe
     // every PROBE_INTERVAL_MS, one soon after the network changed (browser
@@ -1816,7 +2014,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         {!bare && <ZoomBadge zoom={zoom} className="top-8 left-2" />}
 
         {/* Loading / reconnecting overlay */}
-        {compact && (isLoading || isReconnecting || waitingForPicture) && !error && (
+        {compact && !switching && (isLoading || isReconnecting || waitingForPicture) && !error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/30">
             <div className="w-5 h-5 border-2 border-white/25 border-t-white/80 rounded-full animate-spin" />
             <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-white/55">
@@ -1841,7 +2039,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
             )}
           </div>
         )}
-        {!compact && (isLoading || isReconnecting || waitingForPicture) && !error && (
+        {!compact && !switching && (isLoading || isReconnecting || waitingForPicture) && !error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40">
             <div className="w-10 h-10 border-2 border-white/30 border-t-white rounded-full animate-spin" />
             <div className="text-xs text-white/80">

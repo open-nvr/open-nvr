@@ -21,13 +21,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiService } from '../lib/apiService'
 import { rebaseToCurrentOrigin } from '../lib/streamUrl'
 import { VideoPlayer, type VideoPlayerHandle } from '../components/VideoPlayer'
-import type { AspectOverride } from '../lib/aspect'
+import { displayAspect, snapshotSize, type AspectOverride } from '../lib/aspect'
 import { QrScanner } from '../components/QrScanner'
 import { AddCameraDialog } from '../components/AddCameraDialog'
 import { useFullscreen } from '../hooks/useFullscreen'
 import { useClickOutside } from '../hooks/useClickOutside'
 import { usePermissions } from '../hooks/usePermissions'
 import { useCameraStatus } from '../hooks/useCameraStatus'
+import { useSubstream } from '../hooks/useSubstream'
+import { useTileStream } from '../hooks/useTileStream'
 import { Camera, CameraOff, Maximize, Minimize, Play, Settings, Save, Image as ImageIcon, Book, HardDrive, Power, LayoutGrid, Menu as MenuIcon, Move, Plus, ChevronDown, ChevronUp, Video, Search, AlertCircle, Expand, Scan, ScanEye, Tv, ArrowLeftRight, Minimize2 } from 'lucide-react'
 import { 
   DndContext, 
@@ -79,6 +81,9 @@ export function LiveView() {
   const canManageCameras = hasPermission('cameras.manage')
   const [currentLayout, setCurrentLayout] = useState<string>('3x3')
   const [windowSettings, setWindowSettings] = useState<WindowSettings | null>(null)
+  // The saved default layout has been read (or could not be): until then the
+  // tiles on screen may not be the ones to start streams for.
+  const [layoutKnown, setLayoutKnown] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
@@ -149,6 +154,22 @@ export function LiveView() {
   const toggleDetections = () => setShowDetections(prev => {
     const next = !prev
     try { localStorage.setItem('liveview-detections', next ? 'on' : 'off') } catch { /* private mode */ }
+    return next
+  })
+
+  // Small tiles of a wall with many cameras play the low-res substream
+  // (lib/tileStream). This asks for the main stream everywhere: full detail
+  // in every tile, at the cost of the PC and the network. Per browser.
+  const [fullQuality, setFullQuality] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('liveview-full-quality') === 'on'
+    } catch {
+      return false
+    }
+  })
+  const toggleFullQuality = () => setFullQuality(prev => {
+    const next = !prev
+    try { localStorage.setItem('liveview-full-quality', next ? 'on' : 'off') } catch { /* private mode */ }
     return next
   })
 
@@ -314,6 +335,9 @@ export function LiveView() {
   }
   
   const layoutDef = focusCameraId ? PREDEFINED_LAYOUTS['1x1'] : getLayoutDef()
+  const camerasOnScreen = focusCameraId
+    ? 1
+    : layoutDef.tiles.filter((_, i) => availableCameras.some((c) => c.id === cameraDisplayOrder[i])).length
 
   // Which tile each on-screen camera sits on, for the picker's "On tile N".
   const tileOf = new Map<number, number>()
@@ -364,7 +388,7 @@ export function LiveView() {
         ? preferred
         : firstAvailableLayoutId(data)
       if (availableDefault) setCurrentLayout(availableDefault)
-    }).catch(console.error)
+    }).catch(console.error).finally(() => setLayoutKnown(true))
   }, [])
 
   useEffect(() => {
@@ -435,6 +459,8 @@ export function LiveView() {
           onToggleFillMode={toggleFillMode}
           showDetections={showDetections}
           onToggleDetections={toggleDetections}
+          fullQuality={fullQuality}
+          onToggleFullQuality={toggleFullQuality}
         />
       </header>
 
@@ -490,6 +516,9 @@ export function LiveView() {
                       isDragging={activeDragId === `tile-${i}`}
                       canManage={canManageCameras}
                       showDetections={showDetections}
+                      wallReady={layoutKnown && camerasLoaded}
+                      camerasOnScreen={camerasOnScreen}
+                      fullQuality={fullQuality}
                       ptzOpen={ptzTile === i}
                       onPtzOpenChange={(open) => setPtzTile((cur) => (open ? i : cur === i ? null : cur))}
                     />
@@ -520,6 +549,8 @@ export function LiveView() {
                     isFullscreen={isFullscreen}
                     showDetections={showDetections}
                     onToggleDetections={toggleDetections}
+                    fullQuality={fullQuality}
+                    onToggleFullQuality={toggleFullQuality}
                     dropUp
                     showFitToggle={false}
                   />
@@ -605,6 +636,23 @@ function DraggableTile({
   )
 }
 
+/** A JPEG of the camera's main stream, at its display shape, or null. */
+async function mainStreamStill(cameraId: number, aspect?: AspectOverride | null): Promise<string | null> {
+  try {
+    const { data } = await apiService.getCameraSnapshot(cameraId, { timeout: 8_000 })
+    const bmp = await createImageBitmap(data as Blob)
+    const { width, height } = snapshotSize(bmp.width, bmp.height, displayAspect(bmp.width, bmp.height, aspect))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    canvas.getContext('2d')?.drawImage(bmp, 0, 0, width, height)
+    bmp.close()
+    return canvas.toDataURL('image/jpeg', 0.92)
+  } catch {
+    return null
+  }
+}
+
 function Tile({ 
   index, 
   availableCameras, 
@@ -615,6 +663,9 @@ function Tile({
   isDragging = false,
   canManage = false,
   showDetections = false,
+  wallReady,
+  camerasOnScreen,
+  fullQuality,
   ptzOpen = false,
   onPtzOpenChange,
 }: {
@@ -626,6 +677,13 @@ function Tile({
   onCameraAdded?: () => void
   isDragging?: boolean
   showDetections?: boolean
+  /** The layout and the cameras are both known, so the tile can choose its
+   *  stream once instead of starting one it will replace. */
+  wallReady: boolean
+  /** How many cameras share the wall: with this tile's size, it decides
+   *  which stream the tile plays. */
+  camerasOnScreen: number
+  fullQuality: boolean
   canManage?: boolean
   ptzOpen?: boolean
   onPtzOpenChange?: (open: boolean) => void
@@ -669,9 +727,9 @@ function Tile({
     (availableCameras.find(c => c.id === assignedCameraId)?.live_online === false
       ? 'offline'
       : undefined)
-  // The stream URLs and their 60-min token, cached under the same key the
-  // dashboard wall uses (a little under the token's life), so coming back to
-  // Live View mounts the player at once instead of after a request — and
+  // The stream URLs (main and substream) and their 60-min token, cached a
+  // little under the token's life, so coming back to Live View mounts the
+  // player at once instead of after a request — and
   // the player can pick up the connection it left warm (lib/liveStreams).
   // A version bump (camera recovered) is a new key: fresh token.
   const qc = useQueryClient()
@@ -679,10 +737,10 @@ function Tile({
     ? availableCameras.find(c => c.id === assignedCameraId) ?? null
     : null
   const info = useQuery({
-    queryKey: ['stream-info', camera?.id ?? null, streamVersion],
+    queryKey: ['live-stream', camera?.id ?? null, streamVersion],
     enabled: !!camera,
-    queryFn: async () => (await apiService.getStreamUrls(camera!.id)).data as {
-      urls?: { webrtc?: string; hls?: string }; token?: string
+    queryFn: async () => (await apiService.getTourStreamInfo(camera!.id)).data as {
+      urls?: { webrtc?: string; webrtc_sub?: string; hls?: string }; token?: string
     },
     staleTime: 45 * 60_000,
     gcTime: 50 * 60_000,
@@ -696,7 +754,7 @@ function Tile({
     const now = Date.now()
     if (now - lastTokenRefreshRef.current < 10000) return
     lastTokenRefreshRef.current = now
-    qc.invalidateQueries({ queryKey: ['stream-info', assignedCameraId] })
+    qc.invalidateQueries({ queryKey: ['live-stream', assignedCameraId] })
   }, [qc, assignedCameraId])
 
   useEffect(() => {
@@ -708,9 +766,22 @@ function Tile({
   // these to the LAN IP, which breaks playback when browsing via
   // https://localhost (see lib/streamUrl.ts). A failed request shows NO LINK
   // rather than stale URLs.
-  const urls = camera && info.data && !info.isError
+  const [attention, setAttention] = useState(false)
+  const wantSub = useTileStream(tileRef, {
+    ready: wallReady, cameras: camerasOnScreen, attention, fullQuality,
+  })
+  const { whep, usingSub, onError: onStreamError } = useSubstream({
+    cameraId: camera?.id ?? null,
+    main: rebaseToCurrentOrigin(info.data?.urls?.webrtc),
+    sub: rebaseToCurrentOrigin(info.data?.urls?.webrtc_sub),
+    want: wantSub === true,
+    active: !!camera && !!info.data && !info.isError,
+    cameraOnline: effectiveConnectivity !== 'offline',
+    boxRef: tileRef,
+  })
+  const urls = camera && info.data && !info.isError && wantSub != null
     ? {
-        whep: rebaseToCurrentOrigin(info.data.urls?.webrtc),
+        whep,
         hls: rebaseToCurrentOrigin(info.data.urls?.hls),
         token: info.data.token,
       }
@@ -720,7 +791,12 @@ function Tile({
   const displayName = cameraName || `Camera ${cameraId || index + 1}`
   const assignedCamera = availableCameras.find((c) => c.id === assignedCameraId)
   
-  const handleSnapshot = (dataUrl: string) => {
+  const handleSnapshot = async (tileFrame: string) => {
+    // A small tile shows the substream; the file should still be the full
+    // picture, so take it from the main stream, or keep the tile's own.
+    const dataUrl = (usingSub && cameraId
+      ? await mainStreamStill(cameraId, assignedCamera?.display_aspect_ratio)
+      : null) ?? tileFrame
     const a = document.createElement('a')
     a.href = dataUrl
     a.download = `${displayName.replace(/\s+/g, '-')}-${Date.now()}.jpg`
@@ -777,6 +853,8 @@ function Tile({
             autoPlay
             muted
             onSnapshot={handleSnapshot}
+            onError={onStreamError}
+            onAttention={setAttention}
             displayAspectOverride={assignedCamera?.display_aspect_ratio}
             offlineLabel={webcamOfflineLabel(assignedCamera as any)}
             cameraId={cameraId}
@@ -959,6 +1037,8 @@ function ToolbarContents({
   onToggleFillMode,
   showDetections,
   onToggleDetections,
+  fullQuality = false,
+  onToggleFullQuality,
   showFitToggle = true,
 }: {
   currentLayout: string
@@ -973,6 +1053,8 @@ function ToolbarContents({
   onToggleFillMode?: () => void
   showDetections?: boolean
   onToggleDetections?: () => void
+  fullQuality?: boolean
+  onToggleFullQuality?: () => void
   showFitToggle?: boolean
 }) {
   const { t } = useTranslation()
@@ -1058,6 +1140,18 @@ function ToolbarContents({
             : `${t('live.boxes')}: off — outline tracked objects with label and confidence`}
         >
           <ScanEye size={12} />
+        </HeadButton>
+      )}
+      {/* Main stream in every tile, however small. */}
+      {onToggleFullQuality && (
+        <HeadButton
+          active={fullQuality}
+          onClick={onToggleFullQuality}
+          aria-pressed={fullQuality}
+          aria-label={t('live.fullQuality')}
+          title={fullQuality ? t('live.fullQualityOn') : t('live.fullQualityOff')}
+        >
+          HD
         </HeadButton>
       )}
       <HeadButton
