@@ -30,9 +30,18 @@ from models import PasswordPolicy, Role, User
 from schemas import UserCreate, UserUpdate
 from services import password_lifecycle
 
-# Rows that belong to the account itself (its second factors): removed with
-# the account rather than blocking its permanent deletion.
-ACCOUNT_OWNED_TABLES = ("user_mfa_factors", "user_recovery_codes")
+# Rows that belong to the account itself, through their ``user_id``, and mean
+# nothing without it: removed with the account rather than blocking its
+# permanent deletion (#1338). Its second factors, its sign-ins, its password
+# history, the access it was given (extra roles, per-user permissions, camera
+# grants, camera-group access). Records that must outlive the account, or
+# that someone has to look at first (cameras it owns, its API tokens, cloud
+# credentials, inference jobs), still block it.
+ACCOUNT_OWNED_TABLES = (
+    "user_mfa_factors", "user_recovery_codes", "user_sessions", "password_history",
+    "user_extra_roles", "user_permission_overrides", "camera_permissions",
+    "camera_group_access",
+)
 
 
 #: Usernames no new account may take, besides those already in use. The
@@ -240,9 +249,13 @@ class UserService:
         nullable_references = []
         blocking_tables = set()
         for table in User.__table__.metadata.tables.values():
-            if table is User.__table__ or table.name in ACCOUNT_OWNED_TABLES:
+            if table is User.__table__:
                 continue
             for column in table.columns:
+                # Only the owning column is skipped: another user's row in an
+                # owned table can still name this one (its ``created_by``).
+                if table.name in ACCOUNT_OWNED_TABLES and column.name == "user_id":
+                    continue
                 if not any(
                     foreign_key.column.table is User.__table__
                     and foreign_key.column.name == "id"
@@ -263,18 +276,21 @@ class UserService:
             return sorted(blocking_tables)
 
         try:
+            # The account's own rows go with it (most foreign keys cascade
+            # too; this also covers backends that don't enforce them). First,
+            # so a nullable column of one of them is not set to NULL: a
+            # camera-group access row with neither a role nor a user would
+            # be left behind.
+            for name in ACCOUNT_OWNED_TABLES:
+                table = User.__table__.metadata.tables.get(name)
+                if table is not None:
+                    db.execute(delete(table).where(table.c.user_id == user_id))
             for column in nullable_references:
                 db.execute(
                     update(column.table)
                     .where(column == user_id)
                     .values({column.name: None})
                 )
-            # The account's own sign-in factors go with it (the foreign key
-            # cascades too; this also covers backends that don't enforce it).
-            for name in ACCOUNT_OWNED_TABLES:
-                table = User.__table__.metadata.tables.get(name)
-                if table is not None:
-                    db.execute(delete(table).where(table.c.user_id == user_id))
             db.delete(db_user)
             db.commit()
             return []
