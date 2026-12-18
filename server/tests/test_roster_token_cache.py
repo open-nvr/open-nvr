@@ -114,6 +114,25 @@ def test_the_token_is_minted_again_once_its_reuse_window_passes(client, monkeypa
     assert len(minted) == 2
 
 
+def test_a_host_that_slept_gets_a_fresh_token_not_an_expired_one(client, monkeypatch):
+    """Docker Desktop on a laptop: across sleep the monotonic clock stands
+    still and the wall clock steps forward on wake (core logged +2358 s,
+    2026-12-17). The cached token's exp has passed for MediaMTX, so handing
+    it out again meant 401 on every camera read until the window ran out."""
+    minted = []
+    monkeypatch.setattr(internal_router, "_mint_mediamtx_jwt",
+                        lambda camera_path="~.*", username="x": (minted.append(1), f"tok-{len(minted)}")[1])
+    clock = {"mono": 1000.0, "wall": 1_800_000_000.0}
+    import time as _time
+    monkeypatch.setattr(_time, "monotonic", lambda: clock["mono"])
+    monkeypatch.setattr(_time, "time", lambda: clock["wall"])
+    assert _frame_url(client).endswith("tok-1")
+    clock["mono"] += 60                      # a minute of awake time
+    clock["wall"] += 60 + 2358               # plus the sleep, on wake
+    assert _frame_url(client).endswith("tok-2")
+    assert len(minted) == 2
+
+
 def test_a_failed_mint_is_not_cached_so_the_fallback_heals(client, monkeypatch):
     calls = []
 
