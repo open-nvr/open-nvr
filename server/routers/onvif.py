@@ -699,17 +699,25 @@ async def camera_get_time(
         raise _device_error(ip, e) from e
 
 
+# Changing the camera's own clock is a device write, gated exactly like
+# POST /cameras/{id}/time/sync-manual: camera_device.write AND the "manage"
+# tier on the camera registered at that address.
+require_device_write = RequirePermission("camera_device.write")
+
+
 @router.post("/camera/{ip}/time/sync")
 async def camera_sync_time(
     ip: str,
     port: int = Query(80, ge=1, le=65535),
     username: str = Query(...),
     password: str = Query(...),
-    current_user=Depends(get_current_superuser),
+    current_user=Depends(require_device_write),
     db: Session = Depends(get_db),
 ):
-    """Push the NVR's current UTC time to the camera (superuser only)."""
+    """Push the NVR's current UTC time to the camera: camera_device.write and
+    the manage tier on the camera at ``ip`` (superusers pass)."""
     _assert_ip_in_camera_lan(ip, db)
+    _authorize_camera_ip(db, current_user, ip, action="manage")
     try:
         result = await set_system_datetime(ip, username, password, port)
         return {"ip": ip, **result}

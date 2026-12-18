@@ -272,3 +272,35 @@ def test_every_per_camera_onvif_route_is_authorized_structurally():
             f"{path} is reachable by any authenticated user with no "
             "per-camera authorization")
     assert checked >= 8, f"expected the per-camera routes to be found, saw {checked}"
+
+
+def test_setting_the_camera_clock_is_a_device_write(harness, monkeypatch):
+    """POST /camera/{ip}/time/sync was superuser-only. It now takes what
+    its id-keyed twin (/cameras/{id}/time/sync-manual) takes:
+    camera_device.write AND the manage tier on the camera at that address.
+    Nobody may set the clock of a device nobody has registered."""
+    client, state, factory = harness
+
+    async def _set(*a, **k):
+        return {"ok": True}
+
+    monkeypatch.setattr(onvif_router, "set_system_datetime", _set)
+
+    def sync(ip):
+        return client.post(f"/camera/{ip}/time/sync",
+                           params={"username": "a", "password": "b"}).status_code
+
+    _as(state, ROOT)
+    assert sync(CAM_IP) == 200 and sync(NEW_IP) == 200
+    _as(state, MANAGER)
+    assert sync(CAM_IP) == 403             # manages the camera, no device write
+    session = factory()
+    session.add(Permission(id=3, name="camera_device.write", description="device"))
+    session.add(RolePermission(role_id=1, permission_id=3))
+    session.commit()
+    session.close()
+    assert sync(CAM_IP) == 200
+    _as(state, VIEWER)
+    assert sync(CAM_IP) == 403             # views it only
+    _as(state, STRANGER)
+    assert sync(NEW_IP) == 403             # nobody registered this device
