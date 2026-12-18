@@ -245,6 +245,11 @@ class User(Base):
     auth_provider = Column(String(16), nullable=True)
     oidc_issuer = Column(String(255), nullable=True)
     oidc_subject = Column(String(255), nullable=True, index=True)
+    # The role ids single sign-on gave at the last sign-in (#1334): the next
+    # one takes back those the provider no longer maps. Roles an
+    # administrator added by hand are never in it. NULL until a sign-in
+    # after the upgrade records it.
+    sso_role_ids = Column(JSON, nullable=True)
 
     @property
     def sso_linked(self) -> bool:

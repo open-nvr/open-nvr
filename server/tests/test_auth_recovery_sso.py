@@ -580,3 +580,86 @@ def test_oidc_with_no_viewer_role_and_no_default_refuses_rather_than_guess(env, 
                   "preferred_username": "nomap2", "groups": []}
     q = _finish(env, idp, _start(env, idp))
     assert "sso_error" in q and "sso" not in q, q
+
+
+# ── single sign-on takes back the roles it gave (#1334) ───────────────
+
+
+def _sso_user(env, idp, claims):
+    """Sign in through the provider with ``claims``; the account as stored."""
+    from models import User
+
+    idp.claims = {"sub": "u-take", "email": "take@example.com", "email_verified": True,
+                  "preferred_username": "take", **claims}
+    q = _finish(env, idp, _start(env, idp))
+    assert "sso" in q, q
+    env.db.expire_all()
+    return env.db.query(User).filter(User.oidc_subject == "u-take").one()
+
+
+def _extra(env, user):
+    from models import UserExtraRole
+
+    return sorted(r.role_id for r in env.db.query(UserExtraRole).filter_by(user_id=user.id))
+
+
+def test_sso_takes_back_a_role_the_groups_no_longer_map(env, idp):
+    from models import AuditLog
+
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    assert user.role_id == env.admin_role.id and user.sso_role_ids == [env.admin_role.id]
+    user = _sso_user(env, idp, {"groups": []})
+    assert user.role_id == env.viewer_role.id and user.sso_role_ids == []
+    row = env.db.query(AuditLog).filter_by(action="user.roles.sso_removed").one()
+    assert "admin" in row.details and "single sign-on" in row.details
+
+
+def test_sso_takes_back_its_role_after_an_administrator_moved_it_to_the_extra_roles(env, idp):
+    from models import UserExtraRole
+
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    # Made another role the main one: the role SSO gave is now an extra one.
+    user.role_id = env.viewer_role.id
+    env.db.add(UserExtraRole(user_id=user.id, role_id=env.admin_role.id))
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": ["somewhere-else"]})
+    assert _extra(env, user) == [] and user.role_id == env.viewer_role.id
+
+
+def test_sso_keeps_roles_an_administrator_added_by_hand(env, idp):
+    from models import Role, UserExtraRole
+
+    night = Role(name="night shift")
+    env.db.add(night)
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    env.db.add(UserExtraRole(user_id=user.id, role_id=night.id))
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": []})
+    assert _extra(env, user) == [night.id] and user.role_id == env.viewer_role.id
+
+
+def test_sso_changes_nothing_when_the_provider_sends_no_role_claim(env, idp):
+    user = _sso_user(env, idp, {"groups": ["nvr-admins"]})
+    # No "groups" in the id_token, nor in userinfo, where providers often put them.
+    user = _sso_user(env, idp, {"_userinfo_groups": None})
+    assert user.role_id == env.admin_role.id and user.sso_role_ids == [env.admin_role.id]
+    # Userinfo saying "no groups" is an answer: the role goes.
+    user = _sso_user(env, idp, {})
+    assert user.role_id == env.viewer_role.id
+
+
+def test_an_account_linked_before_the_upgrade_loses_nothing_at_its_first_sign_in(env, idp):
+    # Linked before sso_role_ids existed: its role may be the administrator's
+    # doing, so the first sign-in only records what the provider gives.
+    env.plain.role_id = env.admin_role.id
+    env.plain.oidc_issuer, env.plain.oidc_subject = ISSUER, "u-take"
+    env.db.commit()
+    user = _sso_user(env, idp, {"groups": []})
+    assert user.id == env.plain.id and user.role_id == env.admin_role.id
+    assert user.sso_role_ids == []
+
+
+def test_sso_role_ids_migration_chains_off_one_superuser():
+    text = (_HERE / "migrations" / "versions" / "d4f6a8c0e2b4_sso_role_ids.py").read_text()
+    assert 'revision = "d4f6a8c0e2b4"' in text and 'down_revision = "c3e5a7b9d1f2"' in text

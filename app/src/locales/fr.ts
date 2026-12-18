@@ -705,7 +705,7 @@ export const translations: TranslationCatalog = {
   'admin.perm.changes': 'modifie',
   'admin.perm.unused': 'inutilisée',
   'admin.sso.badge': 'défini par SSO',
-  'admin.sso.roleNote': 'L’authentification unique peut remplacer le rôle principal à chaque connexion quand les groupes du fournisseur d’identité correspondent à un rôle associé ; une modification ici peut ne durer que jusqu’à la prochaine connexion.',
+  'admin.sso.roleNote': 'L’authentification unique fixe le rôle principal à chaque connexion d’après les groupes du fournisseur d’identité, et retire tout rôle qu’elle a donné et que les groupes n’associent plus, principal ou supplémentaire. Une modification du rôle principal ici peut ne durer que jusqu’à la prochaine connexion ; les autres rôles ajoutés ici restent.',
   'settings.myAccount': 'Mon compte',
   'account.title': 'Mon compte',
   'account.username': 'Nom d’utilisateur',
