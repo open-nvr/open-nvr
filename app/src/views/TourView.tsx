@@ -32,7 +32,7 @@ import { apiService } from '../lib/apiService'
 import { rebaseToCurrentOrigin } from '../lib/streamUrl'
 import { useCameras, type CameraItem, useCameraAudio } from '../lib/queries'
 import { resolveLayout, type LayoutDefinition, type WindowLayoutSettings } from '../lib/liveLayouts'
-import { autoGrid, buildPages, camerasOf, formatDuration, preloadLeadMs, wrapIndex, type TourPage } from '../lib/tourPlan'
+import { autoGrid, buildPages, camerasOf, formatDuration, nextPageReady, nextWaitMaxMs, NEXT_WAIT_MAX_MS, PREPARE_MAX_MS, preloadLeadMs, wrapIndex, type TourPage } from '../lib/tourPlan'
 import type { ActiveAlert } from '../lib/tourAlerts'
 import { DEFAULT_TOUR_SETTINGS, type Tour } from '../services/tourService'
 import { useCameraStatus } from '../hooks/useCameraStatus'
@@ -54,7 +54,7 @@ const FADE_MS = 600
 /** The stream token lives 60 minutes; reuse the info a little under that. */
 const STREAM_STALE_MS = 45 * 60_000
 
-type StreamInfo = { urls?: { webrtc?: string; webrtc_sub?: string; hls?: string }; token?: string }
+type StreamInfo = { urls?: { webrtc?: string; webrtc_sub?: string; hls?: string; hls_sub?: string }; token?: string }
 
 const streamKey = (cameraId: number) => ['tour-stream', cameraId] as const
 const fetchStream = async (cameraId: number) => {
@@ -159,38 +159,113 @@ export function TourView({ display = false }: { display?: boolean }) {
   // tab and a refetch of the unchanged tour; only a new page starts from zero.
   const elapsed = useRef(0)
   useEffect(() => { elapsed.current = 0 }, [pageKey])
-  const running = !!page && pages.length > 1 && !paused && visible && spot == null && !alerting
+  // The first page is shown complete before the tour starts turning: a
+  // "Preparing" screen until all its cameras that can play show a picture,
+  // at most PREPARE_MAX_MS.
+  const [prepared, setPrepared] = useState(false)
+  const [prep, setPrep] = useState({ ready: 0, total: 0 })
+  const running = !!page && pages.length > 1 && !paused && visible && spot == null && !alerting && prepared
   // When the page turns, for the countdown chip: a deadline while running,
   // the time left while held.
   const [deadline, setDeadline] = useState<number | null>(null)
   const heldLeftMs = page ? Math.max(0, page.durationMs - elapsed.current) : 0
+  // The page whose time is up and which now waits for the next one to have
+  // pictures (started early: the setting "preload"). Kept as the page's key,
+  // so a page that has just turned is never taken for one still waiting.
+  const [waitingFor, setWaitingFor] = useState<string | null>(null)
+  const waiting = !!pageKey && waitingFor === pageKey
+  const waited = useRef(0)
+  useEffect(() => { waited.current = 0 }, [pageKey])
   useEffect(() => {
     if (!running || !page) return
     const started = Date.now()
     const remaining = Math.max(0, page.durationMs - elapsed.current)
     setDeadline(started + remaining)
     const next = pages[wrapIndex(current, 1, pages.length)]
-    // The more cameras the next page has, the earlier it starts.
+    // Without the early start (the next page connects below, the moment this
+    // one is ready), only the next page's stream tokens are fetched ahead,
+    // the more cameras it has the earlier.
     const lead = preloadLeadMs(camerasOf(next.cameraIds).length, page.durationMs)
-    const prefetch = window.setTimeout(() => {
-      // Early start: the next page's players mount hidden under this one and
-      // fetch their own tokens, so the page is playing when it shows.
-      if (warmStart) { setPreloadKey(next.key); return }
+    const prefetch = warmStart ? undefined : window.setTimeout(() => {
       for (const cid of camerasOf(next.cameraIds)) {
         qc.prefetchQuery({ queryKey: streamKey(cid), queryFn: () => fetchStream(cid), staleTime: STREAM_STALE_MS })
       }
     }, Math.max(0, remaining - lead))
-    const advance = window.setTimeout(() => go(1), remaining)
+    // With the next page started early, its time up the page waits for it
+    // (below); otherwise it turns now.
+    const advance = window.setTimeout(() => (warmStart ? setWaitingFor(page.key) : go(1)), remaining)
     return () => {
       window.clearTimeout(prefetch)
       window.clearTimeout(advance)
       elapsed.current += Date.now() - started
       setDeadline(null)
-      // Held (paused, spotlit, an alarm) the hidden page stops: it would
-      // otherwise keep a second page of streams open for as long as it lasts.
-      setPreloadKey(null)
     }
   }, [running, page, pages, current, go, qc, warmStart])
+
+  // The cameras of a page that will play (not paused, not offline): the
+  // only ones the tour waits for.
+  const playable = useCallback((p: TourPage) => {
+    const pausedHere = new Set(tour.data?.pages[p.index]?.paused_camera_ids ?? [])
+    return camerasOf(p.cameraIds).filter((cid) => tileCanPlay(camById.get(cid), pausedHere.has(cid)))
+  }, [tour.data, camById])
+
+  // The first page: prepared once every camera that can play shows a
+  // picture, or after PREPARE_MAX_MS so one that never connects cannot hold
+  // the tour.
+  useEffect(() => {
+    if (prepared || !page || !visible) return
+    const expected = playable(page)
+    const started = Date.now()
+    const check = () => {
+      const ready = picturesIn(wallRef.current, 'current', page.key, expected)
+      setPrep({ ready, total: expected.length })
+      if (ready >= expected.length || Date.now() - started >= PREPARE_MAX_MS) setPrepared(true)
+    }
+    check()
+    const id = window.setInterval(check, 500)
+    return () => window.clearInterval(id)
+  }, [prepared, page, visible, playable])
+
+  // The early start: the next page connects, hidden under this one, as soon
+  // as this one is ready (most of its cameras show a picture, or it has been
+  // up NEXT_WAIT_MAX_MS), so it is playing by the time it shows. Connecting
+  // both at once would slow the page on screen. Held (paused, spotlit, an
+  // alarm) the hidden page stops: it would otherwise keep a second page of
+  // streams open for as long as it lasts.
+  useEffect(() => {
+    if (!warmStart || !running || !page) { setPreloadKey(null); return }
+    const next = pages[wrapIndex(current, 1, pages.length)]
+    if (preloadKey === next.key) return
+    const expected = playable(page)
+    const started = Date.now()
+    const check = () => {
+      if (nextPageReady(expected.length, picturesIn(wallRef.current, 'current', page.key, expected))
+        || Date.now() - started >= NEXT_WAIT_MAX_MS) setPreloadKey(next.key)
+    }
+    check()
+    const id = window.setInterval(check, 500)
+    return () => window.clearInterval(id)
+  }, [warmStart, running, page, pages, current, preloadKey, playable])
+
+  // Waiting for the next page: turn once most of its cameras that can play
+  // have a picture, or when the page has waited as long as it may.
+  useEffect(() => {
+    if (!waiting || !running || !page) return
+    const next = pages[wrapIndex(current, 1, pages.length)]
+    const expected = playable(next)
+    const maxMs = nextWaitMaxMs(page.durationMs)
+    const started = Date.now()
+    const check = () => {
+      const playing = picturesIn(wallRef.current, 'next', next.key, expected)
+      if (nextPageReady(expected.length, playing) || waited.current + Date.now() - started >= maxMs) go(1)
+    }
+    check()
+    const id = window.setInterval(check, 250)
+    return () => {
+      window.clearInterval(id)
+      waited.current += Date.now() - started
+    }
+  }, [waiting, running, page, pages, current, go, playable])
 
   // The crossfade: the page that just left stays a moment, fading out over
   // the new one. Worked out while rendering, not in an effect, so the
@@ -339,7 +414,7 @@ export function TourView({ display = false }: { display?: boolean }) {
             this same element once it shows, already playing; within it,
             tiles are keyed by camera, so a spotlit or alarming camera that
             is on the page keeps its stream. */}
-        <div key={page!.key} data-layer="current" className="absolute inset-0 z-10 grid gap-px bg-[#1a1f29]" style={grid(layout)}>
+        <div key={page!.key} data-layer="current" data-page-key={page!.key} className="absolute inset-0 z-10 grid gap-px bg-[#1a1f29]" style={grid(layout)}>
           {layout.tiles.map((tile, i) => {
             const cid = ids[i]
             const area = { gridRow: `${tile.row + 1} / span ${tile.rowSpan}`, gridColumn: `${tile.col + 1} / span ${tile.colSpan}` }
@@ -367,7 +442,7 @@ export function TourView({ display = false }: { display?: boolean }) {
         {/* Under the page on screen, which covers it: not opacity 0, as
             Chrome does not start a video it is told is invisible. */}
         {next && (
-          <div key={next.key} data-layer="next" aria-hidden="true" inert className="absolute inset-0 z-0 pointer-events-none grid gap-px bg-[#1a1f29]" style={grid(next.layout)}>
+          <div key={next.key} data-layer="next" data-page-key={next.key} aria-hidden="true" inert className="absolute inset-0 z-0 pointer-events-none grid gap-px bg-[#1a1f29]" style={grid(next.layout)}>
             {pageTiles(next, false)}
           </div>
         )}
@@ -486,6 +561,7 @@ export function TourView({ display = false }: { display?: boolean }) {
             deadline={deadline}
             heldLeftMs={heldLeftMs}
             held={!running}
+            waiting={waiting && running}
             current={pageLabel}
             next={(() => {
               const at = wrapIndex(current, 1, pages.length)
@@ -495,6 +571,16 @@ export function TourView({ display = false }: { display?: boolean }) {
             })()}
             large={display}
           />
+        )}
+
+        {!prepared && page && !alerting && (
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/85 text-white" role="status" data-testid="tour-preparing">
+            <div className="w-6 h-6 border-2 border-white/20 border-t-white/70 rounded-full animate-spin" aria-hidden="true" />
+            <div className="text-sm font-medium">{t('tours.preparing')}</div>
+            {prep.total > 0 && (
+              <div className="text-xs font-mono tabular-nums text-white/70">{t('tours.preparingCount', { ready: prep.ready, total: prep.total })}</div>
+            )}
+          </div>
         )}
 
         {paused && page && pages.length > 1 && (
@@ -516,10 +602,12 @@ function labelSize(rows: number, display: boolean): string {
 }
 
 /** "North 1/3 → South in 18 s", ticking; held (paused, spotlit, hidden tab) it shows the time left, frozen. */
-function NextChip({ deadline, heldLeftMs, held, current, next, large }: {
+function NextChip({ deadline, heldLeftMs, held, waiting, current, next, large }: {
   deadline: number | null
   heldLeftMs: number
   held: boolean
+  /** Its time is up and the page waits for the next one's pictures. */
+  waiting: boolean
   current: string
   next: string
   large: boolean
@@ -551,7 +639,7 @@ function NextChip({ deadline, heldLeftMs, held, current, next, large }: {
       <span aria-hidden="true" className="opacity-70">→</span>
       <span className="truncate max-w-[14rem]">{next}</span>
       <span className="font-mono tabular-nums opacity-90">
-        {held ? t('tours.heldFor', { left: formatDuration(secs) }) : t('tours.inSeconds', { left: formatDuration(secs) })}
+        {waiting ? t('tours.nextLoading') : held ? t('tours.heldFor', { left: formatDuration(secs) }) : t('tours.inSeconds', { left: formatDuration(secs) })}
       </span>
     </div>
   )
@@ -583,6 +671,22 @@ function WallMessage({ icon, title, detail, children }: { icon: React.ReactNode;
   )
 }
 
+/** How many of `ids` show a picture in a page layer: the page on screen
+ *  ('current') or the one started early under it ('next'). */
+function picturesIn(wall: HTMLElement | null, layer: 'current' | 'next', pageKey: string, ids: readonly number[]): number {
+  const el = wall?.querySelector(`[data-layer="${layer}"][data-page-key="${CSS.escape(pageKey)}"]`)
+  if (!el) return 0
+  return ids.filter((cid) => ((el.querySelector(`[data-camera-id="${cid}"] video`) as HTMLVideoElement | null)?.readyState ?? 0) >= 2).length
+}
+
+/** Whether a tile plays at all: not a paused camera, and one that is online
+ *  or degraded (TourTile's own rule). Only these are waited for. */
+function tileCanPlay(cam: CameraItem | undefined, pausedCamera: boolean): boolean {
+  if (pausedCamera || cam?.is_active === false) return false
+  const state = cam ? cameraState(cam) : 'degraded'
+  return state === 'online' || state === 'degraded'
+}
+
 /**
  * One tour tile. Plays the substream when the server offers one and it
  * works, the main stream otherwise (hooks/useSubstream).
@@ -611,7 +715,7 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
   const { version } = useCameraStatus(cameraId)
   const state = cam ? cameraState(cam) : 'degraded'
   const isPaused = pausedCamera || cam?.is_active === false
-  const live = !isPaused && (state === 'online' || state === 'degraded')
+  const live = tileCanPlay(cam, pausedCamera)
 
   const info = useQuery({
     queryKey: streamKey(cameraId),
@@ -629,10 +733,9 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
     qc.invalidateQueries({ queryKey: streamKey(cameraId) })
   }, [qc, cameraId])
 
-  const hls = rebaseToCurrentOrigin(info.data?.urls?.hls)
   const canHear = useCameraAudio()
   const boxRef = useRef<HTMLDivElement>(null)
-  const { whep, onError } = useSubstream({
+  const { whep, usingSub, onError } = useSubstream({
     cameraId,
     main: rebaseToCurrentOrigin(info.data?.urls?.webrtc),
     sub: rebaseToCurrentOrigin(info.data?.urls?.webrtc_sub),
@@ -641,6 +744,8 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
     cameraOnline: cam?.live_online,
     boxRef,
   })
+  // HLS, when WebRTC does not connect, plays the same stream (issue #1373).
+  const hls = rebaseToCurrentOrigin((usingSub && info.data?.urls?.hls_sub) || info.data?.urls?.hls)
 
   // The camera's last frame (lib/lastFrame) is drawn by the player itself
   // until its video plays.

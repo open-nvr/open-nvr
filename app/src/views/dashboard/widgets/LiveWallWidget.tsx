@@ -47,7 +47,7 @@ function gridFor(n: number): [number, number] {
 
 const STATE_RANK: Record<CamState, number> = { online: 0, degraded: 1, error: 2, offline: 3 }
 
-type StreamInfo = { urls?: { webrtc?: string; webrtc_sub?: string; hls?: string }; token?: string }
+type StreamInfo = { urls?: { webrtc?: string; webrtc_sub?: string; hls?: string; hls_sub?: string }; token?: string }
 
 /**
  * One live tile. Prefers the low-res substream when the server publishes
@@ -92,7 +92,8 @@ function LiveTile({ cam, spotlit, onSpotlight, playing }: {
   const sub = info.data?.urls?.webrtc_sub
   const usingSub = preferSub && !!sub
   const whep = rebaseToCurrentOrigin(usingSub ? sub : info.data?.urls?.webrtc)
-  const hls = rebaseToCurrentOrigin(info.data?.urls?.hls)
+  // HLS, when WebRTC does not connect, plays the same stream (issue #1373).
+  const hls = rebaseToCurrentOrigin((usingSub && info.data?.urls?.hls_sub) || info.data?.urls?.hls)
   const canHear = useCameraAudio()
   const onError = useCallback((msg: string) => {
     // A 404 on the substream while the camera itself is up means this

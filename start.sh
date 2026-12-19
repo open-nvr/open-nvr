@@ -9,6 +9,8 @@
 #
 # Usage:
 #   ./start.sh              # smart start: install on first run, else start/reconfigure
+#   ./start.sh --main       # first install of main's newest commit, not the last release
+#   ./start.sh --ref REF    # first install of a branch, tag or commit (CI-built images)
 #   ./start.sh up           # start now using the existing .env (no prompt)
 #   ./start.sh build        # rebuild images and start
 #   ./start.sh install      # re-run the interactive installer (reconfigure)
@@ -69,6 +71,36 @@ if [ -n "${OPENNVR_COMPOSE_FILE:-}" ]; then
         exit 1
     fi
 fi
+
+# `./start.sh --main` / `./start.sh --ref <branch|tag|sha>`: a fresh install
+# of that commit instead of the last release (see prepare_ref_install). Only
+# with the default command.
+INSTALL_REF=""
+INSTALL_FLAG=""
+case "${1:-}" in
+    --main)
+        INSTALL_REF=main; INSTALL_FLAG="--main"; shift
+        if [ $# -gt 0 ]; then
+            echo -e "${RED}--main goes alone: ./start.sh --main${NC}" >&2
+            exit 1
+        fi
+        ;;
+    --ref|--ref=*)
+        if [ "$1" = "--ref" ]; then
+            shift; INSTALL_REF="${1:-}"; [ $# -gt 0 ] && shift
+        else
+            INSTALL_REF="${1#--ref=}"; shift
+        fi
+        INSTALL_REF="${INSTALL_REF#origin/}"
+        INSTALL_FLAG="--ref $INSTALL_REF"
+        # It is handed to git: nothing git could read as an option or a range.
+        if [ $# -gt 0 ] || ! [[ "$INSTALL_REF" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] \
+           || [[ "$INSTALL_REF" == *..* ]]; then
+            echo -e "${RED}--ref takes one branch, tag or commit: ./start.sh --ref <branch|tag|sha>${NC}" >&2
+            exit 1
+        fi
+        ;;
+esac
 
 COMMAND="${1:-start}"
 
@@ -2896,6 +2928,138 @@ run_build() {
 #                              .env, configures it, builds, and starts.
 #   * .env exists + a TTY    → ask whether to start as-is or reconfigure.
 #   * .env exists, no TTY    → just start (CI / piped: never block on a prompt).
+# ── ./start.sh --main / --ref: a fresh install of a commit ─
+# A fresh clone installs the last release: .env.example pins CORE_TAG to it,
+# so a clone of main ran main's compose files and scripts with the release's
+# images. --main installs main's newest commit as one piece instead: the
+# folder checked out at origin/main, and CORE_TAG=sha-<7>, the images CI
+# built from exactly that commit (every push to open-nvr/open-nvr publishes
+# them, branches included). --ref does the same for any branch, tag or
+# commit. The installer writes that tag into the new .env
+# (OPENNVR_INSTALL_CORE_TAG); the adapters stay on ADAPTER_TAG's release.
+#
+# For test sites and trying what is coming. No release key signs it, so the
+# updater calls the site off-release; ./start.sh update --adopt takes it to
+# the next release, ./start.sh update --ref <ref> --unsigned elsewhere.
+# A folder already set up is moved with update --ref, which backs up first.
+MAIN_INSTALL_IMAGES="open-nvr/core open-nvr/detect-pipeline"
+
+# Is $1:$2 on GHCR? Asked anonymously over HTTPS, so it works before Docker
+# is installed (the installer may install it). 0 yes, 1 no, 2 cannot tell.
+ghcr_tag_exists() {   # $1: repository (open-nvr/core), $2: tag
+    command -v curl >/dev/null 2>&1 || return 2
+    local token code
+    token=$(curl -fsS --max-time 15 "https://ghcr.io/token?scope=repository:$1:pull" 2>/dev/null \
+        | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+    [ -n "$token" ] || return 2
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -I \
+        -H "Authorization: Bearer $token" \
+        -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+        "https://ghcr.io/v2/$1/manifests/$2" 2>/dev/null)
+    case "$code" in
+        200) return 0 ;;
+        404) return 1 ;;
+        *)   return 2 ;;
+    esac
+}
+
+prepare_ref_install() {   # $1: branch, tag or commit; $2: the flag as typed
+    local ref="$1" flag="$2"
+    if [ -f ".env" ]; then
+        echo -e "${RED}$flag is for a first install; this folder is already set up (.env exists).${NC}" >&2
+        echo -e "  ${GRAY}To move this site onto $ref (with a backup first):${NC} ${CYAN}./start.sh update --ref $ref --unsigned${NC}" >&2
+        exit 1
+    fi
+    if ! git rev-parse --git-dir >/dev/null 2>&1; then
+        echo -e "${RED}$flag needs this folder to be a git clone of OpenNVR.${NC}" >&2
+        exit 1
+    fi
+    local changed
+    changed=$(git status --porcelain --untracked-files=no)
+    if [ -n "$changed" ]; then
+        echo -e "${RED}$flag checks out $ref, but these files were changed here:${NC}" >&2
+        printf '%s\n' "$changed" | sed 's/^/    /' >&2
+        echo -e "  ${GRAY}Save and undo them first (git stash, or git checkout -- <file>).${NC}" >&2
+        exit 1
+    fi
+
+    # A branch on origin, else a tag on origin, else a commit id.
+    echo -e "  ${BRIGHT_CYAN}Installing $ref:${NC} finding its commit ..."
+    local kind="" commit=""
+    if git fetch -q origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>/dev/null; then
+        kind=branch; commit=$(git rev-parse "refs/remotes/origin/$ref")
+    elif git fetch -q origin "refs/tags/$ref:refs/tags/$ref" 2>/dev/null; then
+        kind=tag; commit=$(git rev-parse "refs/tags/$ref^{commit}")
+    elif [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]]; then
+        kind=commit
+        commit=$(git rev-parse -q --verify "$ref^{commit}" 2>/dev/null) || commit=""
+        if [ -z "$commit" ]; then
+            git fetch -q origin 2>/dev/null || true
+            [ "${#ref}" = 40 ] && { git fetch -q origin "$ref" 2>/dev/null || true; }
+            commit=$(git rev-parse -q --verify "$ref^{commit}" 2>/dev/null) || commit=""
+        fi
+    fi
+    if [ -z "$commit" ]; then
+        echo -e "${RED}origin has no branch or tag called $ref, and no commit $ref was found.${NC}" >&2
+        echo -e "  ${GRAY}Check the name (and this machine's internet connection).${NC}" >&2
+        exit 1
+    fi
+    local tag="sha-${commit:0:7}" repo rc
+
+    # A commit from before installs could be pinned to a commit: its own
+    # installer would quietly install the release images instead.
+    if ! git show "$commit:scripts/install.sh" 2>/dev/null | grep -q OPENNVR_INSTALL_CORE_TAG; then
+        echo -e "${RED}$ref (${commit:0:12}) is older than installing a commit directly; its installer would install the release.${NC}" >&2
+        echo -e "  ${GRAY}Install the release or main first, then move it:${NC} ${CYAN}./start.sh update --ref $ref --unsigned${NC}" >&2
+        exit 1
+    fi
+
+    # The images: a commit CI has not built cannot be installed, and nothing
+    # has changed in the folder at this point.
+    for repo in $MAIN_INSTALL_IMAGES; do
+        rc=0
+        ghcr_tag_exists "$repo" "$tag" || rc=$?
+        if [ "$rc" = 1 ]; then
+            echo -e "${RED}ghcr.io/$repo:$tag is not published yet.${NC}" >&2
+            echo -e "  ${GRAY}$ref's commit (${commit:0:12}, $(git log -1 --format=%cr "$commit")) has no images.${NC}" >&2
+            echo -e "  ${GRAY}CI builds every push to open-nvr/open-nvr: if it is still building, wait and run ${CYAN}./start.sh $flag${GRAY} again.${NC}" >&2
+            echo -e "  ${GRAY}A branch from a fork never gets images.${NC}" >&2
+            exit 1
+        elif [ "$rc" = 2 ]; then
+            echo -e "  ${YELLOW}⚠ Could not ask GHCR whether ghcr.io/$repo:$tag exists; going on (the download will tell).${NC}"
+        fi
+    done
+
+    local moved=0
+    if [ "$(git rev-parse HEAD)" != "$commit" ]; then
+        if [ "$kind" = branch ]; then
+            # A local branch that origin's does not contain holds someone's
+            # work: resetting it would lose that.
+            if git show-ref -q --verify "refs/heads/$ref" \
+               && ! git merge-base --is-ancestor "refs/heads/$ref" "$commit"; then
+                echo -e "${RED}The local branch $ref has commits origin's $ref does not; $flag would drop them.${NC}" >&2
+                echo -e "  ${GRAY}Rename it first: git branch -m $ref my-$ref${NC}" >&2
+                exit 1
+            fi
+            git checkout -q -B "$ref" "$commit" || {
+                echo -e "${RED}Could not check out $ref (${commit:0:12}).${NC}" >&2; exit 1; }
+            # So a later `git pull` knows where from.
+            git branch -q --set-upstream-to="origin/$ref" "$ref" 2>/dev/null || true
+        else
+            git checkout -q --detach "$commit" || {
+                echo -e "${RED}Could not check out $ref (${commit:0:12}).${NC}" >&2; exit 1; }
+        fi
+        echo -e "  ${GREEN}✓ Checked out $ref at ${commit:0:12}.${NC}"
+        moved=1
+    fi
+
+    echo -e "  ${GREEN}✓ $ref at ${commit:0:12}; its images are ${CYAN}$tag${GREEN}.${NC}"
+    export OPENNVR_INSTALL_CORE_TAG="$tag"
+    # Go on with that commit's own start.sh and installer, not this one's.
+    # Plain: it may be older than --ref, and the tag rides in the environment.
+    if [ "$moved" = 1 ]; then exec bash "$0"; fi
+}
+
 run_start() {
     if [ ! -f ".env" ]; then
         echo -e "  ${GREEN}First run — launching the OpenNVR installer ...${NC}"
@@ -2940,6 +3104,7 @@ run_start() {
 case "$COMMAND" in
 
   start)
+    if [ -n "$INSTALL_REF" ]; then prepare_ref_install "$INSTALL_REF" "$INSTALL_FLAG"; fi
     run_start
     ;;
 

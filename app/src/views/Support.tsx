@@ -20,7 +20,7 @@ import React, { useCallback, useMemo, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
-import { CommunityCard } from '../components/Community'
+import { CommunityCard, TeamCard } from '../components/Community'
 import { PageHeader } from '../components/ui'
 import { usePermissions } from '../hooks/usePermissions'
 
@@ -345,6 +345,9 @@ export function Support() {
         </div>
       </div>
 
+      {/* Release notices and a pilot are for whoever runs the site, like the
+          dashboard's notices line: an operator or a guard doesn't see them. */}
+      {isAdmin && <TeamCard />}
       <CommunityCard />
     </div>
   )

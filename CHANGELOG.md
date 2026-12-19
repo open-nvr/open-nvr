@@ -14,6 +14,39 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docker compose run --rm aerial-weights-init` copies it into the weights
   volume. It is not pulled by `up`, because most sites have no camera that
   looks down.
+
+- **Install main's newest commit: `./start.sh --main`** (`.\start.ps1
+  --main` on Windows). A fresh clone of main installed the last release's images, because `.env.example` pins
+  `CORE_TAG` to it, so main's compose files and scripts ran with images
+  older than themselves. `./start.sh --main`, on a folder not yet set up,
+  checks it out at origin/main, makes sure CI has published that commit's
+  core and detect-pipeline images (`sha-<7>`), and runs the installer with
+  `CORE_TAG` set to them; the adapters stay on the release. Nothing changes
+  until the images are found. It is for test sites: no release key signs
+  it, so the updater treats the site as off-release (`./start.sh update
+  --adopt` takes it to the next release). A folder already set up moves
+  with `./start.sh update --ref main --unsigned`, which backs up first.
+
+- **Install any branch, tag or commit: `./start.sh --ref <name>`**
+  (`.\start.ps1 --ref <name>` on Windows). The same as `--main` for a PR
+  branch, a tag or a commit id: a branch is checked out tracking origin's,
+  a tag or commit detached, and its `sha-<7>` images must be on GHCR before
+  anything moves (CI publishes them for every push to open-nvr/open-nvr; a
+  fork's branch has none). A commit older than `--main` is refused, because
+  its installer would install the release; install the release or main and
+  move with `./start.sh update --ref <name> --unsigned` instead.
+
+- **Release notices and the team, from inside the app.** The only ask for
+  release notices was one line at the end of the installer's output. An
+  administrator now sees a one-line offer above the dashboard once a camera
+  is added (until they sign up or say no), and the Support page and
+  Configuration → OpenNVR Updates have a button for it. The Support page
+  also gains Talk to the team and Ask for a free pilot, which open the
+  contact form on opennvr.org; a box adds the version and camera count to
+  the message, unticked by default. All of them are links opened in the
+  browser: the deployment sends nothing, and the email address rides in the
+  URL fragment, which no server sees (docs/WHAT_OPENNVR_SENDS.md).
+
 - **Aerial detection model for cameras that look down.** A camera's
   Detection model field now offers Aerial: a YOLO26n fine-tuned on drone
   footage (SeaDronesSee, CC0, and UAV-OBB, CC BY 4.0), for a drone's video

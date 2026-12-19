@@ -132,3 +132,20 @@ test('the next page starts earlier the more cameras it has, within half the page
   assert.equal(preloadLeadMs(64, 6_000), 5_000)
   assert.equal(preloadLeadMs(0, 60_000), 5_000)
 })
+
+test('the next page is ready once nine in ten of its playable cameras show a picture', async () => {
+  const { nextPageReady } = await import('../src/lib/tourPlan.ts')
+  assert.equal(nextPageReady(64, 57), false)
+  assert.equal(nextPageReady(64, 58), true)
+  // A single camera has to play; a page with none to wait for is ready.
+  assert.equal(nextPageReady(1, 0), false)
+  assert.equal(nextPageReady(1, 1), true)
+  assert.equal(nextPageReady(0, 0), true)
+})
+
+test('a page waits past its time at most 10 s, or half the page when shorter', async () => {
+  const { nextWaitMaxMs } = await import('../src/lib/tourPlan.ts')
+  assert.equal(nextWaitMaxMs(60_000), 10_000)
+  assert.equal(nextWaitMaxMs(12_000), 6_000)
+  assert.equal(nextWaitMaxMs(0), 0)
+})
