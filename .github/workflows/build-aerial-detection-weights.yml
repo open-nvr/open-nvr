@@ -123,12 +123,17 @@ jobs:
 
       - name: Sanity-check the published image
         # Pull back what was pushed and prove the graph in it is the one
-        # the detector will accept (the checksum in profiles.py).
+        # the detector will accept: its SHA-256 must equal the value in
+        # profiles.py, read here from the checkout.
         if: github.event_name != 'pull_request'
         run: |
+          WANT="$(grep -oE '"aerial-26n-1280\.onnx", *"[0-9a-f]{64}"' \
+                    detect-pipeline/detect_pipeline/profiles.py | grep -oE '[0-9a-f]{64}')"
+          [ -n "$WANT" ] || { echo "no checksum for aerial-26n-1280.onnx in profiles.py"; exit 1; }
           docker pull "${{ steps.tags.outputs.primary }}"
-          docker run --rm --entrypoint sh "${{ steps.tags.outputs.primary }}" -c '
-            set -e
-            ls -l /aerial-26n-1280.onnx
-            sha256sum /aerial-26n-1280.onnx
-          '
+          GOT="$(docker run --rm --entrypoint sha256sum "${{ steps.tags.outputs.primary }}" \
+                   /aerial-26n-1280.onnx | cut -d' ' -f1)"
+          echo "image:       $GOT"
+          echo "profiles.py: $WANT"
+          [ "$GOT" = "$WANT" ] || { echo "the published image carries a file the detector refuses"; exit 1; }
+          docker run --rm --entrypoint cat "${{ steps.tags.outputs.primary }}" /NOTICE

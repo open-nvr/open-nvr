@@ -67,6 +67,17 @@ RUN apk add --no-cache wget \
  && echo "Baked aerial-26n-1280.onnx ($(wc -c < /aerial-26n-1280.onnx) bytes, sha256 ${SUM})." \
  && apk del wget
 
+# The credits travel with the file: UAV-OBB is CC BY 4.0, which asks for
+# attribution wherever the model goes, and a comment in this Dockerfile
+# is not in the image.
+RUN printf '%s\n' \
+      'aerial-26n-1280.onnx (aerial-detection v1.0.0)' \
+      'YOLO26n (Ultralytics, AGPL-3.0) fine-tuned by OpenNVR.' \
+      'Training data:' \
+      '  SeaDronesSee object detection v2, CC0 1.0' \
+      '  UAV-OBB v4, CC BY 4.0, Mendeley Data doi:10.17632/6snrjwcpkh.4' \
+      > /NOTICE
+
 LABEL org.opencontainers.image.title="OpenNVR aerial detection weights"
 LABEL org.opencontainers.image.description="Pre-built aerial-26n-1280.onnx (YOLO26n fine-tuned on drone footage, opset 12, imgsz 1280) for the detect pipeline's aerial profile."
 LABEL org.opencontainers.image.source="https://github.com/open-nvr/open-nvr"
@@ -75,3 +86,4 @@ LABEL org.opencontainers.image.vendor="OpenNVR"
 LABEL com.opennvr.aerial-detection.version="1.0.0"
 LABEL com.opennvr.aerial-detection.opset="12"
 LABEL com.opennvr.aerial-detection.imgsz="1280"
+LABEL com.opennvr.aerial-detection.data="SeaDronesSee object detection v2 (CC0 1.0); UAV-OBB v4 (CC BY 4.0, Mendeley Data doi:10.17632/6snrjwcpkh.4)"
