@@ -23,6 +23,8 @@ import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
 import { useTranslation } from '../i18n'
 import { RecoveryCodesPanel } from '../components/RecoveryCodesPanel'
+import { copyText } from '../lib/copyText'
+import { Check, Copy } from 'lucide-react'
 
 export function MFASetup() {
   const { t } = useTranslation()
@@ -36,6 +38,17 @@ export function MFASetup() {
   const [qrDataUrl, setQrDataUrl] = useState<string>('')
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
   const navigate = useNavigate()
+  const [copied, setCopied] = useState(false)
+
+  // For an operator who cannot scan (a desktop authenticator, a password
+  // manager): one click instead of selecting a long code by hand.
+  const copySecret = async () => {
+    try {
+      await copyText(secret)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch { /* the code stays visible and selectable */ }
+  }
 
   useEffect(() => {
     let mounted = true
@@ -116,9 +129,23 @@ export function MFASetup() {
               ) : (
                 <div className="w-[220px] h-[220px] grid place-items-center bg-white text-black text-xs">Generating QR…</div>
               )}
-              <div className="text-xs text-[var(--text-dim)] break-all">
-                Secret: <span className="text-[var(--text)]">{secret}</span>
-              </div>
+              {secret && (
+                <div className="w-full max-w-[236px] space-y-1">
+                  <div className="text-xs text-[var(--text-dim)]">Can’t scan? Enter this code instead</div>
+                  <div className="flex items-center gap-1 border border-[var(--border)] bg-[var(--panel-2)] py-1 pl-2 pr-1">
+                    <code className="min-w-0 flex-1 select-all break-all font-mono text-xs text-[var(--text)]">{secret}</code>
+                    <button
+                      type="button"
+                      onClick={copySecret}
+                      className="inline-flex shrink-0 items-center gap-1 px-1.5 py-1 text-xs text-[var(--text-dim)] hover:bg-white/5 hover:text-[var(--text)]"
+                      aria-label="Copy the code"
+                    >
+                      {copied ? <Check size={14} className="text-[var(--ok)]" /> : <Copy size={14} />}
+                      {copied ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <form onSubmit={onVerify} className="space-y-2">
               {error && <div className="text-sm text-[var(--danger)]">{error}</div>}

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { AuthAlert, AuthLayout, authButton, authFieldIcon, authInput, authLabel } from '../components/AuthLayout'
 import { RecoveryCodesPanel } from '../components/RecoveryCodesPanel'
+import { copyText } from '../lib/copyText'
 
 type SignIn = { access_token: string; refresh_token: string; device_token?: string | null }
 
@@ -165,10 +166,10 @@ export function FirstTimeSetup() {
   const copySecret = async () => {
     if (!mfaSecret) return
     try {
-      await navigator.clipboard.writeText(mfaSecret)
+      await copyText(mfaSecret)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
-    } catch { /* clipboard blocked on plain http — the code is visible to copy by hand */ }
+    } catch { /* the code stays visible and selectable */ }
   }
 
   const step = (n: number, title: string, hint: string) => (
@@ -198,13 +199,17 @@ export function FirstTimeSetup() {
   // Step 2: the account exists; bind an authenticator to it and prove it works.
   if (mfaSecret && qrDataUrl) {
     return (
-      <AuthLayout wide>
+      <AuthLayout xwide>
         {step(2, 'Turn on two-step verification', 'Your admin account is created. Link an authenticator app and confirm it with a code to finish.')}
 
-        <ol className="space-y-2 text-sm text-[var(--text)]">
+        {/* Two columns on a wide screen: the QR and its fallback code on the
+            left, the steps and the code box on the right. One column on a
+            phone, in reading order: steps, QR, code box. */}
+        <div className="grid content-start gap-4 md:grid-cols-[auto_1fr] md:gap-x-6 md:gap-y-5">
+        <ol className="space-y-1.5 text-sm text-[var(--text)] md:col-start-2 md:row-start-1 md:space-y-2">
           {[
             'Install an authenticator app (Google Authenticator, Microsoft Authenticator, Authy…).',
-            'Scan the QR code below with it.',
+            'Scan the QR code with it.',
             'Enter the 6-digit code it shows to confirm.',
           ].map((text, i) => (
             <li key={i} className="flex gap-3">
@@ -216,16 +221,17 @@ export function FirstTimeSetup() {
           ))}
         </ol>
 
+        <div className="space-y-4 md:col-start-1 md:row-span-2 md:row-start-1 md:w-56">
         {/* White behind the code is for the camera, not decoration:
             scanners need the contrast. */}
-        <div className="mx-auto w-fit bg-white p-3">
-          <img src={qrDataUrl} alt="QR code for your authenticator app" className="h-48 w-48" />
+        <div className="mx-auto w-fit bg-white p-2 md:p-3">
+          <img src={qrDataUrl} alt="QR code for your authenticator app" className="h-40 w-40 md:h-48 md:w-48" />
         </div>
 
         <div className="space-y-1.5">
           <div className={authLabel}>Can’t scan? Enter this code instead</div>
           <div className="flex items-center gap-2 border border-[#2a3a4f] bg-[#0f1720] py-1.5 pl-3 pr-1.5">
-            <code className="min-w-0 flex-1 break-all font-mono text-sm text-[var(--text)]">{mfaSecret}</code>
+            <code className="min-w-0 flex-1 select-all break-all font-mono text-sm text-[var(--text)]">{mfaSecret}</code>
             <button
               type="button"
               onClick={copySecret}
@@ -236,7 +242,9 @@ export function FirstTimeSetup() {
             </button>
           </div>
         </div>
+        </div>
 
+        <div className="md:col-start-2 md:row-start-2 md:self-end">
         {sessionEnded ? (
           <div className="space-y-3">
             <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{verifyError}</AuthAlert>
@@ -278,6 +286,8 @@ export function FirstTimeSetup() {
             </button>
           </form>
         )}
+        </div>
+        </div>
       </AuthLayout>
     )
   }
@@ -285,7 +295,7 @@ export function FirstTimeSetup() {
   // Step 1: claim the admin account with the token the server printed.
   return (
     <AuthLayout wide>
-      <form onSubmit={onSubmit} className="space-y-5">
+      <form onSubmit={onSubmit} className="space-y-5 [@media(max-height:900px)]:space-y-4">
         {step(1, 'Create the admin account', 'Welcome to OpenNVR. Secure this system before anyone else can claim it.')}
 
         {error && <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{error}</AuthAlert>}
@@ -324,6 +334,8 @@ export function FirstTimeSetup() {
           </p>
         </div>
 
+        {/* Side by side so the whole step fits a laptop screen unscrolled. */}
+        <div className="grid gap-5 sm:grid-cols-2 sm:gap-3 [@media(max-height:900px)]:gap-4 sm:[@media(max-height:900px)]:gap-3">
         <div className="space-y-1.5">
           <label htmlFor="setup-password" className={authLabel}>Password</label>
           <div className="relative">
@@ -334,7 +346,7 @@ export function FirstTimeSetup() {
               className={`${authInput} pr-11`}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 8 characters"
+              placeholder="8 or more characters"
               autoComplete="new-password"
               required
               minLength={8}
@@ -367,6 +379,7 @@ export function FirstTimeSetup() {
               minLength={8}
             />
           </div>
+        </div>
         </div>
 
         <button type="submit" disabled={loading} className={authButton}>

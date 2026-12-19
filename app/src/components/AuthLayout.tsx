@@ -14,7 +14,12 @@
 import type { ReactNode } from 'react'
 import { Logo } from './Logo'
 
-export function AuthLayout({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
+// Every screen here fits one viewport without scrolling: on short windows
+// (a laptop with its browser bars) the logo, gaps and card padding shrink,
+// and the longer steps lay their fields out side by side instead of
+// stacking them. `xwide` is for a step with two columns.
+export function AuthLayout({ children, wide = false, xwide = false }: { children: ReactNode; wide?: boolean; xwide?: boolean }) {
+  const width = xwide ? 'max-w-md md:max-w-2xl' : wide ? 'max-w-md' : 'max-w-sm'
   return (
     <div
       className="theme-dark grid min-h-screen place-items-center bg-[var(--bg)] p-4 text-[var(--text)]"
@@ -24,9 +29,9 @@ export function AuthLayout({ children, wide = false }: { children: ReactNode; wi
         backgroundPosition: 'center',
       }}
     >
-      <div className={`flex w-full flex-col items-center gap-6 ${wide ? 'max-w-md' : 'max-w-sm'}`}>
-        <Logo className="h-20 w-auto text-[var(--text)]" />
-        <div className="w-full space-y-5 border border-[#2a3a4f] bg-[#1a2332]/95 p-7 shadow-2xl backdrop-blur">
+      <div className={`flex w-full flex-col items-center gap-6 [@media(max-height:900px)]:gap-3 ${width}`}>
+        <Logo className="h-20 w-auto text-[var(--text)] [@media(max-height:900px)]:h-12" />
+        <div className="w-full space-y-5 border border-[#2a3a4f] bg-[#1a2332]/95 p-7 shadow-2xl backdrop-blur max-sm:p-5 [@media(max-height:900px)]:space-y-4 [@media(max-height:900px)]:p-5">
           {children}
         </div>
       </div>
