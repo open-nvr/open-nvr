@@ -8,6 +8,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The aerial model installs with one command.** It now ships in its own
+  weights image, `ghcr.io/open-nvr/aerial-detection-weights`, pinned to the
+  release asset and to the checksum the detector checks.
+  `docker compose run --rm aerial-weights-init` copies it into the weights
+  volume. It is not pulled by `up`, because most sites have no camera that
+  looks down.
+
 - **Install main's newest commit: `./start.sh --main`** (`.\start.ps1
   --main` on Windows). A fresh clone of main installed the last release's images, because `.env.example` pins
   `CORE_TAG` to it, so main's compose files and scripts ran with images
