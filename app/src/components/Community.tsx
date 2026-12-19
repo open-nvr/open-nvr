@@ -16,7 +16,7 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BellRing, Bug, Handshake, MessageCircle, MessagesSquare, Star, X } from 'lucide-react'
 import { useTranslation } from '../i18n'
@@ -151,12 +151,19 @@ export function DashboardStrip() {
   const { isAdmin } = usePermissions()
   const { data: cams } = useCameras()
   const [answered, setAnswered] = useState(() => readFlag(NOTICES_KEY))
-  if (!isAdmin || answered || !cams || cams.total < 1) return <CommunityStrip />
+  const ask = isAdmin && !answered && !!cams && cams.total >= 1
+  // The line turns up only once permissions and cameras have loaded, after
+  // the grid has measured itself, and it adds a row when the community line
+  // was dismissed. Nothing the grid watches changes size then (the body is
+  // fixed at 100%), so nudge it both when the line arrives and when it goes.
+  useEffect(() => {
+    nudgeGrid()
+  }, [ask])
+  if (!ask) return <CommunityStrip />
 
   const answer = () => {
     setFlag(NOTICES_KEY)
     setAnswered(true)
-    nudgeGrid()
   }
 
   return (
