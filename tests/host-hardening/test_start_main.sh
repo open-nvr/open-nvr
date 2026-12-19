@@ -14,6 +14,10 @@
 #     start.sh carries on, handing the installer OPENNVR_INSTALL_CORE_TAG;
 #   * it refuses a folder already set up (.env), changed tracked files, a
 #     local main with commits origin's lacks, and extra arguments;
+#   * --ref does the same for a branch (checked out tracking origin's), a
+#     tag or a commit (detached), and refuses a commit whose installer is
+#     older than OPENNVR_INSTALL_CORE_TAG, an unknown name and anything git
+#     could read as an option or a range;
 #   * the installer writes only a well-formed sha-<7> tag, and only into a
 #     .env it has just created.
 #
@@ -75,10 +79,22 @@ SH
     git tag v0.1.13
     echo "# newer" >> .env.example
     git add -A; git commit -q -m newer
+    # A feature branch off main, and a branch whose installer predates
+    # OPENNVR_INSTALL_CORE_TAG.
+    git checkout -q -b feature/x
+    echo "# feature" >> .env.example
+    git add -A; git commit -q -m feature
+    git checkout -q -b old-branch v0.1.13
+    printf '#!/usr/bin/env bash\necho OLD INSTALLER\n' > scripts/install.sh
+    git add -A; git commit -q -m old
+    git checkout -q main
 )
 git clone -q --bare "$WORK/src" "$WORK/origin.git"
 MAIN_HEAD=$(git -C "$WORK/origin.git" rev-parse main)
 MAIN_TAG="sha-${MAIN_HEAD:0:7}"
+FEAT_HEAD=$(git -C "$WORK/origin.git" rev-parse feature/x)
+FEAT_TAG="sha-${FEAT_HEAD:0:7}"
+REL_HEAD=$(git -C "$WORK/origin.git" rev-parse 'v0.1.13^{commit}')
 
 # A site folder cloned from origin and checked out at the release tag.
 new_site() {
@@ -88,12 +104,13 @@ new_site() {
     git -C "$WORK/site" config user.name t
     git -C "$WORK/site" checkout -q --detach v0.1.13
 }
-run_main() {   # extra args after --main; output in $out, status in $rc
+run_start() {   # start.sh's arguments; output in $out, status in $rc
     : > "$WORK/ghcr.log"
     out=$(cd "$WORK/site" && PATH="$WORK/bin:$PATH" FAKE_GHCR_LOG="$WORK/ghcr.log" \
-          OPENNVR_LOG_FILE=/dev/null ./start.sh --main "$@" 2>&1 </dev/null)
+          OPENNVR_LOG_FILE=/dev/null ./start.sh "$@" 2>&1 </dev/null)
     rc=$?
 }
+run_main() { run_start --main "$@"; }   # extra args after --main
 
 # ── 1. Not on GHCR yet: nothing changes ───────────────────
 start_test "an unpublished sha-<7> stops it before the checkout moves"
@@ -163,7 +180,88 @@ run_main up
 if [ "$rc" -ne 0 ] && grep -q -- "--main goes alone" <<<"$out"; then pass
 else fail "rc=$rc out: $out"; fi
 
-# ── 4. The installer's side ───────────────────────────────
+# ── 4. --ref: any branch, tag or commit ───────────────────
+start_test "--ref <branch> checks the branch out, tracking origin's"
+new_site
+run_start --ref feature/x
+head=$(git -C "$WORK/site" rev-parse HEAD)
+branch=$(git -C "$WORK/site" symbolic-ref -q --short HEAD || echo detached)
+upstream=$(git -C "$WORK/site" rev-parse -q --abbrev-ref '@{upstream}' 2>/dev/null)
+if [ "$rc" -eq 0 ] && [ "$head" = "$FEAT_HEAD" ] && [ "$branch" = feature/x ] \
+   && [ "$upstream" = origin/feature/x ] \
+   && grep -q "INSTALLER CORE_TAG=$FEAT_TAG HEAD=$FEAT_HEAD" <<<"$out" \
+   && grep -q "open-nvr/detect-pipeline/manifests/$FEAT_TAG" "$WORK/ghcr.log"; then pass
+else fail "rc=$rc head=$head branch=$branch upstream=$upstream out: $out"; fi
+
+start_test "--ref origin/<branch> and --ref=<branch> mean the same"
+new_site
+run_start --ref origin/feature/x
+a="$rc $(git -C "$WORK/site" rev-parse HEAD)"
+new_site
+run_start --ref=feature/x
+b="$rc $(git -C "$WORK/site" rev-parse HEAD)"
+if [ "$a" = "0 $FEAT_HEAD" ] && [ "$b" = "0 $FEAT_HEAD" ]; then pass; else fail "a=$a b=$b"; fi
+
+start_test "--ref <short sha> checks that commit out detached"
+new_site
+run_start --ref "${MAIN_HEAD:0:9}"
+head=$(git -C "$WORK/site" rev-parse HEAD)
+branch=$(git -C "$WORK/site" symbolic-ref -q --short HEAD || echo detached)
+if [ "$rc" -eq 0 ] && [ "$head" = "$MAIN_HEAD" ] && [ "$branch" = detached ] \
+   && grep -q "INSTALLER CORE_TAG=$MAIN_TAG HEAD=$MAIN_HEAD" <<<"$out"; then pass
+else fail "rc=$rc head=$head branch=$branch out: $out"; fi
+
+start_test "--ref <tag> already checked out goes straight to the installer"
+new_site
+run_start --ref v0.1.13
+if [ "$rc" -eq 0 ] && grep -q "INSTALLER CORE_TAG=sha-${REL_HEAD:0:7} HEAD=$REL_HEAD" <<<"$out" \
+   && ! grep -q "Checked out" <<<"$out"; then pass
+else fail "rc=$rc out: $out"; fi
+
+start_test "a commit whose installer predates the tag hand-over is refused, unmoved"
+new_site
+run_start --ref old-branch
+if [ "$rc" -ne 0 ] && grep -q "older than installing a commit directly" <<<"$out" \
+   && grep -q "update --ref old-branch --unsigned" <<<"$out" \
+   && [ "$(git -C "$WORK/site" rev-parse HEAD)" = "$REL_HEAD" ]; then pass
+else fail "rc=$rc out: $out"; fi
+
+start_test "an unknown name is refused"
+new_site
+run_start --ref no-such-branch
+if [ "$rc" -ne 0 ] && grep -q "no branch or tag called no-such-branch" <<<"$out"; then pass
+else fail "rc=$rc out: $out"; fi
+
+start_test "an unpublished branch commit stops before the checkout moves"
+new_site
+FAKE_GHCR_STATUS=404 run_start --ref feature/x
+if [ "$rc" -ne 0 ] && grep -q "core:$FEAT_TAG is not published yet" <<<"$out" \
+   && [ "$(git -C "$WORK/site" rev-parse HEAD)" = "$REL_HEAD" ]; then pass
+else fail "rc=$rc out: $out"; fi
+
+start_test "a local branch with commits origin's lacks is not reset"
+new_site
+git -C "$WORK/site" checkout -q -b feature/x "$FEAT_HEAD"
+echo "# local work" >> "$WORK/site/.env.example"
+git -C "$WORK/site" commit -qam "local work"
+local_feat=$(git -C "$WORK/site" rev-parse feature/x)
+git -C "$WORK/site" checkout -q --detach v0.1.13
+run_start --ref feature/x
+if [ "$rc" -ne 0 ] && grep -q "local branch feature/x has commits" <<<"$out" \
+   && [ "$(git -C "$WORK/site" rev-parse feature/x)" = "$local_feat" ]; then pass
+else fail "rc=$rc out: $out"; fi
+
+start_test "--ref needs exactly one plain name"
+new_site
+bad=""
+for args in "--ref" "--ref -x" "--ref main..x" "--ref main up"; do
+    # shellcheck disable=SC2086
+    run_start $args
+    if [ "$rc" -eq 0 ] || ! grep -q -- "--ref takes one branch, tag or commit" <<<"$out"; then bad="$bad [$args]"; fi
+done
+if [ -z "$bad" ] && [ "$(git -C "$WORK/site" rev-parse HEAD)" = "$REL_HEAD" ]; then pass; else fail "accepted:$bad"; fi
+
+# ── 5. The installer's side ───────────────────────────────
 # The real prepare_environment, with the questions it asks stubbed out.
 installer_env() {   # $1: OPENNVR_INSTALL_CORE_TAG ("" = unset); $2: .env before (or "")
     rm -rf "$WORK/inst"; mkdir -p "$WORK/inst"

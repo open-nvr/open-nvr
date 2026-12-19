@@ -20,6 +20,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   --adopt` takes it to the next release). A folder already set up moves
   with `./start.sh update --ref main --unsigned`, which backs up first.
 
+- **Install any branch, tag or commit: `./start.sh --ref <name>`**
+  (`.\start.ps1 --ref <name>` on Windows). The same as `--main` for a PR
+  branch, a tag or a commit id: a branch is checked out tracking origin's,
+  a tag or commit detached, and its `sha-<7>` images must be on GHCR before
+  anything moves (CI publishes them for every push to open-nvr/open-nvr; a
+  fork's branch has none). A commit older than `--main` is refused, because
+  its installer would install the release; install the release or main and
+  move with `./start.sh update --ref <name> --unsigned` instead.
+
 - **Release notices and the team, from inside the app.** The only ask for
   release notices was one line at the end of the installer's output. An
   administrator now sees a one-line offer above the dashboard once a camera

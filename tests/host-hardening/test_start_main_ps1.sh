@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `.\start.ps1 --main`: the Windows side of test_start_main.sh, driving the
+# `.\start.ps1 --main` and `--ref`: the Windows side of test_start_main.sh, driving the
 # real start.ps1 and scripts/install.ps1.
 #
 # Same rules: nothing in the folder changes until both images are known to
@@ -60,7 +60,7 @@ function Test-GhcrTag([string]$Repo, [string]$Tag) {
     return $env:FAKE_GHCR
 }
 '@
-$swapped = [regex]::Replace($start, '(?s)function Test-GhcrTag\(.*?(?=\r?\nfunction Initialize-MainInstall)', $stub.Replace('$', '$$'))
+$swapped = [regex]::Replace($start, '(?s)function Test-GhcrTag\(.*?(?=\r?\nfunction Initialize-RefInstall)', $stub.Replace('$', '$$'))
 if ($swapped -eq $start) { Write-Output 'EXTRACT-FAILED: Test-GhcrTag'; exit 1 }
 [IO.File]::WriteAllText((Join-Path $src 'start.ps1'), $swapped, $utf8)
 [IO.File]::WriteAllText((Join-Path $src 'scripts/install.ps1'),
@@ -72,11 +72,22 @@ G checkout -q -b main
 G add -A; G commit -q -m release; G tag v0.1.13
 Add-Content -Path .env.example -Value '# newer'
 G add -A; G commit -q -m newer
+# A feature branch off main, and a branch whose installer predates
+# OPENNVR_INSTALL_CORE_TAG.
+G checkout -q -b feature/x
+Add-Content -Path .env.example -Value '# feature'
+G add -A; G commit -q -m feature
+G checkout -q -b old-branch v0.1.13
+[IO.File]::WriteAllText((Join-Path $src 'scripts/install.ps1'), "Write-Output 'OLD INSTALLER'`n", $utf8)
+G add -A; G commit -q -m old
+G checkout -q main
 Pop-Location
 $origin = Join-Path $Work 'origin.git'
 G clone -q --bare $src $origin
 $mainHead = (git -C $origin rev-parse main).Trim()
 $mainTag = "sha-$($mainHead.Substring(0, 7))"
+$featHead = (git -C $origin rev-parse feature/x).Trim()
+$featTag = "sha-$($featHead.Substring(0, 7))"
 $site = Join-Path $Work 'site'
 $ghcrLog = Join-Path $Work 'ghcr.log'
 
@@ -88,13 +99,14 @@ function New-Site {
     G clone -q $origin $site
     G -C $site checkout -q --detach v0.1.13
 }
-function Invoke-Main([string[]]$Extra = @()) {
+function Invoke-Main([string[]]$Extra = @()) { Invoke-Start (@('--main') + $Extra) }
+function Invoke-Start([string[]]$Arguments) {
     Set-Content -Path $ghcrLog -Value ''
     $env:FAKE_GHCR_LOG = $ghcrLog
     $env:OPENNVR_LOG_FILE = 'harness'     # no transcript
     Push-Location $site
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $script:out = (& $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $site 'start.ps1') --main @Extra *>&1 | Out-String)
+    $script:out = (& $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $site 'start.ps1') @Arguments *>&1 | Out-String)
     $script:rc = $LASTEXITCODE
     $ErrorActionPreference = $prev
     Pop-Location
@@ -152,7 +164,73 @@ New-Site
 Invoke-Main @('up')
 Check '--main takes no other arguments' ($rc -ne 0 -and $out -match '--main goes alone') "rc=$rc out: $out"
 
-# ── 4. The installer's side: the real Prepare-Environment ─
+# ── 4. --ref: any branch, tag or commit ───────────────────
+New-Site
+Invoke-Start @('--ref', 'feature/x')
+$branch = (git -C $site symbolic-ref -q --short HEAD)
+$upstream = (git -C $site rev-parse -q --abbrev-ref '@{upstream}')
+$lookups = Get-Content $ghcrLog -Raw
+Check "--ref <branch> checks the branch out, tracking origin's" `
+    ($rc -eq 0 -and (Head) -eq $featHead -and $branch -eq 'feature/x' -and $upstream -eq 'origin/feature/x' `
+     -and $out -match "INSTALLER CORE_TAG=$featTag HEAD=$featHead" -and $lookups -match "open-nvr/detect-pipeline $featTag") `
+    "rc=$rc head=$(Head) branch=$branch upstream=$upstream out: $out"
+
+New-Site
+Invoke-Start @('--ref', 'origin/feature/x')
+$a = "$rc $(Head)"
+New-Site
+Invoke-Start @('--ref=feature/x')
+$b = "$rc $(Head)"
+Check '--ref origin/<branch> and --ref=<branch> mean the same' ($a -eq "0 $featHead" -and $b -eq "0 $featHead") "a=$a b=$b"
+
+New-Site
+Invoke-Start @('--ref', $mainHead.Substring(0, 9))
+$branch = (git -C $site symbolic-ref -q --short HEAD)
+Check '--ref <short sha> checks that commit out detached' `
+    ($rc -eq 0 -and (Head) -eq $mainHead -and -not $branch -and $out -match "INSTALLER CORE_TAG=$mainTag HEAD=$mainHead") "rc=$rc branch=$branch out: $out"
+
+New-Site
+Invoke-Start @('--ref', 'v0.1.13')
+Check '--ref <tag> already checked out goes straight to the installer' `
+    ($rc -eq 0 -and $out -match "INSTALLER CORE_TAG=sha-$($tagCommit.Substring(0, 7)) HEAD=$tagCommit" -and $out -notmatch 'Checked out') "rc=$rc out: $out"
+
+New-Site
+Invoke-Start @('--ref', 'old-branch')
+Check 'a commit whose installer predates the tag hand-over is refused, unmoved' `
+    ($rc -ne 0 -and $out -match 'older than installing a commit directly' -and $out -match 'update --ref old-branch --unsigned' -and (Head) -eq $tagCommit) "rc=$rc out: $out"
+
+New-Site
+Invoke-Start @('--ref', 'no-such-branch')
+Check 'an unknown name is refused' ($rc -ne 0 -and $out -match 'no branch or tag called no-such-branch') "rc=$rc out: $out"
+
+New-Site
+$env:FAKE_GHCR = 'no'
+Invoke-Start @('--ref', 'feature/x')
+$env:FAKE_GHCR = 'yes'
+Check 'an unpublished branch commit stops before the checkout moves' `
+    ($rc -ne 0 -and $out -match "core:$featTag is not published yet" -and (Head) -eq $tagCommit) "rc=$rc out: $out"
+
+New-Site
+G -C $site checkout -q -b feature/x $featHead
+Add-Content -Path (Join-Path $site '.env.example') -Value '# local work'
+G -C $site commit -qam 'local work'
+$localFeat = (git -C $site rev-parse feature/x).Trim()
+G -C $site checkout -q --detach v0.1.13
+Invoke-Start @('--ref', 'feature/x')
+Check "a local branch with commits origin's lacks is not reset" `
+    ($rc -ne 0 -and $out -match 'local branch feature/x has commits' -and (git -C $site rev-parse feature/x).Trim() -eq $localFeat) "rc=$rc out: $out"
+
+New-Site
+$bad = @()
+# (Through -File a bare word after the name binds to $Command instead, as
+# `update --ref main` must: a console's `.\start.ps1 --ref main up` is refused.)
+foreach ($set in @(@('--ref'), @('--ref', '-x'), @('--ref', 'main..x'), @('--ref', 'main', '--x'))) {
+    Invoke-Start $set
+    if ($rc -eq 0 -or $out -notmatch '--ref takes one branch, tag or commit') { $bad += "[$($set -join ' ')]" }
+}
+Check '--ref needs exactly one plain name' ($bad.Count -eq 0 -and (Head) -eq $tagCommit) "accepted: $bad"
+
+# ── 5. The installer's side: the real Prepare-Environment ─
 $inst = [IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts/install.ps1'))
 $fns = foreach ($n in 'Read-EnvLines', 'Get-EnvValue', 'Set-EnvValue', 'Prepare-Environment') {
     $m = [regex]::Match($inst, "(?ms)^function $n\b.*?^\}")
