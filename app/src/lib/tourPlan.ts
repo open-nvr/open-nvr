@@ -145,6 +145,28 @@ export function preloadLeadMs(nextCameras: number, pageMs: number): number {
   return Math.min(wanted, Math.max(PRELOAD_BASE_MS, pageMs / 2))
 }
 
+/** When its time is up, a page waits for the next one (started early,
+ *  hidden underneath) until this share of its cameras that can play are
+ *  playing: a page appears with pictures, not "Connecting…" tiles. Not all
+ *  of them, so one slow camera does not hold the wall. */
+export const NEXT_READY_SHARE = 0.9
+/** The longest a page waits past its time for the next one, so a tour keeps
+ *  its rhythm on a struggling server (and never waits on a dead camera). */
+export const NEXT_WAIT_MAX_MS = 10_000
+
+/** How long a page of `pageMs` may wait past its time: NEXT_WAIT_MAX_MS, or
+ *  half the page when that is shorter. */
+export function nextWaitMaxMs(pageMs: number): number {
+  return Math.max(0, Math.min(NEXT_WAIT_MAX_MS, pageMs / 2))
+}
+
+/** The next page is ready to show: `playing` of the `expected` cameras that
+ *  can play have a picture. A page with none to wait for is ready. */
+export function nextPageReady(expected: number, playing: number): boolean {
+  if (expected <= 0) return true
+  return playing >= Math.ceil(expected * NEXT_READY_SHARE)
+}
+
 /** How long one full cycle of the tour takes, in seconds. */
 export function cycleSeconds(pages: readonly TourPage[]): number {
   return pages.reduce((sum, p) => sum + p.durationMs / 1000, 0)

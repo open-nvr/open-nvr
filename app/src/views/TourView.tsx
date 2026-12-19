@@ -32,7 +32,7 @@ import { apiService } from '../lib/apiService'
 import { rebaseToCurrentOrigin } from '../lib/streamUrl'
 import { useCameras, type CameraItem, useCameraAudio } from '../lib/queries'
 import { resolveLayout, type LayoutDefinition, type WindowLayoutSettings } from '../lib/liveLayouts'
-import { autoGrid, buildPages, camerasOf, formatDuration, preloadLeadMs, wrapIndex, type TourPage } from '../lib/tourPlan'
+import { autoGrid, buildPages, camerasOf, formatDuration, nextPageReady, nextWaitMaxMs, preloadLeadMs, wrapIndex, type TourPage } from '../lib/tourPlan'
 import type { ActiveAlert } from '../lib/tourAlerts'
 import { DEFAULT_TOUR_SETTINGS, type Tour } from '../services/tourService'
 import { useCameraStatus } from '../hooks/useCameraStatus'
@@ -164,6 +164,13 @@ export function TourView({ display = false }: { display?: boolean }) {
   // the time left while held.
   const [deadline, setDeadline] = useState<number | null>(null)
   const heldLeftMs = page ? Math.max(0, page.durationMs - elapsed.current) : 0
+  // The page whose time is up and which now waits for the next one to have
+  // pictures (started early: the setting "preload"). Kept as the page's key,
+  // so a page that has just turned is never taken for one still waiting.
+  const [waitingFor, setWaitingFor] = useState<string | null>(null)
+  const waiting = !!pageKey && waitingFor === pageKey
+  const waited = useRef(0)
+  useEffect(() => { waited.current = 0 }, [pageKey])
   useEffect(() => {
     if (!running || !page) return
     const started = Date.now()
@@ -180,7 +187,9 @@ export function TourView({ display = false }: { display?: boolean }) {
         qc.prefetchQuery({ queryKey: streamKey(cid), queryFn: () => fetchStream(cid), staleTime: STREAM_STALE_MS })
       }
     }, Math.max(0, remaining - lead))
-    const advance = window.setTimeout(() => go(1), remaining)
+    // With the next page started early, its time up the page waits for it
+    // (below); otherwise it turns now.
+    const advance = window.setTimeout(() => (warmStart ? setWaitingFor(page.key) : go(1)), remaining)
     return () => {
       window.clearTimeout(prefetch)
       window.clearTimeout(advance)
@@ -191,6 +200,30 @@ export function TourView({ display = false }: { display?: boolean }) {
       setPreloadKey(null)
     }
   }, [running, page, pages, current, go, qc, warmStart])
+
+  // Waiting for the next page: turn once most of its cameras that can play
+  // have a picture, or when the page has waited as long as it may.
+  useEffect(() => {
+    if (!waiting || !running || !page) return
+    const next = pages[wrapIndex(current, 1, pages.length)]
+    const pausedNext = new Set(tour.data?.pages[next.index]?.paused_camera_ids ?? [])
+    const expected = camerasOf(next.cameraIds).filter((cid) => tileCanPlay(camById.get(cid), pausedNext.has(cid)))
+    const maxMs = nextWaitMaxMs(page.durationMs)
+    const started = Date.now()
+    const check = () => {
+      const layer = wallRef.current?.querySelector(`[data-layer="next"][data-page-key="${CSS.escape(next.key)}"]`)
+      const playing = layer
+        ? expected.filter((cid) => ((layer.querySelector(`[data-camera-id="${cid}"] video`) as HTMLVideoElement | null)?.readyState ?? 0) >= 2).length
+        : 0
+      if (nextPageReady(expected.length, playing) || waited.current + Date.now() - started >= maxMs) go(1)
+    }
+    check()
+    const id = window.setInterval(check, 250)
+    return () => {
+      window.clearInterval(id)
+      waited.current += Date.now() - started
+    }
+  }, [waiting, running, page, pages, current, go, tour.data, camById])
 
   // The crossfade: the page that just left stays a moment, fading out over
   // the new one. Worked out while rendering, not in an effect, so the
@@ -367,7 +400,7 @@ export function TourView({ display = false }: { display?: boolean }) {
         {/* Under the page on screen, which covers it: not opacity 0, as
             Chrome does not start a video it is told is invisible. */}
         {next && (
-          <div key={next.key} data-layer="next" aria-hidden="true" inert className="absolute inset-0 z-0 pointer-events-none grid gap-px bg-[#1a1f29]" style={grid(next.layout)}>
+          <div key={next.key} data-layer="next" data-page-key={next.key} aria-hidden="true" inert className="absolute inset-0 z-0 pointer-events-none grid gap-px bg-[#1a1f29]" style={grid(next.layout)}>
             {pageTiles(next, false)}
           </div>
         )}
@@ -486,6 +519,7 @@ export function TourView({ display = false }: { display?: boolean }) {
             deadline={deadline}
             heldLeftMs={heldLeftMs}
             held={!running}
+            waiting={waiting && running}
             current={pageLabel}
             next={(() => {
               const at = wrapIndex(current, 1, pages.length)
@@ -516,10 +550,12 @@ function labelSize(rows: number, display: boolean): string {
 }
 
 /** "North 1/3 → South in 18 s", ticking; held (paused, spotlit, hidden tab) it shows the time left, frozen. */
-function NextChip({ deadline, heldLeftMs, held, current, next, large }: {
+function NextChip({ deadline, heldLeftMs, held, waiting, current, next, large }: {
   deadline: number | null
   heldLeftMs: number
   held: boolean
+  /** Its time is up and the page waits for the next one's pictures. */
+  waiting: boolean
   current: string
   next: string
   large: boolean
@@ -551,7 +587,7 @@ function NextChip({ deadline, heldLeftMs, held, current, next, large }: {
       <span aria-hidden="true" className="opacity-70">→</span>
       <span className="truncate max-w-[14rem]">{next}</span>
       <span className="font-mono tabular-nums opacity-90">
-        {held ? t('tours.heldFor', { left: formatDuration(secs) }) : t('tours.inSeconds', { left: formatDuration(secs) })}
+        {waiting ? t('tours.nextLoading') : held ? t('tours.heldFor', { left: formatDuration(secs) }) : t('tours.inSeconds', { left: formatDuration(secs) })}
       </span>
     </div>
   )
@@ -583,6 +619,14 @@ function WallMessage({ icon, title, detail, children }: { icon: React.ReactNode;
   )
 }
 
+/** Whether a tile plays at all: not a paused camera, and one that is online
+ *  or degraded (TourTile's own rule). Only these are waited for. */
+function tileCanPlay(cam: CameraItem | undefined, pausedCamera: boolean): boolean {
+  if (pausedCamera || cam?.is_active === false) return false
+  const state = cam ? cameraState(cam) : 'degraded'
+  return state === 'online' || state === 'degraded'
+}
+
 /**
  * One tour tile. Plays the substream when the server offers one and it
  * works, the main stream otherwise (hooks/useSubstream).
@@ -611,7 +655,7 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
   const { version } = useCameraStatus(cameraId)
   const state = cam ? cameraState(cam) : 'degraded'
   const isPaused = pausedCamera || cam?.is_active === false
-  const live = !isPaused && (state === 'online' || state === 'degraded')
+  const live = tileCanPlay(cam, pausedCamera)
 
   const info = useQuery({
     queryKey: streamKey(cameraId),
