@@ -8,6 +8,7 @@
 #
 # Usage:
 #   .\start.ps1              # smart start: install on first run, else start/reconfigure
+#   .\start.ps1 --main       # first install of main's newest commit, not the last release
 #   .\start.ps1 up           # start now using the existing .env (no prompt)
 #   .\start.ps1 build        # rebuild images and start
 #   .\start.ps1 install      # re-run the interactive installer (reconfigure)
@@ -1329,12 +1330,119 @@ function Stop-RunLog {
     $script:StartedRunLog = $false
 }
 
+# ── .\start.ps1 --main: a fresh install of main ──────────
+# The Windows side of start.sh's prepare_main_install (read its comment):
+# a fresh clone installs the last release, because .env.example pins
+# CORE_TAG. --main checks the folder out at origin/main, makes sure CI
+# published that commit's images (sha-<7>), and hands the installer
+# OPENNVR_INSTALL_CORE_TAG, which it writes into the new .env. For test
+# sites: not a signed release, so the updater calls the site off-release.
+$MainInstallImages = @('open-nvr/core', 'open-nvr/detect-pipeline')
+
+# Is $Repo:$Tag on GHCR? Asked anonymously over HTTPS, before Docker need
+# be running. 'yes', 'no', or 'unknown'.
+function Test-GhcrTag([string]$Repo, [string]$Tag) {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $token = (Invoke-RestMethod -UseBasicParsing -TimeoutSec 15 "https://ghcr.io/token?scope=repository:${Repo}:pull").token
+        if (-not $token) { return 'unknown' }
+    } catch { return 'unknown' }
+    $accept = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+    try {
+        Invoke-WebRequest -UseBasicParsing -Method Head -TimeoutSec 15 `
+            -Headers @{ Authorization = "Bearer $token"; Accept = $accept } `
+            "https://ghcr.io/v2/$Repo/manifests/$Tag" | Out-Null
+        return 'yes'
+    } catch {
+        $code = 0
+        try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+        if ($code -eq 404) { return 'no' }
+        return 'unknown'
+    }
+}
+
+function Initialize-MainInstall {
+    if (Test-Path '.env') {
+        Write-Color "--main is for a first install; this folder is already set up (.env exists)." Red
+        Write-Color "  To move this site onto main (with a backup first): .\start.ps1 update --ref main --unsigned" Gray
+        exit 1
+    }
+    git rev-parse --git-dir *> $null
+    if ($LASTEXITCODE -ne 0) { Write-Color "--main needs this folder to be a git clone of OpenNVR." Red; exit 1 }
+    $changed = git status --porcelain --untracked-files=no
+    if ($changed) {
+        Write-Color "--main checks out main, but these files were changed here:" Red
+        $changed | ForEach-Object { Write-Host "    $_" }
+        Write-Color "  Save and undo them first (git stash, or git checkout -- <file>)." Gray
+        exit 1
+    }
+
+    Write-Color "  Installing main: finding its newest commit ..." Cyan
+    git fetch -q origin main
+    if ($LASTEXITCODE -ne 0) { Write-Color "Could not fetch main from origin. Check this machine's internet connection." Red; exit 1 }
+    $commit = (git rev-parse FETCH_HEAD).Trim()
+    $tag = "sha-$($commit.Substring(0, 7))"
+
+    # The images first: nothing in the folder has changed yet.
+    foreach ($repo in $MainInstallImages) {
+        switch (Test-GhcrTag $repo $tag) {
+            'no' {
+                $age = (git log -1 --format=%cr $commit)
+                Write-Color "ghcr.io/${repo}:$tag is not published yet." Red
+                Write-Color "  main's newest commit ($($commit.Substring(0, 12)), $age) is still being built by CI." Gray
+                Write-Color "  Wait for its build to finish, then run .\start.ps1 --main again." Gray
+                exit 1
+            }
+            'unknown' { Write-Color "  ! Could not ask GHCR whether ghcr.io/${repo}:$tag exists; going on (the download will tell)." Yellow }
+        }
+    }
+
+    if ((git rev-parse HEAD).Trim() -ne $commit) {
+        # A local main that origin's does not contain holds someone's work.
+        git show-ref -q --verify refs/heads/main
+        if ($LASTEXITCODE -eq 0) {
+            git merge-base --is-ancestor refs/heads/main $commit
+            if ($LASTEXITCODE -ne 0) {
+                Write-Color "The local branch main has commits origin's main does not; --main would drop them." Red
+                Write-Color "  Rename it first: git branch -m main my-main" Gray
+                exit 1
+            }
+        }
+        git checkout -q -B main $commit
+        if ($LASTEXITCODE -ne 0) { Write-Color "Could not check out main ($($commit.Substring(0, 12)))." Red; exit 1 }
+        Write-Color "  ✓ Checked out main at $($commit.Substring(0, 12))." Green
+        # Go on with main's own start.ps1 (read from disk again), in this
+        # session so the run log carries on.
+        & $PSCommandPath --main
+        exit $LASTEXITCODE
+    }
+
+    Write-Color "  ✓ main at $($commit.Substring(0, 12)); its images are $tag." Green
+    $env:OPENNVR_INSTALL_CORE_TAG = $tag
+}
+
+# In a console `.\start.ps1 --main` binds --main to $Command; through
+# `powershell -File start.ps1 --main` it arrives in $Rest instead.
+$InstallMain = $false
+$mainArgs = $null
+if ($Command -eq '--main') { $mainArgs = @($Rest) }
+elseif ($Command -eq 'start' -and $Rest.Count -gt 0 -and $Rest[0] -eq '--main') { $mainArgs = @($Rest | Select-Object -Skip 1) }
+if ($null -ne $mainArgs) {
+    if ($mainArgs.Count -gt 0) { Write-Color "--main goes alone: .\start.ps1 --main" Red; exit 1 }
+    $InstallMain = $true
+    $Command = 'start'
+    $Rest = @()
+}
+
 # ── Run command ────────────────────────────────────────────
 if ($Command -in @('start', 'up', 'build', 'install', 'reconfigure')) { Start-RunLog $Command }
 try {
 switch ($Command) {
 
-    "start" { Invoke-Start }
+    "start" {
+        if ($InstallMain) { Initialize-MainInstall }
+        Invoke-Start
+    }
 
     "install"     { & (Join-Path $PSScriptRoot "scripts\install.ps1") reconfigure; exit $LASTEXITCODE }
     "reconfigure" { & (Join-Path $PSScriptRoot "scripts\install.ps1") reconfigure; exit $LASTEXITCODE }
