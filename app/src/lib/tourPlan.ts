@@ -154,6 +154,10 @@ export const NEXT_READY_SHARE = 0.9
  *  its rhythm on a struggling server (and never waits on a dead camera). */
 export const NEXT_WAIT_MAX_MS = 10_000
 
+/** The first page of a tour shows on a "Preparing" screen until all its
+ *  cameras that can play show a picture, at most this long. */
+export const PREPARE_MAX_MS = 30_000
+
 /** How long a page of `pageMs` may wait past its time: NEXT_WAIT_MAX_MS, or
  *  half the page when that is shorter. */
 export function nextWaitMaxMs(pageMs: number): number {
