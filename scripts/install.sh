@@ -659,6 +659,12 @@ prepare_environment() {
         [[ -f .env.example ]] || die ".env.example is missing"
         cp .env.example .env
         ok "Created .env from .env.example"
+        # ./start.sh --main: main's images, not the release .env.example
+        # pins (start.sh checked they are published).
+        if [[ "${OPENNVR_INSTALL_CORE_TAG:-}" =~ ^sha-[0-9a-f]{7}$ ]]; then
+            env_set CORE_TAG "$OPENNVR_INSTALL_CORE_TAG"
+            ok "Installing main: CORE_TAG=$OPENNVR_INSTALL_CORE_TAG (not a signed release)"
+        fi
         # Everything in .env right now is the example file's default, not
         # an answer the operator gave. Prompts that "keep the current
         # value" must know the difference (configure_enrichment_flags).

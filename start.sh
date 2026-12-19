@@ -9,6 +9,7 @@
 #
 # Usage:
 #   ./start.sh              # smart start: install on first run, else start/reconfigure
+#   ./start.sh --main       # first install of main's newest commit, not the last release
 #   ./start.sh up           # start now using the existing .env (no prompt)
 #   ./start.sh build        # rebuild images and start
 #   ./start.sh install      # re-run the interactive installer (reconfigure)
@@ -66,6 +67,18 @@ if [ -n "${OPENNVR_COMPOSE_FILE:-}" ]; then
         OS_LABEL="${OS_LABEL} (overridden via OPENNVR_COMPOSE_FILE)"
     else
         echo -e "${RED}OPENNVR_COMPOSE_FILE=${OPENNVR_COMPOSE_FILE} not found${NC}"
+        exit 1
+    fi
+fi
+
+# `./start.sh --main`: a fresh install of main's newest commit instead of the
+# last release (see prepare_main_install). Only with the default command.
+INSTALL_MAIN=0
+if [ "${1:-}" = "--main" ]; then
+    INSTALL_MAIN=1
+    shift
+    if [ $# -gt 0 ]; then
+        echo -e "${RED}--main goes alone: ./start.sh --main${NC}" >&2
         exit 1
     fi
 fi
@@ -2896,6 +2909,105 @@ run_build() {
 #                              .env, configures it, builds, and starts.
 #   * .env exists + a TTY    → ask whether to start as-is or reconfigure.
 #   * .env exists, no TTY    → just start (CI / piped: never block on a prompt).
+# ── ./start.sh --main: a fresh install of main ───────────
+# A fresh clone installs the last release: .env.example pins CORE_TAG to it,
+# so a clone of main ran main's compose files and scripts with the release's
+# images. --main installs main's newest commit as one piece instead: the
+# folder checked out at origin/main, and CORE_TAG=sha-<7>, the images CI
+# built from exactly that commit (every push to main publishes them). The
+# installer writes that tag into the new .env (OPENNVR_INSTALL_CORE_TAG);
+# the adapters stay on ADAPTER_TAG's release.
+#
+# For test sites and trying what is coming. No release key signs it, so the
+# updater calls the site off-release; ./start.sh update --adopt takes it to
+# the next release, ./start.sh update --ref main --unsigned to a newer main.
+# A folder already set up is moved with update --ref, which backs up first.
+MAIN_INSTALL_IMAGES="open-nvr/core open-nvr/detect-pipeline"
+
+# Is $1:$2 on GHCR? Asked anonymously over HTTPS, so it works before Docker
+# is installed (the installer may install it). 0 yes, 1 no, 2 cannot tell.
+ghcr_tag_exists() {   # $1: repository (open-nvr/core), $2: tag
+    command -v curl >/dev/null 2>&1 || return 2
+    local token code
+    token=$(curl -fsS --max-time 15 "https://ghcr.io/token?scope=repository:$1:pull" 2>/dev/null \
+        | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+    [ -n "$token" ] || return 2
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -I \
+        -H "Authorization: Bearer $token" \
+        -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+        "https://ghcr.io/v2/$1/manifests/$2" 2>/dev/null)
+    case "$code" in
+        200) return 0 ;;
+        404) return 1 ;;
+        *)   return 2 ;;
+    esac
+}
+
+prepare_main_install() {
+    if [ -f ".env" ]; then
+        echo -e "${RED}--main is for a first install; this folder is already set up (.env exists).${NC}" >&2
+        echo -e "  ${GRAY}To move this site onto main (with a backup first):${NC} ${CYAN}./start.sh update --ref main --unsigned${NC}" >&2
+        exit 1
+    fi
+    if ! git rev-parse --git-dir >/dev/null 2>&1; then
+        echo -e "${RED}--main needs this folder to be a git clone of OpenNVR.${NC}" >&2
+        exit 1
+    fi
+    local changed
+    changed=$(git status --porcelain --untracked-files=no)
+    if [ -n "$changed" ]; then
+        echo -e "${RED}--main checks out main, but these files were changed here:${NC}" >&2
+        printf '%s\n' "$changed" | sed 's/^/    /' >&2
+        echo -e "  ${GRAY}Save and undo them first (git stash, or git checkout -- <file>).${NC}" >&2
+        exit 1
+    fi
+
+    echo -e "  ${BRIGHT_CYAN}Installing main:${NC} finding its newest commit ..."
+    if ! git fetch -q origin main; then
+        echo -e "${RED}Could not fetch main from origin. Check this machine's internet connection.${NC}" >&2
+        exit 1
+    fi
+    local commit tag repo rc
+    commit=$(git rev-parse FETCH_HEAD)
+    tag="sha-${commit:0:7}"
+
+    # The images first: a commit CI has not built yet cannot be installed,
+    # and nothing has changed in the folder at this point.
+    for repo in $MAIN_INSTALL_IMAGES; do
+        rc=0
+        ghcr_tag_exists "$repo" "$tag" || rc=$?
+        if [ "$rc" = 1 ]; then
+            echo -e "${RED}ghcr.io/$repo:$tag is not published yet.${NC}" >&2
+            echo -e "  ${GRAY}main's newest commit (${commit:0:12}, $(git log -1 --format=%cr "$commit")) is still being built by CI.${NC}" >&2
+            echo -e "  ${GRAY}Wait for its build to finish, then run ${CYAN}./start.sh --main${GRAY} again.${NC}" >&2
+            exit 1
+        elif [ "$rc" = 2 ]; then
+            echo -e "  ${YELLOW}⚠ Could not ask GHCR whether ghcr.io/$repo:$tag exists; going on (the download will tell).${NC}"
+        fi
+    done
+
+    if [ "$(git rev-parse HEAD)" != "$commit" ]; then
+        # A local main that origin's does not contain holds someone's work:
+        # resetting it would lose that.
+        if git show-ref -q --verify refs/heads/main \
+           && ! git merge-base --is-ancestor refs/heads/main "$commit"; then
+            echo -e "${RED}The local branch main has commits origin's main does not; --main would drop them.${NC}" >&2
+            echo -e "  ${GRAY}Rename it first: git branch -m main my-main${NC}" >&2
+            exit 1
+        fi
+        if ! git checkout -q -B main "$commit"; then
+            echo -e "${RED}Could not check out main (${commit:0:12}).${NC}" >&2
+            exit 1
+        fi
+        echo -e "  ${GREEN}✓ Checked out main at ${commit:0:12}.${NC}"
+        # Go on with main's own start.sh and installer, not this one's.
+        exec bash "$0" --main
+    fi
+
+    echo -e "  ${GREEN}✓ main at ${commit:0:12}; its images are ${CYAN}$tag${GREEN}.${NC}"
+    export OPENNVR_INSTALL_CORE_TAG="$tag"
+}
+
 run_start() {
     if [ ! -f ".env" ]; then
         echo -e "  ${GREEN}First run — launching the OpenNVR installer ...${NC}"
@@ -2940,6 +3052,7 @@ run_start() {
 case "$COMMAND" in
 
   start)
+    if [ "$INSTALL_MAIN" = 1 ]; then prepare_main_install; fi
     run_start
     ;;
 

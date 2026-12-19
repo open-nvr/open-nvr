@@ -8,6 +8,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Install main's newest commit: `./start.sh --main`** (`.\start.ps1
+  --main` on Windows). A fresh clone of main installed the last release's images, because `.env.example` pins
+  `CORE_TAG` to it, so main's compose files and scripts ran with images
+  older than themselves. `./start.sh --main`, on a folder not yet set up,
+  checks it out at origin/main, makes sure CI has published that commit's
+  core and detect-pipeline images (`sha-<7>`), and runs the installer with
+  `CORE_TAG` set to them; the adapters stay on the release. Nothing changes
+  until the images are found. It is for test sites: no release key signs
+  it, so the updater treats the site as off-release (`./start.sh update
+  --adopt` takes it to the next release). A folder already set up moves
+  with `./start.sh update --ref main --unsigned`, which backs up first.
+
 - **Release notices and the team, from inside the app.** The only ask for
   release notices was one line at the end of the installer's output. An
   administrator now sees a one-line offer above the dashboard once a camera
