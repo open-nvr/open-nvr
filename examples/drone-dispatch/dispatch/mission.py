@@ -16,6 +16,8 @@ What ends a dispatch early, always toward home:
 * **recall** by a person, at any moment;
 * the **battery** falling to ``rtl_battery_pct``;
 * the time on scene reaching ``on_scene_max_s``;
+* the time since take-off reaching ``max_mission_s``, however many points
+  it was sent on to;
 * a step not happening in its time (cannot arm, does not climb, does
   not reach the point within ``enroute_timeout_s``);
 * the position or the battery level no longer arriving, though the
@@ -24,6 +26,11 @@ What ends a dispatch early, always toward home:
 An event a person must hear about (anything that went wrong, a pilot
 taking over, a return the autopilot has not taken up after
 ``RETURN_GRACE_S``) is marked in ``bad``; the app raises those loudly.
+
+**Heights.** A leg is flown at the cruise height, or at the point's own
+height when that is higher; the point's height is taken only once the
+drone is over it. A drone sent on from a low point climbs where it is
+before it leaves.
 
 **A pilot outranks the app.** When the flight mode changes to anything
 the app did not ask for (a pilot's switch, a ground station, a
@@ -51,6 +58,11 @@ GUIDED = "GUIDED"
 CANCEL_WATCH_S = 10.0
 #: A return the autopilot has not taken up after this long is said out loud.
 RETURN_GRACE_S = 15.0
+
+
+def lim_low(limits: Limits) -> float:
+    """At or above this the drone counts as at its cruise height."""
+    return limits.cruise_alt_m * 0.9
 
 
 class Refused(ValueError):
@@ -92,12 +104,14 @@ Command = SetMode | Arm | Disarm | Takeoff | Goto
 
 @dataclass
 class Limits:
-    cruise_alt_m: float = 30.0        # height above home, on the way and on scene
+    cruise_alt_m: float = 30.0        # height above home on the way, and on scene unless the point has its own
     max_range_m: float = 1000.0       # a target further from home than this is refused
     min_battery_pct: int = 50         # below it no dispatch starts
     rtl_battery_pct: int = 30         # at it the drone is sent home
     arrive_radius_m: float = 5.0      # this close to the point counts as there
     on_scene_max_s: float = 300.0     # then home, unless recalled sooner
+    max_mission_s: float = 1200.0     # from take-off; then home, whatever it was sent on to since
+    require_fence: bool = True        # no dispatch while the vehicle's own geofence is off
     enroute_timeout_s: float = 300.0  # not at the point after this long on the way: home
     position_timeout_s: float = 10.0  # no position for this long while steering: home
     arm_timeout_s: float = 90.0       # pre-arm checks take a while after power-on
@@ -123,6 +137,8 @@ class Mission:
     _cancel_until: float | None = None                 # a dispatch cancelled before take-off: disarm until then
     _homeward_seen: bool = False                       # the autopilot has taken up the return
     _hold_at: tuple[float, float, float] | None = None  # lat, lon, height of a hold
+    _airborne_at: float | None = None                  # when it armed: max_mission_s counts from here
+    _climb_from: tuple[float, float] | None = None     # sent on from below the cruise height: climb here first
 
     # ── what a person asks for ────────────────────────────────────
 
@@ -150,11 +166,33 @@ class Mission:
                           "home on a low one")
         if tel.battery_pct < lim.min_battery_pct:
             raise Refused(f"battery at {tel.battery_pct} %, {lim.min_battery_pct} % needed")
+        if lim.require_fence:
+            fence = tel.params.get("FENCE_ENABLE")
+            if fence is None:
+                raise Refused("the drone has not reported whether its geofence is on")
+            if not fence:
+                raise Refused("the drone's own geofence is off (FENCE_ENABLE is 0); turn it on "
+                              "in the autopilot")
         home = self.home if self.phase != IDLE and self.home else tel.at
         far = distance_m(home, point.at)
         if far > lim.max_range_m:
             raise Refused(f"{point.name} is {far:.0f} m from home; the limit is "
                           f"{lim.max_range_m:.0f} m")
+        p = tel.params
+        if p.get("FENCE_ENABLE"):
+            # The autopilot ignores a goal outside its fence without a word
+            # (seen on the simulator: the drone just stays where it is), so
+            # such a point is refused here, with the reason.
+            kinds = int(p.get("FENCE_TYPE", 3))        # 1 = height, 2 = circle; unreported: both
+            margin = p.get("FENCE_MARGIN", 0.0)
+            radius, top = p.get("FENCE_RADIUS"), p.get("FENCE_ALT_MAX")
+            if kinds & 2 and radius is not None and far > radius - margin:
+                raise Refused(f"{point.name} is {far:.0f} m from home, outside the drone's own "
+                              f"geofence (radius {radius:.0f} m)")
+            height = max(lim.cruise_alt_m, point.alt_m or lim.cruise_alt_m)
+            if kinds & 1 and top is not None and height > top - margin:
+                raise Refused(f"the way to {point.name} is flown at {height:.0f} m, above the "
+                              f"drone's own geofence (height {top:.0f} m)")
         if self.phase == IDLE and tel.armed:
             raise Refused("the drone is already armed by someone else")
 
@@ -164,10 +202,12 @@ class Mission:
         self.check(tel, point, now)
         if self.phase in (ENROUTE, ON_SCENE, HOLDING):
             self.target, self.by = point, by
+            low = (tel.rel_alt_m or 0.0) < lim_low(self.limits)
+            self._climb_from = tel.at if low else None
             self._enter(ENROUTE, now, f"retargeted to {point.name} by {by}")
             return "retargeted"
         self.target, self.by, self.reason = point, by, ""
-        self._cancel_until = None
+        self._cancel_until = self._airborne_at = self._climb_from = None
         self.home, self.started_at, self.events, self.bad = tel.at, now, [], set()
         self._enter(ARMING, now, f"dispatch to {point.name} approved by {by}")
         return "dispatched"
@@ -243,6 +283,7 @@ class Mission:
                 return self._resend(now, [SetMode(GUIDED)])
             if not tel.armed:
                 return self._resend(now, [Arm()])
+            self._airborne_at = now
             self._enter(CLIMBING, now, "armed")
 
         # From here the vehicle is armed and the app is steering it.
@@ -265,10 +306,16 @@ class Mission:
             return self._go_home(now, f"battery at {tel.battery_pct} %")
         if not tel.position_fresh(now, lim.position_timeout_s):
             return self._go_home(now, "the drone stopped reporting its position")
+        if self._airborne_at is not None and now - self._airborne_at >= lim.max_mission_s:
+            return self._go_home(now, "its time out is up", bad=False)
 
-        alt = (self.target.alt_m if self.target and self.target.alt_m else lim.cruise_alt_m)
+        # The point's own height is for over the point. The leg is never
+        # flown below the cruise height: what is between here and there
+        # was not surveyed.
+        scene_alt = (self.target.alt_m if self.target and self.target.alt_m else lim.cruise_alt_m)
+        leg_alt = max(lim.cruise_alt_m, scene_alt)
         if self.phase == CLIMBING:
-            if (tel.rel_alt_m or 0.0) >= lim.cruise_alt_m * 0.9:
+            if (tel.rel_alt_m or 0.0) >= lim_low(lim):
                 self._enter(ENROUTE, now, f"at {tel.rel_alt_m:.0f} m, flying to {self.target.name}")
             elif now - self.phase_at > lim.climb_timeout_s:
                 return self._go_home(now, "did not reach its height")
@@ -281,13 +328,21 @@ class Mission:
                 self._enter(ON_SCENE, now, f"over {self.target.name}")
             elif now - self.phase_at > lim.enroute_timeout_s:
                 return self._go_home(now, f"did not reach {self.target.name} in time")
+            elif self._climb_from is not None and (tel.rel_alt_m or 0.0) < lim_low(lim):
+                # Sent on from a low point: up first, where it is, then across.
+                return self._resend(now, [Goto(*self._climb_from, leg_alt)])
             else:
-                return self._resend(now, [Goto(self.target.lat, self.target.lon, alt)])
+                if self._climb_from is not None:
+                    self._climb_from, self._sent_at = None, -1e9     # at its height: leave now
+                return self._resend(now, [Goto(self.target.lat, self.target.lon, leg_alt)])
         if self.phase in (ON_SCENE, HOLDING):
             if now - self.phase_at >= lim.on_scene_max_s:
                 return self._go_home(now, "time on scene is up", bad=False)
             if self.phase == HOLDING:
                 return self._resend(now, [Goto(*self._hold_at)])
+            if scene_alt != leg_alt:
+                # Over the point: now down to the height surveyed for it.
+                return self._resend(now, [Goto(self.target.lat, self.target.lon, scene_alt)])
         return []
 
     # ── reading it ────────────────────────────────────────────────

@@ -26,8 +26,9 @@ as different modes.
 |---|---|
 | Change the flight mode, arm, take off, fly to a point, return | Send velocity, attitude or motor commands, or switch any output: the autopilot flies, and nothing is dropped |
 | Start a flight after a person's yes (`dispatch` is `confirm=True`) | Start a flight on an alert or an AI result alone |
-| Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, when the point is not reached within `enroute_timeout_s`, when a step does not happen in time, or when the position or the battery level stops arriving | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch, on the way home too |
-| Refuse a dispatch with no contact, no GPS fix, no recent position, no battery reading or a low one, a point beyond `max_range_m` from home, an autopilot that is not ArduPilot, or several vehicles on the link and no `system_id` | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle |
+| Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, `max_mission_s` after take-off however many points it was sent on to, when the point is not reached within `enroute_timeout_s`, when a step does not happen in time, or when the position or the battery level stops arriving | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch, on the way home too |
+| Refuse a dispatch with no contact, no GPS fix, no recent position, no battery reading or a low one, a point beyond `max_range_m` from home, an autopilot that is not ArduPilot, several vehicles on the link and no `system_id`, or the autopilot's geofence off or not reported | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle. It reads them and shows them; it never changes a setting |
+| Take the vehicle's state (armed, mode, position, battery) from the autopilot alone | Believe a companion computer, gimbal or ground station on the same link |
 
 ## Actions
 
@@ -38,6 +39,35 @@ as different modes.
 | `hold` | no | Stops where it is and waits, until recalled or its time is up. |
 
 Stopping never waits for a confirmation.
+
+## Heights
+
+The way to a point is flown at `cruise_alt_m`, which should clear
+everything on the site. A point may have its own `alt_m`:
+
+- lower than the cruise height: the drone flies across at the cruise
+  height and comes down only once it is over the point;
+- higher: the whole leg is flown at the point's height.
+
+A drone sent on from a low point climbs where it is before it leaves.
+
+## The vehicle's own failsafes
+
+The app reads four settings from the autopilot when it connects and every
+30 seconds after, and shows them in `/state` under `vehicle.failsafes`:
+
+| In `/state` | ArduPilot setting | What the app does with it |
+|---|---|---|
+| `geofence_on` | `FENCE_ENABLE` | Off or not reported: every dispatch is refused, and the refusal says why. A site that flies without a fence on purpose sets `limits.require_fence: false` |
+| `geofence_radius_m`, `geofence_height_m` | `FENCE_RADIUS`, `FENCE_ALT_MAX` (with `FENCE_TYPE`, `FENCE_MARGIN`) | A point outside the circle, or a leg above the height, is refused. ArduPilot ignores such a goal without a word, so the drone would take off and then stay where it is; this was seen on the simulator |
+| `low_battery_action_set` | `BATT_FS_LOW_ACT` | Shown only |
+| `link_loss_action_set` | `FS_GCS_ENABLE` | Shown only |
+| `return_height_m` | `RTL_ALT` (or `RTL_ALT_M`) | Shown only |
+
+The app checks that the fence is on and that the point is inside its
+circle and under its height. It does not read a polygon fence, and what a
+breach does is still yours to set. The two "shown only" rows matter when the link to the app is lost,
+because then only the autopilot can bring the drone home.
 
 ## What it tells people
 
@@ -57,7 +87,7 @@ Needs Docker and `uv`. No OpenNVR stack.
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev
-uv run pytest -q                                   # 41 tests, no simulator needed
+uv run pytest -q                                   # 50 tests, no simulator needed
 docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
 uv run python demo/run_demo.py                     # one dispatch, start to landed
 uv run python demo/run_demo.py --scenario retarget # a second alert while it is out
@@ -66,7 +96,10 @@ docker compose -f demo/compose.yml down
 
 The simulator refuses to arm for the first minute or so while its
 position estimate settles; the demo asks again, and prints the
-autopilot's reason each time.
+autopilot's reason each time. The simulator starts with its geofence
+off and a 150 m radius, so the demo first turns it on and widens it to
+300 m over a second link, as the vehicle's owner would in a ground
+station; the app itself never writes a setting.
 
 ## On a stack
 
@@ -113,4 +146,4 @@ out (the retarget path), so the app follows a subject who moves.
 | | |
 |---|---|
 | Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py` |
-| Tests | 41: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
+| Tests | 50: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |

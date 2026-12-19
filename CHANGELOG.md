@@ -14,9 +14,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   brings it home; `recall` and `hold` need no yes. It sends the autopilot
   goals only, switches no output, and stops sending when a pilot changes
   the mode, on the way home too. It refuses a dispatch with no contact, no
-  GPS fix, no battery reading or a low one, a point out of range, or an
-  autopilot that is not ArduPilot, and comes home when the point is not
-  reached in time. Flown on ArduPilot's simulator only (two scripted flights, start
+  GPS fix, no battery reading or a low one, a point out of range, an
+  autopilot that is not ArduPilot, or the autopilot's own geofence off or
+  too small for the point, and comes home when the point is not reached in
+  time or `max_mission_s` after take-off. The way to a point is flown at
+  the cruise height; a lower point's height is taken only over the point.
+  Flown on ArduPilot's simulator only (two scripted flights, start
   to landed); it has not flown a real drone and is not in the App Catalog.
 
 - **Aerial detection model for cameras that look down.** A camera's

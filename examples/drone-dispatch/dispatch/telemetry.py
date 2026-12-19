@@ -6,7 +6,9 @@ The mission (mission.py) decides from this and nothing else, so it is
 plain data: the reader thread calls :meth:`Telemetry.update` with each
 message and the time it arrived. Only the autopilot counts: a ground
 station or a gimbal on the same link is ignored, as in the MAVLink
-bridge.
+bridge, and so is any other component of the vehicle itself (a companion
+computer that sends its own heartbeat or status must not be read as the
+vehicle disarming or losing its battery).
 """
 from __future__ import annotations
 
@@ -30,7 +32,8 @@ class Telemetry:
     system_id: int | None = None        # fixed by config, or the first autopilot heard
     adopted: bool = False               # True when it was the first heard, not the config's
     others: set = field(default_factory=set)    # other vehicles heard on the same link
-    component_id: int = 1
+    component_id: int = 1               # the component whose word is the vehicle's: the autopilot
+    component_seen: bool = False        # False until a heartbeat fixed it
     mav_type: int | None = None
     autopilot: int | None = None        # MAV_AUTOPILOT of the vehicle
     armed: bool = False
@@ -46,6 +49,7 @@ class Telemetry:
     position_at: float | None = None
     texts: deque = field(default_factory=lambda: deque(maxlen=20))   # the autopilot's own words
     acks: dict[int, int] = field(default_factory=dict)               # command → last MAV_RESULT
+    params: dict[str, float] = field(default_factory=dict)           # the autopilot's settings asked for
 
     @property
     def is_multicopter(self) -> bool:
@@ -76,7 +80,7 @@ class Telemetry:
 
     def update(self, msg: Any, now: float) -> None:
         kind = msg.get_type()
-        src = msg.get_srcSystem()
+        src, comp = msg.get_srcSystem(), msg.get_srcComponent() or 1
         if kind == "HEARTBEAT":
             if msg.type in _NOT_A_VEHICLE or msg.autopilot == mav.MAV_AUTOPILOT_INVALID:
                 return
@@ -85,14 +89,18 @@ class Telemetry:
             if src != self.system_id:
                 self.others.add(src)
                 return
-            self.component_id = msg.get_srcComponent() or 1
+            if (self.component_seen and comp != self.component_id
+                    and comp != mav.MAV_COMP_ID_AUTOPILOT1):
+                return                  # another component of the same vehicle
+            # (The autopilot itself outranks a component heard before it.)
+            self.component_id, self.component_seen = comp, True
             self.mav_type, self.autopilot = msg.type, msg.autopilot
             self.armed = bool(msg.base_mode & mav.MAV_MODE_FLAG_SAFETY_ARMED)
             names = (mavutil.mode_mapping_bynumber(msg.type) or {}) if self.is_ardupilot else {}
             self.mode = names.get(msg.custom_mode, str(msg.custom_mode))
             self.heard_at = now
             return
-        if self.system_id is None or src != self.system_id:
+        if self.system_id is None or src != self.system_id or comp != self.component_id:
             return
         self.heard_at = now
         if kind == "GLOBAL_POSITION_INT":
@@ -107,5 +115,8 @@ class Telemetry:
             self.battery_pct = None if msg.battery_remaining < 0 else int(msg.battery_remaining)
         elif kind == "COMMAND_ACK":
             self.acks[int(msg.command)] = int(msg.result)
+        elif kind == "PARAM_VALUE":
+            name = msg.param_id if isinstance(msg.param_id, str) else bytes(msg.param_id).decode("ascii", "ignore")
+            self.params[name.rstrip("\x00")] = float(msg.param_value)
         elif kind == "STATUSTEXT":
             self.texts.append(str(msg.text).strip())

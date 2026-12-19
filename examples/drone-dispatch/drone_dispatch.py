@@ -6,7 +6,7 @@ A fixed camera raises an alert. A workflow asks a person ("Send the drone
 to the pool?"), and on yes calls this app's ``dispatch`` action. The app
 arms the drone, takes it to the cruise height, flies it to the point
 surveyed for that camera, holds it there, and brings it home: on a
-recall, on low battery, or when its time on scene is up.
+recall, on low battery, or when its time on scene or its time out is up.
 
     alert ──► workflow: ask a person ──yes──► app action  dispatch {camera}
                                                    │
@@ -60,6 +60,12 @@ logger = logging.getLogger("drone-dispatch")
 #: What the mission is built from: HEARTBEAT comes anyway; these are asked for.
 STREAMED = (33, 24, 1)                  # GLOBAL_POSITION_INT, GPS_RAW_INT, SYS_STATUS
 STREAM_REQUEST_EVERY_S = 30.0
+#: The vehicle's own failsafes, read (never written) so that "set those on
+#: the vehicle" is checked: the geofence, what a low battery and a lost
+#: link do, and the height it comes home at. A name this firmware does not
+#: have gets no answer and reads as "not reported".
+FAILSAFE_PARAMS = ("FENCE_ENABLE", "FENCE_TYPE", "FENCE_RADIUS", "FENCE_ALT_MAX", "FENCE_MARGIN",
+                   "BATT_FS_LOW_ACT", "FS_GCS_ENABLE", "RTL_ALT", "RTL_ALT_M")
 STEP_EVERY_S = 0.5
 #: A slow multicopter cruise. The leg's time limit must cover the range at this speed.
 SLOW_CRUISE_MPS = 5.0
@@ -85,7 +91,8 @@ MANIFEST = AppManifest(
                           "surveyed place the drone is sent when that camera alerts."),
         Param("limits", dict, default={},
               description="cruise_alt_m, max_range_m, min_battery_pct, rtl_battery_pct, "
-                          "arrive_radius_m, on_scene_max_s, enroute_timeout_s."),
+                          "arrive_radius_m, on_scene_max_s, enroute_timeout_s, max_mission_s, "
+                          "require_fence."),
         Param("dry_run", bool, default=False,
               description="Decide and log every command, send none."),
     ],
@@ -172,10 +179,16 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
     ranges = {"cruise_alt_m": (2, 120), "max_range_m": (10, 20_000),
               "min_battery_pct": (0, 100), "rtl_battery_pct": (0, 100),
               "arrive_radius_m": (1, 100), "on_scene_max_s": (10, 3600),
-              "enroute_timeout_s": (30, 7200)}
+              "enroute_timeout_s": (30, 7200), "max_mission_s": (60, 14_400)}
     for key in given:
+        if key == "require_fence":
+            if not isinstance(given[key], bool):
+                raise ValueError("config: limits.require_fence is true or false")
+            lim.require_fence = given[key]
+            continue
         if key not in ranges:
-            raise ValueError(f"config: limits.{key} is not a limit ({', '.join(ranges)})")
+            raise ValueError(f"config: limits.{key} is not a limit "
+                             f"({', '.join(ranges)}, require_fence)")
         value = _number(given, key, *ranges[key])
         setattr(lim, key, int(value) if key.endswith("_pct") else value)
     if lim.rtl_battery_pct >= lim.min_battery_pct:
@@ -185,6 +198,12 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
         raise ValueError(f"config: limits.max_range_m of {lim.max_range_m:g} m needs "
                          f"enroute_timeout_s of at least {needed:.0f} (the leg out at "
                          f"{SLOW_CRUISE_MPS:g} m/s); every dispatch that far would turn back")
+
+    shortest = needed + lim.on_scene_max_s
+    if lim.max_mission_s < shortest:
+        raise ValueError(f"config: limits.max_mission_s must be at least {shortest:.0f} (the leg "
+                         f"out to max_range_m plus on_scene_max_s); a dispatch that far would "
+                         f"be called home before its time on scene is up")
 
     if raw.get("payload"):
         raise ValueError("config: 'payload' is not supported: this app switches no output")
@@ -286,7 +305,8 @@ class DroneDispatch(ContractApp):
             self._write_log(summary)
 
     def _request_streams(self, link: Any) -> None:
-        """Ask for position, GPS and battery at 2 Hz (telemetry rates; moves nothing)."""
+        """Ask for position, GPS and battery at 2 Hz, and read the vehicle's
+        failsafe settings (telemetry and reads; moves and changes nothing)."""
         from pymavlink import mavutil
 
         sysid = self.tel.system_id
@@ -297,6 +317,8 @@ class DroneDispatch(ContractApp):
                 link.mav.command_long_send(sysid, 1, mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL,
                                            0, msg_id, 500_000, 0, 0, 0, 0, 0)
             link.mav.request_data_stream_send(sysid, 1, mavutil.mavlink.MAV_DATA_STREAM_ALL, 2, 1)
+            for name in FAILSAFE_PARAMS:
+                link.mav.param_request_read_send(sysid, self.tel.component_id, name.encode(), -1)
         except Exception as exc:  # noqa: BLE001 — a link that cannot send: the mission will say so
             logger.debug("telemetry request failed: %s", exc)
 
@@ -408,6 +430,22 @@ class DroneDispatch(ContractApp):
             return f"no contact with {self.cfg.vehicle.name}"
         return None
 
+    def _failsafes(self) -> dict[str, Any]:
+        """The vehicle's own failsafes as it reports them; None = not reported."""
+        p = self.tel.params
+
+        def on(name: str) -> bool | None:
+            return None if name not in p else bool(p[name])
+
+        height = p["RTL_ALT_M"] if "RTL_ALT_M" in p else p["RTL_ALT"] / 100.0 if "RTL_ALT" in p else None
+        return {"geofence_on": on("FENCE_ENABLE"),
+                "geofence_radius_m": p.get("FENCE_RADIUS"),
+                "geofence_height_m": p.get("FENCE_ALT_MAX"),
+                "low_battery_action_set": on("BATT_FS_LOW_ACT"),
+                "link_loss_action_set": on("FS_GCS_ENABLE"),
+                "return_height_m": height,
+                "geofence_required": self.cfg.limits.require_fence}
+
     def state_snapshot(self) -> dict[str, Any]:
         """``GET /state``: the drone, the dispatch in progress, the last ones."""
         now = self._clock()
@@ -420,7 +458,8 @@ class DroneDispatch(ContractApp):
                     "contact": t.fresh(now, self.cfg.limits.link_timeout_s),
                     "armed": t.armed, "mode": t.mode, "lat": t.lat, "lon": t.lon,
                     "height_m": t.rel_alt_m, "battery_pct": t.battery_pct,
-                    "gps_fix": t.fix >= 3, "says": list(t.texts)[-3:]},
+                    "gps_fix": t.fix >= 3, "says": list(t.texts)[-3:],
+                    "failsafes": self._failsafes()},
                 "dispatch": {
                     "phase": m.phase,
                     "to": m.target.name if m.target and m.phase != IDLE else None,

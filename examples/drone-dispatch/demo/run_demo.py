@@ -24,6 +24,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from drone_dispatch import DroneDispatch, load_config  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
+#: The simulator's second serial port: the "ground station" link on which
+#: the demo sets the vehicle up. The app's own link never writes a setting.
+OWNER_LINK = "tcp:127.0.0.1:5762"
+
+
+def fence_on(timeout: float = 60.0) -> bool:
+    """Turn the simulated vehicle's geofence on and make it 300 m wide (the
+    simulator's is 150 m, short of the second point), as its owner would
+    in a ground station before the first flight. True once the autopilot
+    confirms both."""
+    from pymavlink import mavutil
+
+    link = mavutil.mavlink_connection(OWNER_LINK, source_system=254)
+    try:
+        if link.wait_heartbeat(timeout=timeout) is None:
+            return False
+        wanted = {"FENCE_RADIUS": (300.0, mavutil.mavlink.MAV_PARAM_TYPE_REAL32),
+                  "FENCE_ENABLE": (1.0, mavutil.mavlink.MAV_PARAM_TYPE_INT8)}
+        t0 = time.monotonic()
+        while wanted and time.monotonic() - t0 < timeout:
+            for name, (value, kind) in wanted.items():
+                link.mav.param_set_send(link.target_system, link.target_component, name.encode(),
+                                        value, kind)
+            t1 = time.monotonic()
+            while wanted and time.monotonic() - t1 < 3:
+                msg = link.recv_match(type="PARAM_VALUE", blocking=True, timeout=1)
+                name = msg.param_id.rstrip("\x00") if msg is not None else ""
+                if name in wanted and msg.param_value == wanted[name][0]:
+                    del wanted[name]
+        return not wanted
+    finally:
+        link.close()
 
 
 def wait(what: str, ok, timeout: float, every: float = 1.0) -> bool:
@@ -61,6 +93,24 @@ def main() -> int:
         v = state()["vehicle"]
         print(f"     {v['name']}: mode {v['mode']}, battery {v['battery_pct']} %, "
               f"at {v['lat']:.5f}, {v['lon']:.5f}")
+        if not wait("failsafe settings read", lambda: state()["vehicle"]["failsafes"]["geofence_on"]
+                    is not None, 60):
+            return 1
+        fs = state()["vehicle"]["failsafes"]
+        if not fs["geofence_on"] or fs["geofence_radius_m"] != 300:
+            if not fs["geofence_on"]:
+                out = app.on_action("dispatch", {"camera": args.camera, "_actor": "guard (demo)"})
+                print(f"     with the geofence off: {out['error']}")
+            print("     The owner turns the geofence on, 300 m wide (a ground station's job, "
+                  "not the app's)")
+            if not fence_on():
+                print("     could not turn the geofence on")
+                return 1
+            if not wait("the app sees the geofence on, 300 m wide",
+                        lambda: state()["vehicle"]["failsafes"]["geofence_on"]
+                        and state()["vehicle"]["failsafes"]["geofence_radius_m"] == 300, 60):
+                return 1
+        print(f"     failsafes: {state()['vehicle']['failsafes']}")
 
         print(f"2. The guard says yes: dispatch to camera {args.camera}")
         # A simulator just started refuses to arm until its position

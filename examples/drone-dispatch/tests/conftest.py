@@ -18,13 +18,15 @@ HOME = (12.9716, 77.5946)
 POOL = Point(camera="cam3", name="Pool", lat=12.9725, lon=77.5946)        # ~100 m north
 GATE = Point(camera="cam4", name="Front Gate", lat=12.9716, lon=77.5960)  # ~150 m east
 FAR = Point(camera="cam9", name="Far Field", lat=13.0716, lon=77.5946)    # ~11 km
+YARD = Point(camera="cam5", name="Yard", lat=12.9716, lon=77.5960, alt_m=15)   # lower than the cruise height
+MAST = Point(camera="cam6", name="Mast", lat=12.9725, lon=77.5946, alt_m=60)   # higher than it
 
 GUIDED, RTL, LOITER, STABILIZE = 4, 6, 5, 0      # ArduCopter mode numbers
 
 
 class Vehicle:
-    def __init__(self, sysid=1, mav_type=m.MAV_TYPE_QUADROTOR):
-        self.mav = m.MAVLink(None, srcSystem=sysid, srcComponent=1)
+    def __init__(self, sysid=1, mav_type=m.MAV_TYPE_QUADROTOR, component=1):
+        self.mav = m.MAVLink(None, srcSystem=sysid, srcComponent=component)
         self.mav_type = mav_type
 
     def _decode(self, msg):
@@ -47,6 +49,10 @@ class Vehicle:
     def battery(self, pct=90):
         return self._decode(self.mav.sys_status_encode(0, 0, 0, 500, 12000, 1500, pct, 0, 0, 0,
                                                        0, 0, 0))
+
+    def param(self, name, value):
+        return self._decode(self.mav.param_value_encode(name.encode(), float(value),
+                                                        m.MAV_PARAM_TYPE_REAL32, 1000, 0))
 
     def text(self, words):
         return self._decode(self.mav.statustext_encode(m.MAV_SEVERITY_WARNING, words.encode()))
@@ -75,10 +81,14 @@ def vehicle():
     return Vehicle()
 
 
-def ready(vehicle, now=0.0, *, armed=False, mode=STABILIZE, at=HOME, rel=0.0, pct=90, fix=3):
-    """Telemetry of a drone that has reported everything, as of ``now``."""
+def ready(vehicle, now=0.0, *, armed=False, mode=STABILIZE, at=HOME, rel=0.0, pct=90, fix=3,
+          fence=1):
+    """Telemetry of a drone that has reported everything, as of ``now``.
+    ``fence`` is its FENCE_ENABLE; None = it never answered."""
     tel = Telemetry()
     feed(tel, vehicle, now, armed=armed, mode=mode, at=at, rel=rel, pct=pct, fix=fix)
+    if fence is not None:
+        tel.update(vehicle.param("FENCE_ENABLE", fence), now)
     return tel
 
 

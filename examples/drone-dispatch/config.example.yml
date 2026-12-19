@@ -11,13 +11,15 @@ vehicle:
 
 # Where the drone is sent when that camera raises the alert. Survey
 # each point once (a phone's GPS over the spot is enough to start).
-# alt_m is the height to hold there, above home; default: cruise_alt_m.
+# alt_m is the height to hold over the point, above home; default:
+# cruise_alt_m. The way there is flown at cruise_alt_m, or at alt_m when
+# that is higher; the drone comes down to a lower alt_m only over the point.
 points:
   - { camera: 3, name: Pool,       lat: 12.9725, lon: 77.5946 }
   - { camera: 4, name: Front Gate, lat: 12.9716, lon: 77.5960, alt_m: 15 }
 
 limits:
-  cruise_alt_m: 30        # height above home on the way
+  cruise_alt_m: 30        # height above home on the way; clear of everything on the site
   max_range_m: 1000       # a point further from home is refused
   min_battery_pct: 50     # no dispatch starts below this
   rtl_battery_pct: 30     # the drone is sent home at this
@@ -25,6 +27,10 @@ limits:
   on_scene_max_s: 300     # then home, unless recalled sooner
   enroute_timeout_s: 300  # not at the point after this long on the way: home.
                           # Must cover max_range_m at 5 m/s (1000 m: 200 s)
+  max_mission_s: 1200     # home this long after take-off, however many points
+                          # it was sent on to. Keep it inside the battery's time
+  # require_fence: true   # no dispatch while the autopilot's geofence
+  #                       # (FENCE_ENABLE) is off or not reported
 
 # dry_run: true           # decide and log every command, send none
 

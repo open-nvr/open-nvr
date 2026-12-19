@@ -44,6 +44,7 @@ def rig(vehicle, tmp_path):
     cfg = parse_config({**CONFIG, "log_path": str(tmp_path / "dispatch.jsonl")})
     app = DroneDispatch(cfg, alerts=alerts, link=link, clock=clock)
     feed(app.tel, vehicle, 0.0, armed=False, mode=0)
+    app.tel.update(vehicle.param("FENCE_ENABLE", 1), 0.0)
     return app, link, clock, alerts, vehicle, tmp_path
 
 
@@ -120,7 +121,8 @@ def test_a_second_dispatch_announces_only_its_own_events(rig):
 
 def test_what_went_wrong_is_a_loud_alert_and_the_rest_are_quiet(rig):
     app, link, clock, alerts, vehicle, _ = rig
-    assert parse_config({**CONFIG, "limits": {"max_range_m": 5000, "enroute_timeout_s": 1000}}).limits.max_range_m == 5000
+    assert parse_config({**CONFIG, "limits": {"max_range_m": 5000, "enroute_timeout_s": 1000,
+                                               "max_mission_s": 1800}}).limits.max_range_m == 5000
     app.on_action("dispatch", {"camera": "3", "_actor": "asha"})
     for now, kw in ((1.0, dict(armed=True, mode=GUIDED, rel=30)), (2.0, dict(armed=True, mode=GUIDED, at=POOL.at, rel=30))):
         clock.t = now
@@ -162,6 +164,7 @@ def test_dry_run_decides_everything_and_sends_nothing(vehicle):
     clock, link = Clock(), Link()
     app = DroneDispatch(parse_config({**CONFIG, "dry_run": True}), link=link, clock=clock)
     feed(app.tel, vehicle, 0.0, armed=False, mode=0)
+    app.tel.update(vehicle.param("FENCE_ENABLE", 1), 0.0)
     assert app.on_action("dispatch", {"camera": "3"})["ok"] is True
     app.tick(link)
     assert link.sent == [] and app.sent == ["SetMode(name='GUIDED')"]
@@ -180,6 +183,8 @@ def test_dry_run_decides_everything_and_sends_nothing(vehicle):
     ({"payload": {"type": "servo", "channel": 9}}, "switches no output"),
     ({"limits": {"enroute_timeout_s": 5}}, "enroute_timeout_s is between"),
     ({"limits": {"max_range_m": 5000}}, "needs enroute_timeout_s of at least 1000"),
+    ({"limits": {"max_mission_s": 400}}, "max_mission_s must be at least 500"),
+    ({"limits": {"require_fence": "no"}}, "require_fence is true or false"),
 ])
 def test_a_config_that_cannot_fly_is_refused(change, words):
     with pytest.raises(ValueError, match=words):
@@ -190,3 +195,45 @@ def test_limits_and_point_heights_are_read():
     cfg = parse_config({**CONFIG, "limits": {"cruise_alt_m": 20, "rtl_battery_pct": 25}})
     assert cfg.limits.cruise_alt_m == 20.0 and cfg.limits.rtl_battery_pct == 25
     assert [(p.camera, p.alt_m) for p in cfg.points] == [("cam3", None), ("cam4", 15.0)]
+    assert cfg.limits.max_mission_s == 1200.0 and cfg.limits.require_fence is True
+    cfg = parse_config({**CONFIG, "limits": {"max_mission_s": 900, "require_fence": False}})
+    assert cfg.limits.max_mission_s == 900.0 and cfg.limits.require_fence is False
+
+
+def test_the_vehicles_own_failsafes_are_read_shown_and_the_fence_is_required(vehicle):
+    clock, link = Clock(), Link()
+    app = DroneDispatch(parse_config(CONFIG), link=link, clock=clock)
+    feed(app.tel, vehicle, 0.0, armed=False, mode=0)
+
+    # Asked for by name, as reads: nothing on the vehicle is changed.
+    app._request_streams(link)
+    asked = [x.param_id.rstrip("\x00") for x in link.sent if x.get_type() == "PARAM_REQUEST_READ"]
+    assert asked == ["FENCE_ENABLE", "FENCE_TYPE", "FENCE_RADIUS", "FENCE_ALT_MAX", "FENCE_MARGIN",
+                     "BATT_FS_LOW_ACT", "FS_GCS_ENABLE", "RTL_ALT", "RTL_ALT_M"]
+    assert not [x for x in link.sent if x.get_type() == "PARAM_SET"]
+
+    # Not reported yet: said so, and no dispatch.
+    assert app.state_snapshot()["vehicle"]["failsafes"] == {
+        "geofence_on": None, "geofence_radius_m": None, "geofence_height_m": None,
+        "low_battery_action_set": None, "link_loss_action_set": None,
+        "return_height_m": None, "geofence_required": True}
+    assert "not reported whether its geofence" in app.on_action("dispatch", {"camera": "3"})["error"]
+
+    for name, value in (("FENCE_ENABLE", 0), ("BATT_FS_LOW_ACT", 2), ("FS_GCS_ENABLE", 0),
+                        ("RTL_ALT", 1500), ("FENCE_RADIUS", 300), ("FENCE_ALT_MAX", 100)):
+        app.tel.update(vehicle.param(name, value), 0.0)
+    assert app.state_snapshot()["vehicle"]["failsafes"] == {
+        "geofence_on": False, "geofence_radius_m": 300.0, "geofence_height_m": 100.0,
+        "low_battery_action_set": True, "link_loss_action_set": False,
+        "return_height_m": 15.0, "geofence_required": True}
+    out = app.on_action("dispatch", {"camera": "3"})
+    assert out["ok"] is False and "geofence is off (FENCE_ENABLE is 0)" in out["error"]
+
+    app.tel.update(vehicle.param("FENCE_ENABLE", 1), 0.0)
+    assert app.on_action("dispatch", {"camera": "3"})["ok"] is True
+
+    # A site that flies without a fence says so in its config, on purpose.
+    open_site = DroneDispatch(parse_config({**CONFIG, "limits": {"require_fence": False}}),
+                              link=Link(), clock=clock)
+    feed(open_site.tel, vehicle, 0.0, armed=False, mode=0)
+    assert open_site.on_action("dispatch", {"camera": "3"})["ok"] is True

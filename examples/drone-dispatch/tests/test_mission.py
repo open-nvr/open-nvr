@@ -25,7 +25,19 @@ from dispatch.mission import (
     Takeoff,
 )
 from dispatch.telemetry import Telemetry
-from tests.conftest import FAR, GATE, GUIDED, HOME, LOITER, POOL, RTL, feed, ready
+from tests.conftest import (
+    FAR,
+    GATE,
+    GUIDED,
+    HOME,
+    LOITER,
+    MAST,
+    POOL,
+    RTL,
+    YARD,
+    feed,
+    ready,
+)
 
 
 def fly_to_scene(mission, tel, vehicle, t=0.0):
@@ -241,6 +253,7 @@ def test_refused_for_px4_no_battery_reading_a_stale_position_or_an_unnamed_vehic
         Mission().dispatch(tel, POOL, "asha", 0.0)
     named = Telemetry(system_id=1)                           # the config said which: two on the link is fine
     feed(named, vehicle, 0.0, armed=False, mode=0)
+    named.update(vehicle.param("FENCE_ENABLE", 1), 0.0)
     named.update(other.heartbeat(), 0.0)
     assert Mission().dispatch(named, POOL, "asha", 0.0) == "dispatched"
 
@@ -335,3 +348,113 @@ def test_hold_stops_it_where_it_is_until_its_time_is_up(vehicle):
     feed(tel, vehicle, 81.0, armed=True, mode=GUIDED, at=halfway, rel=30)
     assert mission.step(tel, 81.0) == [SetMode("RTL")]
     assert Mission().hold(tel, "asha", 0.0) is False
+
+
+def airborne(mission, tel, vehicle, point, t=0.0):
+    """Dispatch to ``point`` and climb to the cruise height; returns the time."""
+    mission.dispatch(tel, point, "asha", t)
+    feed(tel, vehicle, t + 1, armed=True, mode=GUIDED)
+    mission.step(tel, t + 1)
+    feed(tel, vehicle, t + 10, armed=True, mode=GUIDED, rel=30)
+    return t + 10
+
+
+def test_the_leg_is_flown_at_the_cruise_height_and_the_points_height_is_taken_over_the_point(vehicle):
+    # A point lower than the cruise height: across at 30 m, down to 15 m only over it.
+    mission, tel = Mission(), ready(vehicle)
+    t = airborne(mission, tel, vehicle, YARD)
+    assert mission.step(tel, t) == [Goto(YARD.lat, YARD.lon, 30.0)]
+    halfway = (HOME[0], (HOME[1] + YARD.lon) / 2)
+    feed(tel, vehicle, t + 15, armed=True, mode=GUIDED, at=halfway, rel=30)
+    assert mission.step(tel, t + 15) == [Goto(YARD.lat, YARD.lon, 30.0)]
+    feed(tel, vehicle, t + 30, armed=True, mode=GUIDED, at=YARD.at, rel=30)
+    assert mission.step(tel, t + 30) == [Goto(YARD.lat, YARD.lon, 15.0)]
+    assert mission.phase == ON_SCENE
+
+    # A point higher than it: the leg is flown at the point's height.
+    mission, tel = Mission(), ready(vehicle)
+    t = airborne(mission, tel, vehicle, MAST)
+    assert mission.step(tel, t) == [Goto(MAST.lat, MAST.lon, 60.0)]
+    feed(tel, vehicle, t + 30, armed=True, mode=GUIDED, at=MAST.at, rel=60)
+    assert mission.step(tel, t + 30) == [] and mission.phase == ON_SCENE
+
+
+def test_a_drone_sent_on_from_a_low_point_climbs_where_it_is_before_it_leaves(vehicle):
+    mission, tel = Mission(), ready(vehicle)
+    t = airborne(mission, tel, vehicle, YARD)
+    mission.step(tel, t)
+    feed(tel, vehicle, t + 30, armed=True, mode=GUIDED, at=YARD.at, rel=30)
+    mission.step(tel, t + 30)
+    feed(tel, vehicle, t + 40, armed=True, mode=GUIDED, at=YARD.at, rel=15)     # down over the yard
+    assert mission.dispatch(tel, POOL, "ravi", t + 40) == "retargeted"
+    assert mission.step(tel, t + 40) == [Goto(YARD.lat, YARD.lon, 30.0)]         # up first, in place
+    feed(tel, vehicle, t + 44, armed=True, mode=GUIDED, at=YARD.at, rel=22)
+    assert mission.step(tel, t + 44) == [Goto(YARD.lat, YARD.lon, 30.0)]
+    feed(tel, vehicle, t + 46, armed=True, mode=GUIDED, at=YARD.at, rel=29)
+    assert mission.step(tel, t + 46) == [Goto(POOL.lat, POOL.lon, 30.0)]         # then across, at once
+
+
+def test_a_series_of_retargets_cannot_keep_the_drone_out_past_its_time(vehicle):
+    limits = Limits(on_scene_max_s=300, max_mission_s=600)
+    mission, tel = Mission(limits=limits), ready(vehicle)
+    t = fly_to_scene(mission, tel, vehicle)                  # armed at t = 1
+    for i, point in enumerate((GATE, POOL, GATE), start=1):  # each retarget restarts the time on scene
+        now = t + 150 * i
+        feed(tel, vehicle, now, armed=True, mode=GUIDED, at=mission.target.at, rel=30)
+        assert mission.dispatch(tel, point, "ravi", now) == "retargeted"
+        feed(tel, vehicle, now + 20, armed=True, mode=GUIDED, at=point.at, rel=30)
+        mission.step(tel, now + 20)
+        assert mission.phase == ON_SCENE
+    feed(tel, vehicle, 600.0, armed=True, mode=GUIDED, at=GATE.at, rel=30)
+    assert mission.step(tel, 600.0) == []                    # 599 s after it armed
+    feed(tel, vehicle, 601.5, armed=True, mode=GUIDED, at=GATE.at, rel=30)
+    assert mission.step(tel, 601.5) == [SetMode("RTL")]
+    assert mission.phase == RETURNING and mission.reason == "its time out is up"
+    assert not mission.bad                                   # a planned end, like the time on scene
+
+
+def test_only_the_autopilots_word_is_the_vehicles_state(vehicle):
+    mission, tel = Mission(), ready(vehicle)
+    t = fly_to_scene(mission, tel, vehicle)
+    # A companion computer on the same vehicle: its own heartbeat (never
+    # armed, its own "mode") and a status with no battery in it.
+    companion = type(vehicle)(component=m.MAV_COMP_ID_ONBOARD_COMPUTER)
+    tel.update(companion.heartbeat(armed=False, mode=LOITER), t + 1)
+    tel.update(companion.battery(pct=-1), t + 1)
+    tel.update(companion.position(at=FAR.at, rel=0), t + 1)
+    assert tel.armed and tel.mode == "GUIDED" and tel.battery_pct == 90
+    assert tel.at == pytest.approx(POOL.at) and tel.component_id == 1
+    feed(tel, vehicle, t + 2, armed=True, mode=GUIDED, at=POOL.at, rel=30)
+    assert mission.step(tel, t + 2) == [] and mission.phase == ON_SCENE and not mission.bad
+
+    # Heard before the autopilot, a companion does not keep the vehicle's voice.
+    tel = Telemetry()
+    tel.update(companion.heartbeat(armed=False, mode=LOITER), 0.0)
+    tel.update(vehicle.heartbeat(armed=True, mode=GUIDED), 0.0)
+    tel.update(companion.heartbeat(armed=False, mode=LOITER), 0.1)
+    assert tel.component_id == 1 and tel.armed and tel.mode == "GUIDED"
+
+
+def test_no_dispatch_while_the_vehicles_own_geofence_is_off_or_unknown(vehicle):
+    with pytest.raises(Refused, match="not reported whether its geofence is on"):
+        Mission().dispatch(ready(vehicle, fence=None), POOL, "asha", 0.0)
+    with pytest.raises(Refused, match="geofence is off"):
+        Mission().dispatch(ready(vehicle, fence=0), POOL, "asha", 0.0)
+    no_fence = Mission(limits=Limits(require_fence=False))
+    assert no_fence.dispatch(ready(vehicle, fence=0), POOL, "asha", 0.0) == "dispatched"
+
+
+def test_a_point_outside_the_vehicles_own_geofence_is_refused_with_the_reason(vehicle):
+    # ArduPilot ignores a goal outside its fence without a word: the drone
+    # would take off and then stay where it is.
+    tel = ready(vehicle)
+    for name, value in (("FENCE_TYPE", 7), ("FENCE_RADIUS", 150), ("FENCE_ALT_MAX", 50),
+                        ("FENCE_MARGIN", 2)):
+        tel.update(vehicle.param(name, value), 0.0)
+    assert Mission().dispatch(tel, POOL, "asha", 0.0) == "dispatched"            # 100 m out, 30 m up
+    with pytest.raises(Refused, match=r"152 m from home, outside the drone's own geofence \(radius 150 m\)"):
+        Mission().dispatch(tel, GATE, "asha", 0.0)
+    with pytest.raises(Refused, match=r"flown at 60 m, above the drone's own geofence \(height 50 m\)"):
+        Mission().dispatch(tel, MAST, "asha", 0.0)
+    tel.update(vehicle.param("FENCE_TYPE", 4), 0.0)                              # a polygon only: not judged here
+    assert Mission().dispatch(tel, GATE, "asha", 0.0) == "dispatched"
