@@ -46,7 +46,8 @@ except ImportError:  # pragma: no cover - Windows
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from jose import jwt
+from jose import jwk, jwt
+from jose.backends.base import Key
 
 from core.logging_config import main_logger
 
@@ -100,6 +101,12 @@ class MediaMtxJwtService:
     _private_key: rsa.RSAPrivateKey | None = None
     _public_key: rsa.RSAPublicKey | None = None
     _kid: str | None = None  # Key ID for JWKS
+    # The private key it was built from, and that key as python-jose signs
+    # with it. Handing jose the PEM instead makes it parse and check the RSA
+    # key again for every token: ~100 ms of CPU each, on the event loop,
+    # which held a 64-tile tour page to ~7 tokens a second. One tuple, read
+    # and written whole, so a signer is never paired with another key.
+    _signer: tuple[rsa.RSAPrivateKey, Key] | None = None
 
     # Key creation is serialised: the first start used to race itself.
     # MediaMTX fetches the JWKS while the first stream token is being
@@ -268,6 +275,30 @@ class MediaMtxJwtService:
             main_logger.info(f"[MediaMTX JWT] Keys loaded, kid={cls._kid}")
 
     @classmethod
+    def _sign(cls, payload: dict[str, Any]) -> str:
+        """Sign ``payload`` with the private key (call _load_keys first).
+
+        The key is turned into python-jose's form once and reused; it is
+        rebuilt only when the private key itself is replaced.
+        """
+        private_key = cls._private_key
+        if private_key is None:
+            raise RuntimeError("[MediaMTX JWT] keys are not loaded")
+        signer = cls._signer
+        if signer is None or signer[0] is not private_key:
+            private_pem = private_key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            ).decode("utf-8")
+            signer = (private_key, jwk.construct(private_pem, cls.ALGORITHM))
+            cls._signer = signer
+        signing_key = signer[1]
+        return jwt.encode(
+            payload, signing_key, algorithm=cls.ALGORITHM, headers={"kid": cls._kid}
+        )
+
+    @classmethod
     def get_jwks(cls) -> dict[str, Any]:
         """
         Get JWKS (JSON Web Key Set) containing public key.
@@ -365,17 +396,7 @@ class MediaMtxJwtService:
             "camera_id": camera_id,
         }
 
-        # Get private key in PEM format for jose
-        private_pem = cls._private_key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        ).decode("utf-8")
-
-        # Sign token
-        token = jwt.encode(
-            payload, private_pem, algorithm=cls.ALGORITHM, headers={"kid": cls._kid}
-        )
+        token = cls._sign(payload)
 
         main_logger.info(
             f"[MediaMTX JWT] Token created: user={username}, camera={camera_id}, "
@@ -425,15 +446,7 @@ class MediaMtxJwtService:
             "type": "camera_publish",
         }
 
-        private_pem = cls._private_key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        ).decode("utf-8")
-
-        token = jwt.encode(
-            payload, private_pem, algorithm=cls.ALGORITHM, headers={"kid": cls._kid}
-        )
+        token = cls._sign(payload)
 
         main_logger.info(
             f"[MediaMTX JWT] Publish token created: camera={camera_id}, path={camera_path}"
@@ -501,14 +514,6 @@ class MediaMtxJwtService:
             "type": "admin",
         }
 
-        private_pem = cls._private_key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        ).decode("utf-8")
-
-        token = jwt.encode(
-            payload, private_pem, algorithm=cls.ALGORITHM, headers={"kid": cls._kid}
-        )
+        token = cls._sign(payload)
 
         return token

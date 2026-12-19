@@ -167,6 +167,31 @@ def _parse_mediamtx_duration_ns(value: Any) -> int:
     return int(parsed_ns)
 
 
+def _path_conf_matches(current: Any, payload: dict[str, Any]) -> bool:
+    """Whether MediaMTX's running path config already holds every value in
+    ``payload``, so writing it would change nothing.
+
+    Compared by value, not by spelling: MediaMTX hands durations back in Go's
+    form ("60s" comes back as "1m0s"), and comparing the strings made every
+    path look changed, so every core start rewrote every path, a full config
+    reload each (#1367).
+    """
+    if not isinstance(current, dict):
+        return False
+    for key, wanted in payload.items():
+        have = current.get(key)
+        if have == wanted:
+            continue
+        if key in _DURATION_FIELDS:
+            try:
+                if _parse_mediamtx_duration_ns(have) == _parse_mediamtx_duration_ns(wanted):
+                    continue
+            except ValueError:
+                pass
+        return False
+    return True
+
+
 def _validate_pathdefaults_durations(payload: dict[str, Any]) -> None:
     """Validate submitted duration fields using MediaMTX v1.15.4 semantics."""
     for field in _DURATION_FIELDS:
@@ -1472,9 +1497,7 @@ class MediaMtxAdminService:
                     )
                     if cur.is_success:
                         current = cur.json()
-                        if isinstance(current, dict) and all(
-                            current.get(k) == v for k, v in payload.items()
-                        ):
+                        if _path_conf_matches(current, payload):
                             mediamtx_logger.log_action(
                                 "mediamtx.replace_path_skipped_unchanged",
                                 camera_id=camera_id,
@@ -1652,6 +1675,26 @@ class MediaMtxAdminService:
             # Sub already provisioned by an earlier add — refresh it in place
             # so a changed substream URL/transport actually takes effect.
             if not resp.is_success and "already exists" in resp.text:
+                # Unchanged: leave it. A replace is a full config reload, and
+                # every core start reaches here for every camera (#1367).
+                # Best-effort, like the main path's check: if the read fails,
+                # the replace below is still correct.
+                try:
+                    cur = await client.get(
+                        MediaMtxAdminService._base() + f"/config/paths/get/{sub}",
+                        headers=MediaMtxAdminService._headers(),
+                    )
+                    unchanged = cur.is_success and _path_conf_matches(cur.json(), payload)
+                except Exception:
+                    unchanged = False
+                if unchanged:
+                    mediamtx_logger.log_action(
+                        "mediamtx.substream_unchanged",
+                        camera_id=camera_id,
+                        message=f"Substream path config unchanged; replace skipped: {sub}",
+                        extra_data={"path": sub},
+                    )
+                    return
                 resp = await client.post(
                     MediaMtxAdminService._base() + f"/config/paths/replace/{sub}",
                     json=payload,
