@@ -345,7 +345,9 @@ def test_info_offers_substream_and_widened_token_when_enabled(monkeypatch):
     result, captured = _call_info(monkeypatch, enabled=True)
     urls = result["urls"]
     assert urls["webrtc"].endswith("/cam-1/whep")           # main unchanged
-    assert urls["webrtc_sub"].endswith("/cam-1-sub/whep")   # agent's low-res
+    assert urls["webrtc_sub"].endswith("/cam-1-sub/whep")   # agent’s low-res
+    assert urls["hls"].endswith("/cam-1/index.m3u8")
+    assert urls["hls_sub"].endswith("/cam-1-sub/index.m3u8")  # HLS fallback of a sub tile
     # token scope is a regex covering BOTH the main path and its -sub sibling
     import re
     assert captured["camera_path"] == f"~^{re.escape('cam-1')}(-sub)?$"
@@ -354,6 +356,7 @@ def test_info_offers_substream_and_widened_token_when_enabled(monkeypatch):
 def test_info_omits_substream_when_disabled(monkeypatch):
     result, captured = _call_info(monkeypatch, enabled=False)
     assert "webrtc_sub" not in result["urls"]
+    assert "hls_sub" not in result["urls"]
     assert captured["camera_path"] == "cam-1"               # exact-match, main only
 
 
