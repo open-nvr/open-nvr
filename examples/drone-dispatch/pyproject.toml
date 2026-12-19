@@ -1,0 +1,37 @@
+[project]
+name = "opennvr-example-drone-dispatch"
+version = "0.1.0"
+description = "OpenNVR Drone Dispatch — after a guard says yes, sends a drone to the place an alert came from, holds it there and brings it home. Simulator demo."
+requires-python = ">=3.11"
+license = { text = "AGPL-3.0" }
+
+dependencies = [
+    "PyYAML>=6.0,<7.0",
+    # MAVLink 1 and 2 over UDP, TCP and serial. The app commands ArduPilot only.
+    "pymavlink>=2.4.41",
+    "opennvr-app-sdk",
+]
+
+[tool.uv.sources]
+opennvr-app-sdk = { path = "../../sdk/opennvr-app-sdk", editable = true }
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23",
+]
+
+[project.scripts]
+drone-dispatch = "drone_dispatch:main"
+
+[tool.opennvr]
+min_core_version = "0.1.13"
+rollback = "safe"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["sitl: needs the ArduPilot simulator (demo/compose.yml); not run by default"]
+addopts = "-m 'not sitl'"

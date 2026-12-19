@@ -1,0 +1,18 @@
+# Drone Dispatch against the simulator (demo/compose.yml).
+vehicle:
+  name: patrol-1
+  connection: tcp:127.0.0.1:5760     # the simulator starts when this port is connected; 5762 is for the MAVLink bridge
+
+# One surveyed point per fixed camera: where the drone goes when that
+# camera raises the alert. These are around the simulator's home.
+points:
+  - { camera: 3, name: Pool,       lat: 12.9725, lon: 77.5946 }            # ~100 m north
+  - { camera: 4, name: Front Gate, lat: 12.9716, lon: 77.5960, alt_m: 15 } # ~150 m east, lower
+
+limits:
+  cruise_alt_m: 30
+  max_range_m: 500
+  on_scene_max_s: 120
+
+
+log_path: demo/out/dispatch.jsonl

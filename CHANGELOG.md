@@ -8,6 +8,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Drone Dispatch example** (`examples/drone-dispatch/`). After a person
+  says yes in a workflow, the app sends an ArduPilot multicopter to the
+  point surveyed for the camera an alert came from, holds it there and
+  brings it home; `recall` and `hold` need no yes. It sends the autopilot
+  goals only, switches no output, and stops sending when a pilot changes
+  the mode, on the way home too. It refuses a dispatch with no contact, no
+  GPS fix, no battery reading or a low one, a point out of range, an
+  autopilot that is not ArduPilot, or the autopilot's own geofence off or
+  too small for the point, and comes home when the point is not reached in
+  time or `max_mission_s` after take-off. The way to a point is flown at
+  the cruise height; a lower point's height is taken only over the point.
+  Flown on ArduPilot's simulator only (two scripted flights, start
+  to landed); it has not flown a real drone and is not in the App Catalog.
+
 - **Aerial detection model for cameras that look down.** A camera's
   Detection model field now offers Aerial: a YOLO26n fine-tuned on drone
   footage (SeaDronesSee, CC0, and UAV-OBB, CC BY 4.0), for a drone's video
