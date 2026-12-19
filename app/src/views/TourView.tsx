@@ -54,7 +54,7 @@ const FADE_MS = 600
 /** The stream token lives 60 minutes; reuse the info a little under that. */
 const STREAM_STALE_MS = 45 * 60_000
 
-type StreamInfo = { urls?: { webrtc?: string; webrtc_sub?: string; hls?: string }; token?: string }
+type StreamInfo = { urls?: { webrtc?: string; webrtc_sub?: string; hls?: string; hls_sub?: string }; token?: string }
 
 const streamKey = (cameraId: number) => ['tour-stream', cameraId] as const
 const fetchStream = async (cameraId: number) => {
@@ -629,10 +629,9 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
     qc.invalidateQueries({ queryKey: streamKey(cameraId) })
   }, [qc, cameraId])
 
-  const hls = rebaseToCurrentOrigin(info.data?.urls?.hls)
   const canHear = useCameraAudio()
   const boxRef = useRef<HTMLDivElement>(null)
-  const { whep, onError } = useSubstream({
+  const { whep, usingSub, onError } = useSubstream({
     cameraId,
     main: rebaseToCurrentOrigin(info.data?.urls?.webrtc),
     sub: rebaseToCurrentOrigin(info.data?.urls?.webrtc_sub),
@@ -641,6 +640,8 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
     cameraOnline: cam?.live_online,
     boxRef,
   })
+  // HLS, when WebRTC does not connect, plays the same stream (issue #1373).
+  const hls = rebaseToCurrentOrigin((usingSub && info.data?.urls?.hls_sub) || info.data?.urls?.hls)
 
   // The camera's last frame (lib/lastFrame) is drawn by the player itself
   // until its video plays.

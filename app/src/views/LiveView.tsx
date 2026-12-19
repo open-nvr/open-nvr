@@ -740,7 +740,7 @@ function Tile({
     queryKey: ['live-stream', camera?.id ?? null, streamVersion],
     enabled: !!camera,
     queryFn: async () => (await apiService.getTourStreamInfo(camera!.id)).data as {
-      urls?: { webrtc?: string; webrtc_sub?: string; hls?: string }; token?: string
+      urls?: { webrtc?: string; webrtc_sub?: string; hls?: string; hls_sub?: string }; token?: string
     },
     staleTime: 45 * 60_000,
     gcTime: 50 * 60_000,
@@ -782,7 +782,8 @@ function Tile({
   const urls = camera && info.data && !info.isError && wantSub != null
     ? {
         whep,
-        hls: rebaseToCurrentOrigin(info.data.urls?.hls),
+        // HLS, when WebRTC does not connect, plays the same stream (issue #1373).
+        hls: rebaseToCurrentOrigin((usingSub && info.data.urls?.hls_sub) || info.data.urls?.hls),
         token: info.data.token,
       }
     : null
