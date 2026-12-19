@@ -9,6 +9,7 @@
 # Usage:
 #   .\start.ps1              # smart start: install on first run, else start/reconfigure
 #   .\start.ps1 --main       # first install of main's newest commit, not the last release
+#   .\start.ps1 --ref REF    # first install of a branch, tag or commit (CI-built images)
 #   .\start.ps1 up           # start now using the existing .env (no prompt)
 #   .\start.ps1 build        # rebuild images and start
 #   .\start.ps1 install      # re-run the interactive installer (reconfigure)
@@ -1330,13 +1331,14 @@ function Stop-RunLog {
     $script:StartedRunLog = $false
 }
 
-# ── .\start.ps1 --main: a fresh install of main ──────────
-# The Windows side of start.sh's prepare_main_install (read its comment):
+# ── .\start.ps1 --main / --ref: a fresh install of a commit ─
+# The Windows side of start.sh's prepare_ref_install (read its comment):
 # a fresh clone installs the last release, because .env.example pins
-# CORE_TAG. --main checks the folder out at origin/main, makes sure CI
-# published that commit's images (sha-<7>), and hands the installer
-# OPENNVR_INSTALL_CORE_TAG, which it writes into the new .env. For test
-# sites: not a signed release, so the updater calls the site off-release.
+# CORE_TAG. --main checks the folder out at origin/main (--ref at a branch,
+# tag or commit), makes sure CI published that commit's images (sha-<7>),
+# and hands the installer OPENNVR_INSTALL_CORE_TAG, which it writes into the
+# new .env. For test sites: not a signed release, so the updater calls the
+# site off-release.
 $MainInstallImages = @('open-nvr/core', 'open-nvr/detect-pipeline')
 
 # Is $Repo:$Tag on GHCR? Asked anonymously over HTTPS, before Docker need
@@ -1361,77 +1363,138 @@ function Test-GhcrTag([string]$Repo, [string]$Tag) {
     }
 }
 
-function Initialize-MainInstall {
+function Initialize-RefInstall([string]$Ref, [string]$Flag) {
     if (Test-Path '.env') {
-        Write-Color "--main is for a first install; this folder is already set up (.env exists)." Red
-        Write-Color "  To move this site onto main (with a backup first): .\start.ps1 update --ref main --unsigned" Gray
+        Write-Color "$Flag is for a first install; this folder is already set up (.env exists)." Red
+        Write-Color "  To move this site onto $Ref (with a backup first): .\start.ps1 update --ref $Ref --unsigned" Gray
         exit 1
     }
     git rev-parse --git-dir *> $null
-    if ($LASTEXITCODE -ne 0) { Write-Color "--main needs this folder to be a git clone of OpenNVR." Red; exit 1 }
+    if ($LASTEXITCODE -ne 0) { Write-Color "$Flag needs this folder to be a git clone of OpenNVR." Red; exit 1 }
     $changed = git status --porcelain --untracked-files=no
     if ($changed) {
-        Write-Color "--main checks out main, but these files were changed here:" Red
+        Write-Color "$Flag checks out $Ref, but these files were changed here:" Red
         $changed | ForEach-Object { Write-Host "    $_" }
         Write-Color "  Save and undo them first (git stash, or git checkout -- <file>)." Gray
         exit 1
     }
 
-    Write-Color "  Installing main: finding its newest commit ..." Cyan
-    git fetch -q origin main
-    if ($LASTEXITCODE -ne 0) { Write-Color "Could not fetch main from origin. Check this machine's internet connection." Red; exit 1 }
-    $commit = (git rev-parse FETCH_HEAD).Trim()
+    # A branch on origin, else a tag on origin, else a commit id.
+    Write-Color "  Installing ${Ref}: finding its commit ..." Cyan
+    $kind = ''; $commit = ''
+    git fetch -q origin "+refs/heads/${Ref}:refs/remotes/origin/${Ref}" *> $null
+    if ($LASTEXITCODE -eq 0) {
+        $kind = 'branch'; $commit = (git rev-parse "refs/remotes/origin/${Ref}").Trim()
+    } else {
+        git fetch -q origin "refs/tags/${Ref}:refs/tags/${Ref}" *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $kind = 'tag'; $commit = (git rev-parse "refs/tags/${Ref}^{commit}").Trim()
+        } elseif ($Ref -cmatch '^[0-9a-f]{7,40}$') {
+            $kind = 'commit'
+            $commit = git rev-parse -q --verify "${Ref}^{commit}" 2>$null
+            if (-not $commit) {
+                git fetch -q origin *> $null
+                if ($Ref.Length -eq 40) { git fetch -q origin $Ref *> $null }
+                $commit = git rev-parse -q --verify "${Ref}^{commit}" 2>$null
+            }
+            if ($commit) { $commit = "$commit".Trim() }
+        }
+    }
+    if (-not $commit) {
+        Write-Color "origin has no branch or tag called $Ref, and no commit $Ref was found." Red
+        Write-Color "  Check the name (and this machine's internet connection)." Gray
+        exit 1
+    }
+    $short = $commit.Substring(0, 12)
     $tag = "sha-$($commit.Substring(0, 7))"
 
-    # The images first: nothing in the folder has changed yet.
+    # A commit from before installs could be pinned to a commit: its own
+    # installer would quietly install the release images instead.
+    $installer = (git show "${commit}:scripts/install.ps1" 2>$null) -join "`n"
+    if ($installer -notmatch 'OPENNVR_INSTALL_CORE_TAG') {
+        Write-Color "$Ref ($short) is older than installing a commit directly; its installer would install the release." Red
+        Write-Color "  Install the release or main first, then move it: .\start.ps1 update --ref $Ref --unsigned" Gray
+        exit 1
+    }
+
+    # The images: nothing in the folder has changed yet.
     foreach ($repo in $MainInstallImages) {
         switch (Test-GhcrTag $repo $tag) {
             'no' {
                 $age = (git log -1 --format=%cr $commit)
                 Write-Color "ghcr.io/${repo}:$tag is not published yet." Red
-                Write-Color "  main's newest commit ($($commit.Substring(0, 12)), $age) is still being built by CI." Gray
-                Write-Color "  Wait for its build to finish, then run .\start.ps1 --main again." Gray
+                Write-Color "  ${Ref}'s commit ($short, $age) has no images." Gray
+                Write-Color "  CI builds every push to open-nvr/open-nvr: if it is still building, wait and run .\start.ps1 $Flag again." Gray
+                Write-Color "  A branch from a fork never gets images." Gray
                 exit 1
             }
             'unknown' { Write-Color "  ! Could not ask GHCR whether ghcr.io/${repo}:$tag exists; going on (the download will tell)." Yellow }
         }
     }
 
+    $moved = $false
     if ((git rev-parse HEAD).Trim() -ne $commit) {
-        # A local main that origin's does not contain holds someone's work.
-        git show-ref -q --verify refs/heads/main
-        if ($LASTEXITCODE -eq 0) {
-            git merge-base --is-ancestor refs/heads/main $commit
-            if ($LASTEXITCODE -ne 0) {
-                Write-Color "The local branch main has commits origin's main does not; --main would drop them." Red
-                Write-Color "  Rename it first: git branch -m main my-main" Gray
-                exit 1
+        if ($kind -eq 'branch') {
+            # A local branch that origin's does not contain holds someone's work.
+            git show-ref -q --verify "refs/heads/${Ref}"
+            if ($LASTEXITCODE -eq 0) {
+                git merge-base --is-ancestor "refs/heads/${Ref}" $commit
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Color "The local branch $Ref has commits origin's $Ref does not; $Flag would drop them." Red
+                    Write-Color "  Rename it first: git branch -m $Ref my-$Ref" Gray
+                    exit 1
+                }
             }
+            git checkout -q -B $Ref $commit
+            if ($LASTEXITCODE -ne 0) { Write-Color "Could not check out $Ref ($short)." Red; exit 1 }
+            # So a later `git pull` knows where from.
+            git branch -q "--set-upstream-to=origin/${Ref}" $Ref *> $null
+        } else {
+            git checkout -q --detach $commit
+            if ($LASTEXITCODE -ne 0) { Write-Color "Could not check out $Ref ($short)." Red; exit 1 }
         }
-        git checkout -q -B main $commit
-        if ($LASTEXITCODE -ne 0) { Write-Color "Could not check out main ($($commit.Substring(0, 12)))." Red; exit 1 }
-        Write-Color "  ✓ Checked out main at $($commit.Substring(0, 12))." Green
-        # Go on with main's own start.ps1 (read from disk again), in this
-        # session so the run log carries on.
-        & $PSCommandPath --main
-        exit $LASTEXITCODE
+        Write-Color "  ✓ Checked out $Ref at $short." Green
+        $moved = $true
     }
 
-    Write-Color "  ✓ main at $($commit.Substring(0, 12)); its images are $tag." Green
+    Write-Color "  ✓ $Ref at $short; its images are $tag." Green
     $env:OPENNVR_INSTALL_CORE_TAG = $tag
+    if ($moved) {
+        # Go on with that commit's own start.ps1 (read from disk again), in
+        # this session so the run log carries on. Plain: it may be older than
+        # --ref, and the tag rides in the environment.
+        & $PSCommandPath
+        exit $LASTEXITCODE
+    }
 }
 
-# In a console `.\start.ps1 --main` binds --main to $Command; through
-# `powershell -File start.ps1 --main` it arrives in $Rest instead.
-$InstallMain = $false
-$mainArgs = $null
-if ($Command -eq '--main') { $mainArgs = @($Rest) }
-elseif ($Command -eq 'start' -and $Rest.Count -gt 0 -and $Rest[0] -eq '--main') { $mainArgs = @($Rest | Select-Object -Skip 1) }
-if ($null -ne $mainArgs) {
-    if ($mainArgs.Count -gt 0) { Write-Color "--main goes alone: .\start.ps1 --main" Red; exit 1 }
-    $InstallMain = $true
-    $Command = 'start'
-    $Rest = @()
+# `.\start.ps1 --main` / `.\start.ps1 --ref <branch|tag|sha>`. In a console
+# the flag binds to $Command; through `powershell -File start.ps1 --main` it
+# arrives in $Rest instead.
+$InstallRef = ''
+$InstallFlag = ''
+$flagArgs = $null
+if ($Command -like '--*') { $flagArgs = @($Command) + @($Rest) }
+elseif ($Command -eq 'start' -and $Rest.Count -gt 0 -and "$($Rest[0])" -like '--*') { $flagArgs = @($Rest) }
+if ($null -ne $flagArgs) {
+    $flag = "$($flagArgs[0])"
+    $more = @($flagArgs | Select-Object -Skip 1)
+    if ($flag -eq '--main') {
+        if ($more.Count -gt 0) { Write-Color "--main goes alone: .\start.ps1 --main" Red; exit 1 }
+        $InstallRef = 'main'; $InstallFlag = '--main'
+    } elseif ($flag -eq '--ref' -or $flag -like '--ref=*') {
+        if ($flag -eq '--ref') {
+            $name = if ($more.Count -gt 0) { "$($more[0])" } else { '' }
+            $more = @($more | Select-Object -Skip 1)
+        } else { $name = $flag.Substring(6) }
+        if ($name.StartsWith('origin/')) { $name = $name.Substring(7) }
+        # It is handed to git: nothing git could read as an option or a range.
+        if ($more.Count -gt 0 -or $name -cnotmatch '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' -or $name -like '*..*') {
+            Write-Color "--ref takes one branch, tag or commit: .\start.ps1 --ref <branch|tag|sha>" Red; exit 1
+        }
+        $InstallRef = $name; $InstallFlag = "--ref $name"
+    }
+    if ($InstallRef) { $Command = 'start'; $Rest = @() }
 }
 
 # ── Run command ────────────────────────────────────────────
@@ -1440,7 +1503,7 @@ try {
 switch ($Command) {
 
     "start" {
-        if ($InstallMain) { Initialize-MainInstall }
+        if ($InstallRef) { Initialize-RefInstall $InstallRef $InstallFlag }
         Invoke-Start
     }
 
