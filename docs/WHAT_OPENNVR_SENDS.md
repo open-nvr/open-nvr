@@ -25,6 +25,21 @@ their own browser at <https://opennvr.org/notify/>. That link is printed
 under "Community & help" at the end of every start. The full list of what
 the sign-up stores is on that page.
 
+The web app links to the same page: a one-line offer above the dashboard
+(shown to an administrator once a camera is added, until they sign up or
+say no), and a button on the Support page and in Configuration → OpenNVR
+Updates. It is a link, opened in your browser. It fills in your account's
+email address from the part of the URL after `#`, which a browser never
+sends to any server, and nothing is sent until you press the button on
+opennvr.org and confirm the mail that follows. The links carry
+`utm_source=opennvr-app` so the website's page counts can tell how many
+visits came from the app.
+
+The Support page also links to the contact form on opennvr.org, to talk to
+the team or ask for a pilot. The OpenNVR version and the number of cameras
+are added to that form only when you tick the box for them, and you see and
+can edit the whole message before you send it.
+
 ## Install count
 
 When it is on, the daily update check also sends this to

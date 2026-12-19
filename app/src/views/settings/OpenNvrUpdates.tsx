@@ -23,6 +23,7 @@ import { useSnackbar } from '../../components/Snackbar'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { Badge, Button, ErrorCard, Skeleton } from '../../components/ui'
 import { Field, Input, Select } from '../../components/ui/form'
+import { NoticesButton } from '../../components/Community'
 import type { UpdatePolicy, UpdateStatus } from '../../services/updateService'
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
@@ -595,6 +596,14 @@ export function OpenNvrUpdates() {
           </ul>
         </section>
       )}
+
+      {/* Release notices: a link to the sign-up on opennvr.org. The update
+          check itself never sends an address (docs/WHAT_OPENNVR_SENDS.md). */}
+      <section className="border border-[var(--border)] bg-[var(--panel-2)] p-3 space-y-2" data-testid="upd-notices">
+        <h3 className="text-sm font-semibold">{t('notices.title')}</h3>
+        <p className="text-xs text-[var(--text-dim)]">{t('notices.body')}</p>
+        <NoticesButton />
+      </section>
     </div>
   )
 }

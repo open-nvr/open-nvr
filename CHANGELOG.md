@@ -8,6 +8,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Release notices and the team, from inside the app.** The only ask for
+  release notices was one line at the end of the installer's output. An
+  administrator now sees a one-line offer above the dashboard once a camera
+  is added (until they sign up or say no), and the Support page and
+  Configuration → OpenNVR Updates have a button for it. The Support page
+  also gains Talk to the team and Ask for a free pilot, which open the
+  contact form on opennvr.org; a box adds the version and camera count to
+  the message, unticked by default. All of them are links opened in the
+  browser: the deployment sends nothing, and the email address rides in the
+  URL fragment, which no server sees (docs/WHAT_OPENNVR_SENDS.md).
+
 - **Aerial detection model for cameras that look down.** A camera's
   Detection model field now offers Aerial: a YOLO26n fine-tuned on drone
   footage (SeaDronesSee, CC0, and UAV-OBB, CC BY 4.0), for a drone's video
