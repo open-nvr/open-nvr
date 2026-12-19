@@ -31,13 +31,15 @@ const SITE = 'https://opennvr.org'
 const FROM_APP = 'opennvr-app'
 
 /** Shape only, like the website's own check; and not an address that can
- *  only exist on a LAN (admin@nvr.local), which no mail would reach. */
+ *  only exist on a LAN (admin@nvr.local), which no mail would reach, or one
+ *  at the reserved example domains (server/.env.example's admin@example.com). */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const LOCAL_TLD = /\.(local|lan|internal|localdomain|localhost|home|test|invalid|example)$/i
+const EXAMPLE_DOMAIN = /[@.]example\.(com|net|org)$/i
 
 export function mailableEmail(email: string | null | undefined): string | null {
   const e = (email ?? '').trim()
-  if (e.length > 254 || !EMAIL_RE.test(e) || LOCAL_TLD.test(e)) return null
+  if (e.length > 254 || !EMAIL_RE.test(e) || LOCAL_TLD.test(e) || EXAMPLE_DOMAIN.test(e)) return null
   return e
 }
 

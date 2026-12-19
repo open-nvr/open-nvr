@@ -345,7 +345,9 @@ export function Support() {
         </div>
       </div>
 
-      <TeamCard />
+      {/* Release notices and a pilot are for whoever runs the site, like the
+          dashboard's notices line: an operator or a guard doesn't see them. */}
+      {isAdmin && <TeamCard />}
       <CommunityCard />
     </div>
   )

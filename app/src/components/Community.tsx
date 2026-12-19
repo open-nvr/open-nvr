@@ -149,7 +149,9 @@ export function DashboardStrip() {
   const { t } = useTranslation()
   const { user } = useAuth()
   const { isAdmin } = usePermissions()
-  const { data: cams } = useCameras()
+  // Every camera, paused ones too: a site whose cameras are all paused has
+  // still been set up, and is just as worth telling about a security fix.
+  const { data: cams } = useCameras({ active_only: false })
   const [answered, setAnswered] = useState(() => readFlag(NOTICES_KEY))
   const ask = isAdmin && !answered && !!cams && cams.total >= 1
   // The line turns up only once permissions and cameras have loaded, after
@@ -195,7 +197,8 @@ export function DashboardStrip() {
  */
 export function TeamCard() {
   const { t } = useTranslation()
-  const { data: cams } = useCameras()
+  // Every camera, paused ones too, so the count in the message is the site's.
+  const { data: cams } = useCameras({ active_only: false })
   const { data: health } = useQuery({
     queryKey: ['support', 'health-version'],
     queryFn: async () => (await apiService.getHealth()).data as { version?: string },
