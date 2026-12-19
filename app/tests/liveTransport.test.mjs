@@ -20,6 +20,8 @@ import {
   parseExtras,
   readMemory,
   rememberHls,
+  noteWebRtcConnected,
+  webRtcMostlyWorks,
   shouldDeleteSession,
   transportKey,
 } from '../src/lib/liveTransport.ts'
@@ -295,6 +297,45 @@ test('a plain fallback never pushes an earlier, sooner probe back', () => {
   const soon = readMemory(s).paths[A].probedAt
   rememberHls(s, A, 'ice-timeout', 1_000_500)
   assert.equal(readMemory(s).paths[A].probedAt, soon)
+})
+
+test('where WebRTC mostly connects, a fallback is a busy server: new tiles still start on WebRTC (#1373)', () => {
+  const s = new MemStorage()
+  const t0 = 1_000_000
+  noteWebRtcConnected(s, '/webrtc/cam-7-sub/whep', t0)
+  noteWebRtcConnected(s, '/webrtc/cam-8-sub/whep', t0 + 10)
+  rememberHls(s, A, 'ice-timeout', t0 + 20)
+  assert.equal(webRtcMostlyWorks(readMemory(s), t0 + 30), true)
+  assert.deepEqual(initialTransport('webrtc', true, s, t0 + 30, B), { start: 'webrtc', probing: false, fallenBack: false })
+  // The tile that timed out tries WebRTC again soon, not in fifteen minutes.
+  assert.equal(initialTransport('webrtc', true, s, t0 + 20 + BLIP_PROBE_MS, A).probing, true)
+})
+
+test('where WebRTC gets through only now and then, the site hint still applies', () => {
+  const s = new MemStorage()
+  const t0 = 1_000_000
+  noteWebRtcConnected(s, '/webrtc/cam-7/whep', t0)
+  rememberHls(s, A, 'ice-timeout', t0 + 10)
+  rememberHls(s, '/webrtc/cam-9/whep', 'ice-timeout', t0 + 20)
+  assert.equal(webRtcMostlyWorks(readMemory(s), t0 + 30), false)
+  assert.deepEqual(initialTransport('webrtc', true, s, t0 + 30, B), { start: 'hls', probing: true, fallenBack: true })
+  // A path that fell back with failures in the majority waits the full interval.
+  assert.equal(initialTransport('webrtc', true, s, t0 + 20 + BLIP_PROBE_MS, '/webrtc/cam-9/whep').probing, false)
+})
+
+test('successes older than the probe interval do not count', () => {
+  const s = new MemStorage()
+  const t0 = 1_000_000
+  noteWebRtcConnected(s, B, t0)
+  rememberHls(s, A, 'ice-timeout', t0 + PROBE_INTERVAL_MS)
+  assert.equal(webRtcMostlyWorks(readMemory(s), t0 + PROBE_INTERVAL_MS + 1), false)
+})
+
+test('a connection forgets its own path\'s fallback, like clearMemory', () => {
+  const s = new MemStorage()
+  rememberHls(s, A, 'ice-timeout', 1_000_000)
+  noteWebRtcConnected(s, A, 1_000_100)
+  assert.equal(readMemory(s).paths[A], undefined)
 })
 
 test('coming back online forces a probe for every path and drops the site hint', () => {

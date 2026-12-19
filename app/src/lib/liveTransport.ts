@@ -345,10 +345,36 @@ export type PathMemory = {
  * this session. A path with no record of its own then starts on HLS too and
  * probes at once, so it shows a picture straight away and moves to WebRTC
  * only once that is proven.
+ *
+ * `oks` and `fails` are when WebRTC connected and when it fell back, over
+ * the last PROBE_INTERVAL_MS. Where it connects at least as often as it
+ * fails (a LAN, a forwarded port), a fallback means the server or the PC is
+ * busy, not that this network cannot do WebRTC (issue #1373): the hint then
+ * starts no tile on HLS, and the tile that fell back probes again after
+ * BLIP_PROBE_MS. Otherwise everything stays as above: on a network where
+ * WebRTC gets through only by luck, failures outnumber successes.
  */
 export type TransportMemory = {
   failAt: number | null
   paths: Record<string, PathMemory>
+  oks?: number[]
+  fails?: number[]
+}
+
+/** At most this many times kept in `oks` and in `fails`. */
+const OUTCOMES_KEPT = 64
+
+const recent = (times: number[] | undefined, now: number) =>
+  (times ?? []).filter((t) => now - t < PROBE_INTERVAL_MS)
+
+const noted = (times: number[] | undefined, now: number) =>
+  [...recent(times, now), now].slice(-OUTCOMES_KEPT)
+
+/** WebRTC connects from here at least as often as it fails, lately. */
+export function webRtcMostlyWorks(m: TransportMemory | null, now: number): boolean {
+  if (!m) return false
+  const oks = recent(m.oks, now).length
+  return oks > 0 && oks >= recent(m.fails, now).length
 }
 
 type StorageLike = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
@@ -376,7 +402,8 @@ export function readMemory(storage: StorageLike | null | undefined): TransportMe
       if (!p || typeof p.at !== 'number') continue
       paths[k] = { reason: String(p.reason ?? ''), at: p.at, probedAt: typeof p.probedAt === 'number' ? p.probedAt : p.at }
     }
-    return { failAt: typeof v.failAt === 'number' ? v.failAt : null, paths }
+    const times = (x: unknown) => (Array.isArray(x) ? x.filter((t): t is number => typeof t === 'number') : [])
+    return { failAt: typeof v.failAt === 'number' ? v.failAt : null, paths, oks: times(v.oks), fails: times(v.fails) }
   } catch {
     return null
   }
@@ -384,7 +411,8 @@ export function readMemory(storage: StorageLike | null | undefined): TransportMe
 
 function writeMemory(storage: StorageLike | null | undefined, m: TransportMemory | null) {
   try {
-    if (!m || (m.failAt === null && Object.keys(m.paths).length === 0)) storage?.removeItem(MEMORY_KEY)
+    const empty = m && m.failAt === null && Object.keys(m.paths).length === 0 && !m.oks?.length && !m.fails?.length
+    if (!m || empty) storage?.removeItem(MEMORY_KEY)
     else storage?.setItem(MEMORY_KEY, JSON.stringify(m))
   } catch {
     // Storage can be unavailable (private windows, blocked site data). The
@@ -395,7 +423,8 @@ function writeMemory(storage: StorageLike | null | undefined, m: TransportMemory
 /** WebRTC did not connect for `path`: its later tiles start on HLS, and
  *  paths with no record of their own start on HLS and probe.
  *  `probeAfterMs` brings the next probe forward (BLIP_PROBE_MS after a
- *  connection that had worked); without it the earlier schedule stands. */
+ *  connection that had worked); without it the earlier schedule stands,
+ *  unless WebRTC mostly works from here: then it is BLIP_PROBE_MS too. */
 export function rememberHls(
   storage: StorageLike | null | undefined,
   path: string,
@@ -403,7 +432,9 @@ export function rememberHls(
   now: number,
   probeAfterMs?: number,
 ) {
-  const m = readMemory(storage) ?? { failAt: null, paths: {} }
+  const m: TransportMemory = readMemory(storage) ?? { failAt: null, paths: {} }
+  m.fails = noted(m.fails, now)
+  if (probeAfterMs === undefined && webRtcMostlyWorks(m, now)) probeAfterMs = BLIP_PROBE_MS
   const prev = m.paths[path]
   let probedAt = prev?.probedAt ?? now
   if (probeAfterMs !== undefined) {
@@ -423,13 +454,25 @@ export function clearMemory(storage: StorageLike | null | undefined, path: strin
   writeMemory(storage, m)
 }
 
+/** WebRTC connected for `path`: forget its fallback (clearMemory) and count
+ *  the success towards webRtcMostlyWorks(). */
+export function noteWebRtcConnected(storage: StorageLike | null | undefined, path: string, now: number) {
+  const m: TransportMemory = readMemory(storage) ?? { failAt: null, paths: {} }
+  delete m.paths[path]
+  m.oks = noted(m.oks, now)
+  writeMemory(storage, m)
+}
+
 /** The network changed (browser `online`): every remembered path probes on
- *  its next mount, and the site-wide hint no longer applies. */
+ *  its next mount, and the site-wide hint and the old network's successes
+ *  and failures no longer apply. */
 export function forgetProbe(storage: StorageLike | null | undefined) {
   const m = readMemory(storage)
   if (!m) return
   for (const p of Object.values(m.paths)) p.probedAt = 0
   m.failAt = null
+  m.oks = []
+  m.fails = []
   writeMemory(storage, m)
 }
 
@@ -440,7 +483,8 @@ export function forgetProbe(storage: StorageLike | null | undefined) {
  *  - the path fell back before: HLS, and once per PROBE_INTERVAL_MS (sooner
  *    after a blip) the tile probes WebRTC in the background;
  *  - no record for the path, but WebRTC fell back for another path within
- *    PROBE_INTERVAL_MS: HLS with a probe at once;
+ *    PROBE_INTERVAL_MS: HLS with a probe at once, unless WebRTC mostly
+ *    works from here (webRtcMostlyWorks: the fallbacks were a busy server);
  *  - otherwise WebRTC (a LAN, a forwarded port, or nothing known yet).
  * A probing tile still STARTS on HLS (a picture at once, never a black tile
  * waiting out ICE) and moves to WebRTC when the probe connects. The probe is
@@ -458,7 +502,9 @@ export function initialTransport(
   if (!m) return { start: 'webrtc', probing: false, fallenBack: false }
   const p = m.paths[path]
   if (!p) {
-    if (m.failAt === null || now - m.failAt >= PROBE_INTERVAL_MS) return { start: 'webrtc', probing: false, fallenBack: false }
+    if (m.failAt === null || now - m.failAt >= PROBE_INTERVAL_MS || webRtcMostlyWorks(m, now)) {
+      return { start: 'webrtc', probing: false, fallenBack: false }
+    }
     m.paths[path] = { reason: 'site-hint', at: now, probedAt: now }
     writeMemory(storage, m)
     return { start: 'hls', probing: true, fallenBack: true }

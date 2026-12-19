@@ -402,7 +402,13 @@ async def get_stream_info(
             # The camera-agent prefers this to cut WebRTC decode CPU; the main
             # UI ignores it and keeps using the full-res "webrtc" above.
             **(
-                {"webrtc_sub": f"{webrtc_base.rstrip('/')}/{substream_name(stream_name)}/whep"}
+                {
+                    "webrtc_sub": f"{webrtc_base.rstrip('/')}/{substream_name(stream_name)}/whep",
+                    # The same substream over HLS: what a tile on the
+                    # substream falls back to when WebRTC does not connect,
+                    # instead of the far heavier main stream (issue #1373).
+                    "hls_sub": f"{hls_base.rstrip('/')}/{substream_name(stream_name)}/index.m3u8",
+                }
                 if with_sub else {}
             ),
             "hls": f"{hls_base.rstrip('/')}/{stream_name}/index.m3u8",
