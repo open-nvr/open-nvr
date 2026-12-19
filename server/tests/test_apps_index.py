@@ -369,6 +369,7 @@ def test_index_response_shape_matches_contract(client):
         "install",
         "installed",
         "enabled",
+        "install_request",
         "updates",
         "update",
     }

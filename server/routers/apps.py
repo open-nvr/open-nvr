@@ -1084,6 +1084,14 @@ async def get_apps_index(
         )
 
     installed = {row.id: row for row in db.query(InstalledApp).all()}
+    # Install requests the installer has not finished, so a card can say
+    # "Installing…" after the operator closed the dialog or came back to
+    # the page later. With one-click install off nothing carries them out.
+    from core.config import settings
+    requests = {
+        row.id: row
+        for row in db.query(AppInstallIntent).filter(AppInstallIntent.desired == "installed").all()
+    } if settings.apps_install_enabled else {}
     from services.hardware_profile import describe, host_profile
     from services.update_status import app_offer, app_reports
     host = host_profile()
@@ -1139,6 +1147,7 @@ async def get_apps_index(
                 } if entry.install is not None else None,
                 "installed": row is not None,
                 "enabled": bool(row.enabled) if row is not None else None,
+                "install_request": _install_request(requests.get(entry.id)) if row is None else None,
                 "updates": entry.updates,
                 # The release this site runs and the newest it may move to
                 # (None until the host has checked this app).
@@ -1149,6 +1158,19 @@ async def get_apps_index(
             }
         )
     return {"apps": apps}
+
+
+def _install_request(intent: AppInstallIntent | None) -> dict[str, Any] | None:
+    """An unfinished install request for the index card: ``pending``
+    (the installer has not got to it, or is pulling) or ``failed`` (it
+    retries by itself). None once applied, and when never requested."""
+    if intent is None or intent.status not in ("pending", "failed"):
+        return None
+    return {
+        "status": intent.status,
+        "requested_at": intent.requested_at,
+        "updated_at": intent.updated_at,
+    }
 
 
 def _removal_under_way(db: Session, app_id: str) -> bool:

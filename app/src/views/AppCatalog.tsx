@@ -26,7 +26,7 @@ import { HardwareBadge, type HardwareBar } from '../components/HardwareBadge'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes, Check, Copy, Download, ExternalLink, Info, KeyRound, RefreshCw, Search, Settings2, Trash2 } from 'lucide-react'
+import { Activity, ArrowDownWideNarrow, ArrowLeft, ArrowRight, BadgeCheck, Boxes, Check, Copy, Download, ExternalLink, Info, KeyRound, Loader2, RefreshCw, Search, Settings2, Trash2 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { appsService } from '../services/appsService'
 import { trialOffer, trialRequestHref } from '../lib/featureLinks'
@@ -369,6 +369,8 @@ type IndexApp = {
   install?: { compose?: string; command?: string } | null
   installed: boolean
   enabled: boolean | null
+  /** An install the installer has not finished (null once installed). */
+  install_request?: { status: 'pending' | 'failed'; requested_at?: string | null; updated_at?: string | null } | null
   /** 'registry': released by its own repository, and sites move to each
    * release by themselves (docs/design/app-updates-from-registry.md). */
   updates?: 'registry' | null
@@ -612,6 +614,21 @@ function useInstallStatusPoll(id: string, active: boolean) {
     timedOut: timedOut && query.data?.status === 'pending',
     retryWatchEnded: retryWatchEnded && query.data?.status === 'failed',
   }
+}
+
+/** A pending request the installer last touched longer ago than this is
+ *  stuck (installer container not running), not "installing": the card
+ *  offers Install again, as the dialog does once its poll gives up. */
+const STALE_INSTALL_REQUEST_MS = 10 * 60 * 1000
+
+/** Whether the index says this app is being installed right now, so a
+ *  card opened after the dialog was closed (or the page reloaded) still
+ *  says "Installing…" instead of offering Install again. */
+function installUnderWay(app: Pick<IndexApp, 'installed' | 'install_request'>, now = Date.now()): boolean {
+  const req = app.install_request
+  if (app.installed || req?.status !== 'pending') return false
+  const at = Date.parse(req.updated_at ?? req.requested_at ?? '')
+  return Number.isNaN(at) || now - at < STALE_INSTALL_REQUEST_MS
 }
 
 /** Headless: keeps an accepted install intent polling at PAGE level, so
@@ -2505,7 +2522,9 @@ function InstallModal({
   onAccepted: (id: string) => void
 }) {
   const { showSuccess } = useSnackbar()
-  const [pollActive, setPollActive] = useState(false)
+  // A request already under way (started before this dialog opened) is
+  // followed from the start, so Install is not offered a second time.
+  const [pollActive, setPollActive] = useState(() => installUnderWay(app))
   const [forbidden, setForbidden] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -2545,7 +2564,9 @@ function InstallModal({
   // timedOut releases the button: an intent can sit "pending" forever when
   // the opt-in installer container isn't running — don't wedge the modal.
   const inFlight =
-    installMutation.isPending || (status === 'pending' && !statusQuery.timedOut)
+    installMutation.isPending
+    || (status === 'pending' && !statusQuery.timedOut)
+    || (pollActive && status === undefined && !statusQuery.timedOut)
 
   const command = app.install?.command?.trim()
   const compose = app.install?.compose?.trim()
@@ -2616,7 +2637,30 @@ function InstallModal({
 
 /* ------------------------ Available app card --------------------- */
 
-function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps: CapabilitiesLike; tier0: Tier0Like; onInstall: () => void }) {
+/** Install, or a disabled "Installing…" while a request the operator
+ *  already made is with the installer — after the dialog is closed, and
+ *  after leaving the page and coming back. */
+function InstallButton({ installing, failed, onClick, size }: { installing: boolean; failed: boolean; onClick: () => void; size: number }) {
+  if (installing) {
+    return (
+      <Button size="sm" variant="primary" disabled title="The installer is pulling and starting this app; it moves to Installed when it is running">
+        <Loader2 size={size} className="animate-spin" /> Installing…
+      </Button>
+    )
+  }
+  return (
+    <Button
+      size="sm"
+      variant="primary"
+      onClick={onClick}
+      title={failed ? 'The last install attempt failed; the installer retries by itself. Open to see why.' : undefined}
+    >
+      <Download size={size} /> {failed ? 'Install failed — view' : 'Install'}
+    </Button>
+  )
+}
+
+function AvailableAppCard({ app, caps, tier0, installing, onInstall }: { app: IndexApp; caps: CapabilitiesLike; tier0: Tier0Like; installing: boolean; onInstall: () => void }) {
   const requires = asStringList(app.requires_tasks)
 
   return (
@@ -2675,9 +2719,7 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
               </Button>
             </a>
           ) : (
-            <Button size="sm" variant="primary" onClick={onInstall}>
-              <Download size={13} /> Install
-            </Button>
+            <InstallButton installing={installing} failed={app.install_request?.status === 'failed'} onClick={onInstall} size={13} />
           )}
           <Link
             to={`/app-catalog/${app.id}`}
@@ -2833,9 +2875,12 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
               <RefreshCw size={14} /> Finishing install…
             </Button>
           ) : (
-            <Button size="sm" variant="primary" onClick={() => setInstallOpen(true)}>
-              <Download size={14} /> Install
-            </Button>
+            <InstallButton
+              installing={pendingInstall === app.id || installUnderWay(app)}
+              failed={app.install_request?.status === 'failed'}
+              onClick={() => setInstallOpen(true)}
+              size={14}
+            />
           )}
           {app.docs_url && (
             <a href={app.docs_url} target="_blank" rel="noreferrer">
@@ -2921,8 +2966,8 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
       )}
       {/* Same reason as the catalog grid: the watcher must outlive the
           dialog, or closing it strands the page on "not installed". */}
-      {pendingInstall && (
-        <InstallWatcher id={pendingInstall} onSettled={() => setPendingInstall(null)} />
+      {(pendingInstall || installUnderWay(app)) && (
+        <InstallWatcher id={pendingInstall ?? app.id} onSettled={() => setPendingInstall(null)} />
       )}
     </div>
   )
@@ -3279,7 +3324,7 @@ export function AppCatalog() {
           <GroupHeader title="Featured" count={featured.length} />
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
             {featured.map((app) => (
-              <AvailableAppCard key={`featured-${app.id}`} app={app} caps={capsQuery.data} tier0={tier0Query.data} onInstall={() => setInstallApp(app)} />
+              <AvailableAppCard key={`featured-${app.id}`} app={app} caps={capsQuery.data} tier0={tier0Query.data} installing={pendingInstalls.includes(app.id) || installUnderWay(app)} onInstall={() => setInstallApp(app)} />
             ))}
           </div>
         </div>
@@ -3303,7 +3348,7 @@ export function AppCatalog() {
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
               {shownAvailable.map((app) => (
-                <AvailableAppCard key={app.id} app={app} caps={capsQuery.data} tier0={tier0Query.data} onInstall={() => setInstallApp(app)} />
+                <AvailableAppCard key={app.id} app={app} caps={capsQuery.data} tier0={tier0Query.data} installing={pendingInstalls.includes(app.id) || installUnderWay(app)} onInstall={() => setInstallApp(app)} />
               ))}
             </div>
           )}
@@ -3324,7 +3369,9 @@ export function AppCatalog() {
       )}
       {/* Outlives the dialog: these are what move a freshly installed app
           into the Installed group without a manual Refresh. */}
-      {pendingInstalls.map((id) => (
+      {/* ...and installs started earlier (another visit, another tab), which
+          the index reports, so they too move to Installed by themselves. */}
+      {[...new Set([...pendingInstalls, ...(indexQuery.data ?? []).filter((a) => installUnderWay(a)).map((a) => a.id)])].map((id) => (
         <InstallWatcher
           key={id}
           id={id}

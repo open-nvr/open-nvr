@@ -603,3 +603,48 @@ def test_a_licence_that_could_not_be_checked_says_why_in_words(exc, said):
 
     msg = _unreachable_message(exc)
     assert said in msg and "Errno" not in msg
+
+
+# ── The catalog card knows an install is under way ────────────────
+# After the dialog is closed, or the page left and opened again, the card
+# must say "Installing…" instead of offering Install a second time.
+
+def _index_entry(client, app_id: str = REAL_APP_ID) -> dict:
+    return next(a for a in client.get("/apps/index").json()["apps"] if a["id"] == app_id)
+
+
+def test_index_reports_an_install_request_the_installer_has_not_finished(admin_client):
+    assert _index_entry(admin_client)["install_request"] is None
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/install")
+    req = _index_entry(admin_client)["install_request"]
+    assert req["status"] == "pending"
+    assert req["requested_at"]
+
+
+@pytest.mark.parametrize("status_", ["pending", "failed"])
+def test_index_keeps_reporting_a_request_the_installer_retries(admin_client, status_):
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/install")
+    _set_intent(admin_client, status=status_)
+    assert _index_entry(admin_client)["install_request"]["status"] == status_
+
+
+def test_index_drops_the_request_once_applied_or_installed(admin_client):
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/install")
+    _set_intent(admin_client, status="applied")
+    assert _index_entry(admin_client)["install_request"] is None
+
+    _set_intent(admin_client, status="pending")
+    _register(admin_client, REAL_APP_ID)
+    assert _index_entry(admin_client)["install_request"] is None
+
+
+def test_index_ignores_removal_requests(admin_client):
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/uninstall")
+    assert _index_entry(admin_client)["install_request"] is None
+
+
+def test_index_reports_no_request_with_one_click_off(admin_client, monkeypatch):
+    admin_client.post(f"/apps/index/{REAL_APP_ID}/install")
+    monkeypatch.setattr(config_module.settings, "apps_install_enabled", False, raising=False)
+    assert _index_entry(admin_client)["install_request"] is None
+
