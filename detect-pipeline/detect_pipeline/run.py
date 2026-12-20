@@ -675,6 +675,7 @@ def _detector_factory(cfg: ServiceConfig):
                     model_path=cfg.onnx_model, input_size=cfg.onnx_input,
                     backend=backend, providers=providers,
                     conf_threshold=cfg.detect_conf,
+                    labels=list(cfg.onnx_labels) or None,
                 )
                 log.info(
                     "tier0 detector loaded: family=yolox model=%s backend=%s input=%d",

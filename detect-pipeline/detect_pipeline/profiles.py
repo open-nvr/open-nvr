@@ -79,7 +79,7 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
@@ -210,6 +210,23 @@ CATALOGUE: dict[str, CatalogueEntry] = {
                 ("aerial-26n-1280.onnx", "a5b3caaed094fbd881518744fdf74e8231f6eff6ea9acf730a5c75d1a3951f50"),
             ),
         ),
+        CatalogueEntry(
+            id="aerial-yolox-s",
+            summary="YOLOX-s trained on drone footage (aerial, Apache-2.0)",
+            # The same data, split and classes as aerial-26n, fine-tuned from
+            # Megvii's COCO YOLOX-s weights: the aerial model without the
+            # AGPL. Scored next to aerial-26n by one script on the same
+            # images, it finds as much or more (models/README.md).
+            licence="Apache-2.0 (Megvii); data CC0 + CC BY 4.0",
+            # 0.45: its best mean F1 on the validation split. Higher than
+            # aerial-26n's 0.35 because YOLOX scores objectness x class.
+            family="yolox", file="aerial-yolox-s-1280.onnx", input=1280, conf=0.45,
+            labels=("person", "car", "truck", "bus", "motorcycle", "vehicle",
+                    "boat", "jetski", "life_saving", "buoy"),
+            checksums=(
+                ("aerial-yolox-s-1280.onnx", "a6fbb2224ebe8f4059697052b49a23bcff50fc49428a8a0d4d7c003e794d3570"),
+            ),
+        ),
     )
 }
 
@@ -227,6 +244,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "fast": ("yolox-s-qcs8275-w8a8",),
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
+        "aerial-yolox": ("aerial-yolox-s",),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),
@@ -234,6 +252,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "fast": ("yolox-tiny",),
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
+        "aerial-yolox": ("aerial-yolox-s",),
     },
 }
 

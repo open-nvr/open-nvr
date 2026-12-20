@@ -253,3 +253,35 @@ def test_detector_with_a_split_head_of_the_wrong_size_raises():
     det = OnnxYoloxDetector(backend_impl=Backend(), input_size=S)
     with pytest.raises(ValueError, match="cells"):
         det.detect(np.zeros((S, S, 3), np.uint8))
+
+
+# --- a model of its own: its names, and a word when they do not fit ---------
+
+AERIAL = ["person", "car", "truck", "bus", "motorcycle", "vehicle",
+          "boat", "jetski", "life_saving", "buoy"]
+
+
+def test_a_model_of_its_own_reports_its_own_names():
+    head = _head(classes=10)
+    _put(head, 0, dx=0.5, dy=0.5, w_cells=4, h_cells=4, obj=0.95, cls=1, prob=0.9)
+    det = OnnxYoloxDetector(backend_impl=_FakeBackend(head), input_size=S, labels=AERIAL)
+    assert [d.label for d in det.detect(np.zeros((S, S, 3), dtype=np.uint8))] == ["car"]
+
+
+def test_names_that_do_not_fit_the_model_are_said_once(caplog):
+    head = _head(classes=10)
+    _put(head, 0, dx=0.5, dy=0.5, w_cells=4, h_cells=4, obj=0.95, cls=1, prob=0.9)
+    det = OnnxYoloxDetector(backend_impl=_FakeBackend(head), input_size=S)   # COCO's 80
+    with caplog.at_level("ERROR", logger="detect_pipeline.yolox_detector"):
+        out = det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+        det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+    assert [d.label for d in out] == ["bicycle"]                # the wrong name, as warned
+    said = [r for r in caplog.records if "class names are set" in r.getMessage()]
+    assert len(said) == 1 and "predicts 10 classes and 80" in said[0].getMessage()
+
+
+def test_the_stock_model_with_coco_names_says_nothing(caplog):
+    det = OnnxYoloxDetector(backend_impl=_FakeBackend(_head()), input_size=S)
+    with caplog.at_level("ERROR", logger="detect_pipeline.yolox_detector"):
+        det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+    assert not [r for r in caplog.records if "class names are set" in r.getMessage()]

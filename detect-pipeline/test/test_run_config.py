@@ -444,3 +444,26 @@ def test_detector_backend_metric_reports_requested_and_effective():
     assert 'tier0_detector_backend{' in text
     assert 'requested="OpenVINOExecutionProvider(NPU), CPUExecutionProvider"' in text
     assert 'effective="CPUExecutionProvider"' in text
+
+
+def test_the_yolox_family_gets_the_model_names(monkeypatch, tmp_path):
+    # Without them a YOLOX model of its own (aerial-yolox) puts COCO's names
+    # on its boxes: its class 1, car, comes out as "bicycle".
+    model = tmp_path / "m.onnx"
+    model.write_bytes(b"x")
+    import detect_pipeline.yolox_detector as yd
+    seen = {}
+
+    def capture(*a, **k):
+        seen.update(k)
+        from detect_pipeline.detector import StubDetector
+        return StubDetector()
+
+    monkeypatch.setattr(yd, "OnnxYoloxDetector", capture)
+    cfg = config_from_env({"DETECT_DETECTOR": "yolox", "DETECT_ONNX_MODEL": str(model),
+                           "DETECT_ONNX_LABELS": "person,car,truck"})
+    _detector_factory(cfg)()
+    assert seen["labels"] == ["person", "car", "truck"]
+    cfg = config_from_env({"DETECT_DETECTOR": "yolox", "DETECT_ONNX_MODEL": str(model)})
+    _detector_factory(cfg)()
+    assert seen["labels"] is None                            # stock model: COCO's names

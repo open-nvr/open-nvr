@@ -460,6 +460,7 @@ provider together, so they cannot disagree:
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
+| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -499,8 +500,8 @@ that cannot keep up among many that can does not count as the box. The
 overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
-Detection) have a Detection model field: Accurate, Fast, Classic or
-Aerial, or empty for the model the system runs. `auto` is not offered per camera,
+Detection) have a Detection model field: Accurate, Fast, Classic, Aerial
+or Aerial Apache-2.0, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -560,6 +561,31 @@ names it was given. The tracked classes are still `DETECT_LABELS` (default
 `person,car,truck,bus,motorcycle,bicycle,cat,dog`) or the camera's own
 assignment: add `boat`, `jetski`, `life_saving`, `buoy` there for a camera
 over water.
+
+**On Apache-2.0 code: `aerial-yolox`.** The same job, data, split and
+classes, fine-tuned from Megvii's COCO YOLOX-s weights instead of
+Ultralytics' YOLO26n, for a deployment that cannot take AGPL code. Both
+models were scored by one script (pycocotools, up to 300 boxes an image) on
+the same images; the table's YOLO26n numbers are from that script, so they
+differ a little from Ultralytics' own above:
+
+| | `aerial` (YOLO26n) | `aerial-yolox` (YOLOX-s) |
+| --- | --- | --- |
+| Validation mAP50 / mAP50-95 | 0.816 / 0.567 | 0.836 / 0.568 |
+| Test mAP50 / mAP50-95 (16 UAV-OBB images) | 0.854 / 0.657 | 0.865 / 0.640 |
+| Floor (best mean F1 on validation) | 0.35 | 0.45 |
+| File | `aerial-26n-1280.onnx`, 10 MB | `aerial-yolox-s-1280.onnx`, 36 MB |
+| Training | 73 epochs, Ultralytics 8.4.200 | 60 epochs (the last 10 without mosaic), YOLOX at 6ddff48 |
+
+YOLOX-s finds more people (mAP50 0.81 against 0.80), jetskis (0.89 against
+0.87) and life-saving gear (0.57 against 0.47), and about as many cars and
+trucks; buses a little less (0.90 against 0.91). Its floor is higher
+because YOLOX scores objectness times class. It is read as the `yolox`
+family: BGR, 0 to 255, its own class names, the decode done here.
+
+The weights are not in the weights image yet. Until they are, copy
+`aerial-yolox-s-1280.onnx` into the weights volume (`DETECT_WEIGHTS_DIR`) and
+restart the detector; it is checked against its SHA-256 like the others.
 
 **Installing it.** The model ships in its own weights image, which is not
 pulled by `up` because most sites have no camera that looks down. Copy it into

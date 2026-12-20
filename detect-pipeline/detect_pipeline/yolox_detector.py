@@ -279,6 +279,21 @@ class OnnxYoloxDetector:
             from .detector import resolve_input_size
             self.input_size = resolve_input_size(self, self.input_size)
 
+    _classes_checked = False
+
+    def _check_classes(self, classes: int) -> None:
+        """Say once if the model predicts another number of classes than it
+        has names for: a model of its own (not COCO) run without its names
+        puts COCO's names on its boxes, a car reported as a bicycle."""
+        self._classes_checked = True
+        if classes != len(self.labels):
+            log.error(
+                "the YOLOX model predicts %d classes and %d class names are set: its "
+                "detections carry the wrong names. A model of your own needs its names "
+                "in DETECT_ONNX_LABELS, in the model's order (a profile sets them).",
+                classes, len(self.labels),
+            )
+
     def _grid(self, size: int) -> tuple[np.ndarray, np.ndarray]:
         grid = self._grids.get(size)
         if grid is None:
@@ -294,6 +309,8 @@ class OnnxYoloxDetector:
             pair = split_head(outputs)
             if pair is not None:
                 boxes, scores = pair
+                if not self._classes_checked:
+                    self._check_classes(int(scores.shape[1]))
                 cells = self._grid(size)[0].shape[0]
                 if boxes.shape[2] != cells:
                     raise ValueError(
@@ -308,6 +325,8 @@ class OnnxYoloxDetector:
             output = np.asarray(self._backend.infer(blob))
         rows = output.shape[-2] if output.ndim >= 2 else 0
         cells = self._grid(size)[0].shape[0]
+        if rows == cells and not self._classes_checked:
+            self._check_classes(int(output.shape[-1]) - 5)
         if rows != cells:
             # Raise, not return []: resolve_input_size probes through detect()
             # and must see a wrong square as a failure, and the pipeline
