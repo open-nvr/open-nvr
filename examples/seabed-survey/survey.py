@@ -113,8 +113,8 @@ class Dive:
 
     @property
     def id(self) -> str:
-        """Stable across refreshes: the camera and the minute it began."""
-        return f"cam{self.camera_id}-{self.started_at.astimezone(UTC):%Y%m%dT%H%M}"
+        """Stable across refreshes: the camera and the second it began."""
+        return f"cam{self.camera_id}-{self.started_at.astimezone(UTC):%Y%m%dT%H%M%S}"
 
     @property
     def duration_s(self) -> float:

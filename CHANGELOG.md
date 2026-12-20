@@ -22,7 +22,9 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   app SDK (sync and async), served by `GET
   /internal/app/vehicles/{id}/track` and `/findings`. They give the same
   answers as the operator's vehicle routes, for the cameras selected for
-  the app only.
+  the app only. An answer says `truncated` when the window held more than
+  it returns (the operator's findings route says it too), and
+  `newest=True` asks for the newest part first.
 
 - **The aerial model installs with one command.** It now ships in its own
   weights image, `ghcr.io/open-nvr/aerial-detection-weights`, pinned to the

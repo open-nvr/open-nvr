@@ -180,6 +180,11 @@ def test_a_vehicle_cameras_track_and_findings(core):
     found = nvr.vehicles.findings(1, label="bottle")
     assert found["findings"][0]["where"]["depth_m"] == 6.4
     assert _FakeCore.log[-1]["query"] == {"label": "bottle"}
+    # The newest part of a window that holds more than one answer.
+    nvr.vehicles.track(1, newest=True)
+    assert _FakeCore.log[-1]["query"] == {"newest": "true"}
+    nvr.vehicles.findings(1, newest=True)
+    assert _FakeCore.log[-1]["query"] == {"newest": "true"}
     assert nvr.vehicles.track(2) is None and nvr.vehicles.findings(2) is None
     assert all(r["key"] == APP_KEY for r in _FakeCore.log)
 

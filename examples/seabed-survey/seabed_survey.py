@@ -59,11 +59,11 @@ import survey as sv
 
 logger = logging.getLogger("seabed-survey")
 
-#: Core returns at most this many poses / findings per request; a full
-#: page means there may be more, and the next request starts where it ended.
-POSE_PAGE, FINDING_PAGE = 20_000, 2_000
-#: A survey reads at most this many pages per camera, so a camera with a
-#: week of telemetry cannot hold a state request for minutes.
+#: Poses asked for per request (core's most).
+POSE_PAGE = 20_000
+#: A survey reads at most this many requests of each kind per camera, so
+#: a camera with a week of telemetry cannot hold a state request for
+#: minutes. Reading is newest first: what is left out is the oldest.
 MAX_PAGES = 8
 
 MANIFEST = AppManifest(
@@ -91,7 +91,9 @@ MANIFEST = AppManifest(
     ],
     emits=[],            # a survey; it raises no alerts
     state_schema=[
-        StateView(name="status", label="Status", kind="text", path="status"),
+        # A log, not a metric: it is a sentence, and the catalogue draws
+        # a log across the page and colours a warning.
+        StateView(name="status", label="Status", kind="log", path="status", limit=1),
         StateView(name="dives", label="Dives found", kind="metric", path="dive_count"),
         StateView(name="litter", label="Litter on the latest dive", kind="metric",
                   path="latest.litter"),
@@ -216,40 +218,45 @@ class Survey:
     dives: list[sv.Dive]         # newest first
     outside: int = 0             # finds seen while the vehicle was not diving
     below_score: int = 0         # finds left out by min_score
-    truncated: bool = False      # a camera had more data than MAX_PAGES
+    truncated: bool = False      # the oldest part of the window was not read
 
 
-def _pages(fetch, key: str, time_key: str, page: int, start: datetime,
-           end: datetime, ident) -> tuple[list[dict], bool]:
-    """Read a window in pages, oldest first.
+def _pages(fetch, key: str, time_key: str, start: datetime, end: datetime,
+           ident) -> tuple[list[dict], bool]:
+    """Read a window in parts, newest part first; rows come back oldest
+    first.
 
-    Core caps each answer; a full page is followed by another request
-    starting at the last row's time. Rows are de-duplicated by
-    ``ident`` because the row at the boundary is returned twice.
-    Returns the rows and whether the page cap cut the window short.
+    Core caps each answer and says so with ``truncated``. A cut answer
+    is followed by a request for the window up to its oldest row. Rows
+    are de-duplicated by ``ident`` because the row at the boundary is
+    returned twice. Returns the rows and whether ``MAX_PAGES`` left the
+    OLDEST part of the window unread: the newest dive is the one a
+    survey team is looking at, so it is the last thing to give up.
     Raises :class:`StoreUnreachable` when core does not answer: half a
     survey presented as a whole one is worse than none.
     """
-    rows: list[dict] = []
+    parts: list[list[dict]] = []
     seen: set = set()
-    cursor = start
+    cursor = end
     for _ in range(MAX_PAGES):
-        body = fetch(cursor, end)
+        body = fetch(start, cursor)
         if not isinstance(body, dict):
             raise StoreUnreachable("OpenNVR did not answer")
         got = body.get(key) or []
         fresh = [r for r in got if ident(r) not in seen]
         seen.update(ident(r) for r in fresh)
-        rows.extend(fresh)
-        if len(got) < page:
-            return rows, False
-        last = sv.parse_time(got[-1].get(time_key))
-        if last is None or last <= cursor or not fresh:
-            # Thousands of rows at one instant: no later start exists
-            # that would make progress, so say the window is cut short.
-            return rows, True
-        cursor = last
-    return rows, True
+        parts.append(fresh)
+        if not body.get("truncated"):
+            break
+        oldest = sv.parse_time(got[0].get(time_key)) if got else None
+        if oldest is None or oldest >= cursor or not fresh or oldest <= start:
+            # More rows at one instant than an answer holds: no earlier
+            # end would make progress, so say the window is cut short.
+            return [r for part in reversed(parts) for r in part], True
+        cursor = oldest
+    else:
+        return [r for part in reversed(parts) for r in part], True
+    return [r for part in reversed(parts) for r in part], False
 
 
 def read_survey(client: OpenNVR, cfg: AppConfig, *, now: datetime | None = None) -> Survey:
@@ -262,11 +269,12 @@ def read_survey(client: OpenNVR, cfg: AppConfig, *, now: datetime | None = None)
     for cam in roster:
         name = cam.name or cam.handle
         poses, cut_a = _pages(
-            lambda a, b, c=cam: client.vehicles.track(c, start=a, end=b, limit=POSE_PAGE),
-            "poses", "t", POSE_PAGE, start, now, lambda r: r.get("t"))
+            lambda a, b, c=cam: client.vehicles.track(c, start=a, end=b, limit=POSE_PAGE,
+                                                      newest=True),
+            "poses", "t", start, now, lambda r: r.get("t"))
         rows, cut_b = _pages(
-            lambda a, b, c=cam: client.vehicles.findings(c, start=a, end=b),
-            "findings", "seen_at", FINDING_PAGE, start, now, lambda r: r.get("event_id"))
+            lambda a, b, c=cam: client.vehicles.findings(c, start=a, end=b, newest=True),
+            "findings", "seen_at", start, now, lambda r: r.get("event_id"))
         out.truncated = out.truncated or cut_a or cut_b
         finds = [f for f in map(sv.to_find, rows) if f is not None]
         kept = [f for f in finds if f.score is None or f.score >= cfg.min_score]
@@ -408,7 +416,8 @@ class SeabedSurvey(ContractApp):
         if s.below_score:
             parts.append(f"{s.below_score} below the score floor left out")
         if s.truncated:
-            parts.append("more data than one read takes: shorten the look-back")
+            parts.append("more data than one read takes: the oldest part of the "
+                         "look-back is left out")
         return "; ".join(parts)
 
     def _pictures(self, dive: sv.Dive, limit: int = 12) -> list[dict[str, Any]]:
@@ -447,8 +456,12 @@ class SeabedSurvey(ContractApp):
                 "finds": rows[::-1][:50],
                 "pictures": self._pictures(d),
             }
+        warn = self._store_ok is False or bool(s and s.truncated)
         return {
-            "status": self._status(s),
+            "status": [{"message": self._status(s),
+                        "level": "warning" if warn else "info",
+                        "time": (s.taken_at if s else datetime.now(UTC)).isoformat(
+                            timespec="seconds")}],
             "dive_count": len(s.dives) if s else None,
             "dives": [sv.dive_summary(d) for d in (s.dives if s else [])],
             "latest": latest,
@@ -470,7 +483,15 @@ class SeabedSurvey(ContractApp):
         if name not in ("dive_report", "export_csv"):
             raise KeyError(name)
         kinds = parse_include(params.get("include"))
-        s = self.survey(fresh=True)         # raises StoreUnreachable: no stale report
+        try:
+            s = self.survey(fresh=True)     # never a report from a stale survey
+        except StoreUnreachable:
+            # A ValueError because that is the one error whose words the
+            # contract server passes on; anything else reaches the
+            # operator as "internal error", which says nothing they can
+            # act on.
+            raise ValueError("OpenNVR did not answer, so the report could not be "
+                             "built. Try again when it is reachable.") from None
         dive = self._dive(s, params.get("dive"))
         rows = sv.report_rows(dive, kinds)
         self._note(f"{'report' if name == 'dive_report' else 'CSV'}: {dive.id}, {len(rows)} find(s)")

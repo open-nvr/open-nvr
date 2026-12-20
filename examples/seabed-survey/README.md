@@ -26,11 +26,15 @@ From a shell:
 ```bash
 python seabed_survey.py --config config.yml report                 # the latest dive
 python seabed_survey.py --config config.yml report --format csv > dive.csv
-python seabed_survey.py --config config.yml report --dive cam7-20261220T1001 --include all
+python seabed_survey.py --config config.yml report --dive cam7-20261220T100100 --include all
 ```
 
 The command exits with 3 when OpenNVR does not answer, so a script can
 tell "nothing found" from "could not look".
+
+A camera with more telemetry than one read takes (about 44 hours at one
+pose a second) keeps its newest dives; the oldest part of the look-back
+is left out and the status line says so.
 
 ## What it needs
 

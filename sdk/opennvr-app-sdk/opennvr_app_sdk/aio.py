@@ -417,25 +417,36 @@ class AsyncVehiclesAPI:
 
     async def track(self, camera, *, start: datetime | str | None = None,
               end: datetime | str | None = None,
-              limit: int | None = None) -> dict | None:
+              limit: int | None = None, newest: bool = False) -> dict | None:
         """The camera's poses over the window (default the last hour, at
         most 7 days), oldest first, under ``poses``, and what they add
-        up to under ``summary``."""
+        up to under ``summary``.
+
+        ``truncated`` is true when the window held more poses than
+        ``limit`` (at most 20,000): the answer is then the oldest of
+        them, or the newest with ``newest=True``. Ask again for the part
+        of the window not returned to read the rest."""
         return await self._http.get_json(
             f"/api/v1/internal/app/vehicles/{_camera_id(camera)}/track",
-            start=_iso(start), end=_iso(end), limit=limit)
+            start=_iso(start), end=_iso(end), limit=limit,
+            newest="true" if newest else None)
 
     async def findings(self, camera, *, start: datetime | str | None = None,
                  end: datetime | str | None = None,
-                 label: str | None = None) -> dict | None:
-        """What the camera detected over the window. Each finding has
-        ``where`` (position, depth, heading from the nearest pose, or
-        ``None`` when no pose was near enough in time) and
+                 label: str | None = None, newest: bool = False) -> dict | None:
+        """What the camera detected over the window, oldest first. Each
+        finding has ``where`` (position, depth, heading from the nearest
+        pose, or ``None`` when no pose was near enough in time) and
         ``has_evidence``; read the picture with
-        ``timeline.evidence(event_id)``."""
+        ``timeline.evidence(event_id)``.
+
+        ``truncated`` is true when the window held more finds than one
+        answer holds: the answer is then the oldest of them, or the
+        newest with ``newest=True``."""
         return await self._http.get_json(
             f"/api/v1/internal/app/vehicles/{_camera_id(camera)}/findings",
-            start=_iso(start), end=_iso(end), label=label)
+            start=_iso(start), end=_iso(end), label=label,
+            newest="true" if newest else None)
 
 
 class AsyncOpenNVR:

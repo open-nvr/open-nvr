@@ -481,7 +481,7 @@ OpenNVR when asked. The MAVLink bridge supplies depth and position.
 | Adapters | (none; the camera's detector must know seabed litter) |
 | Difficulty | ⭐⭐ intermediate |
 | Best for learning | An app on a vehicle camera; reading core in pages; telling "no answer" from "nothing found" |
-| Tests | 29 (no vehicle needed) |
+| Tests | 30 (no vehicle needed) |
 
 ```bash
 cd examples/seabed-survey && uv sync

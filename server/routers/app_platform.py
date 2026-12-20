@@ -416,19 +416,29 @@ async def app_vehicle_track(
     start: datetime | None = None,
     end: datetime | None = None,
     limit: int = Query(20_000, ge=1, le=20_000),
+    newest: bool = False,
     principal=Depends(_require_internal_key),
     db: Session = Depends(get_db),
 ):
     """The camera's poses over the window (default the last hour, at
-    most 7 days), oldest first, and what they add up to."""
+    most 7 days), oldest first, and what they add up to.
+
+    A window with more than ``limit`` poses answers with the oldest of
+    them, or the newest with ``newest=true``, and ``truncated`` true. To
+    read the rest, ask again for the part of the window not returned."""
     from routers import vehicles as rv
 
     cam = _camera_in_roster(db, principal, camera_id)
     start, end = rv._window(start, end)
-    poses = rv._poses(db, int(cam.id), start, end, limit)
+    # One more than asked for is how "there is more" is known without a count.
+    poses = rv._poses(db, int(cam.id), start, end, limit + 1, newest)
+    truncated = len(poses) > limit
+    if truncated:
+        poses = poses[1:] if newest else poses[:limit]
     return {"camera_id": int(cam.id),
             "vehicle": poses[-1].vehicle if poses else None,
             "kind": poses[-1].kind if poses else None,
+            "truncated": truncated,
             "summary": rv.summarise(poses),
             "poses": [rv.pose_out(p) for p in poses]}
 
@@ -439,16 +449,21 @@ async def app_vehicle_findings(
     start: datetime | None = None,
     end: datetime | None = None,
     label: str | None = None,
+    newest: bool = False,
     principal=Depends(_require_internal_key),
     db: Session = Depends(get_db),
 ):
     """What the camera detected over the window, each with where it was
-    seen (``where``; ``null`` when no pose was near enough in time)."""
+    seen (``where``; ``null`` when no pose was near enough in time).
+
+    Oldest first. A window with more finds than one answer holds
+    returns the oldest of them, or the newest with ``newest=true``, and
+    ``truncated`` true."""
     from routers import vehicles as rv
 
     cam = _camera_in_roster(db, principal, camera_id)
     start, end = rv._window(start, end)
-    out = rv.find(db, int(cam.id), start, end, label)
+    out = rv.find(db, int(cam.id), start, end, label, newest)
     for f in out["findings"]:
         # The operator's picture URL needs a person's sign-in. An app
         # reads the picture by event id (``timeline.evidence``); this

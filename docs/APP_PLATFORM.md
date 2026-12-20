@@ -63,8 +63,8 @@ caps   = nvr.ai.capabilities()                    # adapters, tasks, health
 | `timeline.find(text)` | `GET /internal/app/search` | roster |
 | `timeline.plate_stats/summary/sessions` | `GET /internal/app/plates/*` | roster |
 | `timeline.plates_inside()` | `GET /internal/app/plates/inside` | roster |
-| `vehicles.track(cam, start=, end=)` | `GET /internal/app/vehicles/{id}/track` — a drone's or ROV's poses over a window (default the last hour, at most 7 days) and what they add up to | roster |
-| `vehicles.findings(cam, start=, end=, label=)` | `GET /internal/app/vehicles/{id}/findings` — what the camera detected, each with where it was seen (position, depth, heading), or `null` when no pose was near in time | roster |
+| `vehicles.track(cam, start=, end=, newest=)` | `GET /internal/app/vehicles/{id}/track` — a drone's or ROV's poses over a window (default the last hour, at most 7 days) and what they add up to; `truncated` says the window held more than one answer (20,000 poses), and `newest=true` returns the newest part | roster |
+| `vehicles.findings(cam, start=, end=, label=, newest=)` | `GET /internal/app/vehicles/{id}/findings` — what the camera detected, each with where it was seen (position, depth, heading), or `null` when no pose was near in time; `truncated` and `newest=true` as for the track (2,000 finds an answer) | roster |
 | `timeline.visit_at(cam, at)` | `GET /internal/app/visits/at` | roster |
 | `timeline.add_claims(event_id, …)` | `POST /internal/app/visits/claims` | roster |
 | `alerts.inbox()` | `GET /internal/app/alerts` | the app's own alerts |

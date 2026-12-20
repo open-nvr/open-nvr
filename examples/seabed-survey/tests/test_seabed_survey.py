@@ -98,7 +98,7 @@ def test_a_track_is_cut_into_dives():
     assert [(d.started_at, d.ended_at) for d in dives] == [
         (at(60), at(899)), (at(2000), at(2399))]
     assert dives[0].max_depth_m == pytest.approx(12.59)
-    assert dives[0].id == "cam7-20261220T1001"
+    assert dives[0].id == "cam7-20261220T100100"
 
 
 def test_a_vehicle_with_no_depth_is_diving_while_armed():
@@ -106,6 +106,12 @@ def test_a_vehicle_with_no_depth_is_diving_while_armed():
              + [pose(i, depth=None, armed=True) for i in range(50, 200)])
     (dive,) = sv.find_dives(1, "ROV", poses)
     assert (dive.started_at, dive.max_depth_m) == (at(50), None)
+
+
+def test_two_dives_in_one_minute_have_different_ids():
+    poses = [pose(i) for i in range(0, 20)] + [pose(i) for i in range(35, 55)]
+    a, b = sv.find_dives(1, "ROV", poses, gap_s=10, min_duration_s=10)
+    assert a.id != b.id
 
 
 def test_finds_go_to_their_dive_and_the_rest_are_counted():
@@ -153,28 +159,35 @@ class _Client:
     """``OpenNVR`` reduced to what this app asks of it. ``poses`` and
     ``findings`` are per camera id; ``down`` makes every read fail."""
 
-    def __init__(self, cameras=(1,), poses=None, findings=None, page=None):
+    def __init__(self, cameras=(1,), poses=None, findings=None, finding_cap=2000):
         self.cams = [Camera(id=c, handle=f"cam{c}", name=f"ROV {c}", role="",
                             frame_url="") for c in cameras]
         self.poses, self.findings = poses or {}, findings or {}
         self.down = False
         self.calls: list[dict] = []
         self.pictures: list[int] = []
-        self.page = page
+        self.finding_cap = finding_cap
         outer = self
 
-        def window(rows, key, a, limit):
+        def answer(name, rows, key, a, limit):
+            """What core does: the window's rows oldest first, cut to
+            ``limit`` (the newest with ``newest``) and saying so."""
+            if outer.down:
+                return None
             lo, hi = sv.parse_time(a["start"]), sv.parse_time(a["end"])
-            got = [r for r in rows if lo <= sv.parse_time(r[key]) <= hi]
-            return got[:limit]
+            got = sorted((r for r in rows if lo <= sv.parse_time(r[key]) <= hi),
+                         key=lambda r: sv.parse_time(r[key]))
+            cut = len(got) > limit
+            if cut:
+                got = got[-limit:] if a["newest"] else got[:limit]
+            return {name: got, "truncated": cut}
 
         class _Vehicles:
-            track = staticmethod(_bound(VehiclesAPI.track, self.calls, lambda a: None if outer.down else {
-                "poses": window(outer.poses.get(a["camera"].id, []), "t", a,
-                                outer.page or a["limit"])}))
-            findings = staticmethod(_bound(VehiclesAPI.findings, self.calls, lambda a: None if outer.down else {
-                "findings": window(outer.findings.get(a["camera"].id, []), "seen_at", a,
-                                   outer.page or app_mod.FINDING_PAGE)}))
+            track = staticmethod(_bound(VehiclesAPI.track, self.calls, lambda a: answer(
+                "poses", outer.poses.get(a["camera"].id, []), "t", a, a["limit"])))
+            findings = staticmethod(_bound(VehiclesAPI.findings, self.calls, lambda a: answer(
+                "findings", outer.findings.get(a["camera"].id, []), "seen_at", a,
+                outer.finding_cap)))
 
         class _Timeline:
             @staticmethod
@@ -220,25 +233,37 @@ def test_a_survey_is_read_from_core():
     assert d.camera_name == "ROV 1" and d.telemetry is True
 
 
-def test_long_tracks_and_many_finds_are_read_in_pages(monkeypatch):
-    """Core caps each answer. A dive longer than one page must not lose
-    its end, and the row at each page boundary must not be counted twice."""
+def test_long_tracks_and_many_finds_are_read_in_parts(monkeypatch):
+    """Core caps each answer. A dive longer than one answer must not
+    lose either end, and the row at each boundary must not be counted
+    twice."""
     monkeypatch.setattr(app_mod, "POSE_PAGE", 250)
-    monkeypatch.setattr(app_mod, "FINDING_PAGE", 2)
-    client = _dive_client()
-    client.page = None
+    client = _dive_client(finding_cap=2)
     s = read_survey(client, _cfg(), now=NOW)
     (d,) = s.dives
-    assert d.ended_at == at(699) and not s.truncated
+    assert (d.started_at, d.ended_at, s.truncated) == (at(100), at(699), False)
     assert [f.event_id for f in d.finds] == [1, 2, 3, 6]
-    assert sum("limit" in c for c in client.calls) >= 3      # the track took pages
+    assert sum("limit" in c for c in client.calls) >= 3      # the track took parts
+    assert all(c["newest"] is True for c in client.calls)
 
 
-def test_more_than_the_page_cap_is_said_not_hidden(monkeypatch):
-    monkeypatch.setattr(app_mod, "POSE_PAGE", 50)
+def test_past_the_cap_the_oldest_part_is_left_out_and_said(monkeypatch):
+    """Two dives, and room to read only the later one. The newest dive
+    is the one being looked at, so it is the one that is kept."""
+    monkeypatch.setattr(app_mod, "POSE_PAGE", 150)
     monkeypatch.setattr(app_mod, "MAX_PAGES", 2)
-    s = read_survey(_dive_client(), _cfg(), now=NOW)
+    client = _Client(poses={1: [pose(i) for i in range(100, 400)]
+                            + [pose(i) for i in range(3000, 3250)]},
+                     findings={1: [finding(1, 150), finding(2, 3100)]})
+    s = read_survey(client, _cfg(), now=NOW)
     assert s.truncated is True
+    assert s.dives[0].started_at == at(3000) and s.dives[0].ended_at == at(3249)
+    assert [f.event_id for f in s.dives[0].finds] == [2]
+    app = SeabedSurvey(_cfg(), client=client)
+    monkeypatch.setattr(app_mod, "read_survey", lambda c, cfg: read_survey(c, cfg, now=NOW))
+    (status,) = app.state_snapshot()["status"]
+    assert "oldest part of the look-back is left out" in status["message"]
+    assert status["level"] == "warning"
 
 
 def test_core_not_answering_is_not_an_empty_seabed():
@@ -271,7 +296,9 @@ def test_state_shows_the_latest_dive(monkeypatch):
     pictures = state["latest"]["pictures"]
     assert [p["label"] for p in pictures] == ["can_metal at 4.0 m", "bottle_plastic at 4.0 m"]
     assert all(p["image"].startswith("data:image/jpeg;base64,") for p in pictures)
-    assert "1 dive(s)" in state["status"] and "1 find(s) seen while not diving" in state["status"]
+    (status,) = state["status"]
+    assert "1 dive(s)" in status["message"] and status["level"] == "info"
+    assert "1 find(s) seen while not diving" in status["message"]
     assert app.not_ready_reason() is None
 
     # A second look inside refresh_s asks core for nothing, pictures included.
@@ -290,10 +317,12 @@ def test_when_core_stops_answering_the_last_survey_stays_and_says_so(monkeypatch
     app._read_at = 0.0                      # the survey has gone stale
     state = app.state_snapshot()
     assert state["dive_count"] == 1 and state["latest"]["litter"] == 3
-    assert "not answering" in state["status"]
+    assert "not answering" in state["status"][0]["message"]
+    assert state["status"][0]["level"] == "warning"
     assert app.not_ready_reason() is not None
-    # A report is never built from the stale copy.
-    with pytest.raises(StoreUnreachable):
+    # A report is never built from the stale copy, and the operator is
+    # told why (a ValueError's words are what the contract server passes on).
+    with pytest.raises(ValueError, match="OpenNVR did not answer"):
         app.on_action("dive_report", {})
 
 
@@ -301,9 +330,9 @@ def test_nothing_selected_and_nothing_found_read_differently(monkeypatch):
     monkeypatch.setattr(app_mod, "read_survey",
                         lambda client, cfg: read_survey(client, cfg, now=NOW))
     none_picked = SeabedSurvey(_cfg(), client=_Client(cameras=())).state_snapshot()
-    assert "no camera selected" in none_picked["status"]
+    assert "no camera selected" in none_picked["status"][0]["message"]
     quiet = SeabedSurvey(_cfg(), client=_Client()).state_snapshot()
-    assert "no dives in the last 24 h" in quiet["status"]
+    assert "no dives in the last 24 h" in quiet["status"][0]["message"]
     assert quiet["latest"]["litter"] is None and quiet["dive_count"] == 0
 
 
@@ -318,10 +347,10 @@ def test_the_report_and_the_csv(monkeypatch):
     everything = app.on_action("dive_report", {"include": "all", "dive": report["dive"]["dive"]})
     assert [r["kind"] for r in everything["results"]] == ["litter", "litter", "animal", "litter"]
     out = app.on_action("export_csv", {"include": "litter, animals"})
-    assert out["filename"] == "seabed-survey-cam1-20261220T1001.csv" and out["rows"] == 4
+    assert out["filename"] == "seabed-survey-cam1-20261220T100140.csv" and out["rows"] == 4
     assert out["csv"].splitlines()[0].startswith("dive,camera,time_utc,event_id,class")
     with pytest.raises(ValueError):
-        app.on_action("dive_report", {"dive": "cam9-20200101T0000"})
+        app.on_action("dive_report", {"dive": "cam9-20200101T000000"})
     with pytest.raises(ValueError):
         app.on_action("dive_report", {"include": "fish"})
     with pytest.raises(KeyError):
