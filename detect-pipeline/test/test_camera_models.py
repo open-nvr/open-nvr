@@ -198,3 +198,15 @@ def test_a_camera_may_choose_every_profile_but_auto():
     assert set(CAMERA_PROFILES) == set(PROFILE_NAMES) - {"auto"}
     for name in CAMERA_PROFILES:
         assert parse_tuning({"profile": name}).profile == name
+
+
+def test_a_profile_this_pipeline_does_not_know_is_said_once(caplog, monkeypatch):
+    # A newer core offers a name an older pipeline lacks: the camera stays on
+    # the system's detector, and the log says why, once, not on every poll.
+    import detect_pipeline.tuning as tu
+    monkeypatch.setattr(tu, "_UNKNOWN_SAID", set())
+    with caplog.at_level("WARNING", logger=tu.log.name):
+        for _ in range(3):
+            assert tu.parse_tuning({"profile": "underwater"}).profile is None
+    said = [r for r in caplog.records if "does not offer" in r.getMessage()]
+    assert len(said) == 1 and "'underwater'" in said[0].getMessage()

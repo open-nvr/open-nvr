@@ -149,6 +149,27 @@ def parse_object_filter(raw) -> ObjectFilter | None:
     return None if f.empty else f
 
 
+_UNKNOWN_SAID: set[str] = set()
+
+
+def _camera_profile(value) -> str | None:
+    """A camera's own profile, or None (the system's detector). A name this
+    pipeline does not know, such as one a newer core offers, is said once:
+    the camera then runs the system's detector, which would otherwise look
+    like the choice being honoured."""
+    if value in CAMERA_PROFILES:
+        return value
+    if value and isinstance(value, str) and value not in _UNKNOWN_SAID:
+        _UNKNOWN_SAID.add(value)
+        log.warning(
+            "a camera asks for detector profile %r, which this detect-pipeline does "
+            "not offer (it offers %s): that camera runs the system's detector. "
+            "Update detect-pipeline to the version of core.",
+            value, ", ".join(CAMERA_PROFILES),
+        )
+    return None
+
+
 def parse_tuning(raw) -> Tuning:
     """The ``detection`` field of a camera dict → Tuning. Anything absent,
     malformed or out of range inherits the global value."""
@@ -167,7 +188,7 @@ def parse_tuning(raw) -> Tuning:
     return Tuning(
         fps=_num(raw.get("fps"), *FPS_RANGE, integer=True),
         detect_stream=(raw.get("detect_stream") if raw.get("detect_stream") in ("auto", "sub", "main") else None),
-        profile=(raw.get("profile") if raw.get("profile") in CAMERA_PROFILES else None),
+        profile=_camera_profile(raw.get("profile")),
         motion_enabled=_bool(raw.get("motion_enabled")),
         motion_threshold=_num(raw.get("motion_threshold"), *MOTION_THRESHOLD_RANGE,
                               integer=True),
