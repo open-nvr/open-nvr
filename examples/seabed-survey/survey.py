@@ -31,6 +31,20 @@ MATERIALS = ("plastic", "metal", "glass", "rubber", "fiber", "wood",
 #: Labels that end in a material but are not litter.
 NATURAL = {"branch_wood"}
 
+#: What the ``seabed`` detection model names (the SeaClear label set),
+#: less the vehicle's own parts, which a survey has no use for. The app
+#: asks the detector to track these on the cameras selected for it.
+SEABED_LABELS = (
+    "can_metal", "tarp_plastic", "container_plastic", "bottle_plastic", "tube_cement",
+    "plant", "container_middle_size_metal", "animal_etc", "animal_sponge", "bottle_glass",
+    "wreckage_metal", "unknown_instance", "pipe_plastic", "net_plastic", "animal_shells",
+    "rope_fiber", "animal_urchin", "cup_plastic", "brick_clay", "bag_plastic",
+    "sanitaries_plastic", "clothing_fiber", "cup_ceramic", "boot_rubber", "tire_rubber",
+    "jar_glass", "branch_wood", "furniture_wood", "snack_wrapper_plastic", "lid_plastic",
+    "cardboard_paper", "rope_plastic", "cable_metal", "animal_fish", "snack_wrapper_paper",
+    "animal_starfish",
+)
+
 
 @dataclass(frozen=True)
 class LabelInfo:

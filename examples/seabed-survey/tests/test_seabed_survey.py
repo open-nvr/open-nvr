@@ -76,6 +76,9 @@ def test_every_seaclear_label_has_a_place():
         snack_wrapper_plastic lid_plastic cardboard_paper rope_plastic cable_metal
         animal_fish snack_wrapper_paper rov_vehicle_leg rov_bluerov animal_starfish""".split()
     assert len(labels) == 40
+    # The app asks the detector to track every one but the vehicle's own parts.
+    assert set(sv.SEABED_LABELS) == {n for n in labels if not n.startswith("rov_")}
+    assert SeabedSurvey.manifest.tier0_labels == list(sv.SEABED_LABELS)
     kinds = [sv.classify(name) for name in labels]
     assert sum(k.kind == "litter" for k in kinds) == 27
     assert all(k.material in sv.MATERIALS for k in kinds if k.kind == "litter")

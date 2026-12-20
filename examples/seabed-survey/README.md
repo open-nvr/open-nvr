@@ -49,7 +49,9 @@ is left out and the status line says so.
    Most small ROVs have no position under water: the finds then carry
    depth and time only.
 3. **The camera selected for this app** (App Catalog → Seabed Survey →
-   Configure → Cameras).
+   Configure → Cameras). Selecting it also tells the detector to track
+   the seabed classes on that camera; by default it tracks only people,
+   vehicles and pets, and would record none of the litter it detects.
 
 Without the bridge the app still lists the finds, grouped into runs
 close together in time, and says the camera sent no telemetry.

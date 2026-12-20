@@ -76,8 +76,15 @@ MANIFEST = AppManifest(
         "per dive with its class, picture, time, depth and position, "
         "counts per class, and a CSV to export."
     ),
-    requires_tasks=[],   # reads what the camera's detector already recorded
+    # It runs no model itself, but it has nothing to read unless the
+    # camera's detector is detecting and tracking.
+    requires_tasks=["object_detection", "multi_object_tracking"],
     subscribes=None,     # no stream: everything is read from core when asked
+    # The detector tracks people, vehicles and pets unless told otherwise,
+    # and none of the seabed model's classes are among them. Selecting a
+    # camera for this app adds these to what that camera tracks; without
+    # it the seabed model would detect litter and record none of it.
+    tier0_labels=list(sv.SEABED_LABELS),
     params=[
         Param("lookback_hours", int, default=24, label="Look back (hours)",
               description="How far back to look for dives (1 to 168)."),
