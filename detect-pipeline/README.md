@@ -461,6 +461,7 @@ provider together, so they cannot disagree:
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below) | the same |
+| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -500,8 +501,8 @@ that cannot keep up among many that can does not count as the box. The
 overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
-Detection) have a Detection model field: Accurate, Fast, Classic, Aerial
-or Aerial Apache-2.0, or empty for the model the system runs. `auto` is not offered per camera,
+Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
+Aerial Apache-2.0 or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -590,6 +591,51 @@ It is not in the weights image yet. Until
 it is, copy it into the weights volume (`DETECT_WEIGHTS_DIR`) the way the
 offline step below shows, and restart the detector; it is checked against its
 SHA-256 like the others.
+
+**The seabed model.** `seabed` runs a YOLOX-s fine-tuned on underwater
+footage from small ROVs, for a vehicle's camera that looks at the seabed.
+It names litter by item and material (`bottle_plastic`, `can_metal`, 27
+classes), six kinds of animal, plants, and the vehicle's own parts (the
+`rov_` classes: its tether is not a cable on the seabed). Like the aerial
+models it is never chosen by `auto` and is usually a camera's own choice.
+The [Seabed Survey](../examples/seabed-survey) example app turns its
+detections into a litter survey per dive.
+
+It is a first model, good for trying the whole path, not for a survey
+anyone will rely on:
+
+| | |
+| --- | --- |
+| File | `seabed-yolox-s-1280.onnx` in the weights volume (`DETECT_WEIGHTS_DIR`), checked against its SHA-256 |
+| Input | 1280 pixels |
+| Floor | 0.4 (best mean F1 on the validation and on the test split) |
+| Classes | 40, the SeaClear data set's own names; the list is in `profiles.py` |
+| Validation | mAP50 0.490, mAP50-95 0.328 (862 images) |
+| Test | mAP50 0.413, mAP50-95 0.278 (856 images) |
+| Training | from Megvii's COCO YOLOX-s weights, 60 epochs (the last 10 without mosaic), 1280 px, YOLOX at 6ddff48 |
+
+- Each recording was split by time (first 80 % training, next 10 %
+  validation, last 10 % test). The test number is the one to expect on
+  water the model has not seen, or lower at a new site.
+- Plastic bags and fish are not found (mAP50 0.00 and 0.02 on test) and
+  plastic bottles about one time in five. Tyres, urchins, cans and glass
+  bottles are found most of the time (0.84, 0.80, 0.64, 0.60).
+- Twelve classes have fewer than 60 training images, and four have no
+  box in either scored split.
+- The footage is from five sites (four in Croatia, and Marseille). Not
+  tried on other water, and not yet timed through this pipeline or on an
+  NPU, so the catalogue carries no measured numbers for it.
+- Data: SeaClear Marine Debris Dataset, CC BY 4.0 (TU Delft and the
+  SeaClear project, doi:10.4121/4f1dff25-e157-4399-a5d4-478055461689).
+
+The tracked classes are still `DETECT_LABELS` or the camera's own
+assignment, and none of the seabed names are in the default: add the ones
+to track there, or select the camera for an app that declares them. The
+file is a release asset of `open-nvr/ai-adapter`
+(`seabed-detection-v1.0.0`, `seabed-yolox-s-1280.onnx`, 35.8 MB; the
+SHA-256 is in `profiles.py`). It is not in a weights image yet: copy it
+into the weights volume the way the offline step below shows, and restart
+the detector.
 
 **Installing it.** The model ships in its own weights image, which is not
 pulled by `up` because most sites have no camera that looks down. Copy it into
