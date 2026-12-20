@@ -470,6 +470,12 @@ function Prepare-Environment {
     if (-not (Test-Path '.env')) {
         if (-not (Test-Path '.env.example')) { Fail '.env.example is missing' }
         Copy-Item '.env.example' '.env'; Ok 'Created .env from .env.example'
+        # .\start.ps1 --main: main's images, not the release .env.example
+        # pins (start.ps1 checked they are published).
+        if ($env:OPENNVR_INSTALL_CORE_TAG -match '^sha-[0-9a-f]{7}$') {
+            Set-EnvValue 'CORE_TAG' $env:OPENNVR_INSTALL_CORE_TAG
+            Ok "Installing main: CORE_TAG=$($env:OPENNVR_INSTALL_CORE_TAG) (not a signed release)"
+        }
         # Everything in .env is now the example's default, not an answer.
         $script:FreshEnv = $true
     } else {

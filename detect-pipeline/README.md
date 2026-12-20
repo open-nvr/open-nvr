@@ -561,13 +561,21 @@ names it was given. The tracked classes are still `DETECT_LABELS` (default
 assignment: add `boat`, `jetski`, `life_saving`, `buoy` there for a camera
 over water.
 
-**Installing it.** The file is a release asset, pinned by tag so one tag
-always carries one graph:
+**Installing it.** The model ships in its own weights image, which is not
+pulled by `up` because most sites have no camera that looks down. Copy it into
+the weights volume the detector reads, then restart the detector:
+
+```bash
+docker compose run --rm aerial-weights-init
+docker compose restart detect-pipeline
+```
+
+The image carries a release asset pinned by tag, so one tag always carries one
+graph:
 <https://github.com/open-nvr/ai-adapter/releases/download/aerial-detection-v1.0.0/aerial-26n-1280.onnx>
-(10.3 MB; SHA-256 `a5b3caae…3951f50`, the full value is in `profiles.py`).
-Until it ships in a weights image, copy it into
-the weights volume the detector reads (through the weights service, which
-mounts it writable) and restart the detector:
+(10.3 MB; SHA-256 `a5b3caae…3951f50`, the full value is in `profiles.py`, and
+the image's build refuses any other file). On a box that cannot reach ghcr.io,
+download the file elsewhere and copy it in through the weights service:
 
 ```bash
 docker compose run --rm --no-deps -v "$PWD":/src --entrypoint sh \

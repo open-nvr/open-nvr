@@ -45,6 +45,7 @@ def models(service=M, pool=0, loads=None, broken=()):
 
 def test_the_profile_is_parsed_described_and_restarts_the_worker():
     assert parse_tuning({"profile": "fast"}).profile == "fast"
+    assert parse_tuning({"profile": "aerial"}).profile == "aerial"
     assert parse_tuning({"profile": "auto"}).profile is None        # auto is for the whole fleet
     assert parse_tuning({"profile": "turbo"}).profile is None
     assert parse_tuning({}).profile is None
@@ -186,3 +187,14 @@ def test_an_extra_model_never_takes_the_installs_model_name(tmp_path):
     assert service.model_id == "site-a"
     build = camera_model_builder(env, service, soc="QCS8275", factory=lambda cfg: (lambda: Fake("x")))
     assert build("fast")[0].model_id == S
+
+
+def test_a_camera_may_choose_every_profile_but_auto():
+    # The two lists drifted once: core offered Aerial per camera and the
+    # pipeline dropped it, so the camera silently stayed on the stock model.
+    from detect_pipeline.profiles import PROFILE_NAMES
+    from detect_pipeline.tuning import CAMERA_PROFILES
+
+    assert set(CAMERA_PROFILES) == set(PROFILE_NAMES) - {"auto"}
+    for name in CAMERA_PROFILES:
+        assert parse_tuning({"profile": name}).profile == name

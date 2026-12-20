@@ -45,6 +45,7 @@ on:
       - build-yolov8-weights
       - build-yolo-pose-weights
       - build-package-detection-weights
+      - build-aerial-detection-weights
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -105,7 +106,8 @@ jobs:
           # succeeded; no run at this commit is not waited for. A failed one
           # leaves no manifest: fix it, or dispatch this workflow by hand.
           for wf in publish-app-images.yml build-yolov8-weights.yml \
-                    build-yolo-pose-weights.yml build-package-detection-weights.yml; do
+                    build-yolo-pose-weights.yml build-package-detection-weights.yml \
+                    build-aerial-detection-weights.yml; do
             state="$(state_of "$wf")"
             echo "$wf: $state"
             case "$state" in none|completed/success) ;; *) go=false ;; esac

@@ -20,7 +20,7 @@ OpenNVR is open-source video infrastructure for organisations and people who can
 [![Home Assistant](https://img.shields.io/badge/Home_Assistant-HACS-41BDF5?logo=homeassistant&logoColor=white)](https://github.com/open-nvr/hass-opennvr)
 [![Discord](https://img.shields.io/badge/Discord-join_the_community-5865F2?logo=discord&logoColor=white)](https://opennvr.org/discord)
 
-[▶ Install walkthrough (video)](https://www.youtube.com/watch?v=LjWZasY-ddw) · [⚡ Get it running](#get-it-running) · [🧩 Write an adapter](https://github.com/open-nvr/ai-adapter#write-your-own-adapter) · [📱 Write an app](docs/FIRST_DETECTOR.md) · [🏛 Government brief](docs/GOVERNMENT_DEPLOYMENT.md) · [🔒 Security](docs/SECURITY_ARCHITECTURE.md) · [💬 Discord](https://opennvr.org/discord)
+[▶ Install walkthrough (video)](https://www.youtube.com/watch?v=p3es7uLUH8c) · [⚡ Get it running](#get-it-running) · [🧩 Write an adapter](https://github.com/open-nvr/ai-adapter#write-your-own-adapter) · [📱 Write an app](docs/FIRST_DETECTOR.md) · [🏛 Government brief](docs/GOVERNMENT_DEPLOYMENT.md) · [🔒 Security](docs/SECURITY_ARCHITECTURE.md) · [💬 Discord](https://opennvr.org/discord)
 
 <br />
 

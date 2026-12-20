@@ -1,0 +1,139 @@
+# Copyright (c) 2026 OpenNVR
+# SPDX-License-Identifier: Apache-2.0
+#
+# Build + publish workflow for the
+# ghcr.io/open-nvr/aerial-detection-weights image.
+#
+# Why this exists: a camera switched to the detect pipeline's Aerial
+# model needs aerial-26n-1280.onnx in the weights volume, and the stock
+# weights image does not carry it. The aerial-weights-init service in
+# docker-compose.yml copies it from this image. Same reasons as the
+# package-detection weights: the model is ours, so the graph comes from
+# a pinned release asset on the adapter repo, and a filtered network
+# cannot always fetch it on the box.
+#
+# Triggered on:
+#   - Pull request touching examples/aerial-detection-weights/* or this
+#     file → build only (no push). Catches a missing release asset or a
+#     checksum that does not match before merge.
+#   - Push to main → build + push :sha-<short> and the pinned version.
+#   - Tag matching v* → also :latest.
+#
+# Architecture: linux/amd64 + linux/arm64. The ONNX is the same on both.
+
+name: build-aerial-detection-weights
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+    paths:
+      - "examples/aerial-detection-weights/**"
+      - ".github/workflows/build-aerial-detection-weights.yml"
+  pull_request:
+    paths:
+      - "examples/aerial-detection-weights/**"
+      - ".github/workflows/build-aerial-detection-weights.yml"
+  # Manual trigger so a re-trained model can be published without
+  # bumping OpenNVR's own version.
+  workflow_dispatch:
+    inputs:
+      weights_tag:
+        # The ai-adapter RELEASE tag the .onnx asset comes from. Keep
+        # it aligned with AERIAL_WEIGHTS_IMAGE's default in
+        # docker-compose.yml, so the published image and the
+        # operator-facing compose reference stay in lockstep. A new tag
+        # is a new graph, so it also needs its SHA-256 in the Dockerfile
+        # and in profiles.py; the build fails on a mismatch, by design.
+        description: "aerial-detection weights release tag (e.g. 1.0.0)"
+        required: false
+        default: "1.0.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # required to push to ghcr.io
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: linux/amd64,linux/arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        # Not on pull_request: nothing is pushed there, and GHCR
+        # rejects logins from forked-PR contexts anyway.
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        run: |
+          # The weights release drives the image tag, because that is
+          # the operator-meaningful version: which trained model the
+          # graph came from, not which OpenNVR release shipped it.
+          WEIGHTS_TAG="${{ github.event.inputs.weights_tag || '1.0.0' }}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            EXTRA="ghcr.io/${{ github.repository_owner }}/aerial-detection-weights:latest"
+          else
+            EXTRA=""
+          fi
+          OWNER="${{ github.repository_owner }}"
+          PRIMARY="ghcr.io/${OWNER}/aerial-detection-weights:v${WEIGHTS_TAG}"
+          SHA="ghcr.io/${OWNER}/aerial-detection-weights:sha-${GITHUB_SHA::8}"
+          {
+            echo "primary=${PRIMARY}"
+            echo "extra=${EXTRA}"
+            echo "sha=${SHA}"
+            echo "weights_tag=${WEIGHTS_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build (and push if not PR)
+        uses: docker/build-push-action@v5
+        with:
+          context: examples/aerial-detection-weights
+          file: examples/aerial-detection-weights/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ steps.tags.outputs.primary }}
+            ${{ steps.tags.outputs.sha }}
+            ${{ steps.tags.outputs.extra }}
+          # Pinned to the release asset, so the same tag always carries
+          # the same graph — a weights image whose contents move under
+          # a fixed tag makes a detection regression impossible to
+          # bisect.
+          build-args: |
+            AERIAL_ONNX_URL=https://github.com/${{ github.repository_owner }}/ai-adapter/releases/download/aerial-detection-v${{ steps.tags.outputs.weights_tag }}/aerial-26n-1280.onnx
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Sanity-check the published image
+        # Pull back what was pushed and prove the graph in it is the one
+        # the detector will accept: its SHA-256 must equal the value in
+        # profiles.py, read here from the checkout.
+        if: github.event_name != 'pull_request'
+        run: |
+          WANT="$(grep -oE '"aerial-26n-1280\.onnx", *"[0-9a-f]{64}"' \
+                    detect-pipeline/detect_pipeline/profiles.py | grep -oE '[0-9a-f]{64}')"
+          [ -n "$WANT" ] || { echo "no checksum for aerial-26n-1280.onnx in profiles.py"; exit 1; }
+          docker pull "${{ steps.tags.outputs.primary }}"
+          GOT="$(docker run --rm --entrypoint sha256sum "${{ steps.tags.outputs.primary }}" \
+                   /aerial-26n-1280.onnx | cut -d' ' -f1)"
+          echo "image:       $GOT"
+          echo "profiles.py: $WANT"
+          [ "$GOT" = "$WANT" ] || { echo "the published image carries a file the detector refuses"; exit 1; }
+          docker run --rm --entrypoint cat "${{ steps.tags.outputs.primary }}" /NOTICE
