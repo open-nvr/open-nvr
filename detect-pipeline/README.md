@@ -583,9 +583,13 @@ trucks; buses a little less (0.90 against 0.91). Its floor is higher
 because YOLOX scores objectness times class. It is read as the `yolox`
 family: BGR, 0 to 255, its own class names, the decode done here.
 
-The weights are not in the weights image yet. Until they are, copy
-`aerial-yolox-s-1280.onnx` into the weights volume (`DETECT_WEIGHTS_DIR`) and
-restart the detector; it is checked against its SHA-256 like the others.
+The file is a release asset:
+<https://github.com/open-nvr/ai-adapter/releases/download/aerial-detection-v1.1.0/aerial-yolox-s-1280.onnx>
+(35.8 MB; SHA-256 `a6fbb222…94d3570`, the full value is in `profiles.py`).
+It is not in the weights image yet. Until
+it is, copy it into the weights volume (`DETECT_WEIGHTS_DIR`) the way the
+offline step below shows, and restart the detector; it is checked against its
+SHA-256 like the others.
 
 **Installing it.** The model ships in its own weights image, which is not
 pulled by `up` because most sites have no camera that looks down. Copy it into
