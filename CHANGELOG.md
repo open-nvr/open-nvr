@@ -8,6 +8,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Seabed Survey, an example app for underwater vehicles.** Select an
+  ROV's camera for it and it lists, for each dive, every litter find with
+  its class, material, picture, time, depth and position, counts the finds
+  per class, and exports the dive as CSV. It runs no model and keeps no
+  store. It needs a detector on the camera that knows seabed litter (the
+  grouping is written for the SeaClear label set) and the MAVLink bridge
+  for depth and position. `docker compose --profile seabed-survey up -d
+  seabed-survey`; see `examples/seabed-survey`.
+
+- **Apps can read a vehicle camera's path and what it saw where.**
+  `nvr.vehicles.track(camera)` and `nvr.vehicles.findings(camera)` in the
+  app SDK (sync and async), served by `GET
+  /internal/app/vehicles/{id}/track` and `/findings`. They give the same
+  answers as the operator's vehicle routes, for the cameras selected for
+  the app only.
+
 - **The aerial model installs with one command.** It now ships in its own
   weights image, `ghcr.io/open-nvr/aerial-detection-weights`, pinned to the
   release asset and to the checksum the detector checks.

@@ -75,6 +75,18 @@ class _FakeCore(BaseHTTPRequestHandler):
             return self._reply(404, {"detail": "no plate image for this event"})
         if p == "/api/v1/internal/app/plates/stats":
             return self._reply(200, {"total_reads": 3})
+        if p == "/api/v1/internal/app/vehicles/1/track":
+            return self._reply(200, {"camera_id": 1, "kind": "underwater",
+                                     "summary": {"poses": 1, "max_depth_m": 6.5},
+                                     "poses": [{"t": "2026-12-20T10:00:00+00:00",
+                                                "depth_m": 6.5, "armed": True}]})
+        if p == "/api/v1/internal/app/vehicles/1/findings":
+            return self._reply(200, {"camera_id": 1, "count": 1, "labels": {"bottle": 1},
+                                     "findings": [{"event_id": 9, "label": "bottle",
+                                                   "has_evidence": True,
+                                                   "where": {"depth_m": 6.4}}]})
+        if p.startswith("/api/v1/internal/app/vehicles/2/"):
+            return self._reply(404, {"detail": "Camera not found"})
         if p == "/api/v1/internal/app/site-mode":
             return self._reply(200, {"mode": "armed_home", "changed_at": None,
                                      "changed_by": None,
@@ -156,6 +168,20 @@ def test_timeline_and_alerts(core):
     assert nvr.timeline.plate_stats(days=3) == {"total_reads": 3}
     assert nvr.alerts.inbox(unacked=True) == [{"id": 1, "acknowledged_at": None}]
     assert _FakeCore.log[-1]["query"]["unacked"] == "true"
+
+
+def test_a_vehicle_cameras_track_and_findings(core):
+    """Where a drone or ROV went and what it saw where, for a camera
+    selected for the app; a camera that is not answers None."""
+    nvr = OpenNVR(core)
+    track = nvr.vehicles.track("cam1", start="2026-12-20T09:00:00Z", limit=500)
+    assert track["summary"]["max_depth_m"] == 6.5 and track["poses"][0]["armed"] is True
+    assert _FakeCore.log[-1]["query"] == {"start": "2026-12-20T09:00:00Z", "limit": "500"}
+    found = nvr.vehicles.findings(1, label="bottle")
+    assert found["findings"][0]["where"]["depth_m"] == 6.4
+    assert _FakeCore.log[-1]["query"] == {"label": "bottle"}
+    assert nvr.vehicles.track(2) is None and nvr.vehicles.findings(2) is None
+    assert all(r["key"] == APP_KEY for r in _FakeCore.log)
 
 
 def test_site_mode_is_read_through_the_app_door(core):

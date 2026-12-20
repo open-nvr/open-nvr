@@ -467,6 +467,30 @@ python mavlink_bridge.py --config config.yml
 
 ---
 
+### [`seabed-survey/`](seabed-survey)
+
+**A litter survey from an underwater vehicle's camera.** For each dive:
+every litter find with its class, material, picture, time, depth and
+position, counts per class, and a CSV to export. It runs no model and
+keeps no store: it reads the camera's finds and the vehicle's track from
+OpenNVR when asked. The MAVLink bridge supplies depth and position.
+
+| | |
+|---|---|
+| Pattern | `ContractApp` reading `nvr.vehicles.track()` and `.findings()` |
+| Adapters | (none; the camera's detector must know seabed litter) |
+| Difficulty | ⭐⭐ intermediate |
+| Best for learning | An app on a vehicle camera; reading core in pages; telling "no answer" from "nothing found" |
+| Tests | 29 (no vehicle needed) |
+
+```bash
+cd examples/seabed-survey && uv sync
+cp config.example.yml config.yml      # set opennvr_url
+uv run python seabed_survey.py --config config.yml report
+```
+
+---
+
 ### [`ros2-bridge/`](ros2-bridge)
 
 **OpenNVR's events on ROS 2 topics, for robots and fleet managers.**

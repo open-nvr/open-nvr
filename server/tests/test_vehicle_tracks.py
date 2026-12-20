@@ -380,3 +380,47 @@ def test_start_and_end_are_drawn_over_the_findings():
     f = [{"label": "car", "where": {"lat": 17.6, "lon": 78.12}}]
     svg = track_svg(track, f)
     assert svg.index('class="n"') < svg.index('class="start"') < svg.index('class="end"')
+
+
+# ── the app door ──────────────────────────────────────────────────────
+
+
+def test_an_app_reads_the_track_and_findings_of_its_own_camera(db, monkeypatch):
+    from fastapi import HTTPException
+
+    from routers import app_platform as ap
+    s, _users, cams = db
+    mine, other = cams["hall"].id, cams["lot"].id
+    monkeypatch.setattr(ap, "_app_roster", lambda _db, _p: {mine})
+    for i in range(10):
+        vpc.apply_pose_event(pose(f"cam{mine}", T0 + timedelta(seconds=i), lat=None,
+                                  lon=None, kind="underwater", depth_m=float(i),
+                                  rel=-float(i)))
+    bottle = detection(s, mine, T0 + timedelta(seconds=4), label="bottle")
+    bare = s.query(models.TimelineEvent).filter_by(id=bottle.id).one()
+    bare.evidence_path = "2026/12/09/x.jpg"
+    net = detection(s, mine, T0 + timedelta(seconds=7), label="net")
+    s.commit()
+    window = dict(start=T0 - timedelta(minutes=1), end=T0 + timedelta(minutes=1))
+
+    track = run(ap.app_vehicle_track(mine, **window, limit=100, principal=object(), db=s))
+    assert (track["kind"], track["summary"]["poses"], track["summary"]["max_depth_m"]) == (
+        "underwater", 10, 9.0)
+    assert track["poses"][3]["depth_m"] == 3.0
+
+    got = run(ap.app_vehicle_findings(mine, **window, label=None, principal=object(), db=s))
+    assert (got["count"], got["labels"]) == (2, {"bottle": 1, "net": 1})
+    by_id = {f["event_id"]: f for f in got["findings"]}
+    assert by_id[bottle.id]["where"]["depth_m"] == 4.0
+    # A picture is read by event id; the operator's URL is not handed out.
+    assert by_id[bottle.id]["has_evidence"] is True
+    assert by_id[net.id]["has_evidence"] is False
+    assert all("evidence" not in f for f in got["findings"])
+
+    # A camera not selected for the app is not found, track or findings.
+    for call in (ap.app_vehicle_track(other, **window, limit=100, principal=object(), db=s),
+                 ap.app_vehicle_findings(other, **window, label=None, principal=object(),
+                                         db=s)):
+        with pytest.raises(HTTPException) as err:
+            run(call)
+        assert err.value.status_code == 404

@@ -20,6 +20,7 @@ Routes (prefix ``/api/v1/internal/app``):
 * ``GET  /recordings/{id}``                   — recorded segments
 * ``GET  /recordings/{id}/url``               — playback URL for one segment
 * ``GET  /plates/stats|summary|sessions``     — the Vehicles-page aggregates
+* ``GET  /vehicles/{id}/track|findings``      — a drone's or ROV's path, and what it saw where
 * ``POST /evidence``                          — store a JPEG, get its path
 * ``GET  /alerts``                            — the app's own inbox rows
 * ``GET  /site-mode``                         — the site's arming state (read-only)
@@ -399,6 +400,62 @@ async def app_recordings_url(
             "duration": duration,
             "expires_in": STREAM_TOKEN_MINUTES * 60,
             "url": f"{base.rstrip('/')}/get?{urlencode(params)}"}
+
+
+# ── Vehicles (a drone or ROV camera's path and what it saw) ─────────
+#
+# The same answers the operator's Vehicles routes give, for a camera in
+# the app's roster. One implementation (``routers/vehicles``), two
+# doors: an app that worked the path out again from the bus would
+# disagree with the mission report about where a find was.
+
+
+@router.get("/vehicles/{camera_id}/track")
+async def app_vehicle_track(
+    camera_id: int,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    limit: int = Query(20_000, ge=1, le=20_000),
+    principal=Depends(_require_internal_key),
+    db: Session = Depends(get_db),
+):
+    """The camera's poses over the window (default the last hour, at
+    most 7 days), oldest first, and what they add up to."""
+    from routers import vehicles as rv
+
+    cam = _camera_in_roster(db, principal, camera_id)
+    start, end = rv._window(start, end)
+    poses = rv._poses(db, int(cam.id), start, end, limit)
+    return {"camera_id": int(cam.id),
+            "vehicle": poses[-1].vehicle if poses else None,
+            "kind": poses[-1].kind if poses else None,
+            "summary": rv.summarise(poses),
+            "poses": [rv.pose_out(p) for p in poses]}
+
+
+@router.get("/vehicles/{camera_id}/findings")
+async def app_vehicle_findings(
+    camera_id: int,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    label: str | None = None,
+    principal=Depends(_require_internal_key),
+    db: Session = Depends(get_db),
+):
+    """What the camera detected over the window, each with where it was
+    seen (``where``; ``null`` when no pose was near enough in time)."""
+    from routers import vehicles as rv
+
+    cam = _camera_in_roster(db, principal, camera_id)
+    start, end = rv._window(start, end)
+    out = rv.find(db, int(cam.id), start, end, label)
+    for f in out["findings"]:
+        # The operator's picture URL needs a person's sign-in. An app
+        # reads the picture by event id (``timeline.evidence``); this
+        # says whether there is one.
+        f["has_evidence"] = f.pop("evidence") is not None
+    return {"camera_id": int(cam.id), "start": start.isoformat(),
+            "end": end.isoformat(), **out}
 
 
 # ── Plates (the Vehicles-page aggregates, roster-scoped) ────────────

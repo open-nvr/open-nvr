@@ -404,6 +404,40 @@ class AsyncAIAPI:
 # ── The client ──────────────────────────────────────────────────────
 
 
+class AsyncVehiclesAPI:
+    """A drone's or ROV's camera: where it went and what it saw where.
+
+    Both reads return ``None`` when core could not be asked, which is
+    not the same answer as a track with no poses or a window with no
+    finds. Keep what you have on ``None``.
+    """
+
+    def __init__(self, http: _AsyncHttp) -> None:
+        self._http = http
+
+    async def track(self, camera, *, start: datetime | str | None = None,
+              end: datetime | str | None = None,
+              limit: int | None = None) -> dict | None:
+        """The camera's poses over the window (default the last hour, at
+        most 7 days), oldest first, under ``poses``, and what they add
+        up to under ``summary``."""
+        return await self._http.get_json(
+            f"/api/v1/internal/app/vehicles/{_camera_id(camera)}/track",
+            start=_iso(start), end=_iso(end), limit=limit)
+
+    async def findings(self, camera, *, start: datetime | str | None = None,
+                 end: datetime | str | None = None,
+                 label: str | None = None) -> dict | None:
+        """What the camera detected over the window. Each finding has
+        ``where`` (position, depth, heading from the nearest pose, or
+        ``None`` when no pose was near enough in time) and
+        ``has_evidence``; read the picture with
+        ``timeline.evidence(event_id)``."""
+        return await self._http.get_json(
+            f"/api/v1/internal/app/vehicles/{_camera_id(camera)}/findings",
+            start=_iso(start), end=_iso(end), label=label)
+
+
 class AsyncOpenNVR:
     """The async twin of :class:`opennvr_app_sdk.OpenNVR`; same
     arguments and environment fallbacks. Pass ``http_client`` to share
@@ -428,6 +462,7 @@ class AsyncOpenNVR:
         self.timeline = AsyncTimelineAPI(self._http)
         self.alerts = AsyncAlertsAPI(self._http)
         self.state = AsyncStateAPI(self._http)
+        self.vehicles = AsyncVehiclesAPI(self._http)
 
     @property
     def url(self) -> str:
