@@ -347,6 +347,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **A camera set to the Aerial model now runs it.** The camera's Detection
+  model field offered Aerial and core stored it, but the detect pipeline
+  only accepted Accurate, Fast and Classic per camera and dropped any other
+  name without a word, so the camera stayed on the system's model. A test
+  now ties the per-camera list to the pipeline's profiles.
+
 - **Detection resumes after the host sleeps.** Core reused the detect
   pipeline's MediaMTX read token for 30 minutes, timed on the monotonic
   clock alone. On a host that sleeps (Docker Desktop on a laptop) that
