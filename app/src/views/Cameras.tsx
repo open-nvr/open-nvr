@@ -63,6 +63,15 @@ type CameraAssignment = { skill: string; labels?: string[] | null }
  *  location cannot be). */
 const NO_LOCATION = '\u0000none'
 
+/** Table columns that appear only once the table is wide enough to leave the
+ *  Camera column about 215px or more (container queries on the table's
+ *  wrapper; widths in the table's comment). */
+const COL_SITE = 'hidden @2xl:table-cell'            // Location, Status
+const COL_STATE = 'hidden @5xl:table-cell'           // Stream, Recording
+const COL_ADDRESS = 'hidden @min-[1100px]:table-cell' // Address
+/** A stream problem shown next to the name while the Stream column is gone. */
+const COL_STATE_INLINE = '@5xl:hidden'
+
 type CameraStatusFilter = 'all' | 'active' | 'inactive'
 type CameraView = 'table' | 'grid'
 const STATUS_PREF = 'opennvr.cameras.status'
@@ -804,8 +813,8 @@ export function Cameras() {
                 </div>
               </div>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5 px-3 pt-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-sm font-medium" title={c.name}>{c.name}</span>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 max-w-full truncate text-sm font-medium" title={c.name}>{c.name}</span>
                   {c.is_active && c.detection_enabled === false && (
                     <Badge variant="warning" className="shrink-0" title={t('cameras.detectionOffHint')}>{t('cameras.detectionOff')}</Badge>
                   )}
@@ -1482,10 +1491,15 @@ export function Cameras() {
             </div>
           </Modal>
         )}
-      {/* Cameras table. table-fixed with explicit widths is what keeps this
-          from ever scrolling sideways: the fixed columns come to ~560px and
-          Camera absorbs the rest, so content length no longer drives layout.
-          Anything too long truncates and reveals in full via title. */}
+      {/* Cameras table. table-fixed with explicit widths keeps content length
+          from driving the layout: Camera absorbs whatever the fixed columns
+          leave, and anything too long truncates and reveals in full via
+          title. Columns drop out by the width of the TABLE (a container
+          query, so the sidebar counts), least useful first, so Camera always
+          keeps about 215px or more and the table never scrolls sideways. A
+          phone sees the name and the actions; a state worth noticing
+          (inactive, stream down) moves next to the name when its column is
+          gone. */}
       {/* Skeletons only on a cold load — `isPending` is true only when there
           is nothing cached to show. Every later fetch (a page change, the
           debounced re-search, the background refresh) keeps the previous rows
@@ -1511,25 +1525,24 @@ export function Cameras() {
       ) : view === 'grid' ? (
         renderGrid()
       ) : (
-        /* min-w is the floor, not the target. The fixed columns take ~670px,
-           so below roughly 760px of table area the Camera column would be
-           squeezed to nothing; past that point letting the wrapper scroll is
-           the lesser evil. At any normal window width the table fits and no
-           scrollbar appears. */
+        /* Fixed widths: select 26 + actions 140 always; Location 150 +
+           Status 100 from 672px of table (@2xl); Stream 150 + Recording 150
+           from 1024px (@5xl); Address 170 from 1100px. At each step Camera is
+           left about 215px or more. */
         <Table
-          wrapperClassName="min-h-0 overflow-auto"
-          className={`table-fixed min-w-[1000px] ${camsQuery.isFetching || mutating ? 'opacity-60 transition-opacity' : 'transition-opacity'}`}
+          wrapperClassName="@container min-h-0 overflow-auto"
+          className={`table-fixed w-full ${camsQuery.isFetching || mutating ? 'opacity-60 transition-opacity' : 'transition-opacity'}`}
         >
           {/* Sticks while the rows scroll under it. */}
           <THead className="sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
             <TR>
               <TH className="w-[26px] !pr-0" aria-label={t('cameraBulk.selectPage')} />
               <TH className="text-xs">{t('nav.cameras')}</TH>
-              <TH className="text-xs w-[150px]">{t('camera.location')}</TH>
-              <TH className="text-xs w-[100px]">{t('cameraBulk.status')}</TH>
-              <TH className="text-xs w-[170px]">{t('camera.address')}</TH>
-              <TH className="text-xs w-[150px]">{t('camera.stream')}</TH>
-              <TH className="text-xs w-[150px]">{t('camera.recording')}</TH>
+              <TH className={`text-xs w-[150px] ${COL_SITE}`}>{t('camera.location')}</TH>
+              <TH className={`text-xs w-[100px] ${COL_SITE}`}>{t('cameraBulk.status')}</TH>
+              <TH className={`text-xs w-[170px] ${COL_ADDRESS}`}>{t('camera.address')}</TH>
+              <TH className={`text-xs w-[150px] ${COL_STATE}`}>{t('camera.stream')}</TH>
+              <TH className={`text-xs w-[150px] ${COL_STATE}`}>{t('camera.recording')}</TH>
               <TH className="text-xs w-[140px]">{t('camera.actions')}</TH>
             </TR>
           </THead>
@@ -1554,8 +1567,17 @@ export function Cameras() {
                     />
                   </TD>
                   <TD className="truncate">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate font-medium" title={c.name}>{c.name}</span>
+                    {/* The name comes first and wraps the badges onto the
+                        next line rather than give up its width to them. */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="min-w-0 max-w-full truncate font-medium" title={c.name}>{c.name}</span>
+                      {!c.is_active && <span className="@2xl:hidden">{activeBadge(c)}</span>}
+                      {stream.variant === 'warning' && (
+                        <Badge variant="warning" className={`shrink-0 ${COL_STATE_INLINE}`} title={stream.title}>
+                          {stream.icon && <Unplug size={12} />}
+                          {stream.label}
+                        </Badge>
+                      )}
                       {c.is_active && c.detection_enabled === false && (
                         <Badge variant="warning" className="shrink-0" title={t('cameras.detectionOffHint')}>{t('cameras.detectionOff')}</Badge>
                       )}
@@ -1569,13 +1591,13 @@ export function Cameras() {
                       </div>
                     )}
                   </TD>
-                  <TD className="truncate" title={c.location || undefined}>
+                  <TD className={`truncate ${COL_SITE}`} title={c.location || undefined}>
                     {c.location?.trim() ? c.location : <span className="text-[var(--text-dim)]">—</span>}
                   </TD>
-                  <TD>{activeBadge(c)}</TD>
+                  <TD className={COL_SITE}>{activeBadge(c)}</TD>
                   {c.source_type === 'publisher' ? (
                     c.managed_by ? (
-                      <TD className="whitespace-nowrap truncate" title={
+                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={
                         `Provided by ${providerOf(c.managed_by)?.title || c.managed_by}`
                         + (providerNote(c.managed_by) ? ` (${providerNote(c.managed_by)})` : '')
                         + ': open where it is managed'}>
@@ -1590,7 +1612,7 @@ export function Cameras() {
                         )}
                       </TD>
                     ) : c.source_device && isLocalDevice(c.source_device) ? (
-                      <TD className="whitespace-nowrap truncate" title={`USB webcam on the OpenNVR server, captured by its media server (${localDeviceLabel(c.source_device)})`}>
+                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={`USB webcam on the OpenNVR server, captured by its media server (${localDeviceLabel(c.source_device)})`}>
                         <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> Server · {localDeviceLabel(c.source_device)}</span>
                       </TD>
                     ) : c.source_device ? (() => {
@@ -1598,27 +1620,27 @@ export function Cameras() {
                       const st = hostAgent?.connected ? hostAgent.streams.find((s) => s.camera_id === c.id) : undefined
                       const label = hostAgent && !hostAgent.connected ? 'Host agent not running' : describeStream(st)
                       return (
-                        <TD className="whitespace-nowrap truncate" title={`Webcam on the OpenNVR server${cam ? ` (${cam.name})` : ''}: ${label}`}>
+                        <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={`Webcam on the OpenNVR server${cam ? ` (${cam.name})` : ''}: ${label}`}>
                           <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> Server · {cam?.name ?? 'webcam'}</span>
                         </TD>
                       )
                     })() : (
-                      <TD className="whitespace-nowrap truncate" title="A webcam published from a browser tab">
+                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title="A webcam published from a browser tab">
                         <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> Browser webcam</span>
                       </TD>
                     )
                   ) : (
-                    <TD className="whitespace-nowrap truncate" title={`${c.ip_address}:${c.port}`}>
+                    <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={`${c.ip_address}:${c.port}`}>
                       {c.ip_address}<span className="text-[var(--text-dim)]">:{c.port}</span>
                     </TD>
                   )}
-                  <TD>
+                  <TD className={COL_STATE}>
                     <Badge variant={stream.variant} title={stream.title}>
                       {stream.icon && <Unplug size={12} />}
                       {stream.label}
                     </Badge>
                   </TD>
-                  <TD>
+                  <TD className={COL_STATE}>
                     <Badge variant={rec.variant} title={rec.title}>{rec.label}</Badge>
                   </TD>
                   <TD>

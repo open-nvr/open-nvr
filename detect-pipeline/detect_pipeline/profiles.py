@@ -24,6 +24,9 @@ the operator states an intent, ``DETECT_PROFILE``:
     seabed     a YOLOX-s trained on underwater footage from small ROVs: litter
                by item and material, animals, plants and the vehicle's own
                parts; never chosen by ``auto``, for the same reason
+    aerial-yolox
+               the same job on Apache-2.0 code: a YOLOX-s trained on the same
+               footage, split and classes, for a deployment without AGPL code
 
     manual     the hand-set ``DETECT_*`` values, exactly as written
 
@@ -219,7 +222,10 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # The same data, split and classes as aerial-26n, fine-tuned from
             # Megvii's COCO YOLOX-s weights: the aerial model without the
             # AGPL. Scored next to aerial-26n by one script on the same
-            # images, it finds as much or more (models/README.md).
+            # images, it finds as much or more (detect-pipeline/README.md).
+            # Not yet measured on Qualcomm: with no backend set it takes the
+            # overlay's NPU provider there, as aerial-26n does; a precompiled
+            # 8-bit build replaces it on that hardware in a follow-up.
             licence="Apache-2.0 (Megvii); data CC0 + CC BY 4.0",
             # 0.45: its best mean F1 on the validation split. Higher than
             # aerial-26n's 0.35 because YOLOX scores objectness x class.

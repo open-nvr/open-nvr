@@ -26,7 +26,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   against 0.47. The YOLOX detector now takes a model's own class names
   (it read every model's classes as COCO's) and says once in the log when
   the model's class count and the names disagree. The weights file is not
-  in the weights image yet: copy it into the weights volume.
+  in the weights image yet: copy it into the weights volume. Not yet
+  measured on the Qualcomm NPU; an 8-bit build follows.
+
+  **Check this if you set `DETECT_DETECTOR=yolox` by hand:**
+  `DETECT_ONNX_LABELS` now applies to YOLOX too. Before, YOLOX ignored it
+  and always used COCO's names; now a names line left in `.env` from
+  another model is put on a stock COCO YOLOX model's boxes. Clear it for a
+  stock model. The log warns when an 80-class model is given 80 names that
+  are not COCO's.
 
 - **The aerial model installs with one command.** It now ships in its own
   weights image, `ghcr.io/open-nvr/aerial-detection-weights`, pinned to the

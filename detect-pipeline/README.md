@@ -462,6 +462,7 @@ provider together, so they cannot disagree:
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below) | the same |
 | `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
+| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below); not yet measured on the NPU, an 8-bit build follows | YOLOX-s trained on the same footage |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
