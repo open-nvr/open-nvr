@@ -188,6 +188,13 @@ def edge_service_name(app_id: str) -> str:
     return f"{app_id}-edge"
 
 
+def config_init_service_name(app_id: str) -> str:
+    """App id -> the one-shot service that renders its config
+    (``loitering-detection-config-init``). Most catalogue apps have one;
+    it runs once and stays behind as an exited container."""
+    return f"{app_id}-config-init"
+
+
 def load_curated_index(path: str | Path) -> dict[str, CuratedApp]:
     """Load the installer's baked copy of ``apps_index.yml``.
 
@@ -465,6 +472,22 @@ def build_down_argv(
     return _compose_base(compose_files, profile) + ["rm", "-s", "-f", *services]
 
 
+def build_helper_down_argv(
+    intent: Intent,
+    *,
+    compose_files: tuple[str, ...] = DEFAULT_COMPOSE_FILES,
+    profile: str = DEFAULT_PROFILE,
+) -> list[str]:
+    """``docker compose ... rm -s -f <id>-config-init`` — take away the
+    exited container the app's one-shot config step left behind. A
+    command of its own, after the app is gone: not every app has such a
+    service, and compose refuses a whole ``rm`` that names an unknown
+    one, which must never keep the app itself from being removed."""
+    return _compose_base(compose_files, profile) + [
+        "rm", "-s", "-f", config_init_service_name(intent.id),
+    ]
+
+
 def image_env_key(app_id: str) -> str:
     """The compose image-override env var name for one app id.
 
@@ -553,7 +576,10 @@ def reconcile_intent(
         if curated is None:
             return "failed", (
                 f"refused: app id {intent.id!r} is not in the installer's "
-                "curated index — the DB row cannot select an uncurated app"
+                "curated index — the DB row cannot select an uncurated app. "
+                "If the app is new in this checkout, the installer was built "
+                "before it was added: run ./start.sh (or .\\start.ps1) to "
+                "rebuild it, then install again"
             )
         if intent.image != curated.image or (
             intent.image_digest or None
@@ -642,6 +668,20 @@ def reconcile_intent(
         result = runner(argv, None)
         log_compose_output(intent.id, "rm", result)
         if result.returncode == 0:
+            # Best effort, and only once the app itself is gone: its
+            # exited config step. An app without one makes compose say
+            # "no such service", which is not a failed removal.
+            helper = runner(
+                build_helper_down_argv(
+                    intent, compose_files=compose_files, profile=profile,
+                ),
+                None,
+            )
+            if helper.returncode != 0:
+                logger.info(
+                    "%s: no config step to remove (%s)", intent.id,
+                    failure_message(helper.stderr or helper.stdout, "nothing removed"),
+                )
             released = f" and {', '.join(release)}" if release else ""
             message = f"{intent.id}{released} removed."
             return "applied", message + restart_hint(intent.id, project_env)

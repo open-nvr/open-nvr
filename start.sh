@@ -2709,6 +2709,69 @@ pull_missing_images() {    # $1: compose args
     run_step ""
 }
 
+# ── One-click installer: rebuilt when this checkout is newer ──
+# The installer image carries its own copy of the app list
+# (server/config/apps_index.yml, its trust anchor) and of its code. Compose
+# builds that image once and then keeps it, so after a `git pull` the App
+# Catalog offered apps the installer refused as "not in the installer's
+# curated index". The image is labelled with a hash of what it was built
+# from; a label that differs from this checkout's means: build it again.
+APP_INSTALLER_IMAGE="opennvr/app-installer:local"
+APP_INSTALLER_REBUILT=""
+
+installer_inputs_hash() {
+    local tool
+    if command -v sha256sum >/dev/null 2>&1; then tool="sha256sum"
+    elif command -v shasum >/dev/null 2>&1; then tool="shasum -a 256"
+    else return 1
+    fi
+    # shellcheck disable=SC2086
+    LC_ALL=C cat scripts/app-installer/Dockerfile scripts/app-installer/*.py \
+        server/config/apps_index.yml 2>/dev/null | $tool | cut -d' ' -f1
+}
+
+# Exports the hash the build writes into the image label. True when the
+# installer is in use and its inputs could be hashed.
+export_installer_inputs() {
+    [[ "$(get_env_var APP_INSTALLER)" == "on" && -f docker-compose.installer.yml ]] || return 1
+    # An image somebody else built and this site only pulls: not ours to rebuild.
+    case "$(get_env_var APPS_PULL_POLICY)" in ""|build) ;; *) return 1 ;; esac
+    local want
+    want=$(installer_inputs_hash) || return 1
+    [ -n "$want" ] || return 1
+    export OPENNVR_INSTALLER_INPUTS="$want"
+}
+
+refresh_app_installer() {    # $1: compose args
+    APP_INSTALLER_REBUILT=""
+    export_installer_inputs || return 0
+    # Not built yet: `up` builds it, with the label.
+    docker image inspect "$APP_INSTALLER_IMAGE" >/dev/null 2>&1 || return 0
+    local have
+    have=$(docker image inspect "$APP_INSTALLER_IMAGE" \
+        --format '{{ index .Config.Labels "org.opennvr.installer.inputs" }}' 2>/dev/null)
+    [ "$have" = "$OPENNVR_INSTALLER_INPUTS" ] && return 0
+    run_step "Rebuilding the app installer"
+    echo "  The app installer was built from an older copy of this folder; rebuilding it so it knows this one's app list."
+    # shellcheck disable=SC2086
+    if with_retry "Rebuilding the app installer" docker compose $1 build app-installer; then
+        APP_INSTALLER_REBUILT=1
+    else
+        # Never a reason not to start: the old installer still installs what it knows.
+        echo -e "  ${YELLOW}The app installer could not be rebuilt; apps added since it was built cannot be installed with one click until it is (./start.sh build).${NC}" >&2
+    fi
+    run_step ""
+}
+
+# After `up`: Compose 2.24 keeps a container whose image was rebuilt under
+# the same tag, so the rebuilt installer is put in place by name.
+restart_rebuilt_app_installer() {    # $1: compose args
+    [ "$APP_INSTALLER_REBUILT" = 1 ] || return 0
+    # shellcheck disable=SC2086
+    with_retry "Restarting the app installer" docker compose $1 up -d --no-deps --force-recreate app-installer >/dev/null 2>&1 \
+        || echo -e "  ${YELLOW}The rebuilt app installer could not be restarted; run ./start.sh again.${NC}" >&2
+}
+
 # ── Bind-mount folders, made as this user ─────────────────
 # Installation review (2026-12-02), P0-10: a bind mount whose source is
 # missing is created by the Docker daemon, as root. Only three folders were
@@ -2825,8 +2888,10 @@ run_up() {
     local up_flags="--remove-orphans"
     [ "${KEEP_ORPHANS:-}" = 1 ] && up_flags=""
     [ "${UP_BUILD:-}" = 1 ] && up_flags="$up_flags --build"
+    refresh_app_installer "$ARGS"
     run_step "Starting OpenNVR"
     with_retry "Starting OpenNVR" docker compose $ARGS up -d $up_flags
+    restart_rebuilt_app_installer "$ARGS"
     ensure_compose_networks "$ARGS"
     refresh_nginx_config "$ARGS"
     run_step ""
@@ -2905,6 +2970,7 @@ run_build() {
     echo -e "  ${GREEN}Building images and starting all services ...${NC}"
     ensure_bind_folders "$ARGS"
     pull_missing_images "$ARGS"
+    export_installer_inputs || true
     run_step "Building images"
     with_retry "Building images" docker compose $ARGS build
     run_step "Starting OpenNVR"
