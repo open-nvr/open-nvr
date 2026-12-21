@@ -32,9 +32,16 @@ services:
         FROM alpine:3.20
         ARG TARGETARCH
         COPY --from=core /opt/opennvr-host/linux-$${TARGETARCH}/opennvr-host /opennvr-host
+        ARG OPENNVR_LAN_PROBE_CORE=""
+        LABEL org.opennvr.lan-probe.core="$${OPENNVR_LAN_PROBE_CORE}"
         ENTRYPOINT ["/opennvr-host", "-discovery-only", "-core", "http://127.0.0.1:8000", "-key-file", "/key/agent.key", "-log-file", "-"]
       args:
         CORE_IMAGE: ${CORE_IMAGE:-ghcr.io/open-nvr/core}:${CORE_TAG:-latest}
+        # Set by start.sh: the id of that core image, written into the label
+        # above so a prober built from an older core is rebuilt (refresh_lan_probe).
+        OPENNVR_LAN_PROBE_CORE: ${OPENNVR_LAN_PROBE_CORE:-}
+    # Named, so start.sh finds the image whatever this folder is called.
+    image: opennvr/lan-probe:local
     container_name: opennvr_lan_probe
     network_mode: host
     restart: unless-stopped

@@ -427,6 +427,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   runs from (the image is labelled with a hash of what it was built from),
   and the refusal says what to do. The in-app updater already rebuilt it.
   On Windows run `.\start.ps1 build` after such an update.
+- **Camera discovery after an update done by hand (Linux).** The LAN
+  prober is the host agent's program copied out of the core image, built
+  once and then kept. After a `git pull` and `./start.sh` a new core ran
+  beside the prober of an old one; on a Ventuno Q a prober built three
+  weeks earlier still had the lock-file fault fixed in 0.1.13 and
+  restarted for ever. `start.sh` now rebuilds a prober that was built from
+  a different core image than the one it starts (the image is labelled
+  with that core image's id, and is now named `opennvr/lan-probe:local`).
+  The in-app updater already rebuilt it. The image under the old name
+  (`<folder>-lan-probe`) is no longer used and can be removed.
 - **Removing an app with one click left a stopped container behind**
   (`opennvr_<app>_config_init`). The installer now removes it with the app.
 
