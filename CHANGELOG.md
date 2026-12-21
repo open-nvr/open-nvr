@@ -392,6 +392,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **One-click install after an update done by hand.** The installer's
+  image holds its own copy of the app list and was built once, so after a
+  `git pull` and `./start.sh` the App Catalog offered a new app and the
+  installer refused it as "not in the installer's curated index".
+  `start.sh` now rebuilds an installer that is older than the folder it
+  runs from (the image is labelled with a hash of what it was built from),
+  and the refusal says what to do. The in-app updater already rebuilt it.
+  On Windows run `.\start.ps1 build` after such an update.
+- **Removing an app with one click left a stopped container behind**
+  (`opennvr_<app>_config_init`). The installer now removes it with the app.
+
 - **A camera set to the Aerial model now runs it.** The camera's Detection
   model field offered Aerial and core stored it, but the detect pipeline
   only accepted Accurate, Fast and Classic per camera and dropped any other

@@ -66,6 +66,13 @@ ENV APPS_INDEX_PATH=/app/apps_index.yml
 
 ENV PYTHONUNBUFFERED=1
 
+# What this image was built from: a hash of this Dockerfile, the installer's
+# code and the app list above, given by start.sh. start.sh compares it with
+# the checkout on every start and rebuilds an installer that is older, so
+# an app added by an update can be installed. Last, so it costs no cache.
+ARG OPENNVR_INSTALLER_INPUTS=""
+LABEL org.opennvr.installer.inputs="${OPENNVR_INSTALLER_INPUTS}"
+
 # No EXPOSE — the installer is never network-facing.
 
 # Absolute: the overlay sets working_dir to the mounted checkout (the
