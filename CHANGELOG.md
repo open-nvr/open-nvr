@@ -392,6 +392,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **A detector model no camera uses any more is now shown.** A model a
+  camera chose stays loaded until the detector restarts, by design. Nothing
+  said so: on a Ventuno Q three such models kept 270 MiB of NPU memory and
+  0.8 GB of the detector's own after every camera had gone back to the
+  system's model. The log now says it when the last camera leaves a model,
+  `/detector` lists them under `idle_models`, and the AI page shows which
+  models a restart of the detector would free.
+
 - **A camera set to the Aerial model now runs it.** The camera's Detection
   model field offered Aerial and core stored it, but the detect pipeline
   only accepted Accurate, Fast and Classic per camera and dropped any other

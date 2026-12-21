@@ -19,7 +19,7 @@ import { Check, ScanSearch } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import {
-  cameraModelLines, overloadNotice, profileCards, runningLine, stepNotice, type DetectorDoc, type DetectorProfileName, type ProfileCard,
+  cameraModelLines, idleModelsNotice, overloadNotice, profileCards, runningLine, stepNotice, type DetectorDoc, type DetectorProfileName, type ProfileCard,
 } from '../lib/detectorProfiles'
 import { usePermissions } from '../hooks/usePermissions'
 import { useConfirm } from './ui/ConfirmDialog'
@@ -172,6 +172,7 @@ export function DetectorPanel() {
   }
 
   const ownModels = cameraModelLines(d)
+  const idleModels = idleModelsNotice(d)
   const overload = overloadNotice(d)
   const stepped = stepNotice(d)
   const askTakeBack = async () => {
@@ -240,6 +241,11 @@ export function DetectorPanel() {
                 </div>
               ))}
               <div className="text-[var(--text-dim)]">Set per camera under Settings, Detection.</div>
+            </div>
+          )}
+          {idleModels && (
+            <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 text-xs text-[var(--text-dim)]">
+              {idleModels}
             </div>
           )}
           <div className="flex items-center gap-3 flex-wrap text-xs text-[var(--text-dim)]">

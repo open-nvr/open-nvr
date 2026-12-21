@@ -21,7 +21,9 @@ Rules:
 * A model, once loaded, stays loaded until the service restarts, even when
   the last camera that chose it goes back to the system's. Unloading under
   a running service is not worth its risk (on the Qualcomm NPU a released
-  context can leave buffers behind); a restart frees it.
+  context can leave buffers behind); a restart frees it. Such a model is
+  said out loud: once in the log, and in the status document under
+  ``idle_models`` for as long as no camera runs it.
 """
 
 from __future__ import annotations
@@ -83,6 +85,10 @@ class CameraModels:
         # user: a loaded model is never thrown away (on an NPU that costs
         # a second load and can leave buffers behind).
         self._spare: dict[str, object] = {}                               # by entry id
+        # Every extra model that was loaded, with its summary: it holds its
+        # memory until the service restarts, in use or not.
+        self._loaded: dict[str, str] = {}                                 # by entry id
+        self._idle_told: set[str] = set()
 
     def _is_service(self, built: Built) -> bool:
         return built.same_as_service or built.entry_id == self._service_entry
@@ -111,6 +117,7 @@ class CameraModels:
             else:
                 with self._lock:
                     self._spare[built.entry_id] = probe
+                    self._loaded[built.entry_id] = built.summary
         with self._lock:
             self._built[profile] = (built, problem)
         return built, problem
@@ -120,6 +127,7 @@ class CameraModels:
         if not profile:
             with self._lock:
                 self._cameras.pop(camera_id, None)
+            self._say_idle()
             return None
         built, problem = self._for_profile(profile)
         note = {"camera": camera_id, "profile": profile, "model": None, "problem": problem}
@@ -152,7 +160,35 @@ class CameraModels:
                      camera_id, built.summary, profile)
         with self._lock:
             self._cameras[camera_id] = note
+        self._say_idle()
         return choice
+
+    def _in_use(self, running: Mapping | set | list | None) -> set[str]:
+        """Entry ids some camera runs now. Called under the lock."""
+        return {v["model"] for k, v in self._cameras.items()
+                if v.get("model") and (running is None or k in running)}
+
+    def _say_idle(self) -> None:
+        """Log, once each time it happens, a model no camera chooses any more."""
+        with self._lock:
+            used = self._in_use(None)
+            self._idle_told &= set(self._loaded) - used        # in use again: say it next time too
+            news = [(e, self._loaded[e]) for e in sorted(self._loaded)
+                    if e not in used and e not in self._idle_told]
+            self._idle_told.update(e for e, _ in news)
+        for _, summary in news:
+            log.info("tier0: no camera runs %s any more; it stays loaded, and keeps its memory, "
+                     "until the detector restarts", summary)
+
+    def idle(self, running: Mapping | set | list | None = None) -> list[dict]:
+        """The extra models that are loaded and that no camera runs now, for
+        the status document: memory a restart of the detector gives back.
+        ``running`` counts only cameras that still have a worker, so a
+        camera that was removed does not keep its model "in use"."""
+        with self._lock:
+            used = self._in_use(running)
+            return [{"model": e, "summary": self._loaded[e]}
+                    for e in sorted(self._loaded) if e not in used]
 
     def report(self, running: Mapping | set | list | None = None) -> list[dict]:
         """The cameras with a profile of their own, for the status document;

@@ -1159,6 +1159,7 @@ def main() -> int:  # pragma: no cover - integration entrypoint
                             on_fleet_size=detector_status.on_fleet_size,
                             camera_models=camera_models)
     detector_status.camera_models = lambda: camera_models.report(set(manager.running_ids()))
+    detector_status.idle_models = lambda: camera_models.idle(set(manager.running_ids()))
 
     # Probe the detector factory ONCE so /health (and the log) can tell the
     # truth about degradation: requested onnx but got the stub means the model
