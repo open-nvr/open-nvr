@@ -516,9 +516,20 @@ on the next tick, like any other change to its settings.
   The reason is in the log and on the AI page. The answer is kept until the
   detector restarts, so after installing a missing model, restart it.
 - A model, once loaded, stays loaded until the detector restarts, even
-  after the last camera that chose it goes back to the system's.
+  after the last camera that chose it goes back to the system's. On a
+  Ventuno Q, three extra models took the detector's NPU memory from 83 to
+  354 MiB and its own memory from 0.2 to 1.0 GB, and all of it stayed.
+  The log says so when the last camera leaves a model, `/detector` lists
+  such models under `idle_models`, and the AI page shows them. Restart
+  the detector to get the memory back (`docker compose restart
+  detect-pipeline`; detection pauses for up to a minute). They are not
+  unloaded while it runs because a model released on the Qualcomm NPU can
+  leave buffers behind in the kernel.
 - Each extra model takes memory and shares the same compute. `/detector`
-  lists the cameras with their own model under `camera_models`.
+  lists the cameras with their own model under `camera_models`. Measured
+  on a Ventuno Q with one camera on YOLOX-m (8-bit): its detector call
+  took 35 ms alone and 52 to 63 ms while a second camera ran a 1280-pixel
+  model (115 to 140 ms a call); both cameras kept 4 frames a second.
 - The camera-count lines of `auto` and the overload verdict above are
   about the whole box and do not look at which camera runs which model. A
   step down by `auto` moves only the cameras without a choice of their own.

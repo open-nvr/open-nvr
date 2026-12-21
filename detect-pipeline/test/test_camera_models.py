@@ -210,3 +210,49 @@ def test_a_profile_this_pipeline_does_not_know_is_said_once(caplog, monkeypatch)
             assert tu.parse_tuning({"profile": "underwater"}).profile is None
     said = [r for r in caplog.records if "does not offer" in r.getMessage()]
     assert len(said) == 1 and "'underwater'" in said[0].getMessage()
+
+
+def test_a_model_no_camera_runs_any_more_is_listed_as_idle_and_said_once(caplog):
+    """Seen on a Ventuno Q: three extra models took NPU memory from 83 to
+    354 MiB and kept it after every camera had gone back to the system's
+    model. That is the rule (unloading on the NPU can leave buffers
+    behind); what was missing was any sign of it."""
+    import logging
+
+    cm, loads = models(service=M, pool=2)
+    assert cm.idle() == []
+    cm.for_camera("cam1", "fast")
+    cm.for_camera("cam2", "fast")
+    assert cm.idle() == []                                     # in use
+    with caplog.at_level(logging.INFO, logger="detect_pipeline.camera_models"):
+        cm.for_camera("cam1", None)
+        assert cm.idle() == [] and "stays loaded" not in caplog.text    # cam2 still runs it
+        cm.for_camera("cam2", None)
+        cm.for_camera("cam2", None)                            # asked again: not said twice
+    assert cm.idle() == [{"model": S, "summary": f"summary of {S}"}]
+    assert caplog.text.count("stays loaded") == 1
+    assert f"summary of {S}" in caplog.text
+
+    cm.for_camera("cam3", "fast")                              # in use again: no second load
+    assert cm.idle() == [] and loads == [S]
+    with caplog.at_level(logging.INFO, logger="detect_pipeline.camera_models"):
+        cm.for_camera("cam3", None)
+    assert caplog.text.count("stays loaded") == 2              # idle again is said again
+
+
+def test_a_removed_cameras_model_is_idle_and_the_systems_model_never_is():
+    cm, _ = models(service=M)
+    cm.for_camera("cam1", "fast")
+    cm.for_camera("cam2", "accurate")                          # the model the service runs
+    assert cm.idle({"cam1", "cam2"}) == []
+    # cam1 was deleted: its worker is gone, nobody told the models.
+    assert cm.idle({"cam2"}) == [{"model": S, "summary": f"summary of {S}"}]
+    cm.for_camera("cam2", None)
+    assert [m["model"] for m in cm.idle(set())] == [S]         # never the service's own
+
+
+def test_a_model_that_did_not_load_is_not_listed_as_idle():
+    cm, _ = models(service=M, broken=(S,))
+    assert cm.for_camera("cam1", "fast") is None
+    cm.for_camera("cam1", None)
+    assert cm.idle() == []

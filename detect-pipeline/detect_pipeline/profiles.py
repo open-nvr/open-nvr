@@ -743,6 +743,9 @@ class DetectorStatus:
         # Set by the service: the cameras that chose a profile of their own
         # (camera_models.CameraModels.report).
         self.camera_models = None
+        # Set by the service: extra models still loaded that no camera runs
+        # now (camera_models.CameraModels.idle).
+        self.idle_models = None
         self._soc = read_soc() if soc is None else soc
         self.managed = managed
         self.cameras_at_start = cameras
@@ -783,6 +786,9 @@ class DetectorStatus:
         # Cameras with a profile of their own: which model each runs, or
         # why it stays on the service's detector.
         d["camera_models"] = self.camera_models() if self.camera_models else []
+        # Extra models that are loaded and that no camera runs any more:
+        # they keep their memory until the detector restarts.
+        d["idle_models"] = self.idle_models() if self.idle_models else []
         running = self.running.id if self.running else None
         d.update({
             # What the detector process loaded when it started.

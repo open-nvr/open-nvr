@@ -93,6 +93,8 @@ export type DetectorDoc = {
   step_down?: DetectorStep | null
   /** Cameras that chose a profile of their own in their detection settings. */
   camera_models?: CameraModel[]
+  /** Extra models still loaded that no camera runs any more. */
+  idle_models?: { model: string; summary: string }[]
 }
 
 export const PROFILE_ORDER: DetectorProfileName[] = ['auto', 'accurate', 'fast', 'classic']
@@ -244,6 +246,16 @@ export function stepNotice(doc: DetectorDoc): string | null {
   const why = parts.length ? ` (${parts.join(' and ')}${cams})` : ''
   return `Auto switched from ${summaryOf(doc, s.from)} to ${summaryOf(doc, s.to)}${when} because this box `
     + `did not keep up${why}. It stays on the faster model until you take this back.`
+}
+
+/** What to say about extra models that are loaded and unused, or null. */
+export function idleModelsNotice(doc: DetectorDoc): string | null {
+  const idle = doc.idle_models ?? []
+  if (idle.length === 0) return null
+  const names = idle.map((m) => m.summary).join('; ')
+  return idle.length === 1
+    ? `Still loaded, though no camera runs it now: ${names}. It keeps its memory until the detector restarts.`
+    : `Still loaded, though no camera runs them now: ${names}. They keep their memory until the detector restarts.`
 }
 
 export type CameraModelLine = { camera: string; text: string; warn: boolean }
