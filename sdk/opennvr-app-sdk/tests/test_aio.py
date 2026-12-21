@@ -16,10 +16,11 @@ import pytest
 from opennvr_app_sdk import OpenNVR, PlatformError, Recording
 from opennvr_app_sdk.aio import (
     AsyncAIAPI, AsyncAlertsAPI, AsyncOpenNVR, AsyncRecordingsAPI,
+    AsyncVehiclesAPI,
     AsyncStateAPI, AsyncTimelineAPI,
 )
 from opennvr_app_sdk.client import (
-    AIAPI, AlertsAPI, RecordingsAPI, StateAPI, TimelineAPI,
+    AIAPI, AlertsAPI, RecordingsAPI, StateAPI, TimelineAPI, VehiclesAPI,
 )
 from opennvr_app_sdk.frame_app import KaiCError
 from test_client import APP_KEY, _FakeCore
@@ -107,6 +108,11 @@ def test_timeline_alerts_state(stack):
         assert await nvr.timeline.plate_stats(days=3) == {"total_reads": 3}
         assert await nvr.alerts.inbox(unacked=True) == [{"id": 1, "acknowledged_at": None}]
         assert (await nvr.site_mode())["mode"] == "armed_home"
+        track = await nvr.vehicles.track("cam1", limit=500)
+        assert track["summary"]["max_depth_m"] == 6.5
+        found = await nvr.vehicles.findings(1, label="bottle")
+        assert found["findings"][0]["has_evidence"] is True
+        assert await nvr.vehicles.track(2) is None
         assert await nvr.state.get("missing", default="d") == "d"
         await nvr.state.set("cooldown", {"cam1": 12.5})
         assert await nvr.state.get("cooldown") == {"cam1": 12.5}
@@ -189,6 +195,7 @@ def test_requires_a_url(monkeypatch):
     (OpenNVR, AsyncOpenNVR), (RecordingsAPI, AsyncRecordingsAPI),
     (TimelineAPI, AsyncTimelineAPI), (AlertsAPI, AsyncAlertsAPI),
     (StateAPI, AsyncStateAPI), (AIAPI, AsyncAIAPI),
+    (VehiclesAPI, AsyncVehiclesAPI),
 ])
 def test_async_surface_mirrors_sync(sync_cls, async_cls):
     renamed = {"close": "aclose", "__enter__": "__aenter__", "__exit__": "__aexit__"}

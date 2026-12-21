@@ -85,3 +85,9 @@
   needs_capability: open_vocab_detection
   suggested_apps: [ppe-check]
   suggested_adapters: [open-vocab-detection]
+
+- use_case: "What litter is on the seabed?"
+  intent: "List and count the litter an underwater vehicle's camera finds on each dive, with depth and position."
+  needs_capability: null
+  suggested_apps: [seabed-survey]
+  suggested_adapters: []

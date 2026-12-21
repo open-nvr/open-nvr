@@ -1198,6 +1198,15 @@ async def register_app(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Manifest is missing required fields: {', '.join(missing)}",
         )
+    # The manifest's tier0_labels go onto every camera picked for the app,
+    # and the camera list validates them on every read. A list over the
+    # limit is refused here, with the reason, so it can never reach a
+    # camera and take the Cameras page down.
+    from services.skill_assignments import labels_problem
+
+    problem = labels_problem(manifest.get("tier0_labels"), "manifest.tier0_labels")
+    if problem:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
     # An app key registers only the app it was minted for.
     _own_app_only(principal, str(manifest["id"]))
     # A signed-in user registers apps only with apps.install, as for

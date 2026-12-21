@@ -99,6 +99,7 @@ jobs:
             - { app: garbage-dumping,            title: Garbage Dumping }
             - { app: ppe-check,                  title: PPE Check }
             - { app: gate-watch,                 title: Gate Watch }
+            - { app: seabed-survey,              title: Seabed Survey }
             - { app: gold-bar-desk,              title: Gold Bar Desk }
             - { app: home-assistant-relay,       title: Home Assistant Relay }
             - { app: camera-tamper,              title: Camera Tamper }

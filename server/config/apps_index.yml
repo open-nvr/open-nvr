@@ -942,6 +942,44 @@
             - opennvr_internal
     command: docker compose up -d footage-search
 
+- id: seabed-survey
+  name: Seabed Survey
+  summary: A litter survey from an underwater vehicle's camera. Every find per dive with its class, picture, time, depth and position, counts per class, and a CSV to export.
+  category: analytics
+  version: "0.1.0"
+  image: ghcr.io/open-nvr/seabed-survey:latest
+  build_context: examples/seabed-survey
+  requires_tasks: [object_detection, multi_object_tracking]
+  emits: []
+  docs_url: https://github.com/open-nvr/open-nvr/blob/main/examples/seabed-survey/README.md
+  author: OpenNVR
+  contact: https://github.com/open-nvr/open-nvr/issues
+  source: https://github.com/open-nvr/open-nvr/tree/main/examples/seabed-survey
+  network_egress: []
+  install:
+    compose: |
+      # INFORMATIONAL — this service already ships in
+      # docker-compose.apps.yml (with its config-init companion and
+      # named config volume); you do NOT paste this anywhere. Run the
+      # command below and compose brings it up from the shipped
+      # overlay.
+      #
+      # No data volume and no NATS: the app keeps no store and reads
+      # the vehicle's track and finds from core when asked.
+      services:
+        seabed-survey:
+          profiles: [apps]
+          image: ${SEABED_SURVEY_IMAGE:-opennvr/seabed-survey:local-build}
+          restart: unless-stopped
+          environment:
+            - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
+            - OPENNVR_URL=http://opennvr-core:8000
+          expose:
+            - "9217"
+          networks:
+            - opennvr_internal
+    command: docker compose up -d seabed-survey
+
 - id: home-assistant-relay
   name: Home Assistant Relay
   summary: "Deprecated: use the native Home Assistant integration or the built-in MQTT discovery (docs/HOME_ASSISTANT.md), which cover cameras, controls, media and every app's entities. This bridges only alerts into binary sensors; kept for existing installs."

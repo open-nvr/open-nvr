@@ -380,3 +380,79 @@ def test_start_and_end_are_drawn_over_the_findings():
     f = [{"label": "car", "where": {"lat": 17.6, "lon": 78.12}}]
     svg = track_svg(track, f)
     assert svg.index('class="n"') < svg.index('class="start"') < svg.index('class="end"')
+
+
+# ── the app door ──────────────────────────────────────────────────────
+
+
+def test_an_app_reads_the_track_and_findings_of_its_own_camera(db, monkeypatch):
+    from fastapi import HTTPException
+
+    from routers import app_platform as ap
+    s, _users, cams = db
+    mine, other = cams["hall"].id, cams["lot"].id
+    monkeypatch.setattr(ap, "_app_roster", lambda _db, _p: {mine})
+    for i in range(10):
+        vpc.apply_pose_event(pose(f"cam{mine}", T0 + timedelta(seconds=i), lat=None,
+                                  lon=None, kind="underwater", depth_m=float(i),
+                                  rel=-float(i)))
+    bottle = detection(s, mine, T0 + timedelta(seconds=4), label="bottle")
+    bare = s.query(models.TimelineEvent).filter_by(id=bottle.id).one()
+    bare.evidence_path = "2026/12/09/x.jpg"
+    net = detection(s, mine, T0 + timedelta(seconds=7), label="net")
+    s.commit()
+    window = dict(start=T0 - timedelta(minutes=1), end=T0 + timedelta(minutes=1))
+
+    track = run(ap.app_vehicle_track(mine, **window, limit=100, newest=False, principal=object(), db=s))
+    assert (track["kind"], track["summary"]["poses"], track["summary"]["max_depth_m"]) == (
+        "underwater", 10, 9.0)
+    assert track["poses"][3]["depth_m"] == 3.0
+
+    got = run(ap.app_vehicle_findings(mine, **window, label=None, newest=False, principal=object(), db=s))
+    assert (got["count"], got["labels"]) == (2, {"bottle": 1, "net": 1})
+    by_id = {f["event_id"]: f for f in got["findings"]}
+    assert by_id[bottle.id]["where"]["depth_m"] == 4.0
+    # A picture is read by event id; the operator's URL is not handed out.
+    assert by_id[bottle.id]["has_evidence"] is True
+    assert by_id[net.id]["has_evidence"] is False
+    assert all("evidence" not in f for f in got["findings"])
+
+    # A camera not selected for the app is not found, track or findings.
+    for call in (ap.app_vehicle_track(other, **window, limit=100, newest=False, principal=object(), db=s),
+                 ap.app_vehicle_findings(other, **window, label=None, newest=False, principal=object(),
+                                         db=s)):
+        with pytest.raises(HTTPException) as err:
+            run(call)
+        assert err.value.status_code == 404
+
+
+def test_a_window_with_more_than_one_answer_holds_says_so(db, monkeypatch):
+    """An app reads a long dive in parts. It can only do that if the
+    answer says it was cut, and if it can ask for the newest part first."""
+    from routers import app_platform as ap
+    s, _users, cams = db
+    cam = cams["hall"].id
+    monkeypatch.setattr(ap, "_app_roster", lambda _db, _p: {cam})
+    monkeypatch.setattr(rv, "MAX_FINDINGS", 3)
+    fly(cam, n=10)
+    ids = [detection(s, cam, T0 + timedelta(seconds=i), label="bottle").id for i in range(5)]
+    window = dict(start=T0 - timedelta(minutes=1), end=T0 + timedelta(minutes=1),
+                  principal=object(), db=s)
+
+    def seconds(track):
+        return [datetime.fromisoformat(p["t"]).second for p in track["poses"]]
+
+    oldest = run(ap.app_vehicle_track(cam, limit=4, newest=False, **window))
+    newest = run(ap.app_vehicle_track(cam, limit=4, newest=True, **window))
+    whole = run(ap.app_vehicle_track(cam, limit=10, newest=True, **window))
+    assert (seconds(oldest), oldest["truncated"]) == ([0, 1, 2, 3], True)
+    assert (seconds(newest), newest["truncated"]) == ([6, 7, 8, 9], True)
+    assert (len(whole["poses"]), whole["truncated"]) == (10, False)
+
+    first = run(ap.app_vehicle_findings(cam, label=None, newest=False, **window))
+    last = run(ap.app_vehicle_findings(cam, label=None, newest=True, **window))
+    assert ([f["event_id"] for f in first["findings"]], first["truncated"]) == (ids[:3], True)
+    assert ([f["event_id"] for f in last["findings"]], last["truncated"]) == (ids[2:], True)
+    monkeypatch.setattr(rv, "MAX_FINDINGS", 5)
+    assert run(ap.app_vehicle_findings(cam, label=None, newest=True,
+                                       **window))["truncated"] is False

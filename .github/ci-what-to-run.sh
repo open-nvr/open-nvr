@@ -30,7 +30,7 @@ EXAMPLES=(
   gate-controller gold-bar-desk home-assistant-relay inference-listener
   intrusion-detection license-plate-recognition line-crossing
   loitering-detection mavlink-bridge occupancy-counting package-delivery
-  ros2-bridge smart-doorbell xray-screening
+  ros2-bridge seabed-survey smart-doorbell xray-screening
 )
 
 everything=false
