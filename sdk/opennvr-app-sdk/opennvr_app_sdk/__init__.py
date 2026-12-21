@@ -114,6 +114,7 @@ from .event_types import (
     VehiclePose, VisitRecorded,
     typed_payload,
 )
+from .moments import MomentFrames
 from .tier0 import (
     TIER0_FRAMES_SUBJECT,
     TIER0_LONG_SUBJECT,
@@ -125,6 +126,7 @@ from .tier0 import (
     is_tier0_frame,
     is_tier0_subject,
     tier0_to_detections,
+    seen_now,
     make_best_frame_fetch,
     make_latest_frame_fetch,
     snapshot_from_event,
@@ -198,6 +200,7 @@ PLATFORM: tuple[str, ...] = (
     "AsyncOpenNVR",
     "Camera",
     "Recording",
+    "MomentFrames",
     "PlatformError",
     "EventsClient",
     "StoredEvent",
@@ -273,6 +276,7 @@ EVENTS: tuple[str, ...] = (
     "Tier0Snapshot",
     "snapshot_from_event",
     "tier0_to_detections",
+    "seen_now",
     "is_tier0_subject",
     "is_tier0_frame",
     "is_tier0_event",

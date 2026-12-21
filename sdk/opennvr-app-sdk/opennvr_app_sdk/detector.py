@@ -83,6 +83,14 @@ logger = logging.getLogger(__name__)
 _DOMAIN_SUBJECT_PREFIX = "opennvr.events."
 
 
+def _whole_or_none(value: Any) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 class Detector(ContractMixin, NatsSubscriberMixin):
     """Base class for NATS-subscribing detection apps.
 
@@ -128,6 +136,11 @@ class Detector(ContractMixin, NatsSubscriberMixin):
         # an app also subscribed to a heavy adapter would otherwise process
         # the same object twice (double alerts).
         self.consume_tier0: bool = bool(getattr(config, "consume_tier0", False))
+        # Tier-0 tracks the detector has lost are left out of on_detections
+        # at this many misses in a row (see tier0.seen_now). None: every
+        # track is delivered, as before 0.18.
+        self.lost_after_misses: int | None = _whole_or_none(
+            getattr(config, "lost_after_misses", None))
         self._stop_event = asyncio.Event()
         self._nc: Any = None
         # This detector emits alerts AS this app. The identity is scoped
@@ -424,7 +437,8 @@ class Detector(ContractMixin, NatsSubscriberMixin):
             # subscriber.
             return []
         if is_tier0:
-            detections: Any = tier0_to_detections(event)
+            detections: Any = tier0_to_detections(
+                event, lost_after_misses=self.lost_after_misses)
         else:
             result = event.get("result") or {}
             detections = (

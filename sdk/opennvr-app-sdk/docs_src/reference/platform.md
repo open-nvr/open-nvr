@@ -15,6 +15,8 @@ accident.
 
 ::: opennvr_app_sdk.Recording
 
+::: opennvr_app_sdk.MomentFrames
+
 ::: opennvr_app_sdk.PlatformError
 
 ::: opennvr_app_sdk.EventsClient

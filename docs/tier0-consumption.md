@@ -201,6 +201,24 @@ driving its own inference stream):
   serves it at `<pipeline>/best_frame?camera=&track=`. Run an expensive
   model on *that*, never an arbitrary live grab.
 
+## Lost tracks
+
+The pipeline keeps a track the detector can no longer find for about ten
+looks, at its last place, so a person hidden for a moment keeps their id.
+Each track carries `matched` (found in this frame), `misses` (looks in a
+row that did not find it; 0 as well when the frame was not looked at) and
+`since_match_s`. An app that counts people or times a stay leaves the
+lost ones out, or a person who has walked out is "still there" for about
+5 s at 2 frames a second:
+
+```yaml
+lost_after_misses: 2     # config.yml; unset = every track, as before SDK 0.18
+```
+
+Code that reads payloads itself uses `tier0_to_detections(payload,
+lost_after_misses=2)` or `seen_now(detections)`. Rule 11 of
+[BUILDING_EFFICIENT_APPS.md](BUILDING_EFFICIENT_APPS.md) has the reasons.
+
 ## Checklist when an app indexes/alerts nothing
 
 1. Is `consume_tier0` on the config **object**, not just the YAML?

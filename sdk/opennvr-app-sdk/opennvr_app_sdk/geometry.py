@@ -28,6 +28,7 @@ sides. See the class docstring for the direction convention.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -123,12 +124,20 @@ class Tripwire:
     """An oriented line segment A→B with a counted direction.
 
     ``count_direction`` is one of ``"a_to_b"``, ``"b_to_a"``, ``"both"``.
+
+    ``max_step`` is the longest move between two looks that still counts
+    as one object moving, in the units of the points (0.3 of the picture
+    for normalised points). A tracker that confuses two people standing
+    close gives one person's id to the other, and the id then "moves"
+    across the picture in one look; if the wire is between them that reads
+    as a crossing nobody made. ``None`` (the default) checks nothing.
     """
 
     name: str
     a: Point
     b: Point
     count_direction: str = "both"
+    max_step: float | None = None
 
     def __post_init__(self) -> None:
         if self.a.x == self.b.x and self.a.y == self.b.y:
@@ -138,17 +147,21 @@ class Tripwire:
                 f"Tripwire {self.name!r}: count_direction must be "
                 f"'a_to_b', 'b_to_a' or 'both'; got {self.count_direction!r}"
             )
+        if self.max_step is not None and not self.max_step > 0:
+            raise ValueError(f"Tripwire {self.name!r}: max_step must be above 0")
 
     @classmethod
     def from_config(
         cls, name: str, a: Sequence[float], b: Sequence[float],
         count_direction: str = "both",
+        max_step: float | None = None,
     ) -> "Tripwire":
         return cls(
             name=name,
             a=Point(float(a[0]), float(a[1])),
             b=Point(float(b[0]), float(b[1])),
             count_direction=count_direction,
+            max_step=None if max_step is None else float(max_step),
         )
 
     def side(self, p: Point) -> float:
@@ -163,12 +176,18 @@ class Tripwire:
         the movement ``prev → curr`` crosses this tripwire in a counted
         direction, else ``None``.
 
+        A move longer than ``max_step``, when one is set, is an id that
+        jumped from one object to another and is never a crossing.
+
         Two conditions must both hold:
         1. the segment prev→curr intersects the segment A→B
            (so the object physically traversed the wire), and
         2. the side sign flipped from prev to curr (so it genuinely
            changed sides, not merely touched the line).
         """
+        if self.max_step is not None and math.hypot(
+                curr.x - prev.x, curr.y - prev.y) > self.max_step:
+            return None
         side_prev = self.side(prev)
         side_curr = self.side(curr)
         # Must end up on opposite sides (strict) — grazing the line

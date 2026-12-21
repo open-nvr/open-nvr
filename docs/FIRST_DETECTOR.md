@@ -246,7 +246,7 @@ either door can actually open — is [`docs/TWO_DOORS.md`](TWO_DOORS.md).
   the platform gives you, selling apps and models, the compatibility
   promise.
 - [`docs/BUILDING_EFFICIENT_APPS.md`](BUILDING_EFFICIENT_APPS.md) — **read
-  this before the rule grows**: the ten rules that keep an app from
+  this before the rule grows**: the eleven rules that keep an app from
   paying again for work the platform already did. The scaffolded app
   carries them as `AGENTS.md` for a coding assistant.
 - [`docs/SDK_REFERENCE.md`](SDK_REFERENCE.md) — every public SDK name,

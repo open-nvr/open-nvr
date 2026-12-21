@@ -52,6 +52,8 @@ runs, free to consume.
 
 ::: opennvr_app_sdk.tier0_to_detections
 
+::: opennvr_app_sdk.seen_now
+
 ::: opennvr_app_sdk.is_tier0_subject
 
 ::: opennvr_app_sdk.is_tier0_frame

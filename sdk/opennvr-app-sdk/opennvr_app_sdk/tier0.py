@@ -288,7 +288,8 @@ def make_latest_frame_fetch(base_url: str, *, resolve_camera: ResolveCamera | No
     return fetch
 
 
-def tier0_to_detections(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def tier0_to_detections(payload: dict[str, Any], *,
+                        lost_after_misses: int | None = None) -> list[dict[str, Any]]:
     """Bridge a Tier-0 event's ``tracks`` into contract-shaped detections.
 
     Lets any :class:`DetectorApp` consume the always-on Tier-0 stream with the
@@ -296,6 +297,14 @@ def tier0_to_detections(payload: dict[str, Any]) -> list[dict[str, Any]]:
     becomes ``{label, score, bbox, track_id, stationary, best}`` where ``bbox``
     is the contract's NormalizedBBox (x/y/w/h in 0-1), computed from the
     track's pixel box and the event's ``frame`` size.
+
+    A track also carries, when the pipeline sent them, ``misses`` (looks
+    in a row that did not find it), ``matched`` (found in this frame) and
+    ``since_match_s``. The pipeline keeps a track it can no longer find for
+    about ten looks, at its last place. With ``lost_after_misses=N`` a track
+    with ``N`` or more misses is left out, so somebody who has walked out
+    of view is not counted as still there. ``None`` or 0 keeps every track.
+    See :func:`seen_now` for the same test on detections already bridged.
 
     Defensive: a malformed track is skipped; if the event carries no frame
     size (older detect-pipeline), ``bbox`` is omitted so bbox-free consumers
@@ -314,6 +323,8 @@ def tier0_to_detections(payload: dict[str, Any]) -> list[dict[str, Any]]:
     for t in tracks:
         if not isinstance(t, dict) or not t.get("label"):
             continue
+        if _is_lost(t.get("misses"), lost_after_misses):
+            continue
         det: dict[str, Any] = {
             "label": str(t["label"]),
             "score": t.get("score"),
@@ -321,6 +332,9 @@ def tier0_to_detections(payload: dict[str, Any]) -> list[dict[str, Any]]:
             "stationary": t.get("stationary"),
             "best": t.get("best"),
         }
+        for extra in ("misses", "matched", "since_match_s"):
+            if extra in t:
+                det[extra] = t[extra]
         box = t.get("box")
         if have_dims and isinstance(box, (list, tuple)) and len(box) == 4:
             try:
@@ -335,3 +349,33 @@ def tier0_to_detections(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 pass
         out.append(det)
     return out
+
+
+def _is_lost(misses: Any, lost_after_misses: int | None) -> bool:
+    """A missing or junk ``misses`` is not lost: an older pipeline does not
+    send it, and its tracks must still count."""
+    if not lost_after_misses or lost_after_misses <= 0:
+        return False
+    if isinstance(misses, bool) or not isinstance(misses, (int, float)):
+        return False
+    return misses >= lost_after_misses
+
+
+def seen_now(detections: list[dict[str, Any]], *,
+             lost_after_misses: int = 2) -> list[dict[str, Any]]:
+    """Detections without the tracks the detector has lost.
+
+    The pipeline keeps a track it can no longer find for about ten looks
+    (about 5 s at 2 frames/s), at its last place. An app that counts
+    people in a room, or times how long somebody stays, must not count
+    those: the person has left. A track with ``lost_after_misses`` or more
+    ``misses`` is dropped. One miss is kept by default, because one missed
+    look is common for a person who is still there (a turn, a moment
+    behind a pillar).
+
+    A track that was not looked at in this frame (``matched`` false with
+    ``misses`` 0, which motion gating produces for a still scene) is kept:
+    it is not lost. Detections with no ``misses`` (an adapter's, or an
+    older pipeline's) are kept too."""
+    return [d for d in detections
+            if not (isinstance(d, dict) and _is_lost(d.get("misses"), lost_after_misses))]

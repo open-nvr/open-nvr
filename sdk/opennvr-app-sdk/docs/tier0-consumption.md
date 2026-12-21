@@ -254,7 +254,8 @@ in the app's config and the SDK bridges each Tier-0 event's `tracks` into
 contract-shaped detections (`tier0_to_detections`) — your existing
 `on_detections(camera_id, detections, event)` runs unchanged, with
 `det["bbox"]` as the usual NormalizedBBox (computed from the event's `frame`
-size) plus Tier-0 extras: `track_id`, `stationary`, `best`.
+size) plus Tier-0 extras: `track_id`, `stationary`, `best`, and (0.18) `misses`,
+`matched`, `since_match_s`.
 
 It is **off by default** on purpose: an app also subscribed to a heavy adapter
 (e.g. yolov8) would otherwise see the same object twice and double-alert. Turn
@@ -262,3 +263,40 @@ it on when Tier-0 *replaces* the heavy adapter for your app, or when you filter
 by adapter in `on_detections`. When off, Tier-0 events are ignored **and not
 counted** toward `/health` `events_seen` / `last_event_age_s`, so the
 per-frame Tier-0 stream can never mask a stalled adapter.
+
+## Lost tracks (0.18)
+
+The pipeline does not drop a track the moment the detector fails to find it. It
+keeps the track for about ten looks, at its last place, so a person who is
+hidden for a moment keeps their id. Each track says where it stands:
+
+| Field | Meaning |
+|---|---|
+| `matched` | The detector found this track in this frame. |
+| `misses` | Looks in a row that did not find it. 0 when found, and 0 when the frame was not looked at (motion gating on a still scene). |
+| `since_match_s` | Seconds since it was last found. |
+
+An app that counts people, or times how long somebody stays, must leave out the
+tracks that are lost, or a person who has walked out is "still there" for about
+5 s at 2 frames a second:
+
+```yaml
+# config.yml — a Detector then never delivers a lost track to on_detections
+lost_after_misses: 2
+```
+
+```python
+from opennvr_app_sdk import seen_now, tier0_to_detections
+
+detections = tier0_to_detections(payload, lost_after_misses=2)   # reading payloads yourself
+detections = seen_now(detections)                                # or on detections in hand
+```
+
+It is unset by default, so an existing app receives every track as before. Use
+2, not 1: one missed look is common for a person who is still there. A track
+with no `misses` field (an older pipeline) is always kept.
+
+Two related tools: `Tripwire(max_step=…)` refuses a crossing made by an id that
+jumped from one person to another, and `MomentFrames` fetches the recording's
+frame of a past moment for an evidence photo. The reasons and the measurements
+are in [BUILDING_EFFICIENT_APPS.md](https://github.com/open-nvr/open-nvr/blob/main/docs/BUILDING_EFFICIENT_APPS.md), rule 11.

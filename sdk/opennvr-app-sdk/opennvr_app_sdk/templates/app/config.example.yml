@@ -26,6 +26,11 @@
 # every object arrives twice (BUILDING_EFFICIENT_APPS.md, rule 1).
 subject_pattern: "opennvr.inference.tier0.>"
 consume_tier0: true
+# The detector keeps a track it can no longer find for about ten looks,
+# at its last place. Leave such a track out after two missed looks, so a
+# person who has left is not counted as still there
+# (BUILDING_EFFICIENT_APPS.md, "What a track is not").
+lost_after_misses: 2
 
 # ── The rule's knobs ──────────────────────────────────────────────
 #

@@ -8,6 +8,30 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **App SDK 0.18.0: lost tracks, id jumps and the photo of the moment.**
+  Three faults found while testing a people-watching app on recorded
+  clips, fixed once for every app. Each is opt-in; an app that changes
+  nothing behaves as before.
+  - `lost_after_misses` (config, and `tier0_to_detections(...,
+    lost_after_misses=)`, `seen_now(detections)`): the pipeline keeps a
+    track it can no longer find for about ten looks at its last place, so
+    a person who has left was still counted for about 5 s. With the
+    setting at 2 a `Detector` never delivers such a track. Bridged
+    detections now carry the track's `misses`, `matched` and
+    `since_match_s`. The scaffold's `config.example.yml` sets 2.
+  - `Tripwire(max_step=)`: a move longer than this between two looks is
+    an id that passed from one person to another and is not a crossing.
+    On one clip 7 of 12 crossings were such jumps.
+  - `MomentFrames`: asks for the recording's frame of a past moment when
+    it can be read (30, 60 and 120 s after it by default) and gives up
+    after the last try. A live snapshot taken when a rule fires is late,
+    and a person walking through a door is often out of it.
+  - Rule 11 in `docs/BUILDING_EFFICIENT_APPS.md` and the generated
+    `AGENTS.md` and skill.
+  Measured on one Mac with recorded clips and CPU detection at 1.4 to
+  1.9 frames a second; the defaults come from that one run. No example
+  app is changed.
+
 - **Drone Dispatch example** (`examples/drone-dispatch/`). After a person
   says yes in a workflow, the app sends an ArduPilot multicopter to the
   point surveyed for the camera an alert came from, holds it there and
