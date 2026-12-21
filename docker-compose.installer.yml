@@ -48,6 +48,9 @@ services:
     build:
       context: .
       dockerfile: scripts/app-installer/Dockerfile
+      args:
+        # Set by start.sh: see the LABEL in the Dockerfile.
+        OPENNVR_INSTALLER_INPUTS: ${OPENNVR_INSTALLER_INPUTS:-}
     image: opennvr/app-installer:local
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_app_installer

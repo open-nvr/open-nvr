@@ -47,6 +47,7 @@ from reconciler import (  # noqa: E402
     Intent,
     RunResult,
     build_down_argv,
+    build_helper_down_argv,
     build_apply_argv,
     build_up_argv,
     image_env_key,
@@ -144,6 +145,7 @@ def test_intent_not_in_index_is_refused_without_touching_docker():
 
     assert status_ == "failed"
     assert "not in the installer's curated index" in message
+    assert "./start.sh" in message          # what to do when the app is only newer than the installer
     assert runner.calls == []  # docker never touched
 
 
@@ -299,6 +301,43 @@ def test_absent_calls_compose_down_and_applies():
     assert argv[-4:] == ["rm", "-s", "-f", "loitering-detection"]
     assert argv == build_down_argv(intent)
     assert runner.envs[0] is None  # teardown passes no image override
+
+
+def test_removing_an_app_takes_its_exited_config_step_too():
+    """Seen on a board: after a one-click removal the app was gone and
+    ``opennvr_<id>_config_init`` stayed behind as an exited container."""
+    runner = FakeRunner(RunResult(returncode=0, stdout="Removed"))
+    intent = _intent(desired="absent")
+
+    status_, _ = _reconcile(intent, runner)
+
+    assert status_ == "applied"
+    assert len(runner.calls) == 2
+    assert runner.calls[1] == build_helper_down_argv(intent)
+    assert runner.calls[1][-4:] == ["rm", "-s", "-f", "loitering-detection-config-init"]
+    # A command of its own: the app's removal never names a service that may not exist.
+    assert "loitering-detection-config-init" not in runner.calls[0]
+
+
+def test_an_app_without_a_config_step_is_still_removed():
+    class NoHelper(FakeRunner):
+        def __call__(self, argv, env=None):
+            super().__call__(argv, env)
+            if argv[-1].endswith("-config-init"):
+                return RunResult(returncode=1, stderr="no such service: x-config-init")
+            return RunResult(returncode=0, stdout="Removed")
+
+    status_, message = _reconcile(_intent(desired="absent"), NoHelper(RunResult(returncode=0)))
+
+    assert status_ == "applied" and "removed" in message
+
+
+def test_a_removal_that_fails_does_not_go_on_to_the_config_step():
+    runner = FakeRunner(RunResult(returncode=1, stderr="boom"))
+
+    status_, _ = _reconcile(_intent(desired="absent"), runner)
+
+    assert status_ == "failed" and len(runner.calls) == 1
 
 
 def test_an_app_with_a_page_brings_its_forwarder_and_takes_it_away():
