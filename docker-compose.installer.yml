@@ -84,6 +84,10 @@ services:
       # PWD, and this overlay is part of the persisted compose set that
       # nested compose loads, so without this its ${PWD} would be blank.
       - PWD=${INSTALLER_REPO_PATH:-${PWD}}
+      # As start.sh sets it for its own builds: an app this service builds
+      # must get the same image id start.sh's next build gives it, or that
+      # start replaces the app's container for nothing.
+      - BUILDX_NO_DEFAULT_ATTESTATIONS=${BUILDX_NO_DEFAULT_ATTESTATIONS:-1}
     volumes:
       # ── THE privilege ──────────────────────────────────────────────
       # The Docker socket is mounted into THIS tiny service and NOWHERE

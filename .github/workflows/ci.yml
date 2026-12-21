@@ -337,6 +337,10 @@ jobs:
       # prober built from another core than the one it starts (refresh_lan_probe).
       - name: A stale LAN prober is rebuilt on start
         run: bash tests/host-hardening/test_lan_probe_refresh.sh
+      # An unchanged build must keep its image id, or Compose 2.24 replaces
+      # MediaMTX, core and the detector on every start.
+      - name: A build that changed nothing does not replace containers
+        run: bash tests/host-hardening/test_unchanged_build_same_image.sh
       # Built-in Let's Encrypt against Pebble (Let's Encrypt's test CA): real
       # HTTP-01 through nginx's port 80, install, nginx reload, renewal
       # no-op, failure keeps the installed certificate.

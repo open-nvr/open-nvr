@@ -461,6 +461,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with that core image's id, and is now named `opennvr/lan-probe:local`).
   The in-app updater already rebuilt it. The image under the old name
   (`<folder>-lan-probe`) is no longer used and can be removed.
+- **Every `./start.sh` restarted core, the detector and MediaMTX on some
+  Linux machines.** Docker's builder adds a provenance record with the
+  build time to every image. Where Docker keeps images in containerd (new
+  installs of Docker 29) that made an unchanged build a new image, and
+  Compose 2.24 then replaced the container and everything that depends on
+  it: on a Ventuno Q each start replaced nine containers, with recording
+  and detection stopped meanwhile. `start.sh` and the app installer now
+  build without that record (`BUILDX_NO_DEFAULT_ATTESTATIONS=1`; a value
+  you set yourself is kept), so an unchanged build stays the same image.
+  The first start after this change still replaces those containers once.
 - **Removing an app with one click left a stopped container behind**
   (`opennvr_<app>_config_init`). The installer now removes it with the app.
 
