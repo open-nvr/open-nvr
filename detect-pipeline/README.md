@@ -598,7 +598,7 @@ It names litter by item and material (`bottle_plastic`, `can_metal`, 27
 classes), six kinds of animal, plants, and the vehicle's own parts (the
 `rov_` classes: its tether is not a cable on the seabed). Like the aerial
 models it is never chosen by `auto` and is usually a camera's own choice.
-The [Seabed Survey](../examples/seabed-survey) example app turns its
+The Seabed Survey example app (`examples/seabed-survey`) turns its
 detections into a litter survey per dive.
 
 It is a first model, good for trying the whole path, not for a survey
