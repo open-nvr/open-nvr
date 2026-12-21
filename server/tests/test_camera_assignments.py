@@ -98,8 +98,13 @@ def test_assignment_label_bounds():
         CameraAssignment(skill="object_detection", labels=["x" * 65])
     with pytest.raises(ValidationError):
         CameraAssignment(
-            skill="object_detection", labels=[f"label{i}" for i in range(33)]
+            skill="object_detection", labels=[f"label{i}" for i in range(129)]
         )
+    # The limit is 128: an app's detector class list (the seabed model
+    # has 40) has to fit, because the camera list reads it back here.
+    assert len(CameraAssignment(
+        skill="object_detection", labels=[f"label{i}" for i in range(128)]
+    ).labels) == 128
 
 
 def test_update_caps_assignments_and_forbids_duplicate_skills():

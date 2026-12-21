@@ -164,6 +164,8 @@ _ROUTE_WRAPPERS: dict[str, str] = {
     "GET /plates/summary": "plate_summary",
     "GET /plates/sessions": "plate_sessions",
     "GET /plates/inside": "plates_inside",
+    "GET /vehicles/{camera_id}/track": "track",
+    "GET /vehicles/{camera_id}/findings": "findings",
     "GET /visits/at": "visit_at",
     "POST /visits/claims": "add_claims",
     "GET /alerts": "inbox",

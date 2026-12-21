@@ -253,3 +253,61 @@ def test_detector_with_a_split_head_of_the_wrong_size_raises():
     det = OnnxYoloxDetector(backend_impl=Backend(), input_size=S)
     with pytest.raises(ValueError, match="cells"):
         det.detect(np.zeros((S, S, 3), np.uint8))
+
+
+# --- a model of its own: its names, and a word when they do not fit ---------
+
+AERIAL = ["person", "car", "truck", "bus", "motorcycle", "vehicle",
+          "boat", "jetski", "life_saving", "buoy"]
+
+
+def test_a_model_of_its_own_reports_its_own_names():
+    head = _head(classes=10)
+    _put(head, 0, dx=0.5, dy=0.5, w_cells=4, h_cells=4, obj=0.95, cls=1, prob=0.9)
+    det = OnnxYoloxDetector(backend_impl=_FakeBackend(head), input_size=S, labels=AERIAL)
+    assert [d.label for d in det.detect(np.zeros((S, S, 3), dtype=np.uint8))] == ["car"]
+
+
+def test_names_that_do_not_fit_the_model_are_said_once(caplog):
+    head = _head(classes=10)
+    _put(head, 0, dx=0.5, dy=0.5, w_cells=4, h_cells=4, obj=0.95, cls=1, prob=0.9)
+    det = OnnxYoloxDetector(backend_impl=_FakeBackend(head), input_size=S)   # COCO's 80
+    with caplog.at_level("ERROR", logger="detect_pipeline.yolox_detector"):
+        out = det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+        det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+    assert [d.label for d in out] == ["bicycle"]                # the wrong name, as warned
+    said = [r for r in caplog.records if "class names are set" in r.getMessage()]
+    assert len(said) == 1 and "predicts 10 classes and 80" in said[0].getMessage()
+
+
+def test_the_stock_model_with_coco_names_says_nothing(caplog):
+    det = OnnxYoloxDetector(backend_impl=_FakeBackend(_head()), input_size=S)
+    with caplog.at_level("ERROR", logger="detect_pipeline.yolox_detector"):
+        det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+    assert not [r for r in caplog.records if "class names are set" in r.getMessage()]
+
+
+def test_a_pool_over_one_model_file_says_it_once(caplog, tmp_path, monkeypatch):
+    # Eight pooled detectors and the probe load the same file: one line, not nine.
+    import detect_pipeline.yolox_detector as yd
+    monkeypatch.setattr(yd, "_CLASSES_SAID", set())
+    head = _head(classes=10)
+    monkeypatch.setattr(yd, "build_backend", lambda *a, **k: _FakeBackend(head))
+    monkeypatch.setattr("detect_pipeline.detector.resolve_input_size", lambda det, size: size)
+    with caplog.at_level("ERROR", logger="detect_pipeline.yolox_detector"):
+        for _ in range(9):
+            det = OnnxYoloxDetector(str(tmp_path / "m.onnx"), input_size=S)
+            det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+    said = [r for r in caplog.records if "class names are set" in r.getMessage()]
+    assert len(said) == 1
+
+
+def test_eighty_names_that_are_not_coco_on_an_eighty_class_model_are_said(caplog):
+    # A stock COCO export with names left over from another 80-name model:
+    # the counts match, so only the names themselves can show it.
+    others = [f"thing{i}" for i in range(80)]
+    det = OnnxYoloxDetector(backend_impl=_FakeBackend(_head()), input_size=S, labels=others)
+    with caplog.at_level("WARNING", logger="detect_pipeline.yolox_detector"):
+        det.detect(np.zeros((S, S, 3), dtype=np.uint8))
+    said = [r for r in caplog.records if "as COCO models do" in r.getMessage()]
+    assert len(said) == 1 and "thing0" in said[0].getMessage()

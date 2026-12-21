@@ -182,6 +182,12 @@ picked app's classes are added on top. Cameras the app is not picked
 for are untouched. Lowercase COCO names; a custom Tier-0 model's classes
 work the same way.
 
+A manifest may name at most 128 labels, each at most 64 characters. The
+server refuses the app's registration above that, and
+`opennvr-app validate` reports it first: the labels are stored on every
+camera picked for the app, and the camera list could not read a longer
+list back.
+
 ## What Tier-0 gives you for free
 
 Beyond costing nothing (one detector, N subscribers — versus every app

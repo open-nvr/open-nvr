@@ -209,6 +209,7 @@ _EXPECTED_IDS = {
     "sites",
     "gold-bar-desk",
     "xray-screening",
+    "seabed-survey",
 }
 
 

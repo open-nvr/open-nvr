@@ -21,6 +21,52 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the cruise height; a lower point's height is taken only over the point.
   Flown on ArduPilot's simulator only (two scripted flights, start
   to landed); it has not flown a real drone and is not in the App Catalog.
+
+- **Seabed Survey, an example app for underwater vehicles.** Select an
+  ROV's camera for it and it lists, for each dive, every litter find with
+  its class, material, picture, time, depth and position, counts the finds
+  per class, and exports the dive as CSV. It runs no model and keeps no
+  store. It needs a detector on the camera that knows seabed litter (the
+  grouping is written for the SeaClear label set) and the MAVLink bridge
+  for depth and position. `docker compose --profile seabed-survey up -d
+  seabed-survey`; see `examples/seabed-survey`.
+
+- **Apps can read a vehicle camera's path and what it saw where.**
+  `nvr.vehicles.track(camera)` and `nvr.vehicles.findings(camera)` in the
+  app SDK (sync and async), served by `GET
+  /internal/app/vehicles/{id}/track` and `/findings`. They give the same
+  answers as the operator's vehicle routes, for the cameras selected for
+  the app only. An answer says `truncated` when the window held more than
+  it returns (the operator's findings route says it too), and
+  `newest=True` asks for the newest part first.
+- **A detection model for underwater vehicles: `seabed`.** A camera's
+  Detection model field now also offers Seabed: a YOLOX-s (Apache-2.0)
+  fine-tuned on ROV footage from the SeaClear data set, which names litter
+  by item and material, animals, plants and the vehicle's own parts (40
+  classes). It is a first model: mAP50 0.41 on water it has not seen, and
+  it does not find plastic bags or fish. `auto` never chooses it
+  (`DETECT_PROFILE=seabed` runs it for the whole box). The weights file is
+  not in a weights image yet: copy it into the weights volume.
+
+- **The aerial model on Apache-2.0 code.** A camera's Detection model
+  field now also offers Aerial, Apache-2.0: a YOLOX-s fine-tuned on the
+  same drone footage, split and classes as the YOLO26n aerial model, for a
+  deployment that cannot take AGPL code (`DETECT_PROFILE=aerial-yolox`).
+  Scored next to it by one script on the same images it finds as much or
+  more: validation mAP50 0.836 against 0.816, life-saving gear 0.57
+  against 0.47. The YOLOX detector now takes a model's own class names
+  (it read every model's classes as COCO's) and says once in the log when
+  the model's class count and the names disagree. The weights file is not
+  in the weights image yet: copy it into the weights volume. Not yet
+  measured on the Qualcomm NPU; an 8-bit build follows.
+
+  **Check this if you set `DETECT_DETECTOR=yolox` by hand:**
+  `DETECT_ONNX_LABELS` now applies to YOLOX too. Before, YOLOX ignored it
+  and always used COCO's names; now a names line left in `.env` from
+  another model is put on a stock COCO YOLOX model's boxes. Clear it for a
+  stock model. The log warns when an 80-class model is given 80 names that
+  are not COCO's.
+
 - **The aerial model installs with one command.** It now ships in its own
   weights image, `ghcr.io/open-nvr/aerial-detection-weights`, pinned to the
   release asset and to the checksum the detector checks.

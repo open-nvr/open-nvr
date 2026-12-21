@@ -113,11 +113,15 @@ def _camera(db: Session, user: User, camera_id: int) -> None:
 
 
 def _poses(db: Session, camera_id: int, start: datetime, end: datetime,
-           limit: int = MAX_POSES) -> list[VehiclePose]:
-    return (db.query(VehiclePose)
-            .filter(VehiclePose.camera_id == camera_id, VehiclePose.ts >= start,
-                    VehiclePose.ts <= end)
-            .order_by(VehiclePose.ts).limit(limit).all())
+           limit: int = MAX_POSES, newest: bool = False) -> list[VehiclePose]:
+    """The window's poses, oldest first. When there are more than
+    ``limit``, the oldest ``limit`` of them, or the newest with
+    ``newest``."""
+    q = db.query(VehiclePose).filter(VehiclePose.camera_id == camera_id,
+                                     VehiclePose.ts >= start, VehiclePose.ts <= end)
+    if newest:
+        return q.order_by(VehiclePose.ts.desc()).limit(limit).all()[::-1]
+    return q.order_by(VehiclePose.ts).limit(limit).all()
 
 
 @router.get("/vehicles")
@@ -175,15 +179,20 @@ async def vehicle_findings(camera_id: int, start: datetime | None = None,
 
 
 def find(db: Session, camera_id: int, start: datetime, end: datetime,
-         label: str | None = None) -> dict:
+         label: str | None = None, newest: bool = False) -> dict:
     """The camera's detections over the window, each placed by the nearest
-    pose (``where``), and the counts: shared by findings and the report."""
+    pose (``where``), and the counts: shared by findings and the report.
+
+    At most ``MAX_FINDINGS``, oldest first: the oldest of the window, or
+    the newest with ``newest``. ``truncated`` says the window held more."""
     seen_at = func.coalesce(TimelineEvent.observed_at, TimelineEvent.started_at)
     q = (db.query(TimelineEvent)
          .filter(TimelineEvent.camera_id == camera_id, seen_at >= start, seen_at <= end))
     if label:
         q = q.filter(TimelineEvent.label == label)
-    events = q.order_by(seen_at).limit(MAX_FINDINGS).all()
+    events = q.order_by(seen_at.desc() if newest else seen_at).limit(MAX_FINDINGS + 1).all()
+    truncated = len(events) > MAX_FINDINGS
+    events = events[:MAX_FINDINGS][::-1] if newest else events[:MAX_FINDINGS]
     pad = timedelta(seconds=GEOTAG_TOLERANCE_S)
     poses = _poses(db, camera_id, start - pad, end + pad)
     times = [_aware(p.ts) for p in poses]
@@ -205,7 +214,7 @@ def find(db: Session, camera_id: int, start: datetime, end: datetime,
     for f in findings:
         labels[f["label"] or "unknown"] = labels.get(f["label"] or "unknown", 0) + 1
     return {"count": len(findings), "geotagged": placed, "labels": labels,
-            "findings": findings}
+            "truncated": truncated, "findings": findings}
 
 
 #: A report with no window is the vehicle's last flight within this.

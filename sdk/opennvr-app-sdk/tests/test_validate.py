@@ -48,6 +48,25 @@ def test_tier0_labels_checks():
     assert dup.ok and any("listed twice" in w for w in dup.warnings)
 
 
+def test_tier0_labels_limits_match_the_server():
+    """The server refuses a manifest over these limits at registration
+    (the labels go onto every picked camera), so validate says so first."""
+    from opennvr_app_sdk.validate import MAX_TIER0_LABEL_LEN, MAX_TIER0_LABELS
+
+    assert _report(tier0_labels=[f"c{i}" for i in range(MAX_TIER0_LABELS)]).ok
+    over = _report(tier0_labels=[f"c{i}" for i in range(MAX_TIER0_LABELS + 1)])
+    assert any("at most 128" in e for e in over.errors)
+    long = _report(tier0_labels=["x" * (MAX_TIER0_LABEL_LEN + 1)])
+    assert any("longer than 64" in e for e in long.errors)
+    # One number, two packages: the server's own constants.
+    from pathlib import Path
+    schemas = Path(__file__).resolve().parents[3] / "server" / "schemas.py"
+    if schemas.exists():
+        src = schemas.read_text(encoding="utf-8")
+        assert f"MAX_ASSIGNMENT_LABELS = {MAX_TIER0_LABELS}\n" in src
+        assert f"MAX_ASSIGNMENT_LABEL_LEN = {MAX_TIER0_LABEL_LEN}\n" in src
+
+
 def test_param_checks():
     ok = _report(params=[Param("watch_labels", list, default=["person"], suggestions=["car"]),
                          Param("zone", "geometry.polygon", default=[], per_camera=True),

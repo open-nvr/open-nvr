@@ -338,6 +338,72 @@ def test_reregistering_refreshes_pick_labels_from_the_manifest(world):
     s.close()
 
 
+def _register(tc, app_id, labels):
+    return tc.post("/apps/register",
+                   json={"url": f"http://{app_id}:9200",
+                         "manifest": {**_manifest(app_id, ["occupancy"]),
+                                      "tier0_labels": labels}},
+                   headers={"X-Internal-Api-Key": SITE_KEY})
+
+
+def test_a_pick_with_a_large_class_list_still_reads_back_as_a_camera(world):
+    """Seabed Survey asks Tier-0 for 36 classes. With the old limit of 32
+    the pick was stored and every later read of the camera list failed
+    (500 on the Cameras page and Live View). What a pick stores must pass
+    the schema the camera list reads it back through."""
+    from schemas import CameraAssignment
+
+    tc, ids, Session = world["tc"], world["ids"], world["Session"]
+    labels = [f"class_{i:02d}" for i in range(36)]
+    assert _register(tc, "occupancy-counting", labels).status_code == 200
+    _pick(Session, "occupancy-counting", ids["gate"])
+    s = Session()
+    stored = s.get(Camera, ids["gate"]).assignments
+    s.close()
+    assert stored == [{"skill": "occupancy_counting", "labels": labels}]
+    for entry in stored:
+        CameraAssignment(**entry)
+
+
+def test_registration_refuses_more_labels_than_a_camera_can_carry(world):
+    """Over the limit the manifest is refused with the reason, before it
+    can reach a camera; the app's earlier manifest and picks stay."""
+    from schemas import MAX_ASSIGNMENT_LABELS
+
+    tc, ids, Session = world["tc"], world["ids"], world["Session"]
+    _pick(Session, "occupancy-counting", ids["gate"])
+    at_limit = [f"c{i}" for i in range(MAX_ASSIGNMENT_LABELS)]
+    assert _register(tc, "occupancy-counting", at_limit).status_code == 200
+    r = _register(tc, "occupancy-counting", at_limit + ["one_more"])
+    assert r.status_code == 400, r.text
+    assert "tier0_labels" in r.json()["detail"]
+    assert str(MAX_ASSIGNMENT_LABELS) in r.json()["detail"]
+    r = _register(tc, "occupancy-counting", ["x" * 65])
+    assert r.status_code == 400 and "longer than 64" in r.json()["detail"]
+    s = Session()
+    assert s.get(InstalledApp, "occupancy-counting").manifest_json["tier0_labels"] == at_limit
+    assert s.get(Camera, ids["gate"]).assignments == [
+        {"skill": "occupancy_counting", "labels": sorted(at_limit)}]
+    s.close()
+
+
+def test_a_pick_refuses_labels_the_camera_list_could_not_read_back(world):
+    """A caller may name labels on a pick itself; the same limit applies
+    there, and nothing is stored when it is refused."""
+    from schemas import MAX_ASSIGNMENT_LABELS
+
+    ids, Session = world["ids"], world["Session"]
+    s = Session()
+    with pytest.raises(ValueError, match="labels"):
+        sa.declare(s, skill="occupancy_counting", camera_id=ids["gate"],
+                   consumer=sa.app_consumer("occupancy-counting"),
+                   params={"labels": [f"c{i}" for i in range(MAX_ASSIGNMENT_LABELS + 1)]})
+    s.rollback()
+    assert s.query(SkillAssignment).count() == 0
+    assert s.get(Camera, ids["gate"]).assignments is None
+    s.close()
+
+
 def test_uninstall_releases_the_apps_picks():
     """Source lockstep: uninstall must release picks, or plate OCR and
     compute keep running for an app that is gone."""

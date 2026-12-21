@@ -21,6 +21,12 @@ the operator states an intent, ``DETECT_PROFILE``:
     aerial     a YOLO26n trained on drone footage, for a camera that looks
                straight down (a drone, a mast over a car park); never chosen
                by ``auto``: a model for the view from above, not a better one
+    seabed     a YOLOX-s trained on underwater footage from small ROVs: litter
+               by item and material, animals, plants and the vehicle's own
+               parts; never chosen by ``auto``, for the same reason
+    aerial-yolox
+               the same job on Apache-2.0 code: a YOLOX-s trained on the same
+               footage, split and classes, for a deployment without AGPL code
 
     manual     the hand-set ``DETECT_*`` values, exactly as written
 
@@ -79,7 +85,7 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
@@ -210,6 +216,57 @@ CATALOGUE: dict[str, CatalogueEntry] = {
                 ("aerial-26n-1280.onnx", "a5b3caaed094fbd881518744fdf74e8231f6eff6ea9acf730a5c75d1a3951f50"),
             ),
         ),
+        CatalogueEntry(
+            id="aerial-yolox-s",
+            summary="YOLOX-s trained on drone footage (aerial, Apache-2.0)",
+            # The same data, split and classes as aerial-26n, fine-tuned from
+            # Megvii's COCO YOLOX-s weights: the aerial model without the
+            # AGPL. Scored next to aerial-26n by one script on the same
+            # images, it finds as much or more (detect-pipeline/README.md).
+            # Not yet measured on Qualcomm: with no backend set it takes the
+            # overlay's NPU provider there, as aerial-26n does; a precompiled
+            # 8-bit build replaces it on that hardware in a follow-up.
+            licence="Apache-2.0 (Megvii); data CC0 + CC BY 4.0",
+            # 0.45: its best mean F1 on the validation split. Higher than
+            # aerial-26n's 0.35 because YOLOX scores objectness x class.
+            family="yolox", file="aerial-yolox-s-1280.onnx", input=1280, conf=0.45,
+            labels=("person", "car", "truck", "bus", "motorcycle", "vehicle",
+                    "boat", "jetski", "life_saving", "buoy"),
+            checksums=(
+                ("aerial-yolox-s-1280.onnx", "a6fbb2224ebe8f4059697052b49a23bcff50fc49428a8a0d4d7c003e794d3570"),
+            ),
+        ),
+        CatalogueEntry(
+            id="seabed-yolox-s",
+            summary="YOLOX-s trained on underwater ROV footage (seabed litter)",
+            # Fine-tuned from Megvii's COCO YOLOX-s weights on the SeaClear
+            # Marine Debris Dataset (CC BY 4.0); the pipeline README credits it.
+            # A first model: on water it has not seen it scores mAP50 0.41.
+            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            # 0.4: its best mean F1 on the validation and on the test split.
+            family="yolox", file="seabed-yolox-s-1280.onnx", input=1280, conf=0.4,
+            # The data set's own names, in the model's order: litter is
+            # item_material, the rov_ classes are the vehicle's own parts.
+            labels=(
+                "can_metal", "tarp_plastic", "container_plastic",
+                "bottle_plastic", "tube_cement", "plant",
+                "container_middle_size_metal", "animal_etc", "animal_sponge",
+                "bottle_glass", "wreckage_metal", "unknown_instance",
+                "pipe_plastic", "net_plastic", "animal_shells",
+                "rope_fiber", "animal_urchin", "cup_plastic",
+                "brick_clay", "bag_plastic", "sanitaries_plastic",
+                "clothing_fiber", "cup_ceramic", "boot_rubber",
+                "tire_rubber", "jar_glass", "rov_cable",
+                "rov_tortuga", "branch_wood", "furniture_wood",
+                "snack_wrapper_plastic", "lid_plastic", "cardboard_paper",
+                "rope_plastic", "cable_metal", "animal_fish",
+                "snack_wrapper_paper", "rov_vehicle_leg", "rov_bluerov",
+                "animal_starfish",
+            ),
+            checksums=(
+                ("seabed-yolox-s-1280.onnx", "172f1dd3690b352037eec13b39f029580f673bdfbffd001b2f1f2c5243cc58ae"),
+            ),
+        ),
     )
 }
 
@@ -227,6 +284,8 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "fast": ("yolox-s-qcs8275-w8a8",),
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
+        "aerial-yolox": ("aerial-yolox-s",),
+        "seabed": ("seabed-yolox-s",),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),
@@ -234,6 +293,8 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "fast": ("yolox-tiny",),
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
+        "aerial-yolox": ("aerial-yolox-s",),
+        "seabed": ("seabed-yolox-s",),
     },
 }
 
