@@ -328,6 +328,10 @@ jobs:
       # installer that is older than the checkout (refresh_app_installer).
       - name: A stale app installer is rebuilt on start
         run: bash tests/host-hardening/test_app_installer_refresh.sh
+      # The LAN prober is copied out of the core image; start.sh rebuilds a
+      # prober built from another core than the one it starts (refresh_lan_probe).
+      - name: A stale LAN prober is rebuilt on start
+        run: bash tests/host-hardening/test_lan_probe_refresh.sh
       # Built-in Let's Encrypt against Pebble (Let's Encrypt's test CA): real
       # HTTP-01 through nginx's port 80, install, nginx reload, renewal
       # no-op, failure keeps the installed certificate.

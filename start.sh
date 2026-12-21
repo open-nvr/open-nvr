@@ -2772,6 +2772,59 @@ restart_rebuilt_app_installer() {    # $1: compose args
         || echo -e "  ${YELLOW}The rebuilt app installer could not be restarted; run ./start.sh again.${NC}" >&2
 }
 
+# ── LAN prober: rebuilt when the core image is newer ──────
+# The prober (docker-compose.lan-discovery.yml) is the host agent's binary
+# copied out of the core image. Compose builds it once and then keeps it, so
+# after a `git pull` and ./start.sh a new core ran beside the prober of an
+# old one: on a Ventuno Q (2026-12-21) a prober built on 2 December still
+# had the lock-file fault that 0.1.13 fixed, and restarted for ever. The
+# image is labelled with the id of the core image it was built from; a label
+# that differs from the core this start will run means: build it again.
+LAN_PROBE_IMAGE="opennvr/lan-probe:local"
+LAN_PROBE_REBUILT=""
+
+# Exports the core image's id for the build to write into the label. True
+# when the prober is part of this start and the core image is here.
+export_lan_probe_core() {    # $1: compose args
+    case " $1 " in *" docker-compose.lan-discovery.yml "*) ;; *) return 1 ;; esac
+    local image tag id
+    # As Compose resolves the build argument: the environment, then .env.
+    image="${CORE_IMAGE:-$(get_env_var CORE_IMAGE)}"; tag="${CORE_TAG:-$(get_env_var CORE_TAG)}"
+    id=$(docker image inspect "${image:-ghcr.io/open-nvr/core}:${tag:-latest}" --format '{{ .Id }}' 2>/dev/null) || return 1
+    [ -n "$id" ] || return 1
+    export OPENNVR_LAN_PROBE_CORE="$id"
+}
+
+refresh_lan_probe() {    # $1: compose args
+    LAN_PROBE_REBUILT=""
+    export_lan_probe_core "$1" || return 0
+    # Not built yet: `up` builds it, with the label.
+    docker image inspect "$LAN_PROBE_IMAGE" >/dev/null 2>&1 || return 0
+    local have
+    have=$(docker image inspect "$LAN_PROBE_IMAGE" \
+        --format '{{ index .Config.Labels "org.opennvr.lan-probe.core" }}' 2>/dev/null)
+    [ "$have" = "$OPENNVR_LAN_PROBE_CORE" ] && return 0
+    run_step "Rebuilding camera discovery"
+    echo "  Camera discovery was built from an older OpenNVR; rebuilding it from this one."
+    # shellcheck disable=SC2086
+    if with_retry "Rebuilding camera discovery" docker compose $1 build lan-probe; then
+        LAN_PROBE_REBUILT=1
+    else
+        # Never a reason not to start: Add Camera still finds cameras by address.
+        echo -e "  ${YELLOW}Camera discovery could not be rebuilt; Add Camera may not find cameras by itself until it is (./start.sh build).${NC}" >&2
+    fi
+    run_step ""
+}
+
+# After `up`: Compose 2.24 keeps a container whose image was rebuilt under
+# the same tag, so the rebuilt prober is put in place by name.
+restart_rebuilt_lan_probe() {    # $1: compose args
+    [ "$LAN_PROBE_REBUILT" = 1 ] || return 0
+    # shellcheck disable=SC2086
+    with_retry "Restarting camera discovery" docker compose $1 up -d --no-deps --force-recreate lan-probe >/dev/null 2>&1 \
+        || echo -e "  ${YELLOW}The rebuilt camera discovery could not be restarted; run ./start.sh again.${NC}" >&2
+}
+
 # ── Bind-mount folders, made as this user ─────────────────
 # Installation review (2026-12-02), P0-10: a bind mount whose source is
 # missing is created by the Docker daemon, as root. Only three folders were
@@ -2889,9 +2942,11 @@ run_up() {
     [ "${KEEP_ORPHANS:-}" = 1 ] && up_flags=""
     [ "${UP_BUILD:-}" = 1 ] && up_flags="$up_flags --build"
     refresh_app_installer "$ARGS"
+    refresh_lan_probe "$ARGS"
     run_step "Starting OpenNVR"
     with_retry "Starting OpenNVR" docker compose $ARGS up -d $up_flags
     restart_rebuilt_app_installer "$ARGS"
+    restart_rebuilt_lan_probe "$ARGS"
     ensure_compose_networks "$ARGS"
     refresh_nginx_config "$ARGS"
     run_step ""
@@ -2971,6 +3026,7 @@ run_build() {
     ensure_bind_folders "$ARGS"
     pull_missing_images "$ARGS"
     export_installer_inputs || true
+    export_lan_probe_core "$ARGS" || true
     run_step "Building images"
     with_retry "Building images" docker compose $ARGS build
     run_step "Starting OpenNVR"
