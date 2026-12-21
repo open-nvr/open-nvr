@@ -351,12 +351,18 @@ export function AppShell() {
           it was leaking into every menu opened from the bar. */}
       {/* On a phone the right-hand actions are wider than a 1fr column of
           a 390 px screen, and the page scrolled sideways: tighter padding,
-          gaps and language box there; desktop is unchanged. */}
-      <header className="sticky top-0 z-40 grid h-12 grid-cols-[1fr_auto_1fr] max-sm:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 max-sm:gap-1 border-b border-[var(--border)] bg-[var(--bg-2)] px-4 max-sm:px-2 text-sm text-[var(--text)]">
-        <div className="flex items-center gap-1 justify-self-start">
+          gaps and language box there; desktop is unchanged.
+          Each zone names its column: the clock is display:none below md,
+          and an unplaced action group then slid into the middle column
+          (640-767 px) or, on a phone, over the logo. On a phone the
+          actions keep their width and the brand column gives way: the
+          logo is cropped to the word (~91 px, same text size) and scales
+          down below that instead of sitting under the bell. */}
+      <header className="sticky top-0 z-40 grid h-12 grid-cols-[1fr_auto_1fr] max-sm:grid-cols-[minmax(0,1fr)_auto] items-center gap-4 max-sm:gap-1 border-b border-[var(--border)] bg-[var(--bg-2)] px-4 max-sm:px-2 text-sm text-[var(--text)]">
+        <div className="col-start-1 flex min-w-0 items-center gap-1 justify-self-start max-sm:w-full">
           {isNarrow && (
             <button
-              className={TOP_ICON}
+              className={`${TOP_ICON} shrink-0`}
               onClick={() => setDrawerOpen((o) => !o)}
               aria-label={t('sidebar.toggle')}
               aria-expanded={drawerOpen}
@@ -365,14 +371,14 @@ export function AppShell() {
               <Menu size={17} />
             </button>
           )}
-          <Link to="/" className="inline-flex items-center" aria-label="OpenNVR home">
-            <Logo className="h-10 w-auto text-[var(--text)]" />
+          <Link to="/" className="flex min-w-0 items-center" aria-label="OpenNVR home">
+            <Logo tight className="h-6 w-[91px] min-w-0 max-w-full text-[var(--text)]" />
           </Link>
         </div>
 
         <LiveClock />
 
-        <div className="flex items-center justify-self-end gap-1 max-sm:gap-0">
+        <div className="col-start-3 max-sm:col-start-2 flex items-center justify-self-end gap-1 max-sm:gap-0">
           <WebcamPublishingIndicator />
           <AlertBell />
           {canView('/live') && (

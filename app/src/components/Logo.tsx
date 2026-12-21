@@ -6,11 +6,18 @@
 // app's theme — so on the light theme's grey top bar the word all but
 // vanished. Inline, "Open" takes the current text colour and follows
 // the theme; "NVR" keeps the brand blue.
-export function Logo({ className, style }: { className?: string; style?: React.CSSProperties }) {
+//
+// `tight` crops the drawing to the word itself. The full 200×60 box
+// leaves ~35% of its width blank after "NVR", which a phone's top bar
+// cannot spare. Drawn 24 px tall, the tight box shows the word at the
+// same size as the full box at 40 px. If squeezed narrower than its
+// natural width, the word scales down from the left edge.
+export function Logo({ className, style, tight = false }: { className?: string; style?: React.CSSProperties; tight?: boolean }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 200 60"
+      viewBox={tight ? '18 14 136 36' : '0 0 200 60'}
+      preserveAspectRatio={tight ? 'xMinYMid meet' : undefined}
       role="img"
       aria-label="OpenNVR"
       className={className}
