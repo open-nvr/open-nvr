@@ -103,7 +103,7 @@ _INTRO = """\
 __APP_NAME__ is an app for OpenNVR, a video recorder that runs detection
 and the costly models once and publishes the results. An app subscribes
 to those results. It does not decode video, run a detector or call a
-model for something the platform has already computed. The ten rules
+model for something the platform has already computed. The eleven rules
 below are how; the reasons, the measurements and a reference app for
 each are in the guide:
 __DOCS__BUILDING_EFFICIENT_APPS.md

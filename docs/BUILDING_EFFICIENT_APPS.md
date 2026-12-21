@@ -66,6 +66,7 @@ model.
 | 8 | Bound every call, back off, and yield to the detector | review |
 | 9 | Keep state, photos and findings in the platform | review |
 | 10 | Declare what the app needs in the manifest | `opennvr-app validate` |
+| 11 | Count what is in view now; keep the photo of the moment | review |
 
 ---
 
@@ -424,6 +425,51 @@ the app never leaves the site, [APP_NETWORK.md](APP_NETWORK.md)),
 
 **Check.** `opennvr-app validate` (manifest and listing checks).
 
+## Rule 11 — Count what is in view now
+
+**Rule.** Do not count a track the detector has lost, do not read an id
+that jumped across the picture as movement, and keep as evidence the
+recording's frame of the moment, not only a late live photo.
+
+**Why.** Each was measured on one test install with recorded clips, CPU
+detection at 1.4 to 1.9 frames a second. The pipeline keeps a track it
+can no longer find for about ten looks (about 5 s) at its last place, so
+a room is "occupied" after the person has left and a stay is timed too
+long. Two people close together can swap ids: 7 of 12 line crossings on
+one clip were an id moving from one person to another, not a person
+walking. A live snapshot taken when the rule fires is late, because the
+frame is about a second old when the app receives it and the snapshot
+takes more; in the photos kept for exits the person had often left the
+picture. The recording has the frame of the moment, readable 25 to 56 s
+after it.
+
+**How.** Set `lost_after_misses` in the config, give a `Tripwire` a
+`max_step`, and ask `MomentFrames` for the recorded frame:
+
+```python
+# config.yml:  lost_after_misses: 2      (a Detector then never sees a lost track)
+wire = Tripwire.from_config("door", a, b, max_step=0.3)    # 0.3 of the picture per look
+live = nvr.snapshot(camera)                                # for the alert, now
+frames.want(camera, event["capture_wall_ts"], ref=alert_id)  # frames = MomentFrames(nvr)
+for alert_id, jpeg in frames.collect():                    # on a timer, off the bus thread
+    path = nvr.save_evidence(jpeg)                         # replaces the live photo
+```
+
+Code that reads Tier-0 payloads itself calls `seen_now(detections)`, or
+`tier0_to_detections(payload, lost_after_misses=2)`. Two misses, not
+one: one missed look is common for a person who is still there. A track
+that was not looked at in a frame (`matched` false, `misses` 0) is not
+lost. `max_step` is in the units of the wire's points, and 0.3 comes
+from one clip: widen it for a camera close to a door, where one real
+step covers more of the picture. A camera that is not recorded gives no
+frame, and the live photo stays. The alert goes out with the live
+photo; do not hold an alert for the recorded one.
+
+**Reference.** [tier0-consumption.md](tier0-consumption.md) ("Lost
+tracks"). No example app uses the three together yet.
+
+**Check.** Review.
+
 ---
 
 ## Checklist
@@ -440,6 +486,7 @@ Before an app is listed, each line is true or has a written reason:
 - [ ] Every call has a timeout and a back-off, and a degraded state is visible on `/health`.
 - [ ] Cooldowns that must survive a restart are in `nvr.state`; alerts carry evidence paths; findings about a visit are written with `add_claims`.
 - [ ] The manifest declares `requires_tasks`, `tier0_labels`, and the listing declares `network_egress`.
+- [ ] A count or a timed stay leaves out lost tracks (`lost_after_misses`); a line crossing has a `max_step`; an evidence photo of a moving person is replaced by the recording's frame when it can be read.
 - [ ] `opennvr-app validate --strict` passes, or each finding has a waiver with its reason.
 
 ## The checks

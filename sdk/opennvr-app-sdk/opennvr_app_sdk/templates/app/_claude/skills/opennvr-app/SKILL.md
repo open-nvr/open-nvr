@@ -12,7 +12,7 @@ description: Rules for writing or changing this OpenNVR app. Use before editing 
 __APP_NAME__ is an app for OpenNVR, a video recorder that runs detection
 and the costly models once and publishes the results. An app subscribes
 to those results. It does not decode video, run a detector or call a
-model for something the platform has already computed. The ten rules
+model for something the platform has already computed. The eleven rules
 below are how; the reasons, the measurements and a reference app for
 each are in the guide:
 __DOCS__BUILDING_EFFICIENT_APPS.md
@@ -144,6 +144,21 @@ Say in the manifest which tasks the app needs, which extra classes Tier-0 should
 
 Checked by: `opennvr-app validate` (manifest and listing checks).
 
+### 11. Count what is in view now
+
+Do not count a track the detector has lost, do not read an id that jumped across the picture as movement, and keep as evidence the recording's frame of the moment, not only a late live photo.
+
+Set `lost_after_misses` in the config, give a `Tripwire` a `max_step`, and ask `MomentFrames` for the recorded frame:
+
+```python
+# config.yml:  lost_after_misses: 2      (a Detector then never sees a lost track)
+wire = Tripwire.from_config("door", a, b, max_step=0.3)    # 0.3 of the picture per look
+live = nvr.snapshot(camera)                                # for the alert, now
+frames.want(camera, event["capture_wall_ts"], ref=alert_id)  # frames = MomentFrames(nvr)
+for alert_id, jpeg in frames.collect():                    # on a timer, off the bus thread
+    path = nvr.save_evidence(jpeg)                         # replaces the live photo
+```
+
 ## Before you finish
 
 Before an app is listed, each line is true or has a written reason:
@@ -158,6 +173,7 @@ Before an app is listed, each line is true or has a written reason:
 - [ ] Every call has a timeout and a back-off, and a degraded state is visible on `/health`.
 - [ ] Cooldowns that must survive a restart are in `nvr.state`; alerts carry evidence paths; findings about a visit are written with `add_claims`.
 - [ ] The manifest declares `requires_tasks`, `tier0_labels`, and the listing declares `network_egress`.
+- [ ] A count or a timed stay leaves out lost tracks (`lost_after_misses`); a line crossing has a `max_step`; an evidence photo of a moving person is replaced by the recording's frame when it can be read.
 - [ ] `opennvr-app validate --strict` passes, or each finding has a waiver with its reason.
 
 ## Where to look

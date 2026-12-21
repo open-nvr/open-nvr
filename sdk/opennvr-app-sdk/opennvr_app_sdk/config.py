@@ -117,6 +117,12 @@ class BaseAppConfig:
     #: so an app that leaves this off can see nothing at all; the
     #: ``App`` facade turns it on by default.
     consume_tier0: bool = False
+    #: Leave out of ``on_detections`` a Tier-0 track the detector has not
+    #: found for this many looks in a row. The pipeline keeps a lost track
+    #: for about ten looks at its last place; counted, a person who has
+    #: left is still "there". 2 is the value to use for counting people
+    #: or timing a stay. Unset: every track is delivered.
+    lost_after_misses: int | None = None
     #: Run each message's handler in one worker thread of the app's own
     #: (the same thread every time), one at a time and in arrival order,
     #: instead of on the bus loop. For an app whose handlers
@@ -175,6 +181,11 @@ def parse_base_config(raw: dict[str, Any], *, path: str = "config") -> dict[str,
         out["config_poll_seconds"] = float(raw["config_poll_seconds"])
     if raw.get("consume_tier0") is not None:
         out["consume_tier0"] = bool(raw["consume_tier0"])
+    if raw.get("lost_after_misses") is not None:
+        try:
+            out["lost_after_misses"] = int(raw["lost_after_misses"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{path}: 'lost_after_misses' must be an integer") from exc
     if raw.get("handlers_in_thread") is not None:
         out["handlers_in_thread"] = bool(raw["handlers_in_thread"])
     if raw.get("per_camera_subscriptions") is not None:

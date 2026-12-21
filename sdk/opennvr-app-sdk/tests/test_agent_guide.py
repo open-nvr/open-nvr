@@ -46,7 +46,7 @@ def test_the_generated_files_match_the_guide(gen):
 
 def test_every_rule_reaches_the_assistant(gen):
     rules, checklist = gen.parse(gen.GUIDE.read_text(encoding="utf-8"))
-    assert len(rules) == 10
+    assert len(rules) == 11
     agents = gen.AGENTS.read_text(encoding="utf-8")
     for rule in rules:
         assert f"### {rule.number}. {rule.title}" in agents
