@@ -30,6 +30,21 @@
 
 set -e
 
+# ── A build that changed nothing gives the same image ─────
+# BuildKit attaches a provenance record to every image it builds, and the
+# record carries the time of the build. On a Docker that keeps images in
+# containerd (the default for new installs since Docker 29) that record is
+# part of the image's id, so a build with nothing to do still produced a
+# new id. Compose 2.24 takes a new id as a new image: on a Ventuno Q
+# (2026-12-21) every ./start.sh replaced MediaMTX and the app installer,
+# whose images are built on each start, and with MediaMTX everything that
+# depends on it: core, the detector, nginx, nine containers in all, with
+# recording and detection stopped for the restart. The images built here
+# are used on this machine only; nothing reads the record. Without it an
+# unchanged build keeps its id and the containers stay. A value somebody
+# set on purpose is kept.
+export BUILDX_NO_DEFAULT_ATTESTATIONS="${BUILDX_NO_DEFAULT_ATTESTATIONS:-1}"
+
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
