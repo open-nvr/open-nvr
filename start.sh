@@ -2768,7 +2768,7 @@ refresh_app_installer() {    # $1: compose args
 restart_rebuilt_app_installer() {    # $1: compose args
     [ "$APP_INSTALLER_REBUILT" = 1 ] || return 0
     # shellcheck disable=SC2086
-    docker compose $1 up -d --no-deps --force-recreate app-installer >/dev/null 2>&1 \
+    with_retry "Restarting the app installer" docker compose $1 up -d --no-deps --force-recreate app-installer >/dev/null 2>&1 \
         || echo -e "  ${YELLOW}The rebuilt app installer could not be restarted; run ./start.sh again.${NC}" >&2
 }
 
