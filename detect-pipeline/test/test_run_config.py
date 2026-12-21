@@ -444,3 +444,51 @@ def test_detector_backend_metric_reports_requested_and_effective():
     assert 'tier0_detector_backend{' in text
     assert 'requested="OpenVINOExecutionProvider(NPU), CPUExecutionProvider"' in text
     assert 'effective="CPUExecutionProvider"' in text
+
+
+def test_the_yolox_family_gets_the_model_names(monkeypatch, tmp_path):
+    # Without them a YOLOX model of its own (aerial-yolox) puts COCO's names
+    # on its boxes: its class 1, car, comes out as "bicycle".
+    model = tmp_path / "m.onnx"
+    model.write_bytes(b"x")
+    import detect_pipeline.yolox_detector as yd
+    seen = {}
+
+    class Loaded:                      # what make_yolox reads off a loaded detector
+        backend_name = "fake"
+        input_size = 640
+
+    def capture(*a, **k):
+        seen.update(k)
+        return Loaded()
+
+    monkeypatch.setattr(yd, "OnnxYoloxDetector", capture)
+    cfg = config_from_env({"DETECT_DETECTOR": "yolox", "DETECT_ONNX_MODEL": str(model),
+                           "DETECT_ONNX_LABELS": "person,car,truck"})
+    assert isinstance(_detector_factory(cfg)(), Loaded)     # the success path, not the stub
+    assert seen["labels"] == ["person", "car", "truck"]
+    cfg = config_from_env({"DETECT_DETECTOR": "yolox", "DETECT_ONNX_MODEL": str(model)})
+    assert isinstance(_detector_factory(cfg)(), Loaded)
+    assert seen["labels"] is None                            # stock model: COCO's names
+
+
+def _floor_advice(caplog, env, tmp_path):
+    model = tmp_path / "m.onnx"
+    model.write_bytes(b"x")
+    cfg = config_from_env(dict(env, DETECT_ONNX_MODEL=str(model)))
+    with caplog.at_level("WARNING", logger="detect_pipeline.run"):
+        _detector_factory(cfg)
+    return [r for r in caplog.records if "YOLOX scores objectness" in r.getMessage()]
+
+
+def test_a_hand_set_low_yolox_floor_gets_the_advice(caplog, tmp_path):
+    assert _floor_advice(caplog, {"DETECT_DETECTOR": "yolox", "DETECT_CONF": "0.45"}, tmp_path)
+
+
+def test_a_profile_floor_gets_no_advice(caplog, tmp_path, monkeypatch):
+    # aerial-yolox's 0.45 is its measured floor, not a hand-set one.
+    import detect_pipeline.profiles as pr
+    monkeypatch.setattr(pr, "apply_profile",
+                        lambda env, **k: dict(env, DETECT_CONF="0.45", DETECT_MODEL_ID="aerial-yolox-s"))
+    assert not _floor_advice(caplog, {"DETECT_DETECTOR": "yolox", "DETECT_PROFILE": "aerial-yolox"},
+                             tmp_path)

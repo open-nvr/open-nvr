@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 #: profiles.py but ``auto``, which chooses by the size of the whole fleet.
 #: A name missing here is dropped without a word, so the camera stays on the
 #: system's detector (``aerial`` was, until a test tied the two lists).
-CAMERA_PROFILES = ("accurate", "fast", "classic", "aerial")
+CAMERA_PROFILES = ("accurate", "fast", "classic", "aerial", "aerial-yolox")
 FPS_RANGE = (1, 30)
 MOTION_THRESHOLD_RANGE = (1, 255)
 CONTOUR_AREA_RANGE = (1, 100_000)
@@ -75,7 +75,8 @@ class Tuning:
     # evidence from the same frame). None = auto.
     detect_stream: str | None = None
     # The detector profile for this camera alone (profiles.py): "accurate",
-    # "fast", "classic" or "aerial". None = the detector the service runs. "auto" is
+    # "fast", "classic", "aerial" or "aerial-yolox". None = the detector the
+    # service runs. "auto" is
     # not offered per camera: it chooses by the size of the whole fleet.
     profile: str | None = None
     object_filters: tuple[tuple[str, ObjectFilter], ...] = ()
@@ -148,6 +149,27 @@ def parse_object_filter(raw) -> ObjectFilter | None:
     return None if f.empty else f
 
 
+_UNKNOWN_SAID: set[str] = set()
+
+
+def _camera_profile(value) -> str | None:
+    """A camera's own profile, or None (the system's detector). A name this
+    pipeline does not know, such as one a newer core offers, is said once:
+    the camera then runs the system's detector, which would otherwise look
+    like the choice being honoured."""
+    if value in CAMERA_PROFILES:
+        return value
+    if value and isinstance(value, str) and value not in _UNKNOWN_SAID:
+        _UNKNOWN_SAID.add(value)
+        log.warning(
+            "a camera asks for detector profile %r, which this detect-pipeline does "
+            "not offer (it offers %s): that camera runs the system's detector. "
+            "Update detect-pipeline to the version of core.",
+            value, ", ".join(CAMERA_PROFILES),
+        )
+    return None
+
+
 def parse_tuning(raw) -> Tuning:
     """The ``detection`` field of a camera dict → Tuning. Anything absent,
     malformed or out of range inherits the global value."""
@@ -166,7 +188,7 @@ def parse_tuning(raw) -> Tuning:
     return Tuning(
         fps=_num(raw.get("fps"), *FPS_RANGE, integer=True),
         detect_stream=(raw.get("detect_stream") if raw.get("detect_stream") in ("auto", "sub", "main") else None),
-        profile=(raw.get("profile") if raw.get("profile") in CAMERA_PROFILES else None),
+        profile=_camera_profile(raw.get("profile")),
         motion_enabled=_bool(raw.get("motion_enabled")),
         motion_threshold=_num(raw.get("motion_threshold"), *MOTION_THRESHOLD_RANGE,
                               integer=True),

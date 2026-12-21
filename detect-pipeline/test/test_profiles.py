@@ -480,14 +480,15 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert by_id["yolo26n"]["installed"] is False and by_id["yolo26n"]["verified"] is None
     assert d["profiles"]["fast"] == [S]
     assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n",
-                              "aerial": "aerial-26n"}
+                              "aerial": "aerial-26n", "aerial-yolox": "aerial-yolox-s"}
     other = describe(env, soc="QCS6490")
     assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
     cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
     # the CPU default with no YOLOX-tiny installed ends at the stock model
     assert (cpu["profile"], cpu["implicit"], cpu["selected"]) == ("auto", True, "yolo26n")
     assert cpu["would_run"]["accurate"] == cpu["would_run"]["fast"] == "yolox-tiny"
-    assert [e["id"] for e in cpu["entries"]] == ["yolox-tiny", "yolo26n", "aerial-26n"]
+    assert [e["id"] for e in cpu["entries"]] == ["yolox-tiny", "yolo26n", "aerial-26n",
+                                                 "aerial-yolox-s"]
 
 
 def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
@@ -659,6 +660,7 @@ def test_the_service_config_carries_the_aerial_names(tmp_path):
 def test_auto_never_runs_the_aerial_model():
     for rows in PROFILES.values():
         assert "aerial-26n" not in rows["auto"]
+        assert "aerial-yolox-s" not in rows["auto"]
 
 
 def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
@@ -672,5 +674,34 @@ def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
 
 def test_only_models_of_their_own_carry_names():
     for e in CATALOGUE.values():
-        assert bool(e.labels) == (e.id == "aerial-26n"), e.id
+        assert bool(e.labels) == e.id.startswith("aerial-"), e.id
         assert len(set(e.labels)) == len(e.labels)
+
+
+
+# --- aerial-yolox: the aerial job on Apache-2.0 code -----------------------
+
+@pytest.mark.parametrize("hardware", [{}, QC])
+def test_the_aerial_yolox_profile_sets_the_yolox_family_and_the_same_names(hardware):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="aerial-yolox"), everything)
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/aerial-yolox-s-1280.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "1280"
+    assert out["DETECT_CONF"] == "0.45"
+    assert out["DETECT_MODEL_ID"] == "aerial-yolox-s"
+    assert out["DETECT_ONNX_LABELS"].split(",") == list(CATALOGUE["aerial-26n"].labels)
+
+
+def test_the_two_aerial_models_agree_on_their_classes():
+    # One set of camera assignments (boat, life_saving, ...) must fit both.
+    assert CATALOGUE["aerial-yolox-s"].labels == CATALOGUE["aerial-26n"].labels
+    assert CATALOGUE["aerial-yolox-s"].licence.startswith("Apache-2.0")
+
+
+def test_a_camera_can_choose_the_aerial_yolox_model_when_it_is_installed():
+    from detect_pipeline.profiles import camera_entry
+
+    entry, problem = camera_entry("aerial-yolox", {}, everything, soc="")
+    assert problem is None and entry.id == "aerial-yolox-s"
+    entry, problem = camera_entry("aerial-yolox", {}, nothing, soc="")
+    assert entry is None and "not installed" in problem

@@ -59,6 +59,10 @@ from .onnx_detector import COCO_LABELS, build_backend
 
 log = logging.getLogger("detect_pipeline.yolox_detector")
 
+# Model files whose class names were already found wrong (_check_classes):
+# a pool of detectors over one file says it once, not once each.
+_CLASSES_SAID: set[str] = set()
+
 #: The three detection scales of every stock YOLOX variant.
 STRIDES = (8, 16, 32)
 
@@ -265,6 +269,7 @@ class OnnxYoloxDetector:
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold
         self.labels = labels or COCO_LABELS
+        self._model_key = model_path or f"injected:{id(backend_impl)}"
         self._grids: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         if backend_impl is not None:
             self._backend = backend_impl
@@ -278,6 +283,35 @@ class OnnxYoloxDetector:
         if model_path:
             from .detector import resolve_input_size
             self.input_size = resolve_input_size(self, self.input_size)
+
+    _classes_checked = False
+
+    def _check_classes(self, classes: int) -> None:
+        """Say if the model predicts another number of classes than it has
+        names for: a model of its own (not COCO) run without its names puts
+        COCO's names on its boxes, a car reported as a bicycle. Also an
+        80-class model given 80 names that are not COCO's, which the count
+        alone cannot see (names left over from another model). Said once
+        per model file per process, however many detectors load it."""
+        self._classes_checked = True
+        if self._model_key in _CLASSES_SAID:
+            return
+        if classes != len(self.labels):
+            _CLASSES_SAID.add(self._model_key)
+            log.error(
+                "the YOLOX model predicts %d classes and %d class names are set: its "
+                "detections carry the wrong names. A model of your own needs its names "
+                "in DETECT_ONNX_LABELS, in the model's order (a profile sets them).",
+                classes, len(self.labels),
+            )
+        elif classes == len(COCO_LABELS) and list(self.labels) != list(COCO_LABELS):
+            _CLASSES_SAID.add(self._model_key)
+            log.warning(
+                "the YOLOX model predicts %d classes, as COCO models do, and "
+                "DETECT_ONNX_LABELS gives other names (first: %s). If this is a stock "
+                "COCO model, clear DETECT_ONNX_LABELS: its boxes now carry those names.",
+                classes, ", ".join(self.labels[:3]),
+            )
 
     def _grid(self, size: int) -> tuple[np.ndarray, np.ndarray]:
         grid = self._grids.get(size)
@@ -294,6 +328,8 @@ class OnnxYoloxDetector:
             pair = split_head(outputs)
             if pair is not None:
                 boxes, scores = pair
+                if not self._classes_checked:
+                    self._check_classes(int(scores.shape[1]))
                 cells = self._grid(size)[0].shape[0]
                 if boxes.shape[2] != cells:
                     raise ValueError(
@@ -308,6 +344,8 @@ class OnnxYoloxDetector:
             output = np.asarray(self._backend.infer(blob))
         rows = output.shape[-2] if output.ndim >= 2 else 0
         cells = self._grid(size)[0].shape[0]
+        if rows == cells and not self._classes_checked:
+            self._check_classes(int(output.shape[-1]) - 5)
         if rows != cells:
             # Raise, not return []: resolve_input_size probes through detect()
             # and must see a wrong square as a failure, and the pipeline
