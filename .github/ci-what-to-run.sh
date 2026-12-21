@@ -25,7 +25,8 @@
 set -euo pipefail
 
 EXAMPLES=(
-  abandoned-object alert-notifier camera-tamper alerts-subscriber
+  abandoned-object alert-notifier camera-tamper drone-dispatch
+  alerts-subscriber
   camera-agent footage-search garbage-dumping ppe-check gate-watch
   gate-controller gold-bar-desk home-assistant-relay inference-listener
   intrusion-detection license-plate-recognition line-crossing

@@ -134,7 +134,9 @@ def test_the_stated_count_matches_the_table():
     words = {"ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
              "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
              "eighteen": 18, "nineteen": 19, "twenty": 20, "twenty-one": 21,
-             "twenty-two": 22, "twenty-three": 23, "twenty-four": 24}
+             "twenty-two": 22, "twenty-three": 23, "twenty-four": 24,
+             "twenty-five": 25, "twenty-six": 26, "twenty-seven": 27,
+             "twenty-eight": 28, "twenty-nine": 29, "thirty": 30}
     listed_claim = words[m.group(1).lower()]
     total_claim = words[m.group(2).lower()]
 

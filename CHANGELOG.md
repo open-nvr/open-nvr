@@ -8,6 +8,26 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Drone Dispatch example** (`examples/drone-dispatch/`). After a person
+  says yes in a workflow, the app sends an ArduPilot multicopter to the
+  point surveyed for the camera an alert came from, holds it there and
+  brings it home; `recall` and `hold` need no yes. It sends the autopilot
+  goals only, switches no output, and stops sending when a pilot changes
+  the mode, on the way home too. It refuses a dispatch with no contact, no
+  GPS fix, no battery reading or a low one, a point out of range, an
+  autopilot that is not ArduPilot, or the autopilot's own geofence off or
+  too small for the point, and comes home when the point is not reached in
+  time or `max_mission_s` after take-off. The way to a point is flown at
+  the cruise height; a lower point's height is taken only over the point.
+  It sends a ground-station heartbeat so the autopilot's link failsafe can
+  act when the app is lost (set `MAV_GCS_SYSID` to the app's id on the
+  vehicle), sends the drone home when the app is stopped while it is out,
+  and after a restart says the drone is in the air and lets `recall`
+  bring it home. Lost contact is a loud alert, and a recall the drone has
+  not heard is reported as not delivered.
+  Flown on ArduPilot's simulator only (two scripted flights, start
+  to landed); it has not flown a real drone and is not in the App Catalog.
+
 - **Seabed Survey, an example app for underwater vehicles.** Select an
   ROV's camera for it and it lists, for each dive, every litter find with
   its class, material, picture, time, depth and position, counts the finds

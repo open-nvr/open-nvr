@@ -467,6 +467,33 @@ python mavlink_bridge.py --config config.yml
 
 ---
 
+### [`drone-dispatch/`](drone-dispatch)
+
+**A guard says yes, and a drone goes to where the alert is.** A workflow
+asks a person; on yes the app arms the drone, flies it to the point
+surveyed for that camera, holds it there and brings it home. ArduPilot
+multicopters only. It sends the
+autopilot goals only (mode, arm, take off, go to a point, return) and
+stops sending when a pilot takes over. **Flown on ArduPilot's simulator
+only; never on a real drone.**
+
+| | |
+|---|---|
+| Pattern | App action with `confirm=True` → MAVLink goals; a mission as a small state machine |
+| Adapters | (none) |
+| Difficulty | ⭐⭐⭐ advanced |
+| Best for learning | An action that moves something in the world, behind a person's yes; limits checked before every step |
+| Tests | 67 (no simulator needed); scripted flights on ArduPilot SITL in `demo/` |
+
+```bash
+cd examples/drone-dispatch && uv sync --extra dev
+uv run pytest -q
+docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
+uv run python demo/run_demo.py                     # one dispatch, start to landed
+```
+
+---
+
 ### [`seabed-survey/`](seabed-survey)
 
 **A litter survey from an underwater vehicle's camera.** For each dive:
