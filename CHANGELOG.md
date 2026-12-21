@@ -8,6 +8,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **A detection model for underwater vehicles: `seabed`.** A camera's
+  Detection model field now also offers Seabed: a YOLOX-s (Apache-2.0)
+  fine-tuned on ROV footage from the SeaClear data set, which names litter
+  by item and material, animals, plants and the vehicle's own parts (40
+  classes). It is a first model: mAP50 0.41 on water it has not seen, and
+  it does not find plastic bags or fish. `auto` never chooses it
+  (`DETECT_PROFILE=seabed` runs it for the whole box). The weights file is
+  not in a weights image yet: copy it into the weights volume.
+
 - **The aerial model on Apache-2.0 code.** A camera's Detection model
   field now also offers Aerial, Apache-2.0: a YOLOX-s fine-tuned on the
   same drone footage, split and classes as the YOLO26n aerial model, for a
