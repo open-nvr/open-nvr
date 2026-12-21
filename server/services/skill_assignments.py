@@ -58,6 +58,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from models import Camera, SkillAssignment
+from schemas import MAX_ASSIGNMENT_LABEL_LEN, MAX_ASSIGNMENT_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,28 @@ def _labels_of(params: Optional[dict]) -> Optional[list[str]]:
         return None
     cleaned = sorted({str(s).strip().lower() for s in labels if str(s).strip()})
     return cleaned or None
+
+
+def labels_problem(labels: Any, what: str = "labels") -> Optional[str]:
+    """Why a label list cannot go on a camera's assignments, or None.
+
+    The camera list validates every stored assignment entry when it is
+    read (``schemas.CameraAssignment``), so a list over those limits must
+    be refused where it is WRITTEN: once stored, every read of that
+    camera fails, and the Cameras page and Live View with it. Counted
+    the way the projection stores labels (lowercased, deduplicated).
+    """
+    if not isinstance(labels, list):
+        return None
+    cleaned = {str(s).strip().lower() for s in labels if str(s).strip()}
+    if len(cleaned) > MAX_ASSIGNMENT_LABELS:
+        return (f"{what}: {len(cleaned)} labels, the most a camera can "
+                f"carry for one app is {MAX_ASSIGNMENT_LABELS}")
+    for label in sorted(cleaned):
+        if len(label) > MAX_ASSIGNMENT_LABEL_LEN:
+            return (f"{what}: label {label[:24]!r}... is longer than "
+                    f"{MAX_ASSIGNMENT_LABEL_LEN} characters")
+    return None
 
 
 #: Longest adapter name a claim may carry (KAI-C registry names are short).
@@ -256,6 +279,10 @@ def declare(
     )
     if consumer.startswith(APP_CONSUMER_PREFIX) and _labels_of(params) is None:
         params = _with_app_tier0_labels(db, consumer[len(APP_CONSUMER_PREFIX):], params)
+    # Refused here, not at read time: see labels_problem.
+    problem = labels_problem(params.get("labels") if isinstance(params, dict) else None)
+    if problem:
+        raise ValueError(problem)
     if row is None:
         row = SkillAssignment(
             skill=skill, camera_id=camera_id, consumer=consumer,

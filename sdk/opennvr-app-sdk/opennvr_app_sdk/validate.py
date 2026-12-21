@@ -46,6 +46,13 @@ from .manifest import ENTITLEMENT_MODES, PRICING_MODELS, AppManifest, Param
 
 _KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+#: The server's limits on a manifest's ``tier0_labels`` (server/schemas.py
+#: MAX_ASSIGNMENT_LABELS / MAX_ASSIGNMENT_LABEL_LEN). The labels go onto
+#: every camera picked for the app, so the server refuses a manifest over
+#: them at registration.
+MAX_TIER0_LABELS = 128
+MAX_TIER0_LABEL_LEN = 64
+
 _SCOPE_RE = re.compile(r"^events:[a-z0-9_]+(?:\.[a-z0-9_]+)*$")
 _SCHEMA_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\.v\d+$")
 
@@ -230,9 +237,15 @@ def check_manifest(m: AppManifest, report: Report, cls: type | None = None) -> N
         if label != label.strip().lower():
             report.error(f"tier0_labels: {label!r} must be lowercase with no surrounding "
                          "whitespace (Tier-0 matches labels lowercased)")
+        if len(label) > MAX_TIER0_LABEL_LEN:
+            report.error(f"tier0_labels: {label[:24]!r}... is longer than "
+                         f"{MAX_TIER0_LABEL_LEN} characters; the server refuses the manifest")
         if label in seen_labels:
             report.warn(f"tier0_labels: {label!r} listed twice")
         seen_labels.add(label)
+    if len(seen_labels) > MAX_TIER0_LABELS:
+        report.error(f"tier0_labels: {len(seen_labels)} labels, the server accepts at most "
+                     f"{MAX_TIER0_LABELS} and refuses the app's registration above that")
 
     seen: set[str] = set()
     for p in m.params:

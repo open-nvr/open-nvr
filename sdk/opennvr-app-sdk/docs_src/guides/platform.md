@@ -29,6 +29,7 @@ with OpenNVR() as nvr:          # OPENNVR_URL + the app's key, from the env
 | A frame right now | `nvr.snapshot(camera)` |
 | Clips, and a playable URL | `nvr.recordings(camera).list(...)`, `.url(...)`, `.frame_at(...)` |
 | What was seen, and the proof | `nvr.timeline.search(...)`, `.evidence(id)` |
+| Where a drone or ROV went, and what it saw where | `nvr.vehicles.track(camera, ...)`, `.findings(camera, ...)` |
 | Whether anyone acknowledged your alerts | `nvr.alerts.inbox(unacked=True)` |
 | State that survives a restart | `nvr.state.get/set/delete/items` |
 | To run a model | `nvr.ai.infer(adapter, jpeg, task=...)`, `nvr.ai.stream(...)` |

@@ -494,6 +494,18 @@ class SelfUserUpdate(UserUpdate):
         # as it always has: no 422 for a field that changes nothing.
         return v
 
+#: Most labels one assignment entry may carry, and the longest label.
+#: Every writer of a camera's assignments checks these (the camera
+#: editor here, app registration and the pick route through
+#: ``services.skill_assignments.labels_problem``), because the camera
+#: list validates each stored entry on the way out: an entry over the
+#: limit that got stored would fail every later read of that camera.
+#: 128 leaves room for a detector with a large class list (the seabed
+#: model has 40 classes) while keeping the entry bounded.
+MAX_ASSIGNMENT_LABELS = 128
+MAX_ASSIGNMENT_LABEL_LEN = 64
+
+
 class CameraAssignment(BaseModel):
     """One per-camera capability assignment — "this camera does <skill>".
 
@@ -521,13 +533,14 @@ class CameraAssignment(BaseModel):
             s = str(raw).strip().lower()
             if not s:
                 raise ValueError("labels must not contain empty strings")
-            if len(s) > 64:
-                raise ValueError("label too long (max 64 chars)")
+            if len(s) > MAX_ASSIGNMENT_LABEL_LEN:
+                raise ValueError(
+                    f"label too long (max {MAX_ASSIGNMENT_LABEL_LEN} chars)")
             if s not in seen:
                 seen.add(s)
                 cleaned.append(s)
-        if len(cleaned) > 32:
-            raise ValueError("too many labels (max 32)")
+        if len(cleaned) > MAX_ASSIGNMENT_LABELS:
+            raise ValueError(f"too many labels (max {MAX_ASSIGNMENT_LABELS})")
         return cleaned
 
 

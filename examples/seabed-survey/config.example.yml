@@ -1,0 +1,29 @@
+# Seabed Survey: example configuration.
+#
+# The four survey settings can also be changed in the App Catalog while
+# the app runs; the values here are what it starts with.
+
+# How far back to look for dives, in hours (1 to 168).
+lookback_hours: 24
+
+# A find the detector scored below this is left out (0 to 1).
+min_score: 0.5
+
+# The vehicle is on a dive while it is deeper than this, in metres. A
+# vehicle that reports no depth is on a dive while it is armed.
+min_depth_m: 0.3
+
+# Surfacing for less than this many seconds does not end a dive.
+dive_gap_s: 300
+
+# How long one read of OpenNVR is reused before asking again, in seconds.
+refresh_s: 20
+
+# Where OpenNVR is. Required: the app reads the vehicle's track and its
+# finds from OpenNVR and keeps no store of its own.
+opennvr_url: "http://localhost:8000"
+
+# The app's contract surface (/health /manifest /state /actions).
+contract_port: 9217
+# contract_bind_host: "0.0.0.0"
+# contract_host: "seabed-survey"

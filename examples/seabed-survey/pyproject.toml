@@ -1,0 +1,36 @@
+[project]
+name = "opennvr-example-seabed-survey"
+version = "0.1.0"
+description = "OpenNVR seabed-survey example app (a litter survey from an underwater vehicle's camera)"
+requires-python = ">=3.11"
+license = { text = "AGPL-3.0" }
+
+# The SDK owns the runtime stack: the contract server, the OpenNVR
+# client this app reads through, PyYAML config and httpx. Pillow makes
+# the small pictures in the catalog's gallery.
+dependencies = [
+    "opennvr-app-sdk",
+    "Pillow>=10,<12",
+]
+
+[tool.uv.sources]
+opennvr-app-sdk = { path = "../../sdk/opennvr-app-sdk", editable = true }
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+# Mirrors the optional-dependencies group so a plain ``uv sync`` gets a
+# test-ready environment (uv installs the ``dev`` group by default).
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+seabed-survey = "seabed_survey:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

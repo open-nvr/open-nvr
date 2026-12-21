@@ -1,0 +1,12 @@
+# Seabed Survey: the config the compose overlay renders into the
+# container (docker-compose.apps.yml, seabed-survey-config-init).
+# Settings are explained in config.example.yml.
+lookback_hours: 24
+min_score: 0.5
+min_depth_m: 0.3
+dive_gap_s: 300
+refresh_s: 20
+contract_port: 9217
+contract_bind_host: "0.0.0.0"
+contract_host: "seabed-survey"   # the compose service name
+opennvr_url: "http://opennvr-core:8000"

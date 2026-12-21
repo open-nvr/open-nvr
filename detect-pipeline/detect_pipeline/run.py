@@ -122,6 +122,9 @@ class ServiceConfig:
     # kites/bananas endlessly; each becomes a standing track. 0.4 keeps real
     # people/vehicles (typically >0.6) while starving the phantom supply.
     detect_conf: float = 0.4
+    # True when a profile wrote the floor: a catalogue entry's measured
+    # value, not a hand-set one, so the per-family advice is not for it.
+    conf_from_profile: bool = False
     # The face route's KAI-C (dispatch.FACE_SKILL), apart from
     # dispatch_kaic_url on purpose: setting it runs ONLY the per-camera
     # face route (cameras a face app claimed), never the default routes,
@@ -391,6 +394,7 @@ def config_from_env(env: dict, *, cameras: int | None = None) -> ServiceConfig:
     # a plain copy and nothing changes.
     from .profiles import apply_profile
 
+    hand_set = env
     env = apply_profile(env, cameras=cameras)
     return ServiceConfig(
         enabled=_truthy(env.get("DETECT_PIPELINE_ENABLED", "true")),
@@ -442,6 +446,8 @@ def config_from_env(env: dict, *, cameras: int | None = None) -> ServiceConfig:
         dispatch_task=env.get("DETECT_DISPATCH_TASK", "caption"),
         face_kaic_url=_env_url(env, "DETECT_FACE_KAIC_URL"),
         detect_conf=_env_float(env, "DETECT_CONF", _default_conf(env)),
+        # apply_profile hands back an unchanged copy when no profile applies.
+        conf_from_profile=env != hand_set,
         onnx_labels=tuple(
             p.strip() for p in (env.get("DETECT_ONNX_LABELS") or "").split(",") if p.strip()),
     )
@@ -660,7 +666,7 @@ def _detector_factory(cfg: ServiceConfig):
                 "(set DETECT_ONNX_BACKEND=ort to use execution providers)", backend,
             )
 
-        if cfg.detect_conf < 0.5:
+        if cfg.detect_conf < 0.5 and not cfg.conf_from_profile:
             log.warning(
                 "DETECT_DETECTOR=yolox with DETECT_CONF=%.2f: YOLOX scores "
                 "objectness x class, so this floor lets through more weak "
@@ -675,6 +681,7 @@ def _detector_factory(cfg: ServiceConfig):
                     model_path=cfg.onnx_model, input_size=cfg.onnx_input,
                     backend=backend, providers=providers,
                     conf_threshold=cfg.detect_conf,
+                    labels=list(cfg.onnx_labels) or None,
                 )
                 log.info(
                     "tier0 detector loaded: family=yolox model=%s backend=%s input=%d",
