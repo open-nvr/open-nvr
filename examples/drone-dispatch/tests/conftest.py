@@ -88,11 +88,28 @@ def ready(vehicle, now=0.0, *, armed=False, mode=STABILIZE, at=HOME, rel=0.0, pc
     tel = Telemetry()
     feed(tel, vehicle, now, armed=armed, mode=mode, at=at, rel=rel, pct=pct, fix=fix)
     if fence is not None:
-        tel.update(vehicle.param("FENCE_ENABLE", fence), now)
+        report_fence(tel, vehicle, now, enable=fence)
     return tel
+
+
+def report_fence(tel, vehicle, now=0.0, *, enable=1, radius=2000, top=120):
+    """The autopilot's answers about its geofence. A fence that is on is
+    judged only once its radius and height are known too."""
+    tel.update(vehicle.param("FENCE_ENABLE", enable), now)
+    if enable:
+        tel.update(vehicle.param("FENCE_RADIUS", radius), now)
+        tel.update(vehicle.param("FENCE_ALT_MAX", top), now)
 
 
 def feed(tel, vehicle, now, *, armed, mode, at=HOME, rel=0.0, pct=90, fix=3):
     for msg in (vehicle.heartbeat(armed=armed, mode=mode), vehicle.position(at=at, rel=rel),
                 vehicle.gps(fix), vehicle.battery(pct)):
         tel.update(msg, now)
+
+
+def app_arms(mission, tel, vehicle, now):
+    """The drone takes the steering mode and the mission sends its arm
+    command: an "armed" seen after this is the mission's own doing."""
+    feed(tel, vehicle, now, armed=False, mode=GUIDED)
+    sent = mission.step(tel, now)
+    assert [type(c).__name__ for c in sent] == ["Arm"], sent

@@ -23,6 +23,13 @@ What ends a dispatch early, always toward home:
 * the position or the battery level no longer arriving, though the
   heartbeat is.
 
+**When nothing is heard from the drone** the app can send it nothing: the
+autopilot's own failsafes act. The mission says so once, loudly, and says
+when contact is back; the limits above are applied again from that moment.
+
+**A drone in the air that this mission did not send** (the app restarted
+during a flight) is not flown on, but ``recall`` still sends it home.
+
 An event a person must hear about (anything that went wrong, a pilot
 taking over, a return the autopilot has not taken up after
 ``RETURN_GRACE_S``) is marked in ``bad``; the app raises those loudly.
@@ -133,6 +140,8 @@ class Mission:
     events: list[tuple[float, str, str]] = field(default_factory=list)   # (t, phase, note)
     bad: set[int] = field(default_factory=set)       # which events (by index) a person must hear about
     return_stuck: bool = False                       # asked to come home and has not taken it up
+    link_lost: bool = False                          # nothing heard from the drone during this dispatch
+    _arm_sent: bool = False                          # this dispatch has asked the drone to arm
     _sent_at: float = -1e9
     _cancel_until: float | None = None                 # a dispatch cancelled before take-off: disarm until then
     _homeward_seen: bool = False                       # the autopilot has taken up the return
@@ -186,11 +195,20 @@ class Mission:
             kinds = int(p.get("FENCE_TYPE", 3))        # 1 = height, 2 = circle; unreported: both
             margin = p.get("FENCE_MARGIN", 0.0)
             radius, top = p.get("FENCE_RADIUS"), p.get("FENCE_ALT_MAX")
-            if kinds & 2 and radius is not None and far > radius - margin:
+            # Each setting is its own answer from the autopilot, and one can
+            # be lost on a radio link. A fence whose size is not known is not
+            # a fence the point has been checked against.
+            if kinds & 2 and radius is None:
+                raise Refused("the drone's geofence is on but it has not reported its radius "
+                              "(FENCE_RADIUS) yet; try again in a few seconds")
+            if kinds & 1 and top is None:
+                raise Refused("the drone's geofence is on but it has not reported its height "
+                              "(FENCE_ALT_MAX) yet; try again in a few seconds")
+            if kinds & 2 and far > radius - margin:
                 raise Refused(f"{point.name} is {far:.0f} m from home, outside the drone's own "
                               f"geofence (radius {radius:.0f} m)")
             height = max(lim.cruise_alt_m, point.alt_m or lim.cruise_alt_m)
-            if kinds & 1 and top is not None and height > top - margin:
+            if kinds & 1 and height > top - margin:
                 raise Refused(f"the way to {point.name} is flown at {height:.0f} m, above the "
                               f"drone's own geofence (height {top:.0f} m)")
         if self.phase == IDLE and tel.armed:
@@ -208,12 +226,28 @@ class Mission:
             return "retargeted"
         self.target, self.by, self.reason = point, by, ""
         self._cancel_until = self._airborne_at = self._climb_from = None
+        self.link_lost = self._arm_sent = False
         self.home, self.started_at, self.events, self.bad = tel.at, now, [], set()
         self._enter(ARMING, now, f"dispatch to {point.name} approved by {by}")
         return "dispatched"
 
-    def recall(self, by: str, now: float) -> bool:
-        """Home, now. True when there was something to recall."""
+    def recall(self, by: str, now: float, tel: Telemetry | None = None) -> bool:
+        """Home, now. True when there was something to recall.
+
+        With ``tel``, a drone that is in the air in the app's steering mode
+        while no dispatch is known (the app restarted during a flight) is
+        sent home too: a person asked, and home is the safe direction. A
+        drone a pilot is flying, in any other mode, is left alone."""
+        if (self.phase == IDLE and self._cancel_until is None and tel is not None
+                and tel.fresh(now, self.limits.link_timeout_s)
+                and tel.armed and tel.mode == GUIDED):
+            self.target, self.by, self.home = None, by, None
+            self.started_at, self.events, self.bad = now, [], set()
+            self._airborne_at = self._climb_from = None
+            self.link_lost = self._arm_sent = False
+            self._head_home(now, f"recalled by {by}; this app was not steering the drone "
+                                 f"(it may have restarted during a flight)", bad=True)
+            return True
         if self.phase == ARMING:
             self.reason = f"cancelled by {by}"
             self._enter(IDLE, now, self.reason)
@@ -246,11 +280,26 @@ class Mission:
             # The arm command may have been on its way when the person cancelled.
             return self._resend(now, [Disarm()]) if tel.armed else []
 
+        fresh = tel.fresh(now, lim.link_timeout_s)
+        if not fresh and not self.link_lost:
+            self.link_lost = True
+            self._note(now, "contact with the drone is lost: nothing can be sent to it until "
+                            "contact is back, and only its own failsafes act", bad=True)
+        elif fresh and self.link_lost:
+            self.link_lost = False
+            self._note(now, "contact with the drone is back")
+        if not fresh and self.phase != RETURNING:
+            return []                       # nothing can be sent, and what is known is old
+        # (A return is still asked for while nothing is heard: it costs
+        # nothing, and it is the first thing the drone gets when it is back.)
+
         if self.phase == PILOT:
             if not tel.armed:
                 self._enter(IDLE, now, "landed under the pilot")
             return []
         if self.phase == RETURNING:
+            if not fresh:
+                return [] if self._homeward_seen else self._resend(now, [SetMode("RTL")])
             if not tel.armed:
                 self._enter(IDLE, now, "landed")
                 return []
@@ -269,9 +318,6 @@ class Mission:
             self._enter(PILOT, now, self.reason, bad=True)
             return []
 
-        if not tel.fresh(now, lim.link_timeout_s):
-            return []                       # nothing can be sent; the autopilot's failsafe acts
-
         if self.phase == ARMING:
             if now - self.phase_at > lim.arm_timeout_s:
                 why = tel.texts[-1] if tel.texts else "no reason given"
@@ -279,10 +325,18 @@ class Mission:
                 self._enter(IDLE, now, self.reason, bad=True)
                 self._cancel_until = now + CANCEL_WATCH_S       # the last arm command may still land
                 return [Disarm()] if tel.armed else []
+            if tel.armed and (tel.mode != GUIDED or not self._arm_sent):
+                # Armed, and not by this dispatch: a pilot or a ground
+                # station got there first. Theirs; the app only watches.
+                self.reason = f"someone else armed the drone ({tel.mode}) before this dispatch did"
+                self._enter(PILOT, now, self.reason, bad=True)
+                return []
             if tel.mode != GUIDED:
                 return self._resend(now, [SetMode(GUIDED)])
             if not tel.armed:
-                return self._resend(now, [Arm()])
+                sending = self._resend(now, [Arm()])
+                self._arm_sent = self._arm_sent or bool(sending)
+                return sending
             self._airborne_at = now
             self._enter(CLIMBING, now, "armed")
 
@@ -361,6 +415,8 @@ class Mission:
 
     def _enter(self, phase: str, now: float, note: str, *, bad: bool = False) -> None:
         self.phase, self.phase_at, self._sent_at = phase, now, -1e9
+        if phase == IDLE:
+            self.link_lost = False
         if phase != RETURNING:
             self.return_stuck = False
         self._note(now, note, bad=bad)

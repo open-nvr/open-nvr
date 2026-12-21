@@ -8,6 +8,11 @@ vehicle:
   connection: udpin:0.0.0.0:14551
   # system_id: 1          # required when several vehicles share the link:
   #                       # without it a dispatch is refused
+  # app_system_id: 253    # the MAVLink id this app speaks as. Set the
+  #                       # autopilot's MAV_GCS_SYSID (SYSID_MYGCS on older
+  #                       # firmware) to the same number and FS_GCS_ENABLE
+  #                       # to 1: then the autopilot brings the drone home
+  #                       # by itself when this app or its link is lost
 
 # Where the drone is sent when that camera raises the alert. Survey
 # each point once (a phone's GPS over the spot is enough to start).

@@ -483,7 +483,7 @@ only; never on a real drone.**
 | Adapters | (none) |
 | Difficulty | ⭐⭐⭐ advanced |
 | Best for learning | An action that moves something in the world, behind a person's yes; limits checked before every step |
-| Tests | 41 (no simulator needed); a scripted flight on ArduPilot SITL in `demo/` |
+| Tests | 67 (no simulator needed); scripted flights on ArduPilot SITL in `demo/` |
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev

@@ -35,14 +35,17 @@ from tests.conftest import (
     POOL,
     RTL,
     YARD,
+    app_arms,
     feed,
     ready,
+    report_fence,
 )
 
 
 def fly_to_scene(mission, tel, vehicle, t=0.0):
     """Take a fresh mission to on_scene over the pool; returns the time."""
     mission.dispatch(tel, POOL, "asha", t)
+    app_arms(mission, tel, vehicle, t)
     feed(tel, vehicle, t + 1, armed=True, mode=GUIDED)
     mission.step(tel, t + 1)
     feed(tel, vehicle, t + 10, armed=True, mode=GUIDED, rel=30)
@@ -133,6 +136,7 @@ def test_recall_in_flight_goes_home_and_before_takeoff_disarms(vehicle):
 
     mission, tel = Mission(), ready(vehicle)
     mission.dispatch(tel, POOL, "asha", 0.0)
+    app_arms(mission, tel, vehicle, 0.0)
     feed(tel, vehicle, 1.0, armed=True, mode=GUIDED)        # armed, still on the ground
     assert mission.recall("asha", 1.0) is True
     assert mission.step(tel, 1.0) == [Disarm()]
@@ -189,6 +193,7 @@ def test_a_pilot_who_takes_over_on_the_way_home_is_left_alone(vehicle):
 def test_a_drone_that_does_not_reach_its_point_or_loses_its_position_is_sent_home(vehicle):
     mission, tel = Mission(limits=Limits(enroute_timeout_s=60)), ready(vehicle)
     mission.dispatch(tel, POOL, "asha", 0.0)
+    app_arms(mission, tel, vehicle, 0.0)
     feed(tel, vehicle, 1.0, armed=True, mode=GUIDED, rel=30)
     mission.step(tel, 1.0)
     assert mission.phase == ENROUTE
@@ -200,6 +205,7 @@ def test_a_drone_that_does_not_reach_its_point_or_loses_its_position_is_sent_hom
 
     mission, tel = Mission(), ready(vehicle)
     mission.dispatch(tel, POOL, "asha", 0.0)
+    app_arms(mission, tel, vehicle, 0.0)
     feed(tel, vehicle, 1.0, armed=True, mode=GUIDED, rel=30)
     mission.step(tel, 1.0)
     for now in (5.0, 9.0, 13.0):                             # heartbeats only: the position has stopped
@@ -253,7 +259,7 @@ def test_refused_for_px4_no_battery_reading_a_stale_position_or_an_unnamed_vehic
         Mission().dispatch(tel, POOL, "asha", 0.0)
     named = Telemetry(system_id=1)                           # the config said which: two on the link is fine
     feed(named, vehicle, 0.0, armed=False, mode=0)
-    named.update(vehicle.param("FENCE_ENABLE", 1), 0.0)
+    report_fence(named, vehicle)
     named.update(other.heartbeat(), 0.0)
     assert Mission().dispatch(named, POOL, "asha", 0.0) == "dispatched"
 
@@ -285,6 +291,7 @@ def test_a_pilot_who_takes_over_is_left_alone(vehicle):
 def test_the_autopilots_own_return_is_followed_not_fought(vehicle):
     mission, tel = Mission(), ready(vehicle)
     mission.dispatch(tel, POOL, "asha", 0.0)
+    app_arms(mission, tel, vehicle, 0.0)
     feed(tel, vehicle, 1.0, armed=True, mode=GUIDED)
     mission.step(tel, 1.0)
     feed(tel, vehicle, 8.0, armed=True, mode=RTL, rel=12)   # a failsafe on the vehicle
@@ -307,6 +314,7 @@ def test_a_drone_that_will_not_arm_gives_the_autopilots_reason(vehicle):
 def test_a_drone_that_does_not_climb_is_sent_home(vehicle):
     mission, tel = Mission(), ready(vehicle)
     mission.dispatch(tel, POOL, "asha", 0.0)
+    app_arms(mission, tel, vehicle, 0.0)
     feed(tel, vehicle, 1.0, armed=True, mode=GUIDED)
     mission.step(tel, 1.0)
     feed(tel, vehicle, 62.0, armed=True, mode=GUIDED, rel=3)
@@ -335,6 +343,7 @@ def test_a_drone_already_out_is_sent_to_a_new_point(vehicle):
 def test_hold_stops_it_where_it_is_until_its_time_is_up(vehicle):
     mission, tel = Mission(limits=Limits(on_scene_max_s=60)), ready(vehicle)
     mission.dispatch(tel, POOL, "asha", 0.0)
+    app_arms(mission, tel, vehicle, 0.0)
     feed(tel, vehicle, 1.0, armed=True, mode=GUIDED)
     mission.step(tel, 1.0)
     feed(tel, vehicle, 10.0, armed=True, mode=GUIDED, rel=30)
@@ -353,6 +362,7 @@ def test_hold_stops_it_where_it_is_until_its_time_is_up(vehicle):
 def airborne(mission, tel, vehicle, point, t=0.0):
     """Dispatch to ``point`` and climb to the cruise height; returns the time."""
     mission.dispatch(tel, point, "asha", t)
+    app_arms(mission, tel, vehicle, t)
     feed(tel, vehicle, t + 1, armed=True, mode=GUIDED)
     mission.step(tel, t + 1)
     feed(tel, vehicle, t + 10, armed=True, mode=GUIDED, rel=30)

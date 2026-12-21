@@ -19,6 +19,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   too small for the point, and comes home when the point is not reached in
   time or `max_mission_s` after take-off. The way to a point is flown at
   the cruise height; a lower point's height is taken only over the point.
+  It sends a ground-station heartbeat so the autopilot's link failsafe can
+  act when the app is lost (set `MAV_GCS_SYSID` to the app's id on the
+  vehicle), sends the drone home when the app is stopped while it is out,
+  and after a restart says the drone is in the air and lets `recall`
+  bring it home. Lost contact is a loud alert, and a recall the drone has
+  not heard is reported as not delivered.
   Flown on ArduPilot's simulator only (two scripted flights, start
   to landed); it has not flown a real drone and is not in the App Catalog.
 

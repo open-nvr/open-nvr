@@ -9,7 +9,7 @@ between is the app itself, on a real MAVLink link to ArduPilot's
 simulator (demo/compose.yml). No OpenNVR stack is needed.
 
     docker compose -f demo/compose.yml up -d
-    uv run python demo/run_demo.py [--camera 3] [--stay 20] [--scenario recall|retarget]
+    uv run python demo/run_demo.py [--camera 3] [--stay 20] [--scenario recall|retarget|app-lost]
 """
 from __future__ import annotations
 
@@ -29,19 +29,17 @@ HERE = Path(__file__).resolve().parent
 OWNER_LINK = "tcp:127.0.0.1:5762"
 
 
-def fence_on(timeout: float = 60.0) -> bool:
-    """Turn the simulated vehicle's geofence on and make it 300 m wide (the
-    simulator's is 150 m, short of the second point), as its owner would
-    in a ground station before the first flight. True once the autopilot
-    confirms both."""
+def owner_sets(wanted: dict[str, tuple[float, int]], timeout: float = 60.0) -> bool:
+    """Write settings to the simulated vehicle over the owner's link, as its
+    owner would in a ground station before the first flight. ``wanted`` is
+    name -> (value, MAVLink type). True once the autopilot confirms all."""
     from pymavlink import mavutil
 
+    wanted = dict(wanted)
     link = mavutil.mavlink_connection(OWNER_LINK, source_system=254)
     try:
         if link.wait_heartbeat(timeout=timeout) is None:
             return False
-        wanted = {"FENCE_RADIUS": (300.0, mavutil.mavlink.MAV_PARAM_TYPE_REAL32),
-                  "FENCE_ENABLE": (1.0, mavutil.mavlink.MAV_PARAM_TYPE_INT8)}
         t0 = time.monotonic()
         while wanted and time.monotonic() - t0 < timeout:
             for name, (value, kind) in wanted.items():
@@ -54,6 +52,33 @@ def fence_on(timeout: float = 60.0) -> bool:
                 if name in wanted and msg.param_value == wanted[name][0]:
                     del wanted[name]
         return not wanted
+    finally:
+        link.close()
+
+
+def watch_it_come_home(timeout: float = 300.0) -> bool:
+    """With the app gone, watch the drone on the owner's link (listening
+    only: this link sends nothing). True when the autopilot turned for
+    home by itself and landed."""
+    from pymavlink import mavutil
+
+    link = mavutil.mavlink_connection(OWNER_LINK, source_system=254)
+    t0, turned = time.monotonic(), False
+    try:
+        while time.monotonic() - t0 < timeout:
+            msg = link.recv_match(type="HEARTBEAT", blocking=True, timeout=2)
+            if msg is None or msg.get_srcComponent() != 1:
+                continue
+            armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
+            if not turned and msg.custom_mode in (6, 9, 21):           # RTL, LAND, SMART_RTL
+                turned = True
+                print(f"  [{time.monotonic() - t0:5.1f} s] the autopilot turned for home by itself "
+                      f"(mode {msg.custom_mode})")
+            if turned and not armed:
+                print(f"  [{time.monotonic() - t0:5.1f} s] landed and disarmed")
+                return True
+        print(f"  TIMED OUT after {timeout:.0f} s: turned for home = {turned}")
+        return False
     finally:
         link.close()
 
@@ -74,7 +99,7 @@ def main() -> int:
     ap.add_argument("--config", default=str(HERE / "config.sitl.yml"))
     ap.add_argument("--camera", default="3", help="the camera that 'raised the alert'")
     ap.add_argument("--stay", type=float, default=20.0, help="seconds on scene before the recall")
-    ap.add_argument("--scenario", default="recall", choices=["recall", "retarget"])
+    ap.add_argument("--scenario", default="recall", choices=["recall", "retarget", "app-lost"])
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
@@ -83,6 +108,7 @@ def main() -> int:
     app = DroneDispatch(load_config(args.config))
     app.start_link()
     state = app.state_snapshot
+    app_gone = False
     phase = lambda: state()["dispatch"]["phase"]            # noqa: E731
     try:
         print("1. Waiting for the drone")
@@ -97,18 +123,32 @@ def main() -> int:
                     is not None, 60):
             return 1
         fs = state()["vehicle"]["failsafes"]
-        if not fs["geofence_on"] or fs["geofence_radius_m"] != 300:
-            if not fs["geofence_on"]:
-                out = app.on_action("dispatch", {"camera": args.camera, "_actor": "guard (demo)"})
-                print(f"     with the geofence off: {out['error']}")
-            print("     The owner turns the geofence on, 300 m wide (a ground station's job, "
-                  "not the app's)")
-            if not fence_on():
-                print("     could not turn the geofence on")
+        if not fs["geofence_on"]:
+            out = app.on_action("dispatch", {"camera": args.camera, "_actor": "guard (demo)"})
+            print(f"     with the geofence off: {out['error']}")
+
+        def set_up() -> bool:
+            f = state()["vehicle"]["failsafes"]
+            return bool(f["geofence_on"] and f["geofence_radius_m"] == 300
+                        and f["link_loss_action_set"] and f["link_loss_watches_this_app"])
+
+        if not set_up():
+            from pymavlink import mavutil
+
+            kinds = mavutil.mavlink
+            # The autopilot answers to one of the two names, by firmware age.
+            gcs_id = "MAV_GCS_SYSID" if "MAV_GCS_SYSID" in app.tel.params else "SYSID_MYGCS"
+            print("     The owner sets the vehicle up (a ground station's job, not the app's): "
+                  f"geofence on and 300 m wide, link failsafe on, {gcs_id} = "
+                  f"{app.cfg.vehicle.app_system_id}")
+            if not owner_sets({"FENCE_RADIUS": (300.0, kinds.MAV_PARAM_TYPE_REAL32),
+                               "FENCE_ENABLE": (1.0, kinds.MAV_PARAM_TYPE_INT8),
+                               "FS_GCS_ENABLE": (1.0, kinds.MAV_PARAM_TYPE_INT8),
+                               gcs_id: (float(app.cfg.vehicle.app_system_id),
+                                        kinds.MAV_PARAM_TYPE_INT16)}):
+                print("     could not set the vehicle up")
                 return 1
-            if not wait("the app sees the geofence on, 300 m wide",
-                        lambda: state()["vehicle"]["failsafes"]["geofence_on"]
-                        and state()["vehicle"]["failsafes"]["geofence_radius_m"] == 300, 60):
+            if not wait("the app sees the geofence and the link failsafe set", set_up, 60):
                 return 1
         print(f"     failsafes: {state()['vehicle']['failsafes']}")
 
@@ -123,7 +163,7 @@ def main() -> int:
                 return 1
             print(f"     {out['result']} to {out['to']}")
             wait("armed and climbing", lambda: phase() in ("climbing", "enroute", "idle"), 120)
-            if phase() != "idle":
+            if not app_gone and phase() != "idle":
                 break
             print(f"     did not start: {state()['dispatch']['reason']}")
             if time.monotonic() - t0 > 300:
@@ -137,6 +177,13 @@ def main() -> int:
         d = state()
         print(f"     {d['dispatch']['distance_m']} m from the point, "
               f"{d['vehicle']['height_m']:.1f} m up")
+
+        if args.scenario == "app-lost":
+            print("3. The app is lost: its process dies and nothing more is said to the drone")
+            app._leave = lambda link: None       # a crash sends no goodbye
+            app.stop_link()
+            app_gone = True
+            return 0 if watch_it_come_home() else 1
 
         if args.scenario == "retarget":
             print("3. A second alert: send it on to camera 4")
@@ -161,7 +208,7 @@ def main() -> int:
         print("\nCommands sent:", ", ".join(app.sent))
         return 0
     finally:
-        if phase() != "idle":
+        if not app_gone and phase() != "idle":
             print("Stopping with the drone out: recalling it.")
             app.on_action("recall", {"_actor": "demo shutdown"})
             time.sleep(3)
