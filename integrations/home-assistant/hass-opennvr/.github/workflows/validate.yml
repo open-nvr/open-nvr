@@ -29,6 +29,11 @@ jobs:
         with:
           python-version: "3.14"
       - run: |
-          pip install "pytest-homeassistant-custom-component==0.13.365" "PyTurboJPEG==1.8.3"
+          # habluetooth is pinned to the version Home Assistant 2026.9.2 itself
+          # pins (homeassistant/package_constraints.txt). pip does not read that
+          # file, home-assistant-bluetooth only asks for >=4.0, and habluetooth
+          # 10.0.1 (2026-12-21) has no util.recover_adapter, which the test plugin
+          # patches: every test then failed in its fixture. Move it with the plugin.
+          pip install "pytest-homeassistant-custom-component==0.13.365" "PyTurboJPEG==1.8.3" "habluetooth==6.26.11"
           pip install "$(python -c 'import json; print(json.load(open("custom_components/opennvr/manifest.json"))["requirements"][0])')"
       - run: python -m pytest -q -p no:cacheprovider --cov=custom_components.opennvr --cov-fail-under=95
