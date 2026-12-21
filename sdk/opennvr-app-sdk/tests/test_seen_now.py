@@ -221,3 +221,12 @@ def test_the_clock_is_used_when_no_time_is_given():
     assert frames.collect() == []
     now[0] = 1031.0
     assert frames.collect() == [("a", b"jpeg")]
+
+
+def test_due_counts_without_asking():
+    nvr = _Nvr(b"jpeg")
+    frames = MomentFrames(nvr, retry_after=(30,))
+    frames.want(7, 1000.0, ref="a")
+    frames.want(7, 1010.0, ref="b")
+    assert (frames.due(now=1029.0), frames.due(now=1030.0), frames.due(now=1040.0)) == (0, 1, 2)
+    assert nvr.asked == [] and len(frames) == 2

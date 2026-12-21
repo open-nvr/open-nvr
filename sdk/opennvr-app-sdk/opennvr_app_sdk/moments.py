@@ -78,6 +78,13 @@ class MomentFrames:
                 del self._waiting[: len(self._waiting) - self._max]
         return True
 
+    def due(self, now: float | None = None) -> int:
+        """How many moments :meth:`collect` would ask for now. Makes no
+        call: use it to decide whether a worker job is worth queueing."""
+        now = self._clock() if now is None else float(now)
+        with self._lock:
+            return sum(1 for w in self._waiting if w[0] <= now)
+
     def collect(self, now: float | None = None) -> list[tuple[Any, bytes]]:
         """Ask for every moment that is due. Returns ``(ref, jpeg)`` for
         each one the recording gave. One that is not readable yet waits
