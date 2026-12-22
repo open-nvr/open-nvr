@@ -2885,6 +2885,9 @@ with_retry() {
     total=$(( ${#delays[@]} + 1 ))
     while :; do
         if "$@"; then return 0; else rc=$?; fi
+        # A step that names a repair gets it after each failed attempt,
+        # the last one included: see repair_networks_before_retry.
+        if [ -n "${WITH_RETRY_REPAIR:-}" ]; then "$WITH_RETRY_REPAIR" || true; fi
         if (( attempt >= total )); then
             echo "  ✗ $what failed $total times (exit $rc)." >&2
             return "$rc"
@@ -2893,6 +2896,39 @@ with_retry() {
         echo "  ⚠ $what failed (attempt $attempt of $total). Trying again in ${wait}s; what was already downloaded is kept." >&2
         sleep "$wait"
         attempt=$((attempt + 1))
+    done
+}
+
+# ── A failed `up`: the networks are repaired before it is tried again ──
+# ensure_compose_networks ran only after an `up` that succeeded. When the
+# container Compose 2.24 left off a network is opennvr-core, core cannot
+# reach the database, turns unhealthy, and `up` fails with "dependency
+# failed to start: container opennvr_core is unhealthy". Every further
+# attempt failed the same way, the repair was never reached, and the
+# detector, nginx and the apps stayed down until somebody attached the
+# network by hand (Ventuno Q, 2026-12-21). So the repair also runs between
+# attempts, and waits for what it re-attached to report healthy, because
+# the next `up` gives up at once on a dependency that is still unhealthy.
+# OPENNVR_REPAIR_WAIT: the longest that wait may take, in seconds.
+repair_networks_before_retry() {
+    local out name state waited=0 limit="${OPENNVR_REPAIR_WAIT:-120}" pending
+    out=$(ensure_compose_networks "$ARGS" 2>&1) || true
+    [ -n "$out" ] || return 0
+    echo "$out"
+    local names
+    names=$(printf '%s\n' "$out" | sed -n 's/.*Re-attached \([^ ]*\) to .*/\1/p' | sort -u)
+    [ -n "$names" ] || return 0
+    echo "  Waiting for what was re-attached to be healthy before trying again ..."
+    while :; do
+        pending=""
+        for name in $names; do
+            state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" 2>/dev/null) || state="none"
+            case "$state" in healthy|none) ;; *) pending="$pending $name" ;; esac
+        done
+        [ -z "$pending" ] && return 0
+        [ "$waited" -ge "$limit" ] && return 0
+        sleep 2
+        waited=$((waited + 2))
     done
 }
 
@@ -2959,7 +2995,7 @@ run_up() {
     refresh_app_installer "$ARGS"
     refresh_lan_probe "$ARGS"
     run_step "Starting OpenNVR"
-    with_retry "Starting OpenNVR" docker compose $ARGS up -d $up_flags
+    WITH_RETRY_REPAIR=repair_networks_before_retry with_retry "Starting OpenNVR" docker compose $ARGS up -d $up_flags
     restart_rebuilt_app_installer "$ARGS"
     restart_rebuilt_lan_probe "$ARGS"
     ensure_compose_networks "$ARGS"
@@ -3045,7 +3081,7 @@ run_build() {
     run_step "Building images"
     with_retry "Building images" docker compose $ARGS build
     run_step "Starting OpenNVR"
-    with_retry "Starting OpenNVR" docker compose $ARGS up -d --remove-orphans
+    WITH_RETRY_REPAIR=repair_networks_before_retry with_retry "Starting OpenNVR" docker compose $ARGS up -d --remove-orphans
     ensure_compose_networks "$ARGS"
     refresh_nginx_config "$ARGS"
     run_step ""
