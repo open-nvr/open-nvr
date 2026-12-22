@@ -141,6 +141,35 @@ if [ "$(id -u)" = "0" ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root"
     exit 1
 fi
 
+# ── …or from a root shell, on a checkout a user owns ─────
+# `sudo su`, `su` and `su -` clear SUDO_USER, so the check above took such a
+# shell for a genuine root login. On a new board (2026-12-22, #1407) the
+# install and a later start ran from one: .env and the run logs came out
+# root:root 0600 in a checkout owned by arduino, and the next ./start.sh as
+# arduino died after the pre-flight checks with ".env: Permission denied".
+# The checkout's owner says who the site belongs to: a root-owned checkout
+# (a root-only host) still runs; a user-owned one runs as that user.
+if [ "$(id -u)" = "0" ] && [ -z "${SUDO_USER:-}" ] && [ "${OPENNVR_ALLOW_SUDO:-}" != "1" ]; then
+    _checkout="$(cd "$(dirname "$0")" && pwd)"
+    _owner_uid=$(stat -c %u "$_checkout" 2>/dev/null || stat -f %u "$_checkout" 2>/dev/null || echo 0)
+    if [ "$_owner_uid" != "0" ]; then
+        _owner=$(stat -c %U "$_checkout" 2>/dev/null || stat -f %Su "$_checkout" 2>/dev/null || echo "$_owner_uid")
+        [ "$_owner" = "UNKNOWN" ] && _owner="$_owner_uid"
+        _group=$(id -gn "$_owner" 2>/dev/null || echo "$_owner")
+        echo -e "${RED}Do not run start.sh from a root shell: this folder belongs to ${_owner}.${NC}" >&2
+        echo -e "  ${GRAY}Files it writes (.env, certificates, logs) would belong to root and the${NC}" >&2
+        echo -e "  ${GRAY}next ./start.sh as ${_owner} would fail with '.env: Permission denied'.${NC}" >&2
+        echo "" >&2
+        echo -e "  Leave the root shell (${CYAN}exit${NC}) and run it as ${_owner}:" >&2
+        echo -e "    ${CYAN}cd \"${_checkout}\" && ./start.sh${NC}" >&2
+        echo -e "  If an earlier root run already left root-owned files here, give them back first:" >&2
+        echo -e "    ${CYAN}sudo find \"${_checkout}\" -user root -exec chown ${_owner}:${_group} {} +${NC}" >&2
+        echo -e "  ${GRAY}(OPENNVR_ALLOW_SUDO=1 skips this check.)${NC}" >&2
+        exit 1
+    fi
+    unset _checkout _owner_uid _owner _group
+fi
+
 # ── A log of every install and start ─────────────────────
 # Installation review (2026-12-02), P0-4: after a failed install the user
 # had only the terminal's scrollback. Every install and start now writes

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Regression tests: start.sh refuses to run under sudo.
-# A `sudo ./start.sh` leaves .env and the checkout root-owned, and every
-# later run as the normal user fails with ".env: Permission denied".
+# Regression tests: start.sh refuses to run under sudo, and from a root
+# shell (`sudo su`, no SUDO_USER) on a checkout a normal user owns (#1407).
+# Either leaves .env and the checkout root-owned, and every later run as
+# the normal user fails with ".env: Permission denied".
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -27,7 +28,21 @@ case "$1" in
 esac
 FAKE
 chmod +x "${FAKE_BIN}/id"
-trap 'rm -rf "${FAKE_BIN}"' EXIT
+
+# A fake `stat` that reports the checkout as root's, for a genuine root
+# install. Without it the checkout belongs to whoever runs the tests.
+ROOT_STAT_BIN="$(mktemp -d)"
+cat > "${ROOT_STAT_BIN}/stat" <<'FAKE'
+#!/usr/bin/env bash
+case "$2" in
+  %u) echo 0 ;;
+  %U|%Su) echo root ;;
+  *) exec /usr/bin/stat "$@" ;;
+esac
+FAKE
+chmod +x "${ROOT_STAT_BIN}/stat"
+trap 'rm -rf "${FAKE_BIN}" "${ROOT_STAT_BIN}"' EXIT
+CHECKOUT_OWNER="$(stat -c %U "${REPO_ROOT}" 2>/dev/null || stat -f %Su "${REPO_ROOT}")"
 
 run_start() {   # $1 = SUDO_USER value ("" = unset), $2 = command, rest = extra env
     local sudo_user="$1"; shift
@@ -73,16 +88,45 @@ else
 ${out}"
 fi
 
-# ── 4. a plain root login (no SUDO_USER) is not refused ──
-start_test "root without SUDO_USER passes the guard"
-out=$(run_start "" no-such-command); rc=$?
-if ! echo "$out" | grep -q "Do not run start.sh with sudo" && echo "$out" | grep -q "Unknown command"; then
+# ── 4. a root login on a root-owned checkout is not refused ──
+start_test "root without SUDO_USER on a root-owned checkout passes the guard"
+out=$(env -u SUDO_USER PATH="${ROOT_STAT_BIN}:${FAKE_BIN}:${PATH}" \
+      bash "${REPO_ROOT}/start.sh" no-such-command </dev/null 2>&1); rc=$?
+if ! echo "$out" | grep -q "Do not run start.sh" && echo "$out" | grep -q "Unknown command"; then
     pass
 else
-    fail "guard fired for a plain root login; rc=${rc}, output:
+    fail "guard fired for a root login on a root-owned checkout; rc=${rc}, output:
+${out}"
+fi
+
+# ── 5. a root shell (sudo su) on a user's checkout is refused ──
+# The case that slipped through: SUDO_USER is empty, the folder is a user's.
+start_test "root shell on a user-owned checkout is refused with the owner's name"
+if [ "${CHECKOUT_OWNER}" = "root" ]; then
+    echo "SKIP (tests run from a root-owned checkout)"
+else
+    out=$(run_start "" up); rc=$?
+    if [ "$rc" -eq 1 ] && echo "$out" | grep -q "Do not run start.sh from a root shell: this folder belongs to ${CHECKOUT_OWNER}" \
+       && echo "$out" | grep -q -- "-user root -exec chown ${CHECKOUT_OWNER}:${CHECKOUT_OWNER}"; then
+        pass
+    else
+        fail "expected exit 1 and the root-shell refusal; rc=${rc}, output:
+${out}"
+    fi
+fi
+
+# ── 6. OPENNVR_ALLOW_SUDO=1 skips the root-shell check too ──
+start_test "OPENNVR_ALLOW_SUDO=1 bypasses the root-shell check"
+out=$(env -u SUDO_USER OPENNVR_ALLOW_SUDO=1 PATH="${FAKE_BIN}:${PATH}" \
+      bash "${REPO_ROOT}/start.sh" no-such-command </dev/null 2>&1); rc=$?
+if ! echo "$out" | grep -q "Do not run start.sh" && echo "$out" | grep -q "Unknown command"; then
+    pass
+else
+    fail "root-shell check fired despite OPENNVR_ALLOW_SUDO=1; rc=${rc}, output:
 ${out}"
 fi
 
 echo ""
 echo "Tests run: ${TESTS_RUN}, failed: ${TESTS_FAILED}"
-[ "$TESTS_FAILED" -eq 0 ]
+# Explicit exit: the EXIT trap would otherwise set the status.
+[ "$TESTS_FAILED" -eq 0 ] || exit 1

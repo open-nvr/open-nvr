@@ -469,6 +469,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **`start.sh` refuses a root shell on a user's checkout.** `sudo
+  ./start.sh` was already refused, but a shell opened with `sudo su`, `su`
+  or `su -` has no `SUDO_USER` and passed as a genuine root login. On a
+  new board the install ran from one: `.env` and the run logs came out
+  owned by root, and the next `./start.sh` as the board's user failed with
+  `.env: Permission denied`. Run as root, `start.sh` now refuses when the
+  checkout belongs to a normal user, names that user and gives the command
+  that hands root's files back. A root-owned checkout still runs, and
+  `OPENNVR_ALLOW_SUDO=1` still skips the check (#1407).
 - **A detector model no camera uses any more is now shown.** A model a
   camera chose stays loaded until the detector restarts, by design. Nothing
   said so: on a Ventuno Q three such models kept 270 MiB of NPU memory and
