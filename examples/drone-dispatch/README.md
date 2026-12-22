@@ -167,8 +167,6 @@ out (the retarget path), so the app follows a subject who moves.
 
 ## Not built
 
-- A screen of its own (map, live drone view, buttons): the actions are in
-  the catalog and in workflows only.
 - Pixel-to-ground location and following a moving subject.
 - Releasing a payload. An earlier draft switched a servo or a relay on
   scene; it was taken out because it had no height rule and never read

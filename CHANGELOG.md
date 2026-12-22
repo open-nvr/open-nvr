@@ -8,6 +8,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Missions: a drone's flight, live.** A new page under Applications,
+  shown once an app reports a vehicle's position (the MAVLink bridge).
+  It puts the drone's camera beside a drawing of the flight so far: the
+  track, where the drone is and which way it points, where it was sent,
+  the surveyed points, and each finding where it was seen. Height or
+  depth, speed, battery, mode and how old the last position is sit
+  above, and a position more than 5 seconds old is marked as old. With
+  Drone Dispatch it shows the phase, the distance to go and the last
+  steps, banners for dry run, lost contact and a return that was not
+  taken up, and Hold and Recall buttons (Recall needs no
+  confirmation). The drawing uses the mission report's rules and
+  colours and needs no map tiles, so it works offline. Drone Dispatch's
+  `/state` now gives the target's and the surveyed points' positions.
+
 - **App SDK 0.18.0: lost tracks, id jumps and the photo of the moment.**
   Three faults found while testing a people-watching app on recorded
   clips, fixed once for every app. Each is opt-in; an app that changes

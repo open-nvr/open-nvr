@@ -298,6 +298,8 @@ export const NAV_PERMISSIONS = {
   // plate reads and refusals behind each decision — the alerts tier,
   // like the other pages that let an operator act on what they see.
   '/gates': 'alerts.view',
+  // A vehicle's track and findings: the API asks for cameras.view.
+  '/missions': 'cameras.view',
   // Pausing alert delivery is an alarm-desk action, and the page shows
   // the alerts that were delivered or held back — the alerts tier, like
   // the inbox they came from.

@@ -630,13 +630,17 @@ class DroneDispatch(ContractApp):
                 "dispatch": {
                     "phase": m.phase,
                     "to": m.target.name if m.target and m.phase != IDLE else None,
+                    # Where it is going, for a map (the Missions page draws it).
+                    "to_at": ({"lat": m.target.lat, "lon": m.target.lon}
+                              if m.target and m.phase != IDLE else None),
                     "by": m.by if m.phase != IDLE else None,
                     "distance_m": None if far is None else round(far, 1),
                     "reason": m.reason or None,
                     "return_not_taken_up": m.return_stuck,
                     "contact_lost": m.link_lost,
                     "events": [{"phase": p, "note": n} for _, p, n in m.events[-10:]]},
-                "points": [{"camera": p.camera, "name": p.name} for p in self.cfg.points],
+                "points": [{"camera": p.camera, "name": p.name, "lat": p.lat, "lon": p.lon}
+                           for p in self.cfg.points],
                 "dry_run": self.cfg.dry_run,
                 "history": self.history[-5:],
             }
