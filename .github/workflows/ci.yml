@@ -341,6 +341,10 @@ jobs:
       # MediaMTX, core and the detector on every start.
       - name: A build that changed nothing does not replace containers
         run: bash tests/host-hardening/test_unchanged_build_same_image.sh
+      # Compose 2.24 can leave core off a network; the start then fails, and
+      # start.sh repairs the networks before it tries again.
+      - name: A start that failed on a lost network is repaired and retried
+        run: bash tests/host-hardening/test_repair_networks_before_retry.sh
       # Built-in Let's Encrypt against Pebble (Let's Encrypt's test CA): real
       # HTTP-01 through nginx's port 80, install, nginx reload, renewal
       # no-op, failure keeps the installed certificate.

@@ -471,6 +471,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   build without that record (`BUILDX_NO_DEFAULT_ATTESTATIONS=1`; a value
   you set yourself is kept), so an unchanged build stays the same image.
   The first start after this change still replaces those containers once.
+- **A start could fail three times and leave OpenNVR half up (Docker
+  Compose 2.24).** That Compose sometimes leaves a new container off one
+  of its networks. `start.sh` repaired this, but only after a start that
+  succeeded. When the container was core, core could not reach the
+  database, the start failed with "container opennvr_core is unhealthy",
+  and every further attempt failed the same way: the detector, nginx and
+  the apps stayed down until the network was attached by hand (Ventuno Q,
+  2026-12-21). `start.sh` now repairs the networks after each failed
+  attempt and waits up to two minutes (`OPENNVR_REPAIR_WAIT`) for what it
+  re-attached to be healthy before it tries again.
 - **Removing an app with one click left a stopped container behind**
   (`opennvr_<app>_config_init`). The installer now removes it with the app.
 
