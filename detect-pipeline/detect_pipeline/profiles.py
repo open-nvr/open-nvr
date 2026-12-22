@@ -144,6 +144,26 @@ class CatalogueEntry:
     labels: tuple[str, ...] = ()
 
 
+#: The seabed model's class names, the SeaClear data set's own, in the
+#: model's order: litter is item_material, the rov_ classes are the
+#: vehicle's own parts. Both builds of the model share them.
+_SEABED_LABELS = (
+    "can_metal", "tarp_plastic", "container_plastic",
+    "bottle_plastic", "tube_cement", "plant",
+    "container_middle_size_metal", "animal_etc", "animal_sponge",
+    "bottle_glass", "wreckage_metal", "unknown_instance",
+    "pipe_plastic", "net_plastic", "animal_shells",
+    "rope_fiber", "animal_urchin", "cup_plastic",
+    "brick_clay", "bag_plastic", "sanitaries_plastic",
+    "clothing_fiber", "cup_ceramic", "boot_rubber",
+    "tire_rubber", "jar_glass", "rov_cable",
+    "rov_tortuga", "branch_wood", "furniture_wood",
+    "snack_wrapper_plastic", "lid_plastic", "cardboard_paper",
+    "rope_plastic", "cable_metal", "animal_fish",
+    "snack_wrapper_paper", "rov_vehicle_leg", "rov_bluerov",
+    "animal_starfish",
+)
+
 CATALOGUE: dict[str, CatalogueEntry] = {
     e.id: e
     for e in (
@@ -263,29 +283,33 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # Fine-tuned from Megvii's COCO YOLOX-s weights on the SeaClear
             # Marine Debris Dataset (CC BY 4.0); the pipeline README credits it.
             # A first model: on water it has not seen it scores mAP50 0.41.
+            # On Qualcomm it runs on the NPU as a float model; the
+            # precompiled 8-bit build below is first choice on that chip
+            # where it is installed.
             licence="Apache-2.0 (Megvii); data CC BY 4.0",
             # 0.4: its best mean F1 on the validation and on the test split.
             family="yolox", file="seabed-yolox-s-1280.onnx", input=1280, conf=0.4,
-            # The data set's own names, in the model's order: litter is
-            # item_material, the rov_ classes are the vehicle's own parts.
-            labels=(
-                "can_metal", "tarp_plastic", "container_plastic",
-                "bottle_plastic", "tube_cement", "plant",
-                "container_middle_size_metal", "animal_etc", "animal_sponge",
-                "bottle_glass", "wreckage_metal", "unknown_instance",
-                "pipe_plastic", "net_plastic", "animal_shells",
-                "rope_fiber", "animal_urchin", "cup_plastic",
-                "brick_clay", "bag_plastic", "sanitaries_plastic",
-                "clothing_fiber", "cup_ceramic", "boot_rubber",
-                "tire_rubber", "jar_glass", "rov_cable",
-                "rov_tortuga", "branch_wood", "furniture_wood",
-                "snack_wrapper_plastic", "lid_plastic", "cardboard_paper",
-                "rope_plastic", "cable_metal", "animal_fish",
-                "snack_wrapper_paper", "rov_vehicle_leg", "rov_bluerov",
-                "animal_starfish",
-            ),
+            labels=_SEABED_LABELS,
             checksums=(
                 ("seabed-yolox-s-1280.onnx", "172f1dd3690b352037eec13b39f029580f673bdfbffd001b2f1f2c5243cc58ae"),
+            ),
+        ),
+        CatalogueEntry(
+            id="seabed-yolox-s-qcs8275-w8a8",
+            summary="YOLOX-s trained on underwater ROV footage, 8-bit, compiled for the QCS8275 NPU",
+            # seabed-yolox-s made the way the 8-bit aerial build is: head
+            # split into boxes and scores, quantised on Qualcomm AI Hub
+            # against 100 of its own training images (range scheme min_max)
+            # and compiled for the chip. models/README.md has the recipe and
+            # the numbers: on a Ventuno Q the model call takes 11.9 ms, and
+            # validation mAP50 is 0.476 against 0.490 for the float model.
+            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            family="yolox", file="seabed-yolox-s-qcs8275/w8a8/model.onnx", input=1280, conf=0.4,
+            backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
+            labels=_SEABED_LABELS,
+            checksums=(
+                ("model.onnx", "4c2dfffad1c405568b874a747266639ef39939d7d282de1168a59797ac255cd3"),
+                ("model.bin", "9f353f01156ec163fb3ff4b66bcbd34264033dfdc808f9c78b7b267493cdec29"),
             ),
         ),
     )
@@ -296,8 +320,9 @@ CATALOGUE: dict[str, CatalogueEntry] = {
 #: runs that one. A named profile with more than one runs the first this box
 #: can run (present, the right chip, the right checksum) and, when none is,
 #: the last: the plain build every install can fetch. That is one model in
-#: two builds (``aerial-yolox``: compiled for the chip, else float), never a
-#: choice between two models, which a named profile does not make.
+#: two builds (``aerial-yolox``, ``seabed``: compiled for the chip, else
+#: float), never a choice between two models, which a named profile does
+#: not make.
 #:
 #: cpu: YOLOX-tiny at 0.5 finds what YOLO26n finds for about the same time
 #: (measured 2026-12-17) and is Apache-2.0, so every profile but ``classic``
@@ -311,7 +336,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s-qcs8275-w8a8", "aerial-yolox-s"),
-        "seabed": ("seabed-yolox-s",),
+        "seabed": ("seabed-yolox-s-qcs8275-w8a8", "seabed-yolox-s"),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),

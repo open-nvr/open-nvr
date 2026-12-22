@@ -105,6 +105,37 @@ one with `DETECT_PROFILE=manual` and the settings shown under "Use", with
 `DETECT_ONNX_INPUT=1280`, `DETECT_CONF=0.45` and the aerial class names in
 `DETECT_ONNX_LABELS`.
 
+## The seabed model
+
+`seabed-yolox-s-qcs8275/w8a8/` is the catalogue's 8-bit build of the
+YOLOX-s trained on underwater ROV footage (`seabed`, described in
+`../README.md`). **Its files are not in this folder and not published
+yet.** Where they are absent the `seabed` profile runs the float model,
+which also runs on the NPU.
+
+It is made exactly like the aerial build above, from
+`seabed-yolox-s-1280.onnx` (the `seabed-detection-v1.0.0` release asset).
+Ours was calibrated on 100 training images, taken evenly across the
+recordings, none of them in the validation or test split:
+
+```bash
+python scripts/yolox_split_head.py seabed-yolox-s-1280.onnx seabed-yolox-s-1280-split.onnx
+python scripts/yolox_aihub_qcs8275.py seabed-yolox-s-1280-split.onnx out/ \
+    --images calib/ --size 1280 --range-scheme min_max --activations 8
+```
+
+Measured on a Ventuno Q with the scoring script, the NPU shared with a
+running stack: validation mAP50 0.476 and mAP50-95 0.302 (862 images),
+against 0.490 and 0.328 for the float model; test 0.397 and 0.260 (856
+images), against 0.413 and 0.278. The model call takes 11.9 ms
+back-to-back and 15.2 ms over the validation set. It has not yet run in
+the running detector. Unpack `model.onnx` and `model.bin` into
+`seabed-yolox-s-qcs8275/w8a8/` here or under the weights volume. As with
+the aerial build, the catalogue holds the checksums of our build; run one
+made from other calibration images with `DETECT_PROFILE=manual`,
+`DETECT_ONNX_INPUT=1280`, `DETECT_CONF=0.4` and the seabed class names in
+`DETECT_ONNX_LABELS`.
+
 ## Measured
 
 Labels: 570 objects (445 people, 125 vehicles) on 125 frames of three clips,
