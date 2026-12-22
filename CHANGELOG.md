@@ -69,6 +69,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the app only. An answer says `truncated` when the window held more than
   it returns (the operator's findings route says it too), and
   `newest=True` asks for the newest part first.
+- **A detection model for a camera over a swimming pool: `pool`.** A
+  camera's Detection model field now also offers Pool: a YOLOX-s
+  (Apache-2.0) fine-tuned on pools filmed from above, which names a body at
+  the surface (`swimmer`), a body under it (`swimmer_under`) and heads. On
+  videos kept out of training it finds 82 to 87 % of the people in the
+  water where the stock model finds 1 to 13 %. It is a first model, from
+  946 images of underwater hockey and lane racing, not tried on a leisure
+  pool or an ordinary CCTV camera. `auto` never chooses it
+  (`DETECT_PROFILE=pool` runs it for the whole box). The weights file is
+  not published yet: copy it into the weights volume.
+
 - **A detection model for underwater vehicles: `seabed`.** A camera's
   Detection model field now also offers Seabed: a YOLOX-s (Apache-2.0)
   fine-tuned on ROV footage from the SeaClear data set, which names litter

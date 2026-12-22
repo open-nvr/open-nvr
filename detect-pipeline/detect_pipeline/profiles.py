@@ -24,6 +24,9 @@ the operator states an intent, ``DETECT_PROFILE``:
     seabed     a YOLOX-s trained on underwater footage from small ROVs: litter
                by item and material, animals, plants and the vehicle's own
                parts; never chosen by ``auto``, for the same reason
+    pool       a YOLOX-s trained on swimming pools seen from above: people
+               in the water, at the surface or under it, and their heads;
+               never chosen by ``auto``, for the same reason
     aerial-yolox
                the same job on Apache-2.0 code: a YOLOX-s trained on the same
                footage, split and classes, for a deployment without AGPL code
@@ -85,7 +88,7 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
@@ -288,6 +291,23 @@ CATALOGUE: dict[str, CatalogueEntry] = {
                 ("seabed-yolox-s-1280.onnx", "172f1dd3690b352037eec13b39f029580f673bdfbffd001b2f1f2c5243cc58ae"),
             ),
         ),
+        CatalogueEntry(
+            id="pool-yolox-s",
+            summary="YOLOX-s trained on swimming pools seen from above (people in the water)",
+            # Fine-tuned from Megvii's COCO YOLOX-s weights on the RF100
+            # "aerial pool" set (CC BY 4.0); the pipeline README credits it.
+            # A first model: 946 images of underwater hockey and lane racing.
+            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            # 0.4: where people found and false boxes balance on the held-out
+            # videos (87 % found, 90 % of boxes right on the view from above).
+            family="yolox", file="pool-yolox-s-640.onnx", input=640, conf=0.4,
+            # In the model's order. ``umpire`` is the data set's referee in
+            # the water (underwater hockey): a person in the water all the same.
+            labels=("swimmer", "swimmer_under", "head", "umpire"),
+            checksums=(
+                ("pool-yolox-s-640.onnx", "a481f4ea56201ab79cd0fa8b800772b665d9111f3da0a24d8fa5e69f54024940"),
+            ),
+        ),
     )
 }
 
@@ -312,6 +332,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s-qcs8275-w8a8", "aerial-yolox-s"),
         "seabed": ("seabed-yolox-s",),
+        "pool": ("pool-yolox-s",),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),
@@ -321,6 +342,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s",),
         "seabed": ("seabed-yolox-s",),
+        "pool": ("pool-yolox-s",),
     },
 }
 
