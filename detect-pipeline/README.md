@@ -724,9 +724,10 @@ swimmers:
 The tracked classes are still `DETECT_LABELS` or the camera's own
 assignment, and none of the pool names are in the default: add the ones to
 track there, or select the camera for an app that declares them. The file
-is not published yet: copy `pool-yolox-s-640.onnx` (35.8 MB; the SHA-256
-is in `profiles.py`) into the weights volume the way the offline step
-below shows, and restart the detector.
+is not a public download: `pool-yolox-s-640.onnx` (35.8 MB; the SHA-256
+is in `profiles.py`) comes with the Splashwise app, whose installation
+copies it into the weights volume. Without the file the profile reports
+the model as not installed and the camera stays on the system's model.
 
 **Installing it.** Both aerial models (`aerial-26n-1280.onnx` and
 `aerial-yolox-s-1280.onnx`) ship in one weights image of their own, which is

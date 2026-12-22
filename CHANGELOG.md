@@ -78,7 +78,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   946 images of underwater hockey and lane racing, not tried on a leisure
   pool or an ordinary CCTV camera. `auto` never chooses it
   (`DETECT_PROFILE=pool` runs it for the whole box). The weights file is
-  not published yet: copy it into the weights volume.
+  not a public download: it comes with the Splashwise app.
 
 - **A detection model for underwater vehicles: `seabed`.** A camera's
   Detection model field now also offers Seabed: a YOLOX-s (Apache-2.0)
