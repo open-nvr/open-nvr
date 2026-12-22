@@ -481,6 +481,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   2026-12-21). `start.sh` now repairs the networks after each failed
   attempt and waits up to two minutes (`OPENNVR_REPAIR_WAIT`) for what it
   re-attached to be healthy before it tries again.
+- **Apps built from the folder were restarted by every `./start.sh` on
+  Docker Compose v5.** Each such app and its configuration step both
+  built the same image tag. Compose v5 labels a built image with the
+  service that built it, so the two builds gave two different images and
+  the tag went to whichever finished last: the app's container was
+  replaced on each start with nothing changed (Footage Search and
+  Occupancy Counting on a Ventuno Q, Compose 5.8.1). The configuration
+  step of each of the 17 apps now builds its own tag
+  (`opennvr/<app>-config-init:local-build`). An app installed from a
+  published image is unchanged: both still use that one image.
 - **Removing an app with one click left a stopped container behind**
   (`opennvr_<app>_config_init`). The installer now removes it with the app.
 
