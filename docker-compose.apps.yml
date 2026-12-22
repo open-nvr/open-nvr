@@ -152,7 +152,14 @@ services:
     build:
       context: .
       dockerfile: examples/loitering-detection/Dockerfile
-    image: ${LOITERING_DETECTION_IMAGE:-opennvr/loitering-detection:local-build}
+    # Its own tag when built here, not the app's. Compose v5 labels a built
+    # image with the service that built it, so two services building one
+    # tag made two different images, and the tag went to whichever build
+    # finished last: every ./start.sh replaced the app's container, with
+    # nothing changed (Ventuno Q, Compose 5.8.1, 2026-12-22). A pinned
+    # ${<ID>_IMAGE} still gives both services the one published image.
+    # The same holds for every <app>-config-init below.
+    image: ${LOITERING_DETECTION_IMAGE:-opennvr/loitering-detection-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_loitering_config_init
     logging: *svc-logs
@@ -252,7 +259,7 @@ services:
     build:
       context: .
       dockerfile: examples/occupancy-counting/Dockerfile
-    image: ${OCCUPANCY_COUNTING_IMAGE:-opennvr/occupancy-counting:local-build}
+    image: ${OCCUPANCY_COUNTING_IMAGE:-opennvr/occupancy-counting-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_occupancy_config_init
     logging: *svc-logs
@@ -343,7 +350,7 @@ services:
     build:
       context: .
       dockerfile: examples/line-crossing/Dockerfile
-    image: ${LINE_CROSSING_IMAGE:-opennvr/line-crossing:local-build}
+    image: ${LINE_CROSSING_IMAGE:-opennvr/line-crossing-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_line_crossing_config_init
     logging: *svc-logs
@@ -429,7 +436,7 @@ services:
     build:
       context: .
       dockerfile: examples/abandoned-object/Dockerfile
-    image: ${ABANDONED_OBJECT_IMAGE:-opennvr/abandoned-object:local-build}
+    image: ${ABANDONED_OBJECT_IMAGE:-opennvr/abandoned-object-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_abandoned_object_config_init
     logging: *svc-logs
@@ -512,7 +519,7 @@ services:
     build:
       context: .
       dockerfile: examples/intrusion-detection/Dockerfile
-    image: ${INTRUSION_DETECTION_IMAGE:-opennvr/intrusion-detection:local-build}
+    image: ${INTRUSION_DETECTION_IMAGE:-opennvr/intrusion-detection-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_intrusion_config_init
     logging: *svc-logs
@@ -611,7 +618,7 @@ services:
     build:
       context: .
       dockerfile: examples/camera-tamper/Dockerfile
-    image: ${CAMERA_TAMPER_IMAGE:-opennvr/camera-tamper:local-build}
+    image: ${CAMERA_TAMPER_IMAGE:-opennvr/camera-tamper-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_camera_tamper_config_init
     logging: *svc-logs
@@ -706,7 +713,7 @@ services:
     build:
       context: .
       dockerfile: examples/gate-watch/Dockerfile
-    image: ${GATE_WATCH_IMAGE:-opennvr/gate-watch:local-build}
+    image: ${GATE_WATCH_IMAGE:-opennvr/gate-watch-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_gate_watch_config_init
     logging: *svc-logs
@@ -801,7 +808,7 @@ services:
     build:
       context: .
       dockerfile: examples/garbage-dumping/Dockerfile
-    image: ${GARBAGE_DUMPING_IMAGE:-opennvr/garbage-dumping:local-build}
+    image: ${GARBAGE_DUMPING_IMAGE:-opennvr/garbage-dumping-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_garbage_dumping_config_init
     logging: *svc-logs
@@ -884,7 +891,7 @@ services:
     build:
       context: .
       dockerfile: examples/ppe-check/Dockerfile
-    image: ${PPE_CHECK_IMAGE:-opennvr/ppe-check:local-build}
+    image: ${PPE_CHECK_IMAGE:-opennvr/ppe-check-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_ppe_check_config_init
     logging: *svc-logs
@@ -1211,7 +1218,7 @@ services:
     build:
       context: .
       dockerfile: examples/license-plate-recognition/Dockerfile
-    image: ${LICENSE_PLATE_RECOGNITION_IMAGE:-opennvr/license-plate-recognition:local-build}
+    image: ${LICENSE_PLATE_RECOGNITION_IMAGE:-opennvr/license-plate-recognition-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_license_plate_recognition_config_init
     logging: *svc-logs
@@ -1300,7 +1307,7 @@ services:
     build:
       context: .
       dockerfile: examples/alert-notifier/Dockerfile
-    image: ${ALERT_NOTIFIER_IMAGE:-opennvr/alert-notifier:local-build}
+    image: ${ALERT_NOTIFIER_IMAGE:-opennvr/alert-notifier-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_alert_notifier_config_init
     logging: *svc-logs
@@ -1378,7 +1385,7 @@ services:
     build:
       context: .
       dockerfile: examples/gate-controller/Dockerfile
-    image: ${GATE_CONTROLLER_IMAGE:-opennvr/gate-controller:local-build}
+    image: ${GATE_CONTROLLER_IMAGE:-opennvr/gate-controller-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_gate_controller_config_init
     logging: *svc-logs
@@ -1958,7 +1965,7 @@ services:
     build:
       context: .
       dockerfile: examples/smart-doorbell/Dockerfile
-    image: ${SMART_DOORBELL_IMAGE:-opennvr/smart-doorbell:local-build}
+    image: ${SMART_DOORBELL_IMAGE:-opennvr/smart-doorbell-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_doorbell_config_init
     logging: *svc-logs
@@ -2207,7 +2214,7 @@ services:
     build:
       context: .
       dockerfile: examples/package-delivery/Dockerfile
-    image: ${PACKAGE_DELIVERY_IMAGE:-opennvr/package-delivery:local-build}
+    image: ${PACKAGE_DELIVERY_IMAGE:-opennvr/package-delivery-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_package_delivery_config_init
     logging: *svc-logs
@@ -2302,7 +2309,7 @@ services:
     build:
       context: .
       dockerfile: examples/footage-search/Dockerfile
-    image: ${FOOTAGE_SEARCH_IMAGE:-opennvr/footage-search:local-build}
+    image: ${FOOTAGE_SEARCH_IMAGE:-opennvr/footage-search-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_footage_search_config_init
     logging: *svc-logs
@@ -2395,7 +2402,7 @@ services:
     build:
       context: .
       dockerfile: examples/seabed-survey/Dockerfile
-    image: ${SEABED_SURVEY_IMAGE:-opennvr/seabed-survey:local-build}
+    image: ${SEABED_SURVEY_IMAGE:-opennvr/seabed-survey-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_seabed_survey_config_init
     logging: *svc-logs
@@ -2478,7 +2485,7 @@ services:
     build:
       context: .
       dockerfile: examples/home-assistant-relay/Dockerfile
-    image: ${HOME_ASSISTANT_RELAY_IMAGE:-opennvr/home-assistant-relay:local-build}
+    image: ${HOME_ASSISTANT_RELAY_IMAGE:-opennvr/home-assistant-relay-config-init:local-build}
     pull_policy: ${APPS_PULL_POLICY:-build}
     container_name: opennvr_home_assistant_relay_config_init
     logging: *svc-logs
