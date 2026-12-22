@@ -675,20 +675,48 @@ into the weights volume the way the offline step below shows, and restart
 the detector.
 
 **`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
-is: on a Ventuno Q, in a running stack with a second camera on another
-model, a detector call for the seabed camera took about 140 ms and the
-camera held 4 frames a second. The catalogue also knows an 8-bit build
-compiled for the QCS8275, made the way the aerial one is. Measured on a
-Ventuno Q with the scoring script (not yet in the running detector), the
-NPU shared with a running stack:
+is. An 8-bit build compiled for the QCS8275, made the way the aerial one
+is, takes about half the time in the running detector. Measured on a
+Ventuno Q in a running stack, the test camera playing a 1080p ROV clip
+with its motion gate off, a second camera on YOLOX-m throughout:
 
 | | Float | 8-bit, compiled |
 | --- | --- | --- |
-| Validation mAP50 / mAP50-95 (862 images) | 0.490 / 0.328 (on a CPU) | 0.476 / 0.302 |
-| Test mAP50 / mAP50-95 (856 images) | 0.413 / 0.278 (on a CPU) | 0.397 / 0.260 |
-| Model call, back-to-back | not measured | 11.9 ms |
-| Model call, over the validation set | not measured | 15.2 ms |
-| Load | about 6 s | 0.2 to 0.3 s |
+| Detector call, nothing tracked (one whole frame) | 61 ms | 30.5 ms |
+| Detector call, objects tracked (up to three regions) | about 140 ms | 57 ms |
+| Frames a second, the seabed camera | 3.8 to 4.0 | 3.8 to 3.9 |
+| NPU memory, both models loaded | 157 MiB | 117 MiB |
+| Load | 5.5 s | 0.24 s |
+| One whole frame through the detector class, back-to-back | 48.7 ms | 17.9 ms |
+| Model call alone, back-to-back | not measured | 11.9 ms |
+
+The second camera held about 4 frames a second in every run. The float
+figure with objects tracked is from an earlier run of the same clip.
+
+What it finds, scored on the labelled splits (the float model on a CPU,
+the 8-bit build on the board):
+
+| | Float | 8-bit, compiled |
+| --- | --- | --- |
+| Validation mAP50 / mAP50-95 (862 images) | 0.490 / 0.328 | 0.476 / 0.302 |
+| Test mAP50 / mAP50-95 (856 images) | 0.413 / 0.278 | 0.397 / 0.260 |
+| Validation, at the 0.4 floor: mean F1 / precision / recall | 0.531 / 0.625 / 0.462 | 0.514 / 0.626 / 0.435 |
+| Test, at the 0.4 floor: mean F1 / precision / recall | 0.479 / 0.604 / 0.396 | 0.460 / 0.580 / 0.381 |
+
+- The 8-bit build keeps the 0.4 floor. Its mean F1 is flat from 0.3 to
+  0.45 (0.510 to 0.514 on validation), so no other floor is better.
+- It loses about 6 % of the float model's recall on validation and 4 % on
+  test.
+- On 60 frames of the unlabelled clip it made 370 detections against 474
+  for the float model and matched 70.7 % of them (same class, IoU 0.5);
+  90.5 % of its own matched one of the float model's. Lowering its floor
+  does not close that gap (79 % at 0.25, with as many detections as the
+  float model). Neither model is the truth on that clip: this is two weak
+  models disagreeing, more than the aerial builds do (99.3 %).
+- In ten minutes of the clip in the running detector, picked by the
+  Seabed Survey app, it wrote 460 events in 15 classes with scores from
+  0.48 to 0.95. The clip has no labels, so that count says it works, not
+  how right it is.
 
 The `seabed` profile names both builds and follows the rule
 `aerial-yolox` follows: the 8-bit build when its two files are installed,

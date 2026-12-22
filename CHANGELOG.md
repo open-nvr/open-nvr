@@ -98,8 +98,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   build when its files are installed, pass their checksums and the chip
   matches, the float model otherwise. Measured on a Ventuno Q with the
   scoring script: validation mAP50 0.476 against 0.490 for the float model
-  and mAP50-95 0.302 against 0.328; the model call takes 11.9 ms. It has
-  not yet run in the running detector. The compiled files are not
+  and mAP50-95 0.302 against 0.328; the model call takes 11.9 ms. In the
+  running detector a call on a whole 1080p frame takes 30.5 ms against
+  61 ms for the float model, and 57 ms against about 140 ms once objects
+  are tracked; the floor stays at 0.4. The compiled files are not
   published yet, so every box keeps the float model until they are
   installed; `detect-pipeline/models/README.md` has the recipe.
 

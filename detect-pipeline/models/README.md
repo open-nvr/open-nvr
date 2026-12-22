@@ -128,8 +128,11 @@ Measured on a Ventuno Q with the scoring script, the NPU shared with a
 running stack: validation mAP50 0.476 and mAP50-95 0.302 (862 images),
 against 0.490 and 0.328 for the float model; test 0.397 and 0.260 (856
 images), against 0.413 and 0.278. The model call takes 11.9 ms
-back-to-back and 15.2 ms over the validation set. It has not yet run in
-the running detector. Unpack `model.onnx` and `model.bin` into
+back-to-back and 15.2 ms over the validation set. In the running detector
+a call on a whole 1080p frame takes 30.5 ms against 61 ms for the float
+model, and 57 ms against about 140 ms once objects are tracked
+(`../README.md` has the table). The floor stays at 0.4: the build's mean
+F1 is flat from 0.3 to 0.45. Unpack `model.onnx` and `model.bin` into
 `seabed-yolox-s-qcs8275/w8a8/` here or under the weights volume. As with
 the aerial build, the catalogue holds the checksums of our build; run one
 made from other calibration images with `DETECT_PROFILE=manual`,
