@@ -67,6 +67,44 @@ The checksums in `SHA256SUMS` are also in the detector's catalogue
 uses them. A new build therefore needs both updated, and a test fails
 until they agree.
 
+## The aerial model
+
+`aerial-yolox-s-qcs8275/w8a8/` is the catalogue's 8-bit build of the
+YOLOX-s trained on drone footage (`aerial-yolox`, described in
+`../README.md`). **Its files are not in this folder and not published
+yet.** Where they are absent the `aerial-yolox` profile runs the float
+model, which also runs on the NPU, at about 46 ms a whole 1080p frame
+against 18.5 ms for this build.
+
+It is made like the builds above, with three differences:
+
+1. Start from `aerial-yolox-s-1280.onnx` (the release asset the weights
+   image carries). `scripts/yolox_split_head.py` also removes the layers the
+   new head no longer needs; an export that was not simplified kept them,
+   and the compiler refused the model.
+2. Calibrate on whole frames at the model's input size, fitted into the
+   square with grey bars as the detector does, not on motion crops:
+   `--images <folder> --size 1280`. Ours were 100 training images, 50 from
+   each data set.
+3. Quantise with `--range-scheme min_max`. With AI Hub's default the model
+   never scored above about 0.5: small objects in a 1280 frame make
+   confident scores rare, and the default range cut them off.
+
+```bash
+python scripts/yolox_split_head.py aerial-yolox-s-1280.onnx aerial-yolox-s-1280-split.onnx
+python scripts/yolox_aihub_qcs8275.py aerial-yolox-s-1280-split.onnx out/ \
+    --images calib/ --size 1280 --range-scheme min_max --activations 8
+```
+
+Measured on a Ventuno Q, on the 1,765 validation images: mAP50 0.825 and
+mAP50-95 0.537, against 0.836 and 0.568 for the float model. Unpack
+`model.onnx` and `model.bin` into `aerial-yolox-s-qcs8275/w8a8/` here or
+under the weights volume. The catalogue holds the checksums of our build;
+a build from other calibration images differs and is refused, so run that
+one with `DETECT_PROFILE=manual` and the settings shown under "Use", with
+`DETECT_ONNX_INPUT=1280`, `DETECT_CONF=0.45` and the aerial class names in
+`DETECT_ONNX_LABELS`.
+
 ## Measured
 
 Labels: 570 objects (445 people, 125 vehicles) on 125 frames of three clips,

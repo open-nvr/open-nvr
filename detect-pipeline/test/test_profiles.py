@@ -392,6 +392,12 @@ def _copy_models(tmp_path):
     return dst
 
 
+# Compiled builds the catalogue knows but the repository does not carry: the
+# 8-bit aerial model is not published yet (models/README.md has the recipe),
+# so its profile runs the float build wherever it is not installed.
+COMPILED_NOT_IN_REPO = {"aerial-yolox-s-qcs8275-w8a8"}
+
+
 def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
     from detect_pipeline.profiles import integrity, sha256_file
 
@@ -399,7 +405,7 @@ def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
     for e in CATALOGUE.values():
         # Only the compiled builds are kept in the repository. A model that
         # is downloaded (YOLOX-tiny) has a checksum and no file here.
-        if not e.checksums or not e.soc:
+        if not e.checksums or not e.soc or e.id in COMPILED_NOT_IN_REPO:
             assert all(len(h) == 64 and set(h) <= set("0123456789abcdef") for _, h in e.checksums)
             continue
         path = os.path.join(REPO_MODELS, e.file)
@@ -418,7 +424,11 @@ def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
 def test_every_compiled_entry_lists_checksums_and_every_measured_claim_has_numbers():
     for e in CATALOGUE.values():
         if e.soc:
-            assert e.checksums and e.measured and e.max_cameras, e.id
+            assert e.checksums, e.id
+        # What ``auto`` may pick by camera count needs the count and the
+        # label-set score; a model only ever chosen by name does not.
+        if e.soc and any(e.id in rows["auto"] for rows in PROFILES.values()):
+            assert e.measured and e.max_cameras, e.id
         if e.measured:
             lo, hi = e.measured.ms_per_crop
             assert 0 < lo <= hi and 0 <= e.measured.people_found <= 100
@@ -683,15 +693,82 @@ def test_only_models_of_their_own_carry_names():
 
 # --- aerial-yolox: the aerial job on Apache-2.0 code -----------------------
 
-@pytest.mark.parametrize("hardware", [{}, QC])
-def test_the_aerial_yolox_profile_sets_the_yolox_family_and_the_same_names(hardware):
-    out = apply_profile(dict(hardware, DETECT_PROFILE="aerial-yolox"), everything)
+AERIAL8 = "aerial-yolox-s-qcs8275-w8a8"
+
+
+def _without_the_compiled_aerial_build(path):
+    return "aerial-yolox-s-qcs8275" not in path
+
+
+@pytest.mark.parametrize("hardware,exists", [({}, everything), (QC, _without_the_compiled_aerial_build)])
+def test_the_aerial_yolox_profile_sets_the_yolox_family_and_the_same_names(hardware, exists):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="aerial-yolox"), exists)
     assert out["DETECT_DETECTOR"] == "yolox"
     assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/aerial-yolox-s-1280.onnx"
     assert out["DETECT_ONNX_INPUT"] == "1280"
     assert out["DETECT_CONF"] == "0.45"
     assert out["DETECT_MODEL_ID"] == "aerial-yolox-s"
     assert out["DETECT_ONNX_LABELS"].split(",") == list(CATALOGUE["aerial-26n"].labels)
+
+
+def test_on_the_qualcomm_chip_the_aerial_yolox_profile_runs_the_compiled_build_when_it_is_there():
+    out = apply_profile(dict(QC, DETECT_PROFILE="aerial-yolox"), everything, soc="QCS8275")
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/aerial-yolox-s-qcs8275/w8a8/model.onnx"
+    assert out["DETECT_MODEL_ID"] == AERIAL8
+    assert (out["DETECT_DETECTOR"], out["DETECT_ONNX_INPUT"], out["DETECT_CONF"]) == ("yolox", "1280", "0.45")
+    assert (out["DETECT_ONNX_BACKEND"], out["DETECT_ONNX_PROVIDERS"]) == ("ort", "QNNExecutionProvider:htp")
+    # the same class names as the float build: one set of camera assignments fits both
+    assert out["DETECT_ONNX_LABELS"].split(",") == list(CATALOGUE["aerial-yolox-s"].labels)
+
+
+def test_the_aerial_yolox_profile_falls_back_to_the_float_build(caplog):
+    from detect_pipeline.profiles import camera_entry, resolve
+
+    env = dict(QC, DETECT_PROFILE="aerial-yolox")
+    # not installed: every board today, the compiled file is not published
+    with caplog.at_level(logging.INFO):
+        assert resolve(env, _without_the_compiled_aerial_build, soc="QCS8275").id == "aerial-yolox-s"
+    assert "is not installed" in caplog.text and "running YOLOX-s trained on drone footage" in caplog.text
+    # another Qualcomm chip: the build compiled for QCS8275 cannot load there
+    assert resolve(env, everything, soc="QCS6490").id == "aerial-yolox-s"
+    # a file that is not the measured build
+    assert resolve(env, everything, soc="QCS8275", digest=lambda p: "0" * 64).id == "aerial-yolox-s"
+    # the same three for a camera's own choice
+    for exists, soc, digest in ((_without_the_compiled_aerial_build, "QCS8275", None),
+                                (everything, "QCS6490", None)):
+        entry, problem = camera_entry("aerial-yolox", QC, exists, soc=soc, digest=digest)
+        assert problem is None and entry.id == "aerial-yolox-s"
+    entry, problem = camera_entry("aerial-yolox", QC, everything, soc="QCS8275")
+    assert problem is None and entry.id == AERIAL8
+    # nothing installed at all: the problem named is the float file's, the one anybody can fetch
+    entry, problem = camera_entry("aerial-yolox", QC, nothing, soc="QCS8275")
+    assert entry is None and "not installed" in problem and "qcs8275" not in problem
+    assert "aerial-yolox-s-1280.onnx" in problem
+
+
+def test_a_profile_with_one_build_never_falls_back():
+    from detect_pipeline.profiles import camera_entry, resolve
+
+    # `accurate` names one model: missing, it fails on that model, it does not become another
+    assert resolve(dict(QC, DETECT_PROFILE="accurate"), nothing, soc="QCS8275").id == M
+    entry, problem = camera_entry("accurate", QC, nothing, soc="QCS8275")
+    assert entry is None and "not installed" in problem
+    for rows in PROFILES.values():
+        for name, ids in rows.items():
+            if name != "auto" and len(ids) > 1:
+                # more than one id is one model in several builds: same names, floor and input
+                first = CATALOGUE[ids[0]]
+                for i in ids[1:]:
+                    e = CATALOGUE[i]
+                    assert (e.labels, e.conf, e.input, e.family) == (first.labels, first.conf, first.input, first.family)
+
+
+def test_both_aerial_yolox_builds_report_the_aerial_yolox_profile():
+    from detect_pipeline.profiles import profile_running
+
+    assert profile_running(CATALOGUE[AERIAL8], QC) == "aerial-yolox"
+    assert profile_running(CATALOGUE["aerial-yolox-s"], QC) == "aerial-yolox"
+    assert profile_running(CATALOGUE["aerial-yolox-s"], {}) == "aerial-yolox"
 
 
 def test_the_two_aerial_models_agree_on_their_classes():

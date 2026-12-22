@@ -223,9 +223,10 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # Megvii's COCO YOLOX-s weights: the aerial model without the
             # AGPL. Scored next to aerial-26n by one script on the same
             # images, it finds as much or more (detect-pipeline/README.md).
-            # Not yet measured on Qualcomm: with no backend set it takes the
-            # overlay's NPU provider there, as aerial-26n does; a precompiled
-            # 8-bit build replaces it on that hardware in a follow-up.
+            # With no backend set it takes the overlay's NPU provider on
+            # Qualcomm, as aerial-26n does, and runs there as a float model:
+            # 46 ms a whole 1080p frame on a Ventuno Q. The precompiled 8-bit
+            # build below is first choice on that chip where it is installed.
             licence="Apache-2.0 (Megvii); data CC0 + CC BY 4.0",
             # 0.45: its best mean F1 on the validation split. Higher than
             # aerial-26n's 0.35 because YOLOX scores objectness x class.
@@ -234,6 +235,26 @@ CATALOGUE: dict[str, CatalogueEntry] = {
                     "boat", "jetski", "life_saving", "buoy"),
             checksums=(
                 ("aerial-yolox-s-1280.onnx", "a6fbb2224ebe8f4059697052b49a23bcff50fc49428a8a0d4d7c003e794d3570"),
+            ),
+        ),
+        CatalogueEntry(
+            id="aerial-yolox-s-qcs8275-w8a8",
+            summary="YOLOX-s trained on drone footage, 8-bit, compiled for the QCS8275 NPU",
+            # aerial-yolox-s with the head split into boxes and scores,
+            # quantised on Qualcomm AI Hub against 100 of its own training
+            # images (range scheme min_max: the default clipped every score
+            # to nothing) and compiled for the chip. models/README.md has
+            # the recipe and the numbers: on a Ventuno Q 18.5 ms a whole
+            # 1080p frame against 46 ms for the float model, validation
+            # mAP50 0.825 against 0.836.
+            licence="Apache-2.0 (Megvii); data CC0 + CC BY 4.0",
+            family="yolox", file="aerial-yolox-s-qcs8275/w8a8/model.onnx", input=1280, conf=0.45,
+            backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
+            labels=("person", "car", "truck", "bus", "motorcycle", "vehicle",
+                    "boat", "jetski", "life_saving", "buoy"),
+            checksums=(
+                ("model.onnx", "478d662d8d0d20155997da1eb33b1cbe954a8396e664ff35f61dff98d4d10724"),
+                ("model.bin", "0e70b8575f816c9179e1d8ea2d791d39b7a35a02315e41a91036406bc8ffebef"),
             ),
         ),
         CatalogueEntry(
@@ -271,7 +292,12 @@ CATALOGUE: dict[str, CatalogueEntry] = {
 }
 
 #: hardware -> profile -> catalogue ids, best first. ``auto`` walks its list
-#: and takes the first whose file is present; the others take the first.
+#: and takes the first whose file is present. A named profile with one id
+#: runs that one. A named profile with more than one runs the first this box
+#: can run (present, the right chip, the right checksum) and, when none is,
+#: the last: the plain build every install can fetch. That is one model in
+#: two builds (``aerial-yolox``: compiled for the chip, else float), never a
+#: choice between two models, which a named profile does not make.
 #:
 #: cpu: YOLOX-tiny at 0.5 finds what YOLO26n finds for about the same time
 #: (measured 2026-12-17) and is Apache-2.0, so every profile but ``classic``
@@ -284,7 +310,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "fast": ("yolox-s-qcs8275-w8a8",),
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
-        "aerial-yolox": ("aerial-yolox-s",),
+        "aerial-yolox": ("aerial-yolox-s-qcs8275-w8a8", "aerial-yolox-s"),
         "seabed": ("seabed-yolox-s",),
     },
     "cpu": {
@@ -455,10 +481,19 @@ def resolve(env: Mapping[str, str], exists=os.path.exists, soc: str | None = Non
         return None
     hardware = hardware_of(env)
     ids = PROFILES[hardware][profile]
-    if profile != "auto":
+    if profile != "auto" and len(ids) == 1:
         return CATALOGUE[ids[0]]
     soc = read_soc() if soc is None else soc
     usable, passed_over = _usable(ids, env, exists, soc, digest)
+    if profile != "auto":
+        # One model in more than one build: the first build this box can
+        # run, else the last, which fails visibly like any named profile.
+        chosen = usable[0] if usable else CATALOGUE[ids[-1]]
+        for i in ids[: ids.index(chosen.id)]:
+            if say and i in passed_over:
+                log.info("detector profile %s (%s): %s; running %s",
+                         profile, hardware, passed_over[i], chosen.summary)
+        return chosen
     # A step down made earlier (see overload.py): auto starts from that
     # entry instead of the best one. Ignored when the entry is not one auto
     # can run here, so a stale record never turns detection off.
@@ -534,10 +569,12 @@ def camera_entry(profile: str, env: Mapping[str, str], exists=os.path.exists,
     if not ids or profile == "auto":
         return None, f"{profile!r} is not a profile a camera can choose"
     soc = read_soc() if soc is None else soc
-    usable, passed_over = _usable(ids[:1], env, exists, soc, digest)
+    usable, passed_over = _usable(ids, env, exists, soc, digest)
     if usable:
         return usable[0], None
-    return None, passed_over.get(ids[0], "not usable on this box")
+    # The last build is the one every install can fetch: its problem is the
+    # one worth telling the operator.
+    return None, passed_over.get(ids[-1], "not usable on this box")
 
 
 def profile_running(entry: CatalogueEntry | None, env: Mapping[str, str]) -> str | None:
@@ -545,7 +582,7 @@ def profile_running(entry: CatalogueEntry | None, env: Mapping[str, str]) -> str
     if entry is None:
         return None
     for name, ids in PROFILES[hardware_of(env)].items():
-        if name != "auto" and ids[0] == entry.id:
+        if name != "auto" and entry.id in ids:
             return name
     return None
 

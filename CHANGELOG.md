@@ -86,9 +86,28 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   more: validation mAP50 0.836 against 0.816, life-saving gear 0.57
   against 0.47. The YOLOX detector now takes a model's own class names
   (it read every model's classes as COCO's) and says once in the log when
-  the model's class count and the names disagree. The weights file is not
-  in the weights image yet: copy it into the weights volume. Not yet
-  measured on the Qualcomm NPU; an 8-bit build follows.
+  the model's class count and the names disagree. The weights file ships
+  in the aerial weights image from `v1.1.0`:
+  `docker compose run --rm aerial-weights-init` now copies both aerial
+  models.
+
+- **`aerial-yolox` runs an 8-bit build on the Qualcomm NPU where one is
+  installed.** The catalogue has a new entry, the same YOLOX-s quantised to
+  8 bits and compiled for the QCS8275. Measured on a Ventuno Q through the
+  detector, one whole 1080p frame at 1280: 18.5 ms against 45.8 ms for the
+  float model, loading in 0.3 s against 5.9 s; validation mAP50 0.825
+  against 0.836 and mAP50-95 0.537 against 0.568; on 60 frames it found
+  99.3 % of what the float model found. A named profile can now list more
+  than one build of one model: it runs the first the box can run (files
+  present, checksums right, the chip it was compiled for) and the last
+  otherwise, and the log names the build passed over and why. The compiled
+  files are not published yet, so every box keeps the float model until
+  they are installed; `detect-pipeline/models/README.md` has the recipe.
+  `scripts/yolox_aihub_qcs8275.py` gained `--images` (whole frames as
+  calibration) and `--range-scheme` (the aerial model needs `min_max`: with
+  AI Hub's default it never scored above about 0.5), and
+  `scripts/yolox_split_head.py` now drops the layers the new head no longer
+  needs, which the compiler refused in an export that was not simplified.
 
   **Check this if you set `DETECT_DETECTOR=yolox` by hand:**
   `DETECT_ONNX_LABELS` now applies to YOLOX too. Before, YOLOX ignored it

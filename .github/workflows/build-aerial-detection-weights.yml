@@ -5,8 +5,9 @@
 # ghcr.io/open-nvr/aerial-detection-weights image.
 #
 # Why this exists: a camera switched to the detect pipeline's Aerial
-# model needs aerial-26n-1280.onnx in the weights volume, and the stock
-# weights image does not carry it. The aerial-weights-init service in
+# model needs aerial-26n-1280.onnx (or, for the Apache-2.0 one,
+# aerial-yolox-s-1280.onnx) in the weights volume, and the stock
+# weights image carries neither. The aerial-weights-init service in
 # docker-compose.yml copies it from this image. Same reasons as the
 # package-detection weights: the model is ours, so the graph comes from
 # a pinned release asset on the adapter repo, and a filtered network
@@ -40,15 +41,17 @@ on:
   workflow_dispatch:
     inputs:
       weights_tag:
-        # The ai-adapter RELEASE tag the .onnx asset comes from. Keep
+        # The ai-adapter RELEASE tag the newest .onnx asset (the YOLOX
+        # one) comes from; the YOLO26n asset stays pinned to its own
+        # release in the Dockerfile. Keep
         # it aligned with AERIAL_WEIGHTS_IMAGE's default in
         # docker-compose.yml, so the published image and the
         # operator-facing compose reference stay in lockstep. A new tag
         # is a new graph, so it also needs its SHA-256 in the Dockerfile
         # and in profiles.py; the build fails on a mismatch, by design.
-        description: "aerial-detection weights release tag (e.g. 1.0.0)"
+        description: "aerial-detection weights release tag (e.g. 1.1.0)"
         required: false
-        default: "1.0.0"
+        default: "1.1.0"
 
 jobs:
   build:
@@ -85,7 +88,7 @@ jobs:
           # The weights release drives the image tag, because that is
           # the operator-meaningful version: which trained model the
           # graph came from, not which OpenNVR release shipped it.
-          WEIGHTS_TAG="${{ github.event.inputs.weights_tag || '1.0.0' }}"
+          WEIGHTS_TAG="${{ github.event.inputs.weights_tag || '1.1.0' }}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             EXTRA="ghcr.io/${{ github.repository_owner }}/aerial-detection-weights:latest"
           else
@@ -117,23 +120,26 @@ jobs:
           # a fixed tag makes a detection regression impossible to
           # bisect.
           build-args: |
-            AERIAL_ONNX_URL=https://github.com/${{ github.repository_owner }}/ai-adapter/releases/download/aerial-detection-v${{ steps.tags.outputs.weights_tag }}/aerial-26n-1280.onnx
+            AERIAL_YOLOX_ONNX_URL=https://github.com/${{ github.repository_owner }}/ai-adapter/releases/download/aerial-detection-v${{ steps.tags.outputs.weights_tag }}/aerial-yolox-s-1280.onnx
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Sanity-check the published image
-        # Pull back what was pushed and prove the graph in it is the one
+        # Pull back what was pushed and prove each graph in it is the one
         # the detector will accept: its SHA-256 must equal the value in
         # profiles.py, read here from the checkout.
         if: github.event_name != 'pull_request'
         run: |
-          WANT="$(grep -oE '"aerial-26n-1280\.onnx", *"[0-9a-f]{64}"' \
-                    detect-pipeline/detect_pipeline/profiles.py | grep -oE '[0-9a-f]{64}')"
-          [ -n "$WANT" ] || { echo "no checksum for aerial-26n-1280.onnx in profiles.py"; exit 1; }
           docker pull "${{ steps.tags.outputs.primary }}"
-          GOT="$(docker run --rm --entrypoint sha256sum "${{ steps.tags.outputs.primary }}" \
-                   /aerial-26n-1280.onnx | cut -d' ' -f1)"
-          echo "image:       $GOT"
-          echo "profiles.py: $WANT"
-          [ "$GOT" = "$WANT" ] || { echo "the published image carries a file the detector refuses"; exit 1; }
+          for FILE in aerial-26n-1280.onnx aerial-yolox-s-1280.onnx; do
+            WANT="$(grep -oE "\"${FILE//./\\.}\", *\"[0-9a-f]{64}\"" \
+                      detect-pipeline/detect_pipeline/profiles.py | grep -oE '[0-9a-f]{64}')"
+            [ -n "$WANT" ] || { echo "no checksum for $FILE in profiles.py"; exit 1; }
+            GOT="$(docker run --rm --entrypoint sha256sum "${{ steps.tags.outputs.primary }}" \
+                     "/$FILE" | cut -d' ' -f1)"
+            echo "$FILE"
+            echo "  image:       $GOT"
+            echo "  profiles.py: $WANT"
+            [ "$GOT" = "$WANT" ] || { echo "the published image carries a file the detector refuses"; exit 1; }
+          done
           docker run --rm --entrypoint cat "${{ steps.tags.outputs.primary }}" /NOTICE

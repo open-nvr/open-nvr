@@ -460,9 +460,8 @@ provider together, so they cannot disagree:
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
-| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below) | the same |
+| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
-| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below); not yet measured on the NPU, an 8-bit build follows | YOLOX-s trained on the same footage |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -599,10 +598,36 @@ family: BGR, 0 to 255, its own class names, the decode done here.
 The file is a release asset:
 <https://github.com/open-nvr/ai-adapter/releases/download/aerial-detection-v1.1.0/aerial-yolox-s-1280.onnx>
 (35.8 MB; SHA-256 `a6fbb222…94d3570`, the full value is in `profiles.py`).
-It is not in the weights image yet. Until
-it is, copy it into the weights volume (`DETECT_WEIGHTS_DIR`) the way the
-offline step below shows, and restart the detector; it is checked against its
-SHA-256 like the others.
+It ships in the aerial weights image beside the YOLO26n file ("Installing
+it" below) and is checked against its SHA-256 like the others.
+
+**`aerial-yolox` on the Qualcomm NPU.** The float model runs on the NPU as
+it is. An 8-bit build compiled for the QCS8275 is about two and a half
+times faster. Measured on a Ventuno Q through this detector, one whole
+1080p frame a call at 1280, 60 frames of drone footage, the NPU shared with
+a running stack:
+
+| | Float | 8-bit, compiled |
+| --- | --- | --- |
+| NPU time a frame, back-to-back | 45.8 ms | 18.5 ms |
+| NPU time a frame, paced at 4 fps | 47.0 ms | 24.8 ms |
+| Load | 5.9 s | 0.3 s |
+| Validation mAP50 / mAP50-95, on the board | 0.836 / 0.568 (on a CPU) | 0.825 / 0.537 |
+
+On those 60 frames the 8-bit build found 99.3 % of what the float model
+found. It loses a little on how tightly the boxes fit (mAP50-95), not on
+what it finds.
+
+The profile names both builds and runs the first one the box can run: the
+8-bit build when its two files are installed, pass their checksums and the
+chip is a QCS8275, the float model otherwise, and the log says which and
+why. Both have the same class names, floor and input size, so a camera's
+settings fit either. **The compiled build is not published yet.** A site
+that makes its own with the recipe in `models/README.md` ("The aerial
+model") puts `model.onnx` and `model.bin` in
+`aerial-yolox-s-qcs8275/w8a8/` under the weights volume or under
+`models/`. A build from a different calibration set has different
+checksums and is refused: select it by hand with `DETECT_PROFILE=manual`.
 
 **The seabed model.** `seabed` runs a YOLOX-s fine-tuned on underwater
 footage from small ROVs, for a vehicle's camera that looks at the seabed.
@@ -649,21 +674,23 @@ SHA-256 is in `profiles.py`). It is not in a weights image yet: copy it
 into the weights volume the way the offline step below shows, and restart
 the detector.
 
-**Installing it.** The model ships in its own weights image, which is not
-pulled by `up` because most sites have no camera that looks down. Copy it into
-the weights volume the detector reads, then restart the detector:
+**Installing it.** Both aerial models (`aerial-26n-1280.onnx` and
+`aerial-yolox-s-1280.onnx`) ship in one weights image of their own, which is
+not pulled by `up` because most sites have no camera that looks down. Copy
+them into the weights volume the detector reads, then restart the detector:
 
 ```bash
 docker compose run --rm aerial-weights-init
 docker compose restart detect-pipeline
 ```
 
-The image carries a release asset pinned by tag, so one tag always carries one
-graph:
+The image carries release assets pinned by tag, so one tag always carries the
+same graphs:
 <https://github.com/open-nvr/ai-adapter/releases/download/aerial-detection-v1.0.0/aerial-26n-1280.onnx>
-(10.3 MB; SHA-256 `a5b3caae…3951f50`, the full value is in `profiles.py`, and
-the image's build refuses any other file). On a box that cannot reach ghcr.io,
-download the file elsewhere and copy it in through the weights service:
+(10.3 MB; SHA-256 `a5b3caae…3951f50`) and the YOLOX-s asset named above
+(35.8 MB). The full checksums are in `profiles.py`, and the image's build
+refuses any other file. On a box that cannot reach ghcr.io, download the
+file you need elsewhere and copy it in through the weights service:
 
 ```bash
 docker compose run --rm --no-deps -v "$PWD":/src --entrypoint sh \
