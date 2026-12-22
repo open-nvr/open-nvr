@@ -91,6 +91,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docker compose run --rm aerial-weights-init` now copies both aerial
   models.
 
+- **`seabed` runs an 8-bit build on the Qualcomm NPU where one is
+  installed.** The catalogue has a new entry, the seabed YOLOX-s quantised
+  to 8 bits and compiled for the QCS8275, and the `seabed` profile on the
+  Qualcomm image now names both builds, as `aerial-yolox` does: the 8-bit
+  build when its files are installed, pass their checksums and the chip
+  matches, the float model otherwise. Measured on a Ventuno Q with the
+  scoring script: validation mAP50 0.476 against 0.490 for the float model
+  and mAP50-95 0.302 against 0.328; the model call takes 11.9 ms. It has
+  not yet run in the running detector. The compiled files are not
+  published yet, so every box keeps the float model until they are
+  installed; `detect-pipeline/models/README.md` has the recipe.
+
 - **`aerial-yolox` runs an 8-bit build on the Qualcomm NPU where one is
   installed.** The catalogue has a new entry, the same YOLOX-s quantised to
   8 bits and compiled for the QCS8275. Measured on a Ventuno Q through the

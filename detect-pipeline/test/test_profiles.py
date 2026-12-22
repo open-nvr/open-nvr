@@ -393,9 +393,10 @@ def _copy_models(tmp_path):
 
 
 # Compiled builds the catalogue knows but the repository does not carry: the
-# 8-bit aerial model is not published yet (models/README.md has the recipe),
-# so its profile runs the float build wherever it is not installed.
-COMPILED_NOT_IN_REPO = {"aerial-yolox-s-qcs8275-w8a8"}
+# 8-bit aerial and seabed models are not published yet (models/README.md has
+# the recipe), so their profiles run the float build wherever they are not
+# installed.
+COMPILED_NOT_IN_REPO = {"aerial-yolox-s-qcs8275-w8a8", "seabed-yolox-s-qcs8275-w8a8"}
 
 
 def test_the_catalogue_checksums_are_those_of_the_files_in_the_repository():
@@ -788,9 +789,16 @@ def test_a_camera_can_choose_the_aerial_yolox_model_when_it_is_installed():
 
 # --- seabed: the model for an underwater vehicle's camera ------------------
 
-@pytest.mark.parametrize("hardware", [{}, QC])
-def test_the_seabed_profile_sets_the_yolox_family_and_its_forty_names(hardware):
-    out = apply_profile(dict(hardware, DETECT_PROFILE="seabed"), everything)
+SEABED8 = "seabed-yolox-s-qcs8275-w8a8"
+
+
+def _without_the_compiled_seabed_build(path):
+    return "seabed-yolox-s-qcs8275" not in path
+
+
+@pytest.mark.parametrize("hardware,exists", [({}, everything), (QC, _without_the_compiled_seabed_build)])
+def test_the_seabed_profile_sets_the_yolox_family_and_its_forty_names(hardware, exists):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="seabed"), exists)
     assert out["DETECT_DETECTOR"] == "yolox"
     assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/seabed-yolox-s-1280.onnx"
     assert out["DETECT_ONNX_INPUT"] == "1280"
@@ -802,6 +810,44 @@ def test_the_seabed_profile_sets_the_yolox_family_and_its_forty_names(hardware):
     assert (names[0], names[3], names[26], names[39]) == (
         "can_metal", "bottle_plastic", "rov_cable", "animal_starfish")
     assert CATALOGUE["seabed-yolox-s"].licence.startswith("Apache-2.0")
+
+
+def test_on_the_qualcomm_chip_the_seabed_profile_runs_the_compiled_build_when_it_is_there():
+    out = apply_profile(dict(QC, DETECT_PROFILE="seabed"), everything, soc="QCS8275")
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/seabed-yolox-s-qcs8275/w8a8/model.onnx"
+    assert out["DETECT_MODEL_ID"] == SEABED8
+    assert (out["DETECT_DETECTOR"], out["DETECT_ONNX_INPUT"], out["DETECT_CONF"]) == ("yolox", "1280", "0.4")
+    assert (out["DETECT_ONNX_BACKEND"], out["DETECT_ONNX_PROVIDERS"]) == ("ort", "QNNExecutionProvider:htp")
+    # the same forty names in the same order: one set of camera assignments fits both
+    assert out["DETECT_ONNX_LABELS"].split(",") == list(CATALOGUE["seabed-yolox-s"].labels)
+    # never one of the models `auto` picks from
+    assert all(SEABED8 not in rows["auto"] for rows in PROFILES.values())
+
+
+def test_the_seabed_profile_falls_back_to_the_float_build(caplog):
+    from detect_pipeline.profiles import camera_entry, profile_running, resolve
+
+    env = dict(QC, DETECT_PROFILE="seabed")
+    # not installed: every board today, the compiled file is not published
+    with caplog.at_level(logging.INFO):
+        assert resolve(env, _without_the_compiled_seabed_build, soc="QCS8275").id == "seabed-yolox-s"
+    assert "is not installed" in caplog.text and "running YOLOX-s trained on underwater ROV footage" in caplog.text
+    # another Qualcomm chip, then a file that is not the measured build
+    assert resolve(env, everything, soc="QCS6490").id == "seabed-yolox-s"
+    assert resolve(env, everything, soc="QCS8275", digest=lambda p: "0" * 64).id == "seabed-yolox-s"
+    # a camera's own choice follows the same rule
+    entry, problem = camera_entry("seabed", QC, _without_the_compiled_seabed_build, soc="QCS8275")
+    assert problem is None and entry.id == "seabed-yolox-s"
+    entry, problem = camera_entry("seabed", QC, everything, soc="QCS8275")
+    assert problem is None and entry.id == SEABED8
+    # nothing installed at all: the problem named is the float file's, the one anybody can fetch
+    entry, problem = camera_entry("seabed", QC, nothing, soc="QCS8275")
+    assert entry is None and "not installed" in problem and "qcs8275" not in problem
+    assert "seabed-yolox-s-1280.onnx" in problem
+    # both builds are the `seabed` profile to whoever asks what is running
+    assert profile_running(CATALOGUE[SEABED8], QC) == "seabed"
+    assert profile_running(CATALOGUE["seabed-yolox-s"], QC) == "seabed"
+    assert profile_running(CATALOGUE["seabed-yolox-s"], {}) == "seabed"
 
 
 def test_a_camera_can_choose_the_seabed_model_when_it_is_installed():

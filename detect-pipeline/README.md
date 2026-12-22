@@ -461,7 +461,7 @@ provider together, so they cannot disagree:
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
-| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
+| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -660,8 +660,8 @@ anyone will rely on:
 - Twelve classes have fewer than 60 training images, and four have no
   box in either scored split.
 - The footage is from five sites (four in Croatia, and Marseille). Not
-  tried on other water, and not yet timed through this pipeline or on an
-  NPU, so the catalogue carries no measured numbers for it.
+  tried on other water. The catalogue carries no camera count for it: it
+  has been timed on one camera only (below).
 - Data: SeaClear Marine Debris Dataset, CC BY 4.0 (TU Delft and the
   SeaClear project, doi:10.4121/4f1dff25-e157-4399-a5d4-478055461689).
 
@@ -673,6 +673,32 @@ file is a release asset of `open-nvr/ai-adapter`
 SHA-256 is in `profiles.py`). It is not in a weights image yet: copy it
 into the weights volume the way the offline step below shows, and restart
 the detector.
+
+**`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
+is: on a Ventuno Q, in a running stack with a second camera on another
+model, a detector call for the seabed camera took about 140 ms and the
+camera held 4 frames a second. The catalogue also knows an 8-bit build
+compiled for the QCS8275, made the way the aerial one is. Measured on a
+Ventuno Q with the scoring script (not yet in the running detector), the
+NPU shared with a running stack:
+
+| | Float | 8-bit, compiled |
+| --- | --- | --- |
+| Validation mAP50 / mAP50-95 (862 images) | 0.490 / 0.328 (on a CPU) | 0.476 / 0.302 |
+| Test mAP50 / mAP50-95 (856 images) | 0.413 / 0.278 (on a CPU) | 0.397 / 0.260 |
+| Model call, back-to-back | not measured | 11.9 ms |
+| Model call, over the validation set | not measured | 15.2 ms |
+| Load | about 6 s | 0.2 to 0.3 s |
+
+The `seabed` profile names both builds and follows the rule
+`aerial-yolox` follows: the 8-bit build when its two files are installed,
+pass their checksums and the chip is a QCS8275, the float model otherwise,
+and the log says which and why. Both have the same forty names in the
+same order, the same floor and input size. **The compiled build is not
+published yet**, so every box runs the float model until a site installs
+one: `model.onnx` and `model.bin` in `seabed-yolox-s-qcs8275/w8a8/` under
+the weights volume or under `models/` (`models/README.md`, "The seabed
+model").
 
 **Installing it.** Both aerial models (`aerial-26n-1280.onnx` and
 `aerial-yolox-s-1280.onnx`) ship in one weights image of their own, which is
