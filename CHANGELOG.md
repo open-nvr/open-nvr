@@ -469,6 +469,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **A whole frame is padded to the model's square, not stretched.** The
+  YOLO and YOLOX detectors now letterbox an image that is not square, the
+  way both were trained (Ultralytics pads both sides, YOLOX the bottom and
+  right), and map the boxes back. Stretching squashed every object along
+  the long side. The live pipeline is unchanged: its regions are square.
+  It matters for tools that run whole frames (`evalcmp`, `bench`) and any
+  future caller: on 12 frames of the survey-drone clip the aerial YOLOX-s
+  found 87 objects instead of 80, and aerial-26n 85 instead of 83.
+
 - **A detector model no camera uses any more is now shown.** A model a
   camera chose stays loaded until the detector restarts, by design. Nothing
   said so: on a Ventuno Q three such models kept 270 MiB of NPU memory and
