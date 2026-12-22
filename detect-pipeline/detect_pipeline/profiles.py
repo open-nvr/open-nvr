@@ -301,8 +301,10 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # split into boxes and scores, quantised on Qualcomm AI Hub
             # against 100 of its own training images (range scheme min_max)
             # and compiled for the chip. models/README.md has the recipe and
-            # the numbers: on a Ventuno Q the model call takes 11.9 ms, and
-            # validation mAP50 is 0.476 against 0.490 for the float model.
+            # the numbers: in the running detector on a Ventuno Q a whole
+            # 1080p frame takes 30.5 ms against 61 ms for the float model,
+            # and validation mAP50 is 0.476 against 0.490. The 0.4 floor was
+            # checked for this build too: its mean F1 is flat from 0.3 to 0.45.
             licence="Apache-2.0 (Megvii); data CC BY 4.0",
             family="yolox", file="seabed-yolox-s-qcs8275/w8a8/model.onnx", input=1280, conf=0.4,
             backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
