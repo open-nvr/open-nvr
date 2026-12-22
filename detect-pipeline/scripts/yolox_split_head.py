@@ -81,8 +81,17 @@ def split_head(src: str, dst: str) -> tuple[int, int]:
         helper.make_node("Concat", boxes, ["boxes"], axis=2),
         helper.make_node("Concat", scores, ["scores"], axis=2),
     ]
+    # An export that was not simplified keeps the Shape and Gather nodes that
+    # fed the Reshapes removed above. Left in, they are dead ends the compiler
+    # refuses, so drop every node the two outputs do not need.
+    nodes = keep + new
+    need, live = {"boxes", "scores"}, []
+    for n in reversed(nodes):
+        if any(o in need for o in n.output):
+            live.append(n)
+            need.update(n.input)
     del graph.node[:]
-    graph.node.extend(keep + new)
+    graph.node.extend(live[::-1])
     del graph.output[:]
     graph.output.extend(
         [
