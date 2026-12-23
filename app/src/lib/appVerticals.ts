@@ -142,6 +142,16 @@ export const APP_VERTICALS: AppVertical[] = [
     label: 'Smart Doorbell',
     legacy: (m) => (m.requires_tasks ?? []).includes('face_recognition'),
   },
+  {
+    capability: 'vehicle_telemetry',
+    to: '/missions',
+    // A drone's or an ROV's flight, live: its camera, where it has been,
+    // what it found there, and (with Drone Dispatch) the buttons that
+    // bring it back. Lit by the MAVLink bridge, which reports positions.
+    // "Missions" is what a pilot calls a flight with a purpose; the plate
+    // register already has "Vehicles".
+    label: 'Missions',
+  },
 ]
 
 /** Does this manifest provide `vertical`? Capability first, legacy
