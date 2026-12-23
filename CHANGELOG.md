@@ -107,7 +107,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `newest=True` asks for the newest part first.
 - **A detection model for a camera under the water of a pool:
   `pool-underwater`.** A camera's Detection model field now also offers
-  Pool, underwater camera: a YOLOX-s (Apache-2.0) fine-tuned on one pool
+  Pool, underwater camera: a YOLOX-s fine-tuned on one pool
   filmed from under the water, which names the person it finds
   `swimming`, `struggling` or `drowning`. It is a first model from one
   pool and one session, scored only on later frames of that recording
@@ -297,9 +297,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **The aerial YOLOX-s, the seabed and the pool model are
+- **The aerial YOLOX-s, the seabed and the two pool models are
   AGPL-3.0-or-later.** The weights OpenNVR trained from Megvii's YOLOX-s
-  (`aerial-yolox`, `seabed`, `pool`, float and compiled) were described as
+  (`aerial-yolox`, `seabed`, `pool`, `pool-underwater`, float and compiled)
+  were described as
   Apache-2.0. They are now licensed
   like the rest of OpenNVR, AGPL-3.0-or-later, with a commercial licence
   available from contact@opennvr.org for a product that cannot ship AGPL.
