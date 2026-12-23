@@ -1178,11 +1178,24 @@ async def v1_list_adapters():
     SHOULD have but could not register yet — a seed or restored adapter
     whose container is down. Before this field existed, that state was
     indistinguishable from "no such adapter", which is how a restart
-    silently killed LPR."""
+    silently killed LPR.
+
+    Each adapter's ``receipt`` (additive, #941) is ``"unsaved"`` when its
+    registration or grants could not be written to disk and a restart
+    would lose them, ``"saved"`` when they were, and ``null`` when no
+    receipt is kept (a seed, or ``KAI_C_STATE_DIR`` is empty). Rows in
+    ``deferred`` carry the same field.
+
+    ``receipts_unsaved`` (additive, #941) names every entry of the
+    receipt file that is out of date, with what a restart would undo:
+    ``"added"``, ``"changed"`` or ``"removed"``. A removal shows only
+    here, because the adapter has left ``adapters``. Empty when the file
+    is up to date."""
     registry = get_registry()
     return {
         "adapters": registry.list_summaries(),
         "deferred": registry.pending_registrations(),
+        "receipts_unsaved": registry.unsaved_receipts(),
     }
 
 

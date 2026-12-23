@@ -105,6 +105,8 @@ export const translations: TranslationCatalog = {
   'apps.confirmDisableTitle': 'Turn off {{name}}?',
   'apps.confirmDisableMessage': 'It stops analysing every camera and raises no more alerts until turned back on. Its settings and cameras are kept.',
   'adapters.revoke': 'Revoke',
+  'adapters.receiptUnsaved': 'not saved',
+  'adapters.receiptUnsavedHelp': 'This adapter works now, but its registration or approvals could not be saved to disk. A restart of OpenNVR would lose them. Check that the KAI-C state folder is writable and has free space, then register or approve the adapter again.',
   'adapters.confirmRevokeTitle': 'Revoke this permission?',
   'adapters.confirmRevokeMessage': '{{adapter}} loses “{{permission}}”. Anything relying on it stops working until it is granted again.',
   'firmware.apply': 'Apply updates',

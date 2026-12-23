@@ -500,6 +500,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **An adapter registration that could not be saved now says so (#941).**
+  KAI-C keeps runtime registrations in a receipt file so they survive a
+  restart. When that write failed, the only sign was a line in KAI-C's own
+  log, and the adapter worked until the next restart forgot it. Each failed
+  change is now an `adapter.receipt_unsaved` event in the audit log, once,
+  and `GET /api/v1/adapters` shows `receipt: "unsaved"` for the adapter until
+  a later write succeeds. A removal that could not be saved, which a restart
+  would bring back, is in the new `receipts_unsaved` list of the same reply.
+  The AI Adapters page marks such an adapter "not saved" and says what to
+  check.
 - **A detector model no camera uses any more is now shown.** A model a
   camera chose stays loaded until the detector restarts, by design. Nothing
   said so: on a Ventuno Q three such models kept 270 MiB of NPU memory and

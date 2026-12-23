@@ -127,13 +127,15 @@ class RegistryStateStore:
             })
         return out
 
-    def save(self, entries: list[dict[str, Any]]) -> None:
+    def save(self, entries: list[dict[str, Any]]) -> str | None:
         """Atomically write the entries. Best-effort: an unwritable
         state dir is a WARNING (once per process would be nicer, but
         writes are rare — one per registration/grant), never an
-        exception into the registration path."""
+        exception into the registration path. Returns the reason the
+        write failed, or ``None`` when it did not (or persistence is
+        disabled), so the caller can tell the operator."""
         if self._path is None:
-            return
+            return None
         payload = {"version": STATE_VERSION, "adapters": entries}
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,3 +158,5 @@ class RegistryStateStore:
                 "registrations will NOT survive a restart until this is "
                 "fixed", self._path, exc,
             )
+            return str(exc)
+        return None
