@@ -22,6 +22,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   colours and needs no map tiles, so it works offline. Drone Dispatch's
   `/state` now gives the target's and the surveyed points' positions.
 
+- **Drone Dispatch: to the person, not only to the point.** Give a fixed
+  camera 4 or more spots known both in its picture and on the ground
+  (`ground`), and a dispatch goes to where the alert's person stands,
+  worked out from the live detections. It never picks between two people:
+  when it is not clear who or where, the drone goes to the surveyed point
+  as before and says why. With `follow: true` on that camera (off by
+  default) the guard's yes also covers following that one person, within
+  `follow_radius_m`, the range and the drone's geofence; Hold, Recall, a
+  pilot and the time limits end it. Flown on ArduPilot's simulator only,
+  with made-up detections.
+
 - **App SDK 0.18.0: lost tracks, id jumps and the photo of the moment.**
   Three faults found while testing a people-watching app on recorded
   clips, fixed once for every app. Each is opt-in; an app that changes

@@ -22,6 +22,20 @@ vehicle:
 points:
   - { camera: 3, name: Pool,       lat: 12.9725, lon: 77.5946 }
   - { camera: 4, name: Front Gate, lat: 12.9716, lon: 77.5960, alt_m: 15 }
+  # With the camera's ground surveyed, the drone goes to the person and not
+  # to the point. 4 or more spots around the area, no three on one line:
+  # image = the spot in a snapshot, as fractions of its width and height from
+  # the top left. More than 4 are checked against each other.
+  # - camera: 5
+  #   name: Yard
+  #   lat: 12.97180
+  #   lon: 77.59500
+  #   follow: false       # true: one yes also covers following that person
+  #   ground:
+  #     - { image: [0.12, 0.93], lat: 12.97172, lon: 77.59493 }
+  #     - { image: [0.90, 0.95], lat: 12.97172, lon: 77.59507 }
+  #     - { image: [0.70, 0.41], lat: 12.97200, lon: 77.59512 }
+  #     - { image: [0.27, 0.40], lat: 12.97200, lon: 77.59488 }
 
 limits:
   cruise_alt_m: 30        # height above home on the way; clear of everything on the site
@@ -34,12 +48,13 @@ limits:
                           # Must cover max_range_m at 5 m/s (1000 m: 200 s)
   max_mission_s: 1200     # home this long after take-off, however many points
                           # it was sent on to. Keep it inside the battery's time
+  # follow_radius_m: 100  # a person further than this from the point is not flown to
   # require_fence: true   # no dispatch while the autopilot's geofence
   #                       # (FENCE_ENABLE) is off or not reported
 
 # dry_run: true           # decide and log every command, send none
 
-# Filled in by the app overlay on a stack:
+# Filled in by the app overlay on a stack. nats_url is needed for 'ground':
 # nats_url: nats://opennvr-nats:4222
 # opennvr_url: http://opennvr-core:8000
 # contract_port: 9200
