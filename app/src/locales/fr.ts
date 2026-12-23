@@ -105,6 +105,8 @@ export const translations: TranslationCatalog = {
   'apps.confirmDisableTitle': 'Désactiver {{name}} ?',
   'apps.confirmDisableMessage': 'Elle cesse d’analyser toutes les caméras et ne déclenche plus d’alertes jusqu’à sa réactivation. Ses paramètres et caméras sont conservés.',
   'adapters.revoke': 'Révoquer',
+  'adapters.receiptUnsaved': 'non enregistré',
+  'adapters.receiptUnsavedHelp': "Cet adaptateur fonctionne, mais son enregistrement ou ses autorisations n'ont pas pu être écrits sur le disque. Un redémarrage d'OpenNVR les perdrait. Vérifiez que le dossier d'état de KAI-C est accessible en écriture et dispose d'espace libre, puis enregistrez ou approuvez de nouveau l'adaptateur.",
   'adapters.confirmRevokeTitle': 'Révoquer cette autorisation ?',
   'adapters.confirmRevokeMessage': '{{adapter}} perd « {{permission}} ». Tout ce qui en dépend cesse de fonctionner jusqu’à ce qu’elle soit à nouveau accordée.',
   'firmware.apply': 'Appliquer les mises à jour',

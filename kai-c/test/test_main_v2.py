@@ -165,6 +165,8 @@ def test_list_adapters_after_register(kaic_app):
     body = response.json()
     names = [a["name"] for a in body["adapters"]]
     assert "stub-x" in names
+    # #941: the receipt file is up to date, and the reply says so.
+    assert body["receipts_unsaved"] == []
 
 
 def test_aggregated_capabilities(kaic_app):

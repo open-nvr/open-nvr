@@ -1183,11 +1183,19 @@ async def v1_list_adapters():
     Each adapter's ``receipt`` (additive, #941) is ``"unsaved"`` when its
     registration or grants could not be written to disk and a restart
     would lose them, ``"saved"`` when they were, and ``null`` when no
-    receipt is kept (a seed, or ``KAI_C_STATE_DIR`` is empty)."""
+    receipt is kept (a seed, or ``KAI_C_STATE_DIR`` is empty). Rows in
+    ``deferred`` carry the same field.
+
+    ``receipts_unsaved`` (additive, #941) names every entry of the
+    receipt file that is out of date, with what a restart would undo:
+    ``"added"``, ``"changed"`` or ``"removed"``. A removal shows only
+    here, because the adapter has left ``adapters``. Empty when the file
+    is up to date."""
     registry = get_registry()
     return {
         "adapters": registry.list_summaries(),
         "deferred": registry.pending_registrations(),
+        "receipts_unsaved": registry.unsaved_receipts(),
     }
 
 

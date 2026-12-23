@@ -24,7 +24,7 @@ As of v2.0 KAI-C is the registry and audit layer per §11 of the [AI Adapter Con
 |---|---|
 | `POST /api/v1/adapters/register` | Register an adapter URL → polls /capabilities → runs sovereignty check → stores |
 | `DELETE /api/v1/adapters/{name}` | Deregister |
-| `GET  /api/v1/adapters` | Lightweight adapter summaries for the UI. `receipt` is `"unsaved"` when a runtime registration could not be written to `KAI_C_STATE_DIR` and a restart would lose it |
+| `GET  /api/v1/adapters` | Lightweight adapter summaries for the UI. `receipt` is `"unsaved"` when a runtime registration could not be written to `KAI_C_STATE_DIR` and a restart would lose it. `receipts_unsaved` lists every out-of-date entry of the receipt file as `{name, change}`, where `change` is `added`, `changed` or `removed`; a removal that was not saved shows only there |
 | `GET  /api/v1/ai/capabilities` | Aggregated capabilities (§11 — single call for the UI to render every adapter) |
 | `POST /api/v1/adapters/refresh` | Force-refresh /capabilities + /health |
 | `GET  /api/v1/audit` | Query the audit log (filters: adapter, event_type, camera_id, since, limit) |
