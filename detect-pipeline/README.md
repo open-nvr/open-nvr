@@ -465,6 +465,8 @@ provider together, so they cannot disagree:
 | `pool` | YOLOX-s trained on swimming pools seen from above (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
+| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
+| `pool-underwater` | YOLOX-s trained on one pool filmed from under the water, Apache-2.0 (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -507,6 +509,7 @@ overload is called off when 2 or fewer of the last 10 minutes are over.
 Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
 Aerial (YOLOX-s), Seabed or Pool, or empty for the model the system runs. `auto` is not offered per camera,
 Aerial (YOLOX-s) or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
+Aerial (YOLOX-s), Seabed, Pool or Pool underwater, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -753,6 +756,62 @@ is not a public download: `pool-yolox-s-640.onnx` (35.8 MB; the SHA-256
 is in `profiles.py`) comes with the Splashwise app, whose installation
 copies it into the weights volume. Without the file the profile reports
 the model as not installed and the camera stays on the system's model.
+
+**The underwater pool model.** `pool-underwater` is for a camera fixed
+under the water of a pool, looking along it. It runs a YOLOX-s fine-tuned
+on one such recording and names the person it finds by what they are
+doing: `swimming`, `struggling` or `drowning`. Like the other models of
+their own it is never chosen by `auto` and is a camera's own choice.
+
+It is a first model, good for trying the whole path. **It is not a
+drowning detector**, and nothing should act on one frame of it:
+
+| | |
+| --- | --- |
+| File | `pool-underwater-yolox-s-640.onnx` in the weights volume (`DETECT_WEIGHTS_DIR`), checked against its SHA-256 |
+| Input | 640 pixels |
+| Floor | 0.3 |
+| Classes | 3: `swimming`, `struggling`, `drowning` |
+| Later frames of the same recording, AP50 | validation part 0.860, test part 0.771 |
+| The same, by class, test part | `swimming` 0.815, `struggling` 0.954, `drowning` 0.545 |
+| Named right, through this pipeline's detector, validation part | `swimming` 251 of 251, `struggling` 251 of 251, `drowning` 133 of 251 |
+| The same, test part | `swimming` 266 of 266, `struggling` 235 of 266, `drowning` 78 of 266 |
+| Training | from Megvii's COCO YOLOX-s weights, 12 epochs (the last 2 without mosaic), 640 px, YOLOX at 6ddff48 |
+
+- **One pool, one session.** The data is 5,613 frames of one pool, with
+  one person in each, staged with a lifeguard present. The frames kept
+  for scoring are later stretches of the same recording (split by time,
+  30 frames dropped between the parts), so the scores above say nothing
+  about another pool, camera, light or person. `struggling` is a single
+  stretch of 62 seconds.
+- **`drowning` is mostly called `swimming`.** Of the frames labelled
+  `drowning` the model names 133 of 251 so on the validation part and 78
+  of 266 on the test part; the rest it calls `swimming` (117 and 188). It
+  finds the person in all but one of those frames: the name is what is
+  wrong. No frame labelled `swimming` was named anything else. A person
+  treading water is labelled `swimming` in this data. Named right means a
+  box over the labelled person at IoU 0.5 with the right name, on whole
+  frames at the 0.3 floor; 34 and 154 further boxes were drawn.
+- **A second model, trained with pictures from many other videos, found
+  36 % of the people in trouble on videos it had not seen.** Expect far
+  less than the table at a new pool until footage from it has been added.
+- An app that uses these names should hold them over time. Splashwise
+  alerts only when one body has been named `struggling` or `drowning` on
+  most sightings across some seconds.
+- Not run through this pipeline's motion crops, and not timed on a CPU
+  or an NPU, so the catalogue carries no measured numbers for it.
+- Data: the Underwater Drowning Detection Dataset (Alzaabi, Alzaabi and
+  Kohail, Zayed University; Figshare, doi:10.6084/m9.figshare.29497235),
+  published as CC BY 4.0.
+
+The tracked classes are still `DETECT_LABELS` or the camera's own
+assignment, and none of these names are in the default: add them there,
+or select the camera for an app that declares them. The file is not a
+public download: `pool-underwater-yolox-s-640.onnx` (35.8 MB; the SHA-256
+is in `profiles.py`) comes with the Splashwise app. Without the file the
+profile reports the model as not installed and the camera stays on the
+system's model.
+
 **`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
 is. An 8-bit build compiled for the QCS8275, made the way the aerial one
 is, takes about half the time in the running detector. Measured on a

@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 #: profiles.py but ``auto``, which chooses by the size of the whole fleet.
 #: A name missing here is dropped without a word, so the camera stays on the
 #: system's detector (``aerial`` was, until a test tied the two lists).
-CAMERA_PROFILES = ("accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool")
+CAMERA_PROFILES = ("accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool", "pool-underwater")
 FPS_RANGE = (1, 30)
 MOTION_THRESHOLD_RANGE = (1, 255)
 CONTOUR_AREA_RANGE = (1, 100_000)
@@ -75,7 +75,7 @@ class Tuning:
     # evidence from the same frame). None = auto.
     detect_stream: str | None = None
     # The detector profile for this camera alone (profiles.py): "accurate",
-    # "fast", "classic", "aerial", "aerial-yolox", "seabed" or "pool". None = the detector the
+    # "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool" or "pool-underwater". None = the detector the
     # service runs. "auto" is
     # not offered per camera: it chooses by the size of the whole fleet.
     profile: str | None = None
