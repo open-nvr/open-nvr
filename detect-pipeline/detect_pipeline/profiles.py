@@ -150,7 +150,7 @@ class CatalogueEntry:
 
 
 # The licence of the weights OpenNVR trained from Megvii's YOLOX weights (the
-# aerial YOLOX-s and the seabed model, in every build). Megvii's Apache-2.0
+# aerial YOLOX-s, the seabed and the pool model, in every build). Megvii's Apache-2.0
 # notice still travels with them (NOTICE); the stock YOLOX entries, which are
 # Megvii's weights unchanged or only quantised, stay Apache-2.0.
 _OURS_ON_YOLOX = ("AGPL-3.0-or-later (OpenNVR), commercial licence on request; "
@@ -312,7 +312,7 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # Fine-tuned from Megvii's COCO YOLOX-s weights on the RF100
             # "aerial pool" set (CC BY 4.0); the pipeline README credits it.
             # A first model: 946 images of underwater hockey and lane racing.
-            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            licence=_OURS_ON_YOLOX + "; data CC BY 4.0",
             # 0.4: where people found and false boxes balance on the held-out
             # videos (87 % found, 90 % of boxes right on the view from above).
             family="yolox", file="pool-yolox-s-640.onnx", input=640, conf=0.4,
