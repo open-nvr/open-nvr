@@ -692,7 +692,7 @@ def test_only_models_of_their_own_carry_names():
 
 
 
-# --- aerial-yolox: the aerial job on Apache-2.0 code -----------------------
+# --- aerial-yolox: the aerial job built on YOLOX ----------------------------
 
 AERIAL8 = "aerial-yolox-s-qcs8275-w8a8"
 
@@ -775,7 +775,7 @@ def test_both_aerial_yolox_builds_report_the_aerial_yolox_profile():
 def test_the_two_aerial_models_agree_on_their_classes():
     # One set of camera assignments (boat, life_saving, ...) must fit both.
     assert CATALOGUE["aerial-yolox-s"].labels == CATALOGUE["aerial-26n"].labels
-    assert CATALOGUE["aerial-yolox-s"].licence.startswith("Apache-2.0")
+    assert CATALOGUE["aerial-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
 
 
 def test_a_camera_can_choose_the_aerial_yolox_model_when_it_is_installed():
@@ -809,7 +809,7 @@ def test_the_seabed_profile_sets_the_yolox_family_and_its_forty_names(hardware, 
     assert len(names) == 40
     assert (names[0], names[3], names[26], names[39]) == (
         "can_metal", "bottle_plastic", "rov_cable", "animal_starfish")
-    assert CATALOGUE["seabed-yolox-s"].licence.startswith("Apache-2.0")
+    assert CATALOGUE["seabed-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
 
 
 def test_on_the_qualcomm_chip_the_seabed_profile_runs_the_compiled_build_when_it_is_there():

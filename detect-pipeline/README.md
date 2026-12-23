@@ -460,8 +460,8 @@ provider together, so they cannot disagree:
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
-| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
-| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
+| `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
+| `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -502,7 +502,7 @@ overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
 Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
-Aerial Apache-2.0 or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
+Aerial (YOLOX-s) or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -574,9 +574,12 @@ names it was given. The tracked classes are still `DETECT_LABELS` (default
 assignment: add `boat`, `jetski`, `life_saving`, `buoy` there for a camera
 over water.
 
-**On Apache-2.0 code: `aerial-yolox`.** The same job, data, split and
+**Built on YOLOX: `aerial-yolox`.** The same job, data, split and
 classes, fine-tuned from Megvii's COCO YOLOX-s weights instead of
-Ultralytics' YOLO26n, for a deployment that cannot take AGPL code. Both
+Ultralytics' YOLO26n. No part of it comes from Ultralytics, so its licence
+is OpenNVR's to give: AGPL-3.0-or-later, or a commercial licence from us
+for a product that cannot ship AGPL (see "Licence of our own models"
+below). Both
 models were scored by one script (pycocotools, up to 300 boxes an image) on
 the same images; the table's YOLO26n numbers are from that script, so they
 differ a little from Ultralytics' own above:
@@ -664,6 +667,22 @@ anyone will rely on:
   has been timed on one camera only (below).
 - Data: SeaClear Marine Debris Dataset, CC BY 4.0 (TU Delft and the
   SeaClear project, doi:10.4121/4f1dff25-e157-4399-a5d4-478055461689).
+- Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
+  OpenNVR (see "Licence of our own models" below).
+
+**Licence of our own models.** Three detectors here were trained by
+OpenNVR, and their weights carry these terms:
+
+| Model | Built on | Licence of the weights |
+| --- | --- | --- |
+| `aerial` (YOLO26n) | Ultralytics YOLO26n, AGPL-3.0 | AGPL-3.0. A commercial licence for it is Ultralytics' to give, not ours |
+| `aerial-yolox` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+| `seabed` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+
+For a commercial licence write to contact@opennvr.org. The stock YOLOX
+models (`accurate`, `fast`, and YOLOX-tiny on a CPU) are Megvii's weights,
+unchanged or only quantised, and stay Apache-2.0. Megvii's notice and the
+data credits travel with every file (`NOTICE`).
 
 The tracked classes are still `DETECT_LABELS` or the camera's own
 assignment, and none of the seabed names are in the default: add the ones
