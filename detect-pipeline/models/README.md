@@ -1,8 +1,9 @@
 # YOLOX for the Qualcomm QCS8275 NPU
 
-Apache-2.0 detectors for the Hexagon NPU of the Qualcomm Dragonwing IQ-8275
-(QCS8275), the chip on the Arduino Ventuno Q. They are YOLOX models from
-Megvii, quantised to 8 bits with our own calibration frames and compiled
+Detectors for the Hexagon NPU of the Qualcomm Dragonwing IQ-8275
+(QCS8275), the chip on the Arduino Ventuno Q. They are YOLOX models:
+Megvii's own (Apache-2.0) and two that OpenNVR trained from them (the
+aerial and the seabed model; see Licence below), quantised to 8 bits with our own calibration frames and compiled
 ahead of time for that chip.
 
 | Folder | Model | Use it when |
@@ -179,7 +180,17 @@ rough gauge.
 
 ## Licence
 
-The weights derive from Megvii's YOLOX-s and YOLOX-m, Apache License 2.0,
-Copyright (c) 2021-2022 Megvii Inc. Changes made: head split into two
-outputs; quantised; compiled for the QCS8275 with Qualcomm AI Hub. See
-`../NOTICE`.
+**The stock models** (`yolox-s-qcs8275`, `yolox-m-qcs8275`). The weights
+derive from Megvii's YOLOX-s and YOLOX-m, Apache License 2.0, Copyright (c)
+2021-2022 Megvii Inc. Changes made: head split into two outputs; quantised;
+compiled for the QCS8275 with Qualcomm AI Hub. They stay Apache-2.0.
+
+**The aerial and the seabed model** (`aerial-yolox-s-1280.onnx`,
+`seabed-yolox-s-1280.onnx` and every build made from them). OpenNVR trained
+these from Megvii's COCO YOLOX-s weights on the data credited in
+`../README.md`. The trained weights are Copyright (c) 2026 OpenNVR and
+licensed AGPL-3.0-or-later, like the rest of OpenNVR. A commercial licence
+is available for a product that cannot ship AGPL: contact@opennvr.org.
+Megvii's Apache-2.0 notice and the data credits still travel with them.
+
+See `../NOTICE`.
