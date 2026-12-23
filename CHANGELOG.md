@@ -4230,14 +4230,14 @@ USB webcam on Windows goes live.
 
 - **App SDK 0.9.0.** Publishes the Look step of an AI workflow —
   `opennvr_app_sdk.agent.run_look()` with `DecisionSpec`, `Decision`,
-  `Limits` and the trace rows (#651, by @Emart29) — and the registry's
+  `Limits` and the trace rows (#651) — and the registry's
   `open_vocab_detection` task in the validator's known set, both of which
   0.1.8 shipped on `main` without a PyPI release. Additive; nothing in
   0.8.0 changes.
 
 - **App SDK 0.10.0.** Publishes the Investigate step:
   `opennvr_app_sdk.agent.run_investigate()`, `resume()`, `Suspended` and
-  `Tool` (#670, #674, by @Emart29), which `main` carried since 0.9.0
+  `Tool` (#670, #674), which `main` carried since 0.9.0
   without a PyPI release. Additive; nothing in 0.9.0 changes.
 
 - **App SDK 0.11.0.** Publishes what `main` carried since 0.10.0 without a
