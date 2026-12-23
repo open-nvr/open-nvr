@@ -321,6 +321,9 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             labels=("swimmer", "swimmer_under", "head", "umpire"),
             checksums=(
                 ("pool-yolox-s-640.onnx", "a481f4ea56201ab79cd0fa8b800772b665d9111f3da0a24d8fa5e69f54024940"),
+            ),
+        ),
+        CatalogueEntry(
             id="seabed-yolox-s-qcs8275-w8a8",
             summary="YOLOX-s trained on underwater ROV footage, 8-bit, compiled for the QCS8275 NPU",
             # seabed-yolox-s made the way the 8-bit aerial build is: head
@@ -364,9 +367,8 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s-qcs8275-w8a8", "aerial-yolox-s"),
-        "seabed": ("seabed-yolox-s",),
-        "pool": ("pool-yolox-s",),
         "seabed": ("seabed-yolox-s-qcs8275-w8a8", "seabed-yolox-s"),
+        "pool": ("pool-yolox-s",),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),

@@ -460,11 +460,9 @@ provider together, so they cannot disagree:
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
-| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
-| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
-| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
+| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -505,8 +503,7 @@ overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
 Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
-Aerial Apache-2.0, Seabed or Pool, or empty for the model the system runs. `auto` is not offered per camera,
-Aerial (YOLOX-s) or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
+Aerial (YOLOX-s), Seabed or Pool, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -750,6 +747,7 @@ is not a public download: `pool-yolox-s-640.onnx` (35.8 MB; the SHA-256
 is in `profiles.py`) comes with the Splashwise app, whose installation
 copies it into the weights volume. Without the file the profile reports
 the model as not installed and the camera stays on the system's model.
+
 **`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
 is. An 8-bit build compiled for the QCS8275, made the way the aerial one
 is, takes about half the time in the running detector. Measured on a

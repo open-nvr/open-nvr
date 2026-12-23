@@ -514,6 +514,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **The detector did not start.** A merge left the detector's
+  catalogue of models (`profiles.py`) with a syntax error, so the detect
+  pipeline could not be imported. The catalogue is whole again, the
+  Qualcomm `seabed` row is no longer written twice, and the doubled rows
+  in the pipeline README are gone.
+
 - **A whole frame is padded to the model's square, not stretched.** The
   YOLO and YOLOX detectors now letterbox an image that is not square, the
   way both were trained (Ultralytics pads both sides, YOLOX the bottom and

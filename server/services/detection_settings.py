@@ -79,11 +79,9 @@ class DetectionSettingsIn(BaseModel):
     # the box cannot run leaves the camera on the system's detector.
     # ``aerial`` is the model for a camera that looks down from above (a
     # drone), and is only ever a camera's own choice; ``aerial-yolox`` is
-    # the same job on Apache-2.0 code (YOLOX-s). ``seabed`` is the model for
+    # the same job built on YOLOX (YOLOX-s). ``seabed`` is the model for
     # an underwater vehicle's camera, likewise a camera's own choice, and
     # ``pool`` the model for a camera over a swimming pool.
-    # the same job built on YOLOX (YOLOX-s). ``seabed`` is the model for
-    # an underwater vehicle's camera, likewise a camera's own choice.
     profile: Literal["accurate", "fast", "classic", "aerial", "aerial-yolox",
                      "seabed", "pool"] | None = None
     # Keep this camera's detection boxes for playback (services/
