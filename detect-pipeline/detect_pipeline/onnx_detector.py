@@ -757,6 +757,16 @@ class OnnxYoloDetector:
             self.input_size = resolve_input_size(self, self.input_size)
 
     def detect(self, crop: np.ndarray) -> list[RawDetection]:
+        # The pipeline's regions are square, so this is a plain resize there.
+        # A whole frame (evalcmp, bench) is padded the way Ultralytics trains,
+        # not stretched.
+        if crop.shape[0] != crop.shape[1]:
+            from .detector import letterbox, unletterbox
+            square, placed = letterbox(crop, self.input_size, centre=True)
+            return unletterbox(self._detect_square(square), placed)
+        return self._detect_square(crop)
+
+    def _detect_square(self, crop: np.ndarray) -> list[RawDetection]:
         blob = cv2.dnn.blobFromImage(
             crop, scalefactor=1 / 255.0,
             size=(self.input_size, self.input_size), swapRB=True, crop=False,

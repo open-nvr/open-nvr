@@ -70,6 +70,39 @@ def crop_and_resize(bgr: np.ndarray, region: Box, out_w: int, out_h: int) -> np.
     return cv2.resize(crop, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
 
 
+def letterbox(img: np.ndarray, size: int, *, centre: bool) -> tuple[np.ndarray, tuple[float, float, float, float]]:
+    """A non-square image → ``size`` x ``size``, aspect kept, padded with 114.
+
+    The way the models were trained: Ultralytics pads both sides equally
+    (``centre=True``), YOLOX pads the bottom and the right. Stretching
+    instead squashes every object along the long side (a car seen from a
+    drone becomes a different shape) and costs detections. Returns the
+    padded image and where the picture sits in it, ``(x0, y0, w, h)`` as
+    fractions of ``size``, for :func:`unletterbox`.
+    """
+    h, w = img.shape[:2]
+    scale = size / max(h, w)
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    x0, y0 = ((size - nw) // 2, (size - nh) // 2) if centre else (0, 0)
+    canvas = np.full((size, size, 3), 114, dtype=np.uint8)
+    canvas[y0:y0 + nh, x0:x0 + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+    return canvas, (x0 / size, y0 / size, nw / size, nh / size)
+
+
+def unletterbox(raws: list[RawDetection], placed: tuple[float, float, float, float]) -> list[RawDetection]:
+    """Boxes found on a :func:`letterbox` image → fractions of the original."""
+    x0, y0, fw, fh = placed
+
+    def f(v: float, o: float, s: float) -> float:
+        return min(1.0, max(0.0, (v - o) / s))
+
+    return [
+        RawDetection(r.label, r.score,
+                     (f(r.box[0], x0, fw), f(r.box[1], y0, fh), f(r.box[2], x0, fw), f(r.box[3], y0, fh)))
+        for r in raws
+    ]
+
+
 def detections_to_frame(raws: list[RawDetection], region: Box) -> list[Detection]:
     """Map crop-normalized detections back to full-frame pixel coordinates."""
     rx1, ry1, rx2, ry2 = region

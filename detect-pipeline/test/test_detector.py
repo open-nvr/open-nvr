@@ -165,3 +165,15 @@ def test_pool_created_counts_only_what_was_built():
         except RuntimeError:
             pass
     assert pool.created == 0, pool.created
+
+
+def test_letterbox_and_back():
+    from detect_pipeline.detector import RawDetection, letterbox, unletterbox
+    img = np.zeros((50, 100, 3), np.uint8)
+    sq, placed = letterbox(img, 64, centre=True)
+    assert sq.shape == (64, 64, 3) and placed == (0.0, 16 / 64, 1.0, 32 / 64)
+    assert (sq[:16] == 114).all() and (sq[16:48] == 0).all() and (sq[48:] == 114).all()
+    sq, placed = letterbox(img, 64, centre=False)
+    assert placed == (0.0, 0.0, 1.0, 0.5) and (sq[32:] == 114).all()
+    back = unletterbox([RawDetection("car", 0.9, (0.25, 0.1, 0.5, 0.4))], placed)
+    assert back[0].box == pytest.approx((0.25, 0.2, 0.5, 0.8))

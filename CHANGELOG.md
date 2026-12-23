@@ -514,6 +514,25 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **A whole frame is padded to the model's square, not stretched.** The
+  YOLO and YOLOX detectors now letterbox an image that is not square, the
+  way both were trained (Ultralytics pads both sides, YOLOX the bottom and
+  right), and map the boxes back. Stretching squashed every object along
+  the long side. The live pipeline is unchanged: its regions are square.
+  It matters for tools that run whole frames (`evalcmp`, `bench`) and any
+  future caller: on 12 frames of the survey-drone clip the aerial YOLOX-s
+  found 87 objects instead of 80, and aerial-26n 85 instead of 83.
+
+- **An adapter registration that could not be saved now says so (#941).**
+  KAI-C keeps runtime registrations in a receipt file so they survive a
+  restart. When that write failed, the only sign was a line in KAI-C's own
+  log, and the adapter worked until the next restart forgot it. Each failed
+  change is now an `adapter.receipt_unsaved` event in the audit log, once,
+  and `GET /api/v1/adapters` shows `receipt: "unsaved"` for the adapter until
+  a later write succeeds. A removal that could not be saved, which a restart
+  would bring back, is in the new `receipts_unsaved` list of the same reply.
+  The AI Adapters page marks such an adapter "not saved" and says what to
+  check.
 - **A detector model no camera uses any more is now shown.** A model a
   camera chose stays loaded until the detector restarts, by design. Nothing
   said so: on a Ventuno Q three such models kept 270 MiB of NPU memory and

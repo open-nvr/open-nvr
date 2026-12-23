@@ -50,6 +50,7 @@ class AuditEventType(str, Enum):
     ADAPTER_CAPABILITY_DRIFT = "adapter.capability_drift"
     ADAPTER_FINGERPRINT_MISMATCH = "adapter.fingerprint_mismatch"
     ADAPTER_UNAVAILABLE = "adapter.unavailable"
+    ADAPTER_RECEIPT_UNSAVED = "adapter.receipt_unsaved"
 
     # Inference
     INFERENCE_COMPLETED = "inference.completed"

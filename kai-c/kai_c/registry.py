@@ -21,6 +21,8 @@ permission grants, and emits the §11.2 audit events on every drift:
 * ``adapter.deregistered``         — operator removed the adapter
 * ``adapter.permission_granted``   — operator granted permission keys (§8)
 * ``adapter.permission_revoked``   — operator revoked permission keys (§8)
+* ``adapter.receipt_unsaved``      — a change could not be written to the
+  receipt file, so a restart would undo it; once per change (#941)
 
 Drift behaviour matches §11.3 (with the §8 approval-flow refinement for
 permission additions — the adapter stays visible but stops serving):
@@ -379,6 +381,17 @@ class AdapterRegistry:
         # yet. Snapshotting here (plus the ``_restored`` carry-over in
         # ``_persist_locked``) makes those writes lossless.
         self._boot_receipts: list[dict[str, Any]] = self._state_store.load()
+        # What the receipt file holds, by adapter name: the last write
+        # that succeeded. An adapter whose receipt differs from this is
+        # reported as "unsaved" (#941).
+        self._saved_receipts: dict[str, dict[str, Any]] = {
+            r["name"]: r for r in self._boot_receipts
+        }
+        # The names whose entry in the file is out of date, with the
+        # entry each should have (``None``: it should be gone). Kept so
+        # a failed write is audited once per change, not once per
+        # adapter on every later failed write.
+        self._unsaved: dict[str, dict[str, Any] | None] = {}
         self._restored = False
         self._lock = threading.Lock()
         # §05 observability — bounded per-adapter rollups fed by the
@@ -826,15 +839,13 @@ class AdapterRegistry:
         """Write the runtime-adapter receipts. MUST be called with
         ``self._lock`` held (every caller already is — this is the
         one-liner they share). Best-effort: the store logs and swallows
-        I/O failures, so a full disk can't take down a grant call."""
+        I/O failures, so a full disk can't take down a grant call. A
+        failed write is audited for each adapter whose receipt on disk
+        it leaves out of date, once per change (#941)."""
         if not self._state_store.enabled:
             return
         entries = [
-            {
-                "name": a.name,
-                "url": a.url,
-                "granted_permissions": sorted(a.granted_permissions),
-            }
+            self._receipt_for(a)
             for a in self._adapters.values()
             if a.source == "runtime"
         ]
@@ -864,7 +875,83 @@ class AdapterRegistry:
                     continue
                 entries.append(dict(receipt))
         entries.sort(key=lambda e: e["name"])
-        self._state_store.save(entries)
+        error = self._state_store.save(entries)
+        receipts = {e["name"]: e for e in entries}
+        if error is None:
+            self._saved_receipts = receipts
+            self._unsaved = {}
+            return
+        unsaved: dict[str, dict[str, Any] | None] = {}
+        for name in sorted(receipts.keys() | self._saved_receipts.keys()):
+            wanted = receipts.get(name)
+            on_disk = self._saved_receipts.get(name)
+            if wanted == on_disk:
+                continue
+            # A stale receipt under a name a seed holds now loses
+            # nothing: the seed registers from configuration at every
+            # boot and wins over the file. Not worth an alarm.
+            if wanted is None and (name in self._adapters or name in self._pending):
+                continue
+            unsaved[name] = wanted
+            if name in self._unsaved and self._unsaved[name] == wanted:
+                continue  # already reported, and nothing changed since
+            self._audit.emit(
+                AuditEventType.ADAPTER_RECEIPT_UNSAVED,
+                adapter=name,
+                change=self._receipt_change(wanted, on_disk),
+                path=str(self._state_store.path),
+                error=error,
+            )
+        self._unsaved = unsaved
+
+    @staticmethod
+    def _receipt_change(
+        wanted: dict[str, Any] | None, on_disk: dict[str, Any] | None
+    ) -> str:
+        """What a restart would undo: ``"added"`` (the adapter would be
+        forgotten), ``"removed"`` (it would come back) or ``"changed"``
+        (it would come back with its old address or grants)."""
+        if on_disk is None:
+            return "added"
+        return "removed" if wanted is None else "changed"
+
+    @staticmethod
+    def _receipt_for(adapter: RegisteredAdapter) -> dict[str, Any]:
+        """The receipt-file entry for a registered adapter."""
+        return {
+            "name": adapter.name,
+            "url": adapter.url,
+            "granted_permissions": sorted(adapter.granted_permissions),
+        }
+
+    def _receipt_status_locked(self, adapter: RegisteredAdapter) -> str | None:
+        """``"saved"`` when the receipt file holds this adapter as it is
+        registered now, ``"unsaved"`` when the last write failed and a
+        restart would lose it (#941). ``None`` when no receipt is kept:
+        a seed, or persistence disabled. MUST be called with
+        ``self._lock`` held."""
+        if adapter.source != "runtime" or not self._state_store.enabled:
+            return None
+        saved = self._saved_receipts.get(adapter.name)
+        return "saved" if saved == self._receipt_for(adapter) else "unsaved"
+
+    def unsaved_receipts(self) -> list[dict[str, str]]:
+        """Every name whose entry in the receipt file is out of date
+        after a failed write, with what a restart would undo (see
+        ``_receipt_change``). This is the only place a removal that did
+        not reach the disk shows: the adapter has left the listing, and
+        a restart would bring it back (#941). Empty when the file is up
+        to date."""
+        with self._lock:
+            return [
+                {
+                    "name": name,
+                    "change": self._receipt_change(
+                        wanted, self._saved_receipts.get(name)
+                    ),
+                }
+                for name, wanted in sorted(self._unsaved.items())
+            ]
 
     def defer(
         self,
@@ -910,9 +997,22 @@ class AdapterRegistry:
                     "source": p.source,
                     "attempts": p.attempts,
                     "last_error": p.last_error,
+                    "receipt": self._pending_receipt_status_locked(p),
                 }
                 for p in self._pending.values()
             ]
+
+    def _pending_receipt_status_locked(self, p: PendingRegistration) -> str | None:
+        """``_receipt_status_locked`` for an adapter still waiting to
+        register. MUST be called with ``self._lock`` held."""
+        if p.source != "runtime" or not self._state_store.enabled:
+            return None
+        wanted = {
+            "name": p.name,
+            "url": p.url,
+            "granted_permissions": sorted(p.granted_keys),
+        }
+        return "saved" if self._saved_receipts.get(p.name) == wanted else "unsaved"
 
     def restore_persisted(self) -> list[PendingRegistration]:
         """Load the receipt file and queue every persisted runtime
@@ -1051,6 +1151,7 @@ class AdapterRegistry:
                 "declared": declared,
                 "granted": granted,
                 "pending": adapter.pending_keys(),
+                "receipt": self._receipt_status_locked(adapter),
             }
 
     # ── Synchronous lookups (safe to call from the /infer handler) ──
@@ -1081,6 +1182,7 @@ class AdapterRegistry:
                     ),
                     "consecutive_health_failures": a.consecutive_health_failures,
                     "approval_status": a.approval_status,
+                    "receipt": self._receipt_status_locked(a),
                 }
                 for a in self._adapters.values()
             ]
