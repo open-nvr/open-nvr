@@ -35,6 +35,16 @@ models were quantised to 8 bits and compiled for the Qualcomm QCS8275 with
 Qualcomm AI Hub. models/README.md records each step. These
 files are not part of the container image.
 
+aerial-yolox-s-1280.onnx and seabed-yolox-s-1280.onnx, and every quantised
+or compiled build made from them, are weights OpenNVR trained from that
+project's COCO-trained yolox_s weights (Apache License 2.0, Copyright (c)
+2021-2022 Megvii Inc.). Changes: trained on the data credited in README.md
+for other classes at 1280 pixels; for the compiled builds, the output head
+split into two tensors, quantised to 8 bits and compiled for the Qualcomm
+QCS8275 with Qualcomm AI Hub. The trained weights are Copyright (c) 2026
+OpenNVR, licensed AGPL-3.0-or-later; a commercial licence is available from
+contact@opennvr.org. These files are not part of the container image.
+
 The CPU and Intel container images contain yolox_tiny.onnx at /app/models:
 the COCO-trained YOLOX-tiny weights of the same release (0.1.1rc0, Apache
 License 2.0, Copyright (c) 2021-2022 Megvii Inc.), unmodified, fetched when

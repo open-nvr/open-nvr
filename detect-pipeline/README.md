@@ -463,6 +463,8 @@ provider together, so they cannot disagree:
 | `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
 | `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
+| `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
+| `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -504,6 +506,7 @@ overload is called off when 2 or fewer of the last 10 minutes are over.
 **One camera on another model.** A camera's detection settings (Settings,
 Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
 Aerial Apache-2.0, Seabed or Pool, or empty for the model the system runs. `auto` is not offered per camera,
+Aerial (YOLOX-s) or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -575,9 +578,12 @@ names it was given. The tracked classes are still `DETECT_LABELS` (default
 assignment: add `boat`, `jetski`, `life_saving`, `buoy` there for a camera
 over water.
 
-**On Apache-2.0 code: `aerial-yolox`.** The same job, data, split and
+**Built on YOLOX: `aerial-yolox`.** The same job, data, split and
 classes, fine-tuned from Megvii's COCO YOLOX-s weights instead of
-Ultralytics' YOLO26n, for a deployment that cannot take AGPL code. Both
+Ultralytics' YOLO26n. No part of it comes from Ultralytics, so its licence
+is OpenNVR's to give: AGPL-3.0-or-later, or a commercial licence from us
+for a product that cannot ship AGPL (see "Licence of our own models"
+below). Both
 models were scored by one script (pycocotools, up to 300 boxes an image) on
 the same images; the table's YOLO26n numbers are from that script, so they
 differ a little from Ultralytics' own above:
@@ -661,10 +667,26 @@ anyone will rely on:
 - Twelve classes have fewer than 60 training images, and four have no
   box in either scored split.
 - The footage is from five sites (four in Croatia, and Marseille). Not
-  tried on other water, and not yet timed through this pipeline or on an
-  NPU, so the catalogue carries no measured numbers for it.
+  tried on other water. The catalogue carries no camera count for it: it
+  has been timed on one camera only (below).
 - Data: SeaClear Marine Debris Dataset, CC BY 4.0 (TU Delft and the
   SeaClear project, doi:10.4121/4f1dff25-e157-4399-a5d4-478055461689).
+- Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
+  OpenNVR (see "Licence of our own models" below).
+
+**Licence of our own models.** Three detectors here were trained by
+OpenNVR, and their weights carry these terms:
+
+| Model | Built on | Licence of the weights |
+| --- | --- | --- |
+| `aerial` (YOLO26n) | Ultralytics YOLO26n, AGPL-3.0 | AGPL-3.0. A commercial licence for it is Ultralytics' to give, not ours |
+| `aerial-yolox` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+| `seabed` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+
+For a commercial licence write to contact@opennvr.org. The stock YOLOX
+models (`accurate`, `fast`, and YOLOX-tiny on a CPU) are Megvii's weights,
+unchanged or only quantised, and stay Apache-2.0. Megvii's notice and the
+data credits travel with every file (`NOTICE`).
 
 The tracked classes are still `DETECT_LABELS` or the camera's own
 assignment, and none of the seabed names are in the default: add the ones
@@ -728,6 +750,59 @@ is not a public download: `pool-yolox-s-640.onnx` (35.8 MB; the SHA-256
 is in `profiles.py`) comes with the Splashwise app, whose installation
 copies it into the weights volume. Without the file the profile reports
 the model as not installed and the camera stays on the system's model.
+**`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
+is. An 8-bit build compiled for the QCS8275, made the way the aerial one
+is, takes about half the time in the running detector. Measured on a
+Ventuno Q in a running stack, the test camera playing a 1080p ROV clip
+with its motion gate off, a second camera on YOLOX-m throughout:
+
+| | Float | 8-bit, compiled |
+| --- | --- | --- |
+| Detector call, nothing tracked (one whole frame) | 61 ms | 30.5 ms |
+| Detector call, objects tracked (up to three regions) | about 140 ms | 57 ms |
+| Frames a second, the seabed camera | 3.8 to 4.0 | 3.8 to 3.9 |
+| NPU memory, both models loaded | 157 MiB | 117 MiB |
+| Load | 5.5 s | 0.24 s |
+| One whole frame through the detector class, back-to-back | 48.7 ms | 17.9 ms |
+| Model call alone, back-to-back | not measured | 11.9 ms |
+
+The second camera held about 4 frames a second in every run. The float
+figure with objects tracked is from an earlier run of the same clip.
+
+What it finds, scored on the labelled splits (the float model on a CPU,
+the 8-bit build on the board):
+
+| | Float | 8-bit, compiled |
+| --- | --- | --- |
+| Validation mAP50 / mAP50-95 (862 images) | 0.490 / 0.328 | 0.476 / 0.302 |
+| Test mAP50 / mAP50-95 (856 images) | 0.413 / 0.278 | 0.397 / 0.260 |
+| Validation, at the 0.4 floor: mean F1 / precision / recall | 0.531 / 0.625 / 0.462 | 0.514 / 0.626 / 0.435 |
+| Test, at the 0.4 floor: mean F1 / precision / recall | 0.479 / 0.604 / 0.396 | 0.460 / 0.580 / 0.381 |
+
+- The 8-bit build keeps the 0.4 floor. Its mean F1 is flat from 0.3 to
+  0.45 (0.510 to 0.514 on validation), so no other floor is better.
+- It loses about 6 % of the float model's recall on validation and 4 % on
+  test.
+- On 60 frames of the unlabelled clip it made 370 detections against 474
+  for the float model and matched 70.7 % of them (same class, IoU 0.5);
+  90.5 % of its own matched one of the float model's. Lowering its floor
+  does not close that gap (79 % at 0.25, with as many detections as the
+  float model). Neither model is the truth on that clip: this is two weak
+  models disagreeing, more than the aerial builds do (99.3 %).
+- In ten minutes of the clip in the running detector, picked by the
+  Seabed Survey app, it wrote 460 events in 15 classes with scores from
+  0.48 to 0.95. The clip has no labels, so that count says it works, not
+  how right it is.
+
+The `seabed` profile names both builds and follows the rule
+`aerial-yolox` follows: the 8-bit build when its two files are installed,
+pass their checksums and the chip is a QCS8275, the float model otherwise,
+and the log says which and why. Both have the same forty names in the
+same order, the same floor and input size. **The compiled build is not
+published yet**, so every box runs the float model until a site installs
+one: `model.onnx` and `model.bin` in `seabed-yolox-s-qcs8275/w8a8/` under
+the weights volume or under `models/` (`models/README.md`, "The seabed
+model").
 
 **Installing it.** Both aerial models (`aerial-26n-1280.onnx` and
 `aerial-yolox-s-1280.onnx`) ship in one weights image of their own, which is
