@@ -177,3 +177,14 @@ def test_letterbox_and_back():
     assert placed == (0.0, 0.0, 1.0, 0.5) and (sq[32:] == 114).all()
     back = unletterbox([RawDetection("car", 0.9, (0.25, 0.1, 0.5, 0.4))], placed)
     assert back[0].box == pytest.approx((0.25, 0.2, 0.5, 0.8))
+
+
+def test_a_box_wholly_in_the_padding_is_dropped():
+    from detect_pipeline.detector import RawDetection, letterbox, unletterbox
+    # A wide frame, centred: the top and bottom quarters of the input are padding.
+    _, placed = letterbox(np.zeros((50, 100, 3), np.uint8), 64, centre=True)
+    in_padding = RawDetection("car", 0.9, (0.4, 0.02, 0.5, 0.2))
+    across_the_edge = RawDetection("car", 0.8, (0.4, 0.2, 0.5, 0.5))
+    back = unletterbox([in_padding, across_the_edge], placed)
+    assert [r.score for r in back] == [0.8]
+    assert back[0].box == pytest.approx((0.4, 0.0, 0.5, 0.5))
