@@ -32,7 +32,7 @@ import logging
 
 import pytest
 
-from kai_c.audit import AuditStore
+from kai_c.audit import AuditEventType, AuditStore
 from kai_c.persistence import RegistryStateStore
 from kai_c.registry import AdapterRegistry
 
@@ -153,6 +153,86 @@ async def test_runtime_registration_is_persisted(tmp_path: Path, audit):
         "granted_permissions": [],
     }]
     await reg.aclose()
+
+
+def _receipts(reg: AdapterRegistry) -> dict[str, str | None]:
+    return {a["name"]: a["receipt"] for a in reg.list_summaries()}
+
+
+def _break_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(src, dst):
+        raise PermissionError(13, "Permission denied", str(dst))
+
+    monkeypatch.setattr("kai_c.persistence.os.replace", refuse)
+
+
+@pytest.mark.asyncio
+async def test_failed_receipt_write_is_audited_and_listed(
+    tmp_path: Path, audit, monkeypatch
+):
+    """Issue #941: a registration whose receipt never reached the disk
+    was acknowledged, served for two hours and forgotten at the next
+    restart, and only kai-c.log knew."""
+    stub = _StubAdapter(url="http://127.0.0.1:9100",
+                        capabilities=_base_caps())
+    store = _store(tmp_path)
+    reg = _registry_for(stub, audit, store)
+    await reg.register("clip", stub.url)
+    assert _receipts(reg) == {"clip": "saved"}
+
+    with monkeypatch.context() as broken:
+        _break_writes(broken)
+        await reg.register("insightface_attendly", stub.url)
+
+    assert _receipts(reg) == {"clip": "saved", "insightface_attendly": "unsaved"}
+    [event] = audit.filter(event_type=AuditEventType.ADAPTER_RECEIPT_UNSAVED)
+    assert event["adapter"] == "insightface_attendly"
+    assert event["path"] == str(store.path)
+    assert "Permission denied" in event["error"]
+
+    # The next write that succeeds carries the missed receipt with it.
+    await reg.register("text-embed", stub.url)
+    assert set(_receipts(reg).values()) == {"saved"}
+    assert {e["name"] for e in store.load()} == {
+        "clip", "insightface_attendly", "text-embed"
+    }
+    await reg.aclose()
+
+
+@pytest.mark.asyncio
+async def test_failed_grant_and_deregister_writes_are_audited(
+    tmp_path: Path, audit, monkeypatch
+):
+    """A lost grant brings the adapter back as pending, and a lost
+    deregistration brings it back at all."""
+    stub = _StubAdapter(url="http://127.0.0.1:9100",
+                        capabilities=_base_caps(gpu=True))
+    reg = _registry_for(stub, audit, _store(tmp_path))
+    await reg.register("a", stub.url)
+    _break_writes(monkeypatch)
+
+    reg.grant_permissions("a", ["gpu"], actor="operator")
+    assert _receipts(reg) == {"a": "unsaved"}
+    await reg.deregister("a")
+
+    events = audit.filter(event_type=AuditEventType.ADAPTER_RECEIPT_UNSAVED)
+    assert [e["adapter"] for e in events] == ["a", "a"]
+    await reg.aclose()
+
+
+@pytest.mark.asyncio
+async def test_receipt_is_null_when_none_is_kept(tmp_path: Path, audit):
+    stub = _StubAdapter(url="http://127.0.0.1:9100",
+                        capabilities=_base_caps())
+    reg = _registry_for(stub, audit, _store(tmp_path))
+    await reg.register("default", stub.url, source="seed")
+    assert _receipts(reg) == {"default": None}
+    await reg.aclose()
+
+    disabled = _registry_for(stub, audit, None)
+    await disabled.register("clip", stub.url)
+    assert _receipts(disabled) == {"clip": None}
+    await disabled.aclose()
 
 
 @pytest.mark.asyncio

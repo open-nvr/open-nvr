@@ -21,6 +21,8 @@ permission grants, and emits the §11.2 audit events on every drift:
 * ``adapter.deregistered``         — operator removed the adapter
 * ``adapter.permission_granted``   — operator granted permission keys (§8)
 * ``adapter.permission_revoked``   — operator revoked permission keys (§8)
+* ``adapter.receipt_unsaved``      — a change could not be written to the
+  receipt file, so a restart would undo it (#941)
 
 Drift behaviour matches §11.3 (with the §8 approval-flow refinement for
 permission additions — the adapter stays visible but stops serving):
@@ -379,6 +381,12 @@ class AdapterRegistry:
         # yet. Snapshotting here (plus the ``_restored`` carry-over in
         # ``_persist_locked``) makes those writes lossless.
         self._boot_receipts: list[dict[str, Any]] = self._state_store.load()
+        # What the receipt file holds, by adapter name: the last write
+        # that succeeded. An adapter whose receipt differs from this is
+        # reported as "unsaved" (#941).
+        self._saved_receipts: dict[str, dict[str, Any]] = {
+            r["name"]: r for r in self._boot_receipts
+        }
         self._restored = False
         self._lock = threading.Lock()
         # §05 observability — bounded per-adapter rollups fed by the
@@ -826,15 +834,13 @@ class AdapterRegistry:
         """Write the runtime-adapter receipts. MUST be called with
         ``self._lock`` held (every caller already is — this is the
         one-liner they share). Best-effort: the store logs and swallows
-        I/O failures, so a full disk can't take down a grant call."""
+        I/O failures, so a full disk can't take down a grant call. A
+        failed write is audited for every adapter whose receipt on disk
+        is now out of date (#941)."""
         if not self._state_store.enabled:
             return
         entries = [
-            {
-                "name": a.name,
-                "url": a.url,
-                "granted_permissions": sorted(a.granted_permissions),
-            }
+            self._receipt_for(a)
             for a in self._adapters.values()
             if a.source == "runtime"
         ]
@@ -864,7 +870,39 @@ class AdapterRegistry:
                     continue
                 entries.append(dict(receipt))
         entries.sort(key=lambda e: e["name"])
-        self._state_store.save(entries)
+        error = self._state_store.save(entries)
+        receipts = {e["name"]: e for e in entries}
+        if error is None:
+            self._saved_receipts = receipts
+            return
+        for name in sorted(receipts.keys() | self._saved_receipts.keys()):
+            if receipts.get(name) != self._saved_receipts.get(name):
+                self._audit.emit(
+                    AuditEventType.ADAPTER_RECEIPT_UNSAVED,
+                    adapter=name,
+                    path=str(self._state_store.path),
+                    error=error,
+                )
+
+    @staticmethod
+    def _receipt_for(adapter: RegisteredAdapter) -> dict[str, Any]:
+        """The receipt-file entry for a registered adapter."""
+        return {
+            "name": adapter.name,
+            "url": adapter.url,
+            "granted_permissions": sorted(adapter.granted_permissions),
+        }
+
+    def _receipt_status_locked(self, adapter: RegisteredAdapter) -> str | None:
+        """``"saved"`` when the receipt file holds this adapter as it is
+        registered now, ``"unsaved"`` when the last write failed and a
+        restart would lose it (#941). ``None`` when no receipt is kept:
+        a seed, or persistence disabled. MUST be called with
+        ``self._lock`` held."""
+        if adapter.source != "runtime" or not self._state_store.enabled:
+            return None
+        saved = self._saved_receipts.get(adapter.name)
+        return "saved" if saved == self._receipt_for(adapter) else "unsaved"
 
     def defer(
         self,
@@ -1081,6 +1119,7 @@ class AdapterRegistry:
                     ),
                     "consecutive_health_failures": a.consecutive_health_failures,
                     "approval_status": a.approval_status,
+                    "receipt": self._receipt_status_locked(a),
                 }
                 for a in self._adapters.values()
             ]

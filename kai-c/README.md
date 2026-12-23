@@ -24,7 +24,7 @@ As of v2.0 KAI-C is the registry and audit layer per §11 of the [AI Adapter Con
 |---|---|
 | `POST /api/v1/adapters/register` | Register an adapter URL → polls /capabilities → runs sovereignty check → stores |
 | `DELETE /api/v1/adapters/{name}` | Deregister |
-| `GET  /api/v1/adapters` | Lightweight adapter summaries for the UI |
+| `GET  /api/v1/adapters` | Lightweight adapter summaries for the UI. `receipt` is `"unsaved"` when a runtime registration could not be written to `KAI_C_STATE_DIR` and a restart would lose it |
 | `GET  /api/v1/ai/capabilities` | Aggregated capabilities (§11 — single call for the UI to render every adapter) |
 | `POST /api/v1/adapters/refresh` | Force-refresh /capabilities + /health |
 | `GET  /api/v1/audit` | Query the audit log (filters: adapter, event_type, camera_id, since, limit) |
@@ -41,7 +41,7 @@ As of v2.0 KAI-C is the registry and audit layer per §11 of the [AI Adapter Con
 | `endpoints.*` | Audit, no action |
 | `scheduling.*` | Apply silently |
 
-**Audit event vocabulary (subset for v1)**: `adapter.registered`, `adapter.deregistered`, `adapter.fingerprint_mismatch`, `adapter.capability_drift`, `adapter.unavailable`, `inference.completed`, `inference.failed`, `inference.refused_sovereignty`. JSONL format on disk at `$KAI_C_AUDIT_LOG` (defaults to `/var/log/opennvr/kai-c-audit.jsonl`).
+**Audit event vocabulary (subset for v1)**: `adapter.registered`, `adapter.deregistered`, `adapter.fingerprint_mismatch`, `adapter.capability_drift`, `adapter.unavailable`, `adapter.receipt_unsaved`, `inference.completed`, `inference.failed`, `inference.refused_sovereignty`. JSONL format on disk at `$KAI_C_AUDIT_LOG` (defaults to `/var/log/opennvr/kai-c-audit.jsonl`).
 
 **Deferred to a future release** (tracked against the [AI Adapter Contract](../docs/AI_ADAPTER_CONTRACT.md) §11): NATS / SIEM forwarding, hash-chained audit integrity, fair-queuing per-camera token bucket implementation, full WS streaming proxy.
 
