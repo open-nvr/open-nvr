@@ -40,7 +40,7 @@ type Form = {
   min_spawn_score: string
   stationary_interval: string
   detect_stream: '' | 'auto' | 'sub' | 'main'
-  profile: '' | 'accurate' | 'fast' | 'classic' | 'aerial' | 'aerial-yolox' | 'seabed' | 'pool' | 'pool-underwater'
+  profile: '' | 'accurate' | 'fast' | 'classic' | 'aerial' | 'aerial-yolox' | 'seabed' | 'pool' | 'pool-underwater' | 'pool-distress'
   /** '' = follow the site setting; 'false' = never keep this camera's boxes. */
   keep_boxes: '' | 'false'
   filters: FilterRow[]
@@ -348,6 +348,7 @@ export function CameraDetectionSettings() {
                 <option value="seabed">{t('detect.profileSeabed')}</option>
                 <option value="pool">{t('detect.profilePool')}</option>
                 <option value="pool-underwater">{t('detect.profilePoolUnderwater')}</option>
+                <option value="pool-distress">{t('detect.profilePoolDistress')}</option>
               </select>
               <span className="block text-xs text-[var(--text-dim)]">{t('detect.profileHint')}</span>
             </label>

@@ -105,6 +105,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the app only. An answer says `truncated` when the window held more than
   it returns (the operator's findings route says it too), and
   `newest=True` asks for the newest part first.
+- **A detection model that names a person at a pool swimming or in
+  distress: `pool-distress`.** A camera's Detection model field now also
+  offers Pool, swimming or distress (first model): a YOLOX-s (Apache-2.0)
+  fine-tuned on the underwater pool set and on pictures from many other
+  videos, for a pool camera over or under the water. It is not a drowning
+  detector: on videos it had not seen it names 59 of 167 people in
+  trouble `distress` through the pipeline's detector (AP50 0.47), and on
+  the underwater pool it is no better than `pool-underwater`. `auto`
+  never chooses it. The weights file is not a public download: it comes
+  with the Splashwise app.
 - **A detection model for a camera under the water of a pool:
   `pool-underwater`.** A camera's Detection model field now also offers
   Pool, underwater camera: a YOLOX-s (Apache-2.0) fine-tuned on one pool

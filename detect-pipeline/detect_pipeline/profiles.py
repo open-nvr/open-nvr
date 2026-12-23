@@ -31,6 +31,10 @@ the operator states an intent, ``DETECT_PROFILE``:
                a YOLOX-s trained on one pool filmed from under the water: a
                person named ``swimming``, ``struggling`` or ``drowning``;
                never chosen by ``auto``, for the same reason
+    pool-distress
+               a YOLOX-s trained on pools seen from many kinds of camera,
+               over and under the water: a person named ``swimming`` or
+               ``distress``; never chosen by ``auto``, for the same reason
     aerial-yolox
                the same job built on YOLOX: a YOLOX-s trained on the same
                footage, split and classes. Its weights are OpenNVR's own
@@ -94,7 +98,8 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool", "pool-underwater")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool", "pool-underwater",
+                 "pool-distress")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
@@ -345,6 +350,24 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             ),
         ),
         CatalogueEntry(
+            id="pool-distress-yolox-s",
+            summary="YOLOX-s trained on pools seen from many cameras, over and under the water (swimming, distress)",
+            # Fine-tuned from Megvii's COCO YOLOX-s weights on the Underwater
+            # Drowning Detection Dataset (Figshare 29497235, CC BY 4.0) and
+            # the "Drowning Detect" set (Roboflow, published as CC BY 4.0);
+            # the pipeline README credits both and says where the second
+            # set's pictures come from. A first model.
+            licence="Apache-2.0 (Megvii); data published as CC BY 4.0",
+            # 0.3: where its mean F1 levels off on the validation pictures
+            # (0.675; 0.677 at 0.4) and is best on the videos kept for testing.
+            family="yolox", file="pool-distress-yolox-s-640.onnx", input=640, conf=0.3,
+            # In the model's order: a name out of place calls a swimmer in distress.
+            labels=("swimming", "distress"),
+            checksums=(
+                ("pool-distress-yolox-s-640.onnx", "c1e99c535c8510c0f927d50c1f03c421948de8a75979981cf3a7591e6ab682b3"),
+            ),
+        ),
+        CatalogueEntry(
             id="seabed-yolox-s-qcs8275-w8a8",
             summary="YOLOX-s trained on underwater ROV footage, 8-bit, compiled for the QCS8275 NPU",
             # seabed-yolox-s made the way the 8-bit aerial build is: head
@@ -391,6 +414,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "seabed": ("seabed-yolox-s-qcs8275-w8a8", "seabed-yolox-s"),
         "pool": ("pool-yolox-s",),
         "pool-underwater": ("pool-underwater-yolox-s",),
+        "pool-distress": ("pool-distress-yolox-s",),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),
@@ -402,6 +426,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "seabed": ("seabed-yolox-s",),
         "pool": ("pool-yolox-s",),
         "pool-underwater": ("pool-underwater-yolox-s",),
+        "pool-distress": ("pool-distress-yolox-s",),
     },
 }
 
