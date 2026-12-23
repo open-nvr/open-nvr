@@ -20,7 +20,7 @@ then:
     # a person's reply. Under an AI outcome, or under no_answer, the file
     # is refused.
     "Send the drone":
-      - app: { id: drone-dispatch, action: dispatch, args: { camera: "{camera_id}" } }
+      - app: { id: drone-dispatch, action: dispatch, args: { camera: "{camera_id}", track_id: "{track_id}" } }
       - save_clip: { camera: "{camera}", before: 30s, after: 5m }
     "Not now": [ log: "Drone not sent: {reply}" ]
     no_answer:

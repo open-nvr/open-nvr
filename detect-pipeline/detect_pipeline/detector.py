@@ -90,17 +90,23 @@ def letterbox(img: np.ndarray, size: int, *, centre: bool) -> tuple[np.ndarray, 
 
 
 def unletterbox(raws: list[RawDetection], placed: tuple[float, float, float, float]) -> list[RawDetection]:
-    """Boxes found on a :func:`letterbox` image → fractions of the original."""
+    """Boxes found on a :func:`letterbox` image → fractions of the original.
+
+    A box the model put wholly in the padding has nothing of the picture
+    under it: clamped, it has no width or no height, and it is dropped.
+    """
     x0, y0, fw, fh = placed
 
     def f(v: float, o: float, s: float) -> float:
         return min(1.0, max(0.0, (v - o) / s))
 
-    return [
-        RawDetection(r.label, r.score,
-                     (f(r.box[0], x0, fw), f(r.box[1], y0, fh), f(r.box[2], x0, fw), f(r.box[3], y0, fh)))
-        for r in raws
-    ]
+    out: list[RawDetection] = []
+    for r in raws:
+        x1, y1 = f(r.box[0], x0, fw), f(r.box[1], y0, fh)
+        x2, y2 = f(r.box[2], x0, fw), f(r.box[3], y0, fh)
+        if x2 > x1 and y2 > y1:
+            out.append(RawDetection(r.label, r.score, (x1, y1, x2, y2)))
+    return out
 
 
 def detections_to_frame(raws: list[RawDetection], region: Box) -> list[Detection]:

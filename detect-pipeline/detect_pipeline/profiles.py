@@ -153,9 +153,6 @@ class CatalogueEntry:
     labels: tuple[str, ...] = ()
 
 
-#: The seabed model's class names, the SeaClear data set's own, in the
-#: model's order: litter is item_material, the rov_ classes are the
-#: vehicle's own parts. Both builds of the model share them.
 # The licence of the weights OpenNVR trained from Megvii's YOLOX weights (the
 # aerial YOLOX-s and the seabed model, in every build). Megvii's Apache-2.0
 # notice still travels with them (NOTICE); the stock YOLOX entries, which are
@@ -163,6 +160,9 @@ class CatalogueEntry:
 _OURS_ON_YOLOX = ("AGPL-3.0-or-later (OpenNVR), commercial licence on request; "
                   "built on YOLOX (Megvii, Apache-2.0)")
 
+#: The seabed model's class names, the SeaClear data set's own, in the
+#: model's order: litter is item_material, the rov_ classes are the
+#: vehicle's own parts. Both builds of the model share them.
 _SEABED_LABELS = (
     "can_metal", "tarp_plastic", "container_plastic",
     "bottle_plastic", "tube_cement", "plant",
