@@ -238,8 +238,9 @@ def merge_split_head(outputs) -> np.ndarray:
 def preprocess_yolox(crop: np.ndarray, input_size: int) -> np.ndarray:
     """BGR crop → ``(1, 3, S, S)`` float32 blob, still BGR, still 0..255.
 
-    The reference implementation letterboxes; the pipeline hands every
-    detector a square crop already, so a plain resize is the same thing.
+    The reference implementation letterboxes; the pipeline's regions are
+    square, so a plain resize is the same thing, and :meth:`detect` pads
+    anything that is not square before it gets here.
     """
     if crop.shape[0] != input_size or crop.shape[1] != input_size:
         crop = cv2.resize(crop, (input_size, input_size), interpolation=cv2.INTER_LINEAR)
@@ -320,6 +321,15 @@ class OnnxYoloxDetector:
         return grid
 
     def detect(self, crop: np.ndarray) -> list[RawDetection]:
+        # Square regions (the pipeline's) are resized; anything else is padded
+        # at the bottom and right, as YOLOX trains, not stretched.
+        if crop.shape[0] != crop.shape[1]:
+            from .detector import letterbox, unletterbox
+            square, placed = letterbox(crop, self.input_size, centre=False)
+            return unletterbox(self._detect_square(square), placed)
+        return self._detect_square(crop)
+
+    def _detect_square(self, crop: np.ndarray) -> list[RawDetection]:
         size = self.input_size
         blob = preprocess_yolox(crop, size)
         infer_all = getattr(self._backend, "infer_all", None)

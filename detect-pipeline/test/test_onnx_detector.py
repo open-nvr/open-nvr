@@ -812,3 +812,28 @@ def test_names_that_do_not_fit_the_model_are_said_once(caplog):
         det.detect(crop)
         det.detect(crop)
     assert caplog.text.count("predicts 3 classes and 80 class names") == 1
+
+
+# ─────────────── a frame that is not square: padded, not stretched ───────────────
+
+def test_a_wide_frame_is_padded_top_and_bottom_and_boxes_map_back():
+    # Ultralytics trains on letterboxed images, so a whole frame (evalcmp,
+    # bench) is padded the same way; a stretch would squash every object.
+    s = INPUT
+    net = _FakeNet(_output([(s / 2, s / 2, s / 4, s / 4, 0, 0.9)]))   # centre of the input
+    det = OnnxYoloDetector(input_size=s, net=net)
+    dets = det.detect(np.zeros((s // 2, s, 3), np.uint8))               # twice as wide as tall
+    blob = net.blob[0]
+    assert blob.shape == (3, s, s)
+    assert np.allclose(blob[:, 0, :], 114 / 255.0) and np.allclose(blob[:, -1, :], 114 / 255.0)
+    assert np.allclose(blob[:, s // 2, :], 0.0)                         # the picture, in the middle
+    x1, y1, x2, y2 = dets[0].box
+    assert (x1, x2) == pytest.approx((0.375, 0.625))                    # across: unchanged
+    assert (y1, y2) == pytest.approx((0.25, 0.75))                      # down: undone padding
+
+
+def test_a_square_crop_is_not_padded():
+    net = _FakeNet(_output([(320, 320, 60, 120, 0, 0.85)]))
+    det = OnnxYoloDetector(input_size=INPUT, net=net)
+    det.detect(np.full((INPUT * 2, INPUT * 2, 3), 7, np.uint8))
+    assert not np.isclose(net.blob, 114 / 255.0).any()                  # resized, nothing added
