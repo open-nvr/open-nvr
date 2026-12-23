@@ -67,10 +67,12 @@ def test_the_image_downloads_the_file_the_profile_names():
 
 def test_the_image_carries_the_credits_of_both_models():
     # UAV-OBB is CC BY 4.0 and YOLOX is Apache-2.0: both ask that the notice travels with the file.
+    # The YOLOX-s weights themselves are ours, and the notice says on what terms.
     notice = _DOCKERFILE[_DOCKERFILE.index("RUN printf"):_DOCKERFILE.index("> /NOTICE")]
     for file in FILES:
         assert file in notice
     assert "CC BY 4.0" in notice and "Megvii" in notice and "Apache-2.0" in notice
+    assert "AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR" in notice
 
 
 def test_the_init_writes_into_the_volume_the_detector_reads():
