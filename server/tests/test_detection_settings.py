@@ -177,3 +177,7 @@ def test_a_camera_that_looks_down_may_choose_the_aerial_model(env):  # noqa: F81
     r = _put(env, profile="seabed")
     assert r.status_code == 200 and r.json()["detection"] == {"profile": "seabed"}
     assert ds.for_pipeline({"profile": "seabed"}) == {"profile": "seabed"}
+    # ... and a camera over a swimming pool the pool model.
+    r = _put(env, profile="pool")
+    assert r.status_code == 200 and r.json()["detection"] == {"profile": "pool"}
+    assert ds.for_pipeline({"profile": "pool"}) == {"profile": "pool"}

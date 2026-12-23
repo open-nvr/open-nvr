@@ -492,7 +492,7 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert d["profiles"]["fast"] == [S]
     assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n",
                               "aerial": "aerial-26n", "aerial-yolox": "aerial-yolox-s",
-                              "seabed": "seabed-yolox-s"}
+                              "seabed": "seabed-yolox-s", "pool": "pool-yolox-s"}
     other = describe(env, soc="QCS6490")
     assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
     cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
@@ -500,7 +500,8 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert (cpu["profile"], cpu["implicit"], cpu["selected"]) == ("auto", True, "yolo26n")
     assert cpu["would_run"]["accurate"] == cpu["would_run"]["fast"] == "yolox-tiny"
     assert [e["id"] for e in cpu["entries"]] == ["yolox-tiny", "yolo26n", "aerial-26n",
-                                                 "aerial-yolox-s", "seabed-yolox-s"]
+                                                 "aerial-yolox-s", "seabed-yolox-s",
+                                                 "pool-yolox-s"]
 
 
 def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
@@ -674,6 +675,7 @@ def test_auto_never_runs_the_aerial_model():
         assert "aerial-26n" not in rows["auto"]
         assert "aerial-yolox-s" not in rows["auto"]
         assert "seabed-yolox-s" not in rows["auto"]
+        assert "pool-yolox-s" not in rows["auto"]
 
 
 def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
@@ -687,12 +689,12 @@ def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
 
 def test_only_models_of_their_own_carry_names():
     for e in CATALOGUE.values():
-        assert bool(e.labels) == e.id.startswith(("aerial-", "seabed-")), e.id
+        assert bool(e.labels) == e.id.startswith(("aerial-", "seabed-", "pool-")), e.id
         assert len(set(e.labels)) == len(e.labels)
 
 
 
-# --- aerial-yolox: the aerial job on Apache-2.0 code -----------------------
+# --- aerial-yolox: the aerial job built on YOLOX ----------------------------
 
 AERIAL8 = "aerial-yolox-s-qcs8275-w8a8"
 
@@ -775,7 +777,7 @@ def test_both_aerial_yolox_builds_report_the_aerial_yolox_profile():
 def test_the_two_aerial_models_agree_on_their_classes():
     # One set of camera assignments (boat, life_saving, ...) must fit both.
     assert CATALOGUE["aerial-yolox-s"].labels == CATALOGUE["aerial-26n"].labels
-    assert CATALOGUE["aerial-yolox-s"].licence.startswith("Apache-2.0")
+    assert CATALOGUE["aerial-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
 
 
 def test_a_camera_can_choose_the_aerial_yolox_model_when_it_is_installed():
@@ -809,7 +811,7 @@ def test_the_seabed_profile_sets_the_yolox_family_and_its_forty_names(hardware, 
     assert len(names) == 40
     assert (names[0], names[3], names[26], names[39]) == (
         "can_metal", "bottle_plastic", "rov_cable", "animal_starfish")
-    assert CATALOGUE["seabed-yolox-s"].licence.startswith("Apache-2.0")
+    assert CATALOGUE["seabed-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
 
 
 def test_on_the_qualcomm_chip_the_seabed_profile_runs_the_compiled_build_when_it_is_there():
@@ -858,3 +860,27 @@ def test_a_camera_can_choose_the_seabed_model_when_it_is_installed():
     entry, problem = camera_entry("seabed", {}, nothing, soc="")
     assert entry is None and "not installed" in problem
 
+
+# --- pool: the model for a camera over a swimming pool ---------------------
+
+@pytest.mark.parametrize("hardware", [{}, QC])
+def test_the_pool_profile_sets_the_yolox_family_and_its_four_names(hardware):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="pool"), everything)
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/pool-yolox-s-640.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "640"
+    assert out["DETECT_CONF"] == "0.4"
+    assert out["DETECT_MODEL_ID"] == "pool-yolox-s"
+    # The order is the model's: a name out of place calls a swimmer under
+    # the water one at the surface.
+    assert out["DETECT_ONNX_LABELS"] == "swimmer,swimmer_under,head,umpire"
+    assert CATALOGUE["pool-yolox-s"].licence.startswith("Apache-2.0")
+
+
+def test_a_camera_can_choose_the_pool_model_when_it_is_installed():
+    from detect_pipeline.profiles import camera_entry
+
+    entry, problem = camera_entry("pool", {}, everything, soc="")
+    assert problem is None and entry.id == "pool-yolox-s"
+    entry, problem = camera_entry("pool", {}, nothing, soc="")
+    assert entry is None and "not installed" in problem

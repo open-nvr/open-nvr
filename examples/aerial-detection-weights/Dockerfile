@@ -5,7 +5,7 @@
 # The detect pipeline's `aerial` profile (detect_pipeline/profiles.py,
 # entry aerial-26n) runs a YOLO26n fine-tuned on drone footage, and
 # `aerial-yolox` (entry aerial-yolox-s) a YOLOX-s fine-tuned on the same
-# footage, on Apache-2.0 code. Neither is part of the stock weights
+# footage, built on YOLOX. Neither is part of the stock weights
 # volume, so until this image a camera switched to an aerial model
 # stayed on its old model until someone downloaded the graph and copied
 # it into the volume by hand. On a filtered
@@ -94,10 +94,12 @@ RUN printf '%s\n' \
       'aerial-yolox-s-1280.onnx (aerial-detection v1.1.0)' \
       'YOLOX-s (Megvii, Apache-2.0, Copyright (c) 2021-2022 Megvii Inc.)' \
       'fine-tuned by OpenNVR on the same training data.' \
+      'These weights: AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR.' \
+      'A commercial licence is available: contact@opennvr.org' \
       > /NOTICE
 
 LABEL org.opencontainers.image.title="OpenNVR aerial detection weights"
-LABEL org.opencontainers.image.description="Pre-built aerial-26n-1280.onnx (YOLO26n) and aerial-yolox-s-1280.onnx (YOLOX-s, Apache-2.0), both fine-tuned on drone footage at imgsz 1280, for the detect pipeline's aerial and aerial-yolox profiles."
+LABEL org.opencontainers.image.description="Pre-built aerial-26n-1280.onnx (YOLO26n) and aerial-yolox-s-1280.onnx (YOLOX-s), both fine-tuned on drone footage at imgsz 1280, for the detect pipeline's aerial and aerial-yolox profiles."
 LABEL org.opencontainers.image.source="https://github.com/open-nvr/open-nvr"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
 LABEL org.opencontainers.image.vendor="OpenNVR"
