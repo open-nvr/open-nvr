@@ -478,6 +478,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Camera export lists site cameras; the import template no longer
+  imports its examples.** An export skipped every camera that comes from
+  the Sites app, so a system with only site cameras exported an empty
+  file. Site cameras are now exported with two new columns, `source` and
+  `site`, and with no address or credentials. Webcams are still left out.
+  On import, a site-camera row matches the existing camera and is never
+  created. The Excel template is a styled sheet with dropdowns that
+  starts with one yellow example row, skipped on import, so leaving it in
+  never adds a camera; more examples are on a separate sheet. The CSV
+  template is the header and that example row. Files without the new
+  columns import as before.
+
 - **A detector model no camera uses any more is now shown.** A model a
   camera chose stays loaded until the detector restarts, by design. Nothing
   said so: on a Ventuno Q three such models kept 270 MiB of NPU memory and

@@ -20,6 +20,13 @@ Matching an existing camera, so a file can be imported again:
   several there, the row has to give the RTSP URL to say which.
 
 A file never deletes a camera: one missing from the file is left alone.
+
+A camera an app feeds (the Sites app, for a camera on a remote site) is
+exported too, so the file lists every real camera, wherever it is. Its
+``source`` column names the app, ``site`` where the camera is, and it has
+no address or RTSP URL. Webcams are left out. An import cannot make or
+change a site camera (its app owns it): a row for one already here reads
+as unchanged, any other is an error saying where to add it.
 """
 
 from __future__ import annotations
@@ -40,8 +47,14 @@ from core.camera_source import is_publisher
 COLUMNS = [
     "name", "location", "ip_address", "port", "username", "password",
     "rtsp_url", "substream_url", "description", "vlan", "active",
-    "channels", "vendor",
+    "channels", "vendor", "source", "site",
 ]
+
+#: ``source`` for a camera this recorder dials (blank reads the same).
+SOURCE_IP = "ip camera"
+#: ``source`` for a webcam that publishes into the recorder.
+SOURCE_WEBCAM = "webcam"
+_IP_SOURCES = {"", SOURCE_IP, "ip", "rtsp", "ipcam", "ip cam"}
 
 #: What each column means, for the template's "How to fill" sheet and docs.
 COLUMN_HELP = {
@@ -58,6 +71,8 @@ COLUMN_HELP = {
     "active": "yes or no (paused). Blank: yes for a new camera, unchanged for an existing one.",
     "channels": "NVR/DVR only: the channels to add, e.g. 1-16 or 1,3,5-8.",
     "vendor": "NVR/DVR only, with channels: hikvision, uniview, dahua or cpplus. Not needed when rtsp_url holds {ch}.",
+    "source": "Leave blank (or 'ip camera') when adding cameras. An export also lists cameras that come from a remote site, with the app that brings them in (e.g. sites). Those rows are for reference; import cannot add or change them.",
+    "site": "Export only: where a camera from an app is, e.g. the remote site and its address on that site's network.",
 }
 
 #: The most rows a file may have, and cameras an import may make (an NVR row
@@ -95,6 +110,7 @@ _HEADER_ALIASES = {
     "active": "active", "enabled": "active",
     "channels": "channels", "channel": "channels",
     "vendor": "vendor", "brand": "vendor", "make": "vendor",
+    "source": "source", "camera source": "source",
 }
 
 _YES = {"yes", "y", "true", "1", "on", "active"}
@@ -131,10 +147,17 @@ def read_table(data: bytes, filename: str) -> list[tuple[int, dict[str, str]]]:
     if header_at is None:
         raise ImportFileError("The file is empty.")
     columns = [_HEADER_ALIASES.get(_norm_header(c)) for c in grid[header_at]]
+    # "site" is the export's site column when the file also has a location
+    # column (an exported file); on its own, people mean the location.
+    site_cols = {i for i, c in enumerate(grid[header_at]) if _norm_header(c) == "site"}
+    has_location = any(c == "location" for i, c in enumerate(columns) if i not in site_cols)
+    for i in site_cols:
+        columns[i] = "site" if has_location else "location"
     if "name" not in columns:
         raise ImportFileError("No 'name' column. Start from the template, or name the first row's columns as it does.")
 
     rows: list[tuple[int, dict[str, str]]] = []
+    saw_sample = False
     for offset, cells in enumerate(grid[header_at + 1:], start=header_at + 2):
         if not any(c.strip() for c in cells):
             continue
@@ -142,10 +165,16 @@ def read_table(data: bytes, filename: str) -> list[tuple[int, dict[str, str]]]:
         for col, cell in zip(columns, cells):
             if col and col not in row:
                 row[col] = _unquote(cell.strip())
+        if row.get("name", "").strip().lower() == TEMPLATE_SAMPLE_NAME.lower():
+            # The template's marked example row: left in, it is never imported.
+            saw_sample = True
+            continue
         rows.append((offset, row))
         if len(rows) > MAX_ROWS:
             raise ImportFileError(f"More than {MAX_ROWS} rows. Split the file.")
     if not rows:
+        if saw_sample:
+            raise ImportFileError("The file has only the example row. Add your cameras below it.")
         raise ImportFileError("The file has a header but no cameras.")
     return rows
 
@@ -223,6 +252,10 @@ class PlannedCamera:
     camera_id: int | None = None
     #: The fields an update would change.
     changes: list[str] = field(default_factory=list)
+    #: Not an IP camera: the app that feeds it (e.g. "sites") or "webcam",
+    #: as the row's source column says. Import never makes or changes one.
+    source: str | None = None
+    site: str | None = None
 
     @property
     def key(self) -> str | None:
@@ -264,6 +297,9 @@ def plan_rows(rows: list[tuple[int, dict[str, str]]]) -> list[PlannedCamera]:
 
 
 def _plan_row(row_no: int, raw: dict[str, str]) -> list[PlannedCamera]:
+    source = raw.get("source", "").strip().lower()
+    if source not in _IP_SOURCES:
+        return [_plan_fed_row(row_no, raw, source)]
     errors: list[str] = []
     name = raw.get("name", "").strip()
     if not name:
@@ -361,6 +397,29 @@ def _plan_row(row_no: int, raw: dict[str, str]) -> list[PlannedCamera]:
     return out
 
 
+def _plan_fed_row(row_no: int, raw: dict[str, str], source: str) -> PlannedCamera:
+    """A row for a camera an app or a webcam feeds: nothing to dial, so no
+    address is asked for. match_existing finds it or says where to add it."""
+    name = raw.get("name", "").strip()
+    site = raw.get("site", "").strip() or None
+    fields: dict[str, Any] = {"name": name, "ip_address": ""}
+    location = raw.get("location", "").strip()
+    if location:
+        fields["location"] = location
+    p = PlannedCamera(row=row_no, channel=None, fields=fields, source=source, site=site)
+    if not name:
+        p.errors.append("name is missing")
+        p.status = "error"
+    return p
+
+
+def _source_of(cam: Any) -> str:
+    """The export's source cell: blank-equivalent for an IP camera."""
+    if not is_publisher(cam):
+        return SOURCE_IP
+    return (getattr(cam, "managed_by", None) or SOURCE_WEBCAM).lower()
+
+
 def _valid_host(text: str) -> bool:
     try:
         ipaddress.ip_address(text)
@@ -418,10 +477,14 @@ def match_existing(planned: list[PlannedCamera], cameras: list[Any], manageable:
     """
     by_url: dict[str, list[Any]] = {}
     by_ip: dict[str, list[Any]] = {}
+    fed: dict[tuple[str, str], list[Any]] = {}
     for cam in cameras:
         # A webcam is not in any file (export leaves it out) and must never
         # be matched by its placeholder address and turned into an IP camera.
+        # A site camera is matched only by its own rows (source and name).
         if is_publisher(cam):
+            if getattr(cam, "managed_by", None):
+                fed.setdefault((_source_of(cam), (cam.name or "").strip().lower()), []).append(cam)
             continue
         if cam.rtsp_url:
             by_url.setdefault(stream_key(cam.rtsp_url), []).append(cam)
@@ -430,6 +493,9 @@ def match_existing(planned: list[PlannedCamera], cameras: list[Any], manageable:
     seen: dict[str, int] = {}
     for p in planned:
         if p.status == "error":
+            continue
+        if p.source:
+            _match_fed(p, fed)
             continue
         key = p.key or f"ip:{p.fields['ip_address'].lower()}:{p.fields['name'].lower()}"
         if key in seen:
@@ -457,6 +523,22 @@ def match_existing(planned: list[PlannedCamera], cameras: list[Any], manageable:
             continue
         p.changes = _changes(p.fields, cam)
         p.status = "update" if p.changes else "unchanged"
+
+
+def _match_fed(p: PlannedCamera, fed: dict[tuple[str, str], list[Any]]) -> None:
+    """A webcam or app camera row: listed for reference. One already here
+    is unchanged (import never edits it); any other cannot be made here."""
+    matches = fed.get((p.source or "", p.fields["name"].lower()), [])
+    if matches:
+        p.camera_id = matches[0].id
+        p.status = "unchanged"
+        return
+    p.status = "error"
+    if p.source == SOURCE_WEBCAM:
+        p.errors.append("a webcam cannot be added from a file; add it from Add Camera on the computer it is plugged into")
+    else:
+        where = f" ({p.site})" if p.site else ""
+        p.errors.append(f"this camera comes from the {p.source} app{where}; add it there, not by import")
 
 
 def _changes(fields: dict[str, Any], cam: Any) -> list[str]:
@@ -501,6 +583,8 @@ def preview_row(p: PlannedCamera) -> dict[str, Any]:
         "rtsp_url": strip_userinfo(f.get("rtsp_url")),
         "has_password": bool(f.get("password")),
         "camera_id": p.camera_id,
+        "source": p.source,
+        "site": p.site,
         "changes": [c for c in p.changes],
         "errors": p.errors,
     }
@@ -511,12 +595,24 @@ def preview_row(p: PlannedCamera) -> dict[str, Any]:
 
 def export_rows(cameras: list[Any], include_passwords: bool) -> list[list[Any]]:
     """One row per camera in COLUMNS order. Without passwords, logins are
-    taken out of the RTSP URLs too: the stored URL carries them. Webcams
-    are left out: they have no address or URL, so a row for one could not
-    be imported back."""
+    taken out of the RTSP URLs too: the stored URL carries them.
+
+    A camera an app feeds (a remote site's camera through the Sites app) is
+    listed too, so the file holds every real camera: ``source`` names the
+    app, ``site`` where it is, and its address, port, login and URLs stay
+    blank (it has none of its own here; the app has them). Webcams are left
+    out: a laptop or USB webcam is not a site camera to keep a list of."""
     out = []
     for c in cameras:
+        active = "yes" if c.is_active is not False else "no"
         if is_publisher(c):
+            if not getattr(c, "managed_by", None):
+                continue  # a webcam
+            out.append([
+                c.name, c.location or "", "", "", "", "", "", "",
+                c.description or "", c.vlan or "", active, "", "",
+                _source_of(c), getattr(c, "external_label", None) or "",
+            ])
             continue
         rtsp = c.rtsp_url if include_passwords else strip_userinfo(c.rtsp_url)
         sub = c.substream_url if include_passwords else strip_userinfo(c.substream_url)
@@ -524,16 +620,23 @@ def export_rows(cameras: list[Any], include_passwords: bool) -> list[list[Any]]:
             c.name, c.location or "", c.ip_address or "", c.port or "",
             c.username or "", (c.password or "") if include_passwords else "",
             rtsp or "", sub or "", c.description or "", c.vlan or "",
-            "yes" if c.is_active else "no", "", "",
+            active, "", "", SOURCE_IP, "",
         ])
     return out
 
 
 TEMPLATE_EXAMPLES = [
-    ["Gate camera", "North Zone", "192.168.1.64", "554", "admin", "", "", "", "Main gate, facing the road", "", "yes", "", ""],
-    ["Front desk", "North Zone", "", "", "admin", "", "rtsp://192.168.1.65:554/Streaming/Channels/101", "", "", "", "yes", "", ""],
-    ["NVR South 1", "South Zone", "10.1.2.20", "554", "admin", "", "", "", "16-channel recorder: one camera per channel", "", "yes", "1-16", "hikvision"],
+    ["Gate camera", "North Zone", "192.168.1.64", "554", "admin", "", "", "", "Main gate, facing the road", "", "yes", "", "", "", ""],
+    ["Front desk", "North Zone", "", "", "admin", "", "rtsp://192.168.1.65:554/Streaming/Channels/101", "", "", "", "yes", "", "", "", ""],
+    ["NVR South 1", "South Zone", "10.1.2.20", "554", "admin", "", "", "", "16-channel recorder: one camera per channel", "", "yes", "1-16", "hikvision", "", ""],
 ]
+
+
+#: The one example row the template's Cameras sheet (and CSV) starts with.
+#: Its name marks it: a row with this name is skipped on import, so leaving
+#: it in never makes a camera; overwrite it and it is an ordinary row.
+TEMPLATE_SAMPLE_NAME = "EXAMPLE – Gate camera (skipped on import)"
+TEMPLATE_SAMPLE = [TEMPLATE_SAMPLE_NAME, *TEMPLATE_EXAMPLES[0][1:]]
 
 
 def to_csv(rows: list[list[Any]]) -> bytes:
@@ -546,43 +649,116 @@ def to_csv(rows: list[list[Any]]) -> bytes:
     return ("﻿" + buf.getvalue()).encode("utf-8")
 
 
+#: Header text in the Excel file: readable, and every one reads back as its
+#: column (``_HEADER_ALIASES``), so an exported sheet imports as it is. CSV
+#: keeps the plain column names.
+COLUMN_LABELS = {
+    "name": "Name", "location": "Location", "ip_address": "IP address", "port": "Port",
+    "username": "Username", "password": "Password", "rtsp_url": "RTSP URL",
+    "substream_url": "Substream URL", "description": "Description", "vlan": "VLAN",
+    "active": "Active", "channels": "Channels", "vendor": "Vendor", "source": "Source", "site": "Site",
+}
+
+#: Column widths in the Excel file, wide enough for the header and a typical value.
+_WIDTHS = {"name": 30, "location": 18, "ip_address": 16, "port": 9, "username": 14, "password": 14,
+           "rtsp_url": 50, "substream_url": 50, "description": 36, "vlan": 9, "active": 10,
+           "channels": 12, "vendor": 14, "source": 13, "site": 34}
+
+#: Empty, bordered rows the template's Cameras sheet offers to fill.
+_TEMPLATE_BLANK_ROWS = 200
+
+
 def to_xlsx(rows: list[list[Any]], *, with_help: bool = False) -> bytes:
+    """``rows`` as a formatted workbook: a styled header and a grid. With
+    ``with_help`` (the import template) ``rows`` are examples: they go on an
+    Examples sheet; the Cameras sheet holds one highlighted example row
+    (``TEMPLATE_SAMPLE``, skipped on import) and empty rows to fill (with
+    dropdowns for active and vendor); a How to fill sheet explains each
+    column."""
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
-    from openpyxl.styles import Font
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    edge = Side(style="thin", color="C7CDD6")
+    grid = Border(left=edge, right=edge, top=edge, bottom=edge)
+    head_font = Font(bold=True, color="FFFFFF", size=11)
+    head_fill = PatternFill("solid", fgColor="1F4E79")
+    head_align = Alignment(horizontal="left", vertical="center", indent=1)
+    body_align = Alignment(horizontal="left", vertical="center", indent=1)
+    wrap_align = Alignment(horizontal="left", vertical="top", wrap_text=True, indent=1)
+    example_font = Font(italic=True, color="6B7280")
+    sample_font = Font(italic=True, color="7A4F01")
+    sample_fill = PatternFill("solid", fgColor="FFF2CC")
+
+    def head(sheet, value):
+        cell = WriteOnlyCell(sheet, value=value)
+        cell.font, cell.fill, cell.border, cell.alignment = head_font, head_fill, grid, head_align
+        return cell
+
+    def body(sheet, value, *, wrap=False, font=None):
+        cell = WriteOnlyCell(sheet, value=value if value != "" else None)
+        if isinstance(value, str) and value:
+            # Text, always: a name starting with "=" must not become a formula.
+            cell.data_type = "s"
+        cell.border = grid
+        cell.alignment = wrap_align if wrap else body_align
+        if font is not None:
+            cell.font = font
+        return cell
+
+    def sample(sheet):
+        cells = [body(sheet, v, font=sample_font) for v in TEMPLATE_SAMPLE]
+        for cell in cells:
+            cell.fill = sample_fill
+        cells[0].comment = Comment("Example row: it shows how a camera is filled in and is "
+                                   "skipped on import. Add your cameras in the rows below.", "OpenNVR")
+        return cells
+
+    def table(sheet, data, *, font=None, blank_rows=0, with_sample=False):
+        sheet.freeze_panes = "A3" if with_sample else "A2"
+        sheet.row_dimensions[1].height = 26
+        for i, col in enumerate(COLUMNS, start=1):
+            sheet.column_dimensions[_col_letter(i)].width = _WIDTHS.get(col, 14)
+        sheet.append([head(sheet, COLUMN_LABELS[col]) for col in COLUMNS])
+        if with_sample:
+            sheet.append(sample(sheet))
+        for r in data:
+            sheet.append([body(sheet, v, font=font) for v in r])
+        for _ in range(blank_rows):
+            sheet.append([body(sheet, None) for _ in COLUMNS])
 
     wb = Workbook(write_only=True)
     ws = wb.create_sheet("Cameras")
-    ws.freeze_panes = "A2"
-    widths = {"name": 28, "location": 18, "ip_address": 16, "port": 7, "username": 12, "password": 14,
-              "rtsp_url": 48, "substream_url": 48, "description": 32, "vlan": 8, "active": 8,
-              "channels": 10, "vendor": 12}
-    for i, col in enumerate(COLUMNS, start=1):
-        ws.column_dimensions[_col_letter(i)].width = widths.get(col, 14)
-    header = []
-    for col in COLUMNS:
-        cell = WriteOnlyCell(ws, value=col)
-        cell.font = Font(bold=True)
-        header.append(cell)
-    ws.append(header)
-    for r in rows:
-        line = []
-        for v in r:
-            cell = WriteOnlyCell(ws, value=v if v != "" else None)
-            if isinstance(v, str) and v:
-                # Text, always: a name starting with "=" must not become a formula.
-                cell.data_type = "s"
-            line.append(cell)
-        ws.append(line)
-    if with_help:
+    if not with_help:
+        table(ws, rows)
+    else:
+        last = _TEMPLATE_BLANK_ROWS + 2
+        for col, options in (("active", "yes,no"), ("vendor", ",".join(sorted(_VENDOR_PATHS)))):
+            letter = _col_letter(COLUMNS.index(col) + 1)
+            dv = DataValidation(type="list", formula1=f'"{options}"', allow_blank=True)
+            dv.add(f"{letter}3:{letter}{last}")
+            ws.data_validations.append(dv)
+        table(ws, [], blank_rows=_TEMPLATE_BLANK_ROWS, with_sample=True)
+
+        ex = wb.create_sheet("Examples")
+        table(ex, rows, font=example_font)
+        ex.append([])
+        ex.append([body(ex, "Examples only: this sheet is never imported. Fill the Cameras sheet.", font=Font(bold=True))])
+
         hs = wb.create_sheet("How to fill")
-        hs.column_dimensions["A"].width = 16
+        hs.column_dimensions["A"].width = 18
         hs.column_dimensions["B"].width = 110
-        hs.append([WriteOnlyCell(hs, value="Column"), WriteOnlyCell(hs, value="What to put in it")])
+        hs.row_dimensions[1].height = 26
+        hs.append([head(hs, "Column"), head(hs, "What to put in it")])
         for col in COLUMNS:
-            hs.append([col, COLUMN_HELP[col]])
+            hs.append([body(hs, COLUMN_LABELS[col], font=Font(bold=True)), body(hs, COLUMN_HELP[col], wrap=True)])
         hs.append([])
-        hs.append(["", "One row per camera, or one row per NVR/DVR with channels and vendor. Importing the same file again changes nothing; a camera left out of the file is not deleted."])
+        hs.append(["", body(hs, "Fill the Cameras sheet: one row per camera, or one row per NVR/DVR with Channels and Vendor. "
+                                "The yellow example row under the header is skipped on import; the Examples sheet "
+                                "shows more filled rows. Importing the same file again changes nothing; "
+                                "a camera left out of the file is not deleted.", wrap=True)])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
