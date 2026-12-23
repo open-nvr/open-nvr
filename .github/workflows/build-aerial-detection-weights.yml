@@ -5,7 +5,7 @@
 # ghcr.io/open-nvr/aerial-detection-weights image.
 #
 # Why this exists: a camera switched to the detect pipeline's Aerial
-# model needs aerial-26n-1280.onnx (or, for the Apache-2.0 one,
+# model needs aerial-26n-1280.onnx (or, for the YOLOX one,
 # aerial-yolox-s-1280.onnx) in the weights volume, and the stock
 # weights image carries neither. The aerial-weights-init service in
 # docker-compose.yml copies it from this image. Same reasons as the

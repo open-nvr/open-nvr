@@ -70,7 +70,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it returns (the operator's findings route says it too), and
   `newest=True` asks for the newest part first.
 - **A detection model for underwater vehicles: `seabed`.** A camera's
-  Detection model field now also offers Seabed: a YOLOX-s (Apache-2.0)
+  Detection model field now also offers Seabed: a YOLOX-s
   fine-tuned on ROV footage from the SeaClear data set, which names litter
   by item and material, animals, plants and the vehicle's own parts (40
   classes). It is a first model: mAP50 0.41 on water it has not seen, and
@@ -78,10 +78,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`DETECT_PROFILE=seabed` runs it for the whole box). The weights file is
   not in a weights image yet: copy it into the weights volume.
 
-- **The aerial model on Apache-2.0 code.** A camera's Detection model
-  field now also offers Aerial, Apache-2.0: a YOLOX-s fine-tuned on the
-  same drone footage, split and classes as the YOLO26n aerial model, for a
-  deployment that cannot take AGPL code (`DETECT_PROFILE=aerial-yolox`).
+- **The aerial model built on YOLOX.** A camera's Detection model
+  field now also offers Aerial (YOLOX-s): a YOLOX-s fine-tuned on the
+  same drone footage, split and classes as the YOLO26n aerial model, with
+  no part from Ultralytics (`DETECT_PROFILE=aerial-yolox`).
   Scored next to it by one script on the same images it finds as much or
   more: validation mAP50 0.836 against 0.816, life-saving gear 0.57
   against 0.47. The YOLOX detector now takes a model's own class names
@@ -238,6 +238,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   picture for one box as plain data, for a settings page to come.
 
 ### Changed
+
+- **The aerial YOLOX-s and the seabed model are AGPL-3.0-or-later.** The
+  weights OpenNVR trained from Megvii's YOLOX-s (`aerial-yolox`, `seabed`,
+  float and compiled) were described as Apache-2.0. They are now licensed
+  like the rest of OpenNVR, AGPL-3.0-or-later, with a commercial licence
+  available from contact@opennvr.org for a product that cannot ship AGPL.
+  The stock YOLOX models stay Apache-2.0, and Megvii's notice still travels
+  with ours. The camera's Detection model field calls the first one
+  "Aerial (YOLOX-s)". The files and their checksums are unchanged.
 
 - **A role is Administrator or Custom.** Everything (`full_access`) is no
   longer a checkbox among the permissions: the Permissions page asks first
