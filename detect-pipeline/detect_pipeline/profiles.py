@@ -24,9 +24,14 @@ the operator states an intent, ``DETECT_PROFILE``:
     seabed     a YOLOX-s trained on underwater footage from small ROVs: litter
                by item and material, animals, plants and the vehicle's own
                parts; never chosen by ``auto``, for the same reason
+    pool       a YOLOX-s trained on swimming pools seen from above: people
+               in the water, at the surface or under it, and their heads;
+               never chosen by ``auto``, for the same reason
     aerial-yolox
-               the same job on Apache-2.0 code: a YOLOX-s trained on the same
-               footage, split and classes, for a deployment without AGPL code
+               the same job built on YOLOX: a YOLOX-s trained on the same
+               footage, split and classes. Its weights are OpenNVR's own
+               (AGPL-3.0-or-later, or a commercial licence from us), with
+               no part from Ultralytics
 
     manual     the hand-set ``DETECT_*`` values, exactly as written
 
@@ -85,7 +90,7 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
@@ -147,6 +152,13 @@ class CatalogueEntry:
 #: The seabed model's class names, the SeaClear data set's own, in the
 #: model's order: litter is item_material, the rov_ classes are the
 #: vehicle's own parts. Both builds of the model share them.
+# The licence of the weights OpenNVR trained from Megvii's YOLOX weights (the
+# aerial YOLOX-s and the seabed model, in every build). Megvii's Apache-2.0
+# notice still travels with them (NOTICE); the stock YOLOX entries, which are
+# Megvii's weights unchanged or only quantised, stay Apache-2.0.
+_OURS_ON_YOLOX = ("AGPL-3.0-or-later (OpenNVR), commercial licence on request; "
+                  "built on YOLOX (Megvii, Apache-2.0)")
+
 _SEABED_LABELS = (
     "can_metal", "tarp_plastic", "container_plastic",
     "bottle_plastic", "tube_cement", "plant",
@@ -238,16 +250,16 @@ CATALOGUE: dict[str, CatalogueEntry] = {
         ),
         CatalogueEntry(
             id="aerial-yolox-s",
-            summary="YOLOX-s trained on drone footage (aerial, Apache-2.0)",
+            summary="YOLOX-s trained on drone footage (aerial)",
             # The same data, split and classes as aerial-26n, fine-tuned from
-            # Megvii's COCO YOLOX-s weights: the aerial model without the
-            # AGPL. Scored next to aerial-26n by one script on the same
-            # images, it finds as much or more (detect-pipeline/README.md).
+            # Megvii's COCO YOLOX-s weights: the aerial model with no part
+            # from Ultralytics, so its licence is ours to give. Scored next
+            # to aerial-26n by one script on the same images, it finds as much or more (detect-pipeline/README.md).
             # With no backend set it takes the overlay's NPU provider on
             # Qualcomm, as aerial-26n does, and runs there as a float model:
             # 46 ms a whole 1080p frame on a Ventuno Q. The precompiled 8-bit
             # build below is first choice on that chip where it is installed.
-            licence="Apache-2.0 (Megvii); data CC0 + CC BY 4.0",
+            licence=_OURS_ON_YOLOX + "; data CC0 + CC BY 4.0",
             # 0.45: its best mean F1 on the validation split. Higher than
             # aerial-26n's 0.35 because YOLOX scores objectness x class.
             family="yolox", file="aerial-yolox-s-1280.onnx", input=1280, conf=0.45,
@@ -267,7 +279,7 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # the recipe and the numbers: on a Ventuno Q 18.5 ms a whole
             # 1080p frame against 46 ms for the float model, validation
             # mAP50 0.825 against 0.836.
-            licence="Apache-2.0 (Megvii); data CC0 + CC BY 4.0",
+            licence=_OURS_ON_YOLOX + "; data CC0 + CC BY 4.0",
             family="yolox", file="aerial-yolox-s-qcs8275/w8a8/model.onnx", input=1280, conf=0.45,
             backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
             labels=("person", "car", "truck", "bus", "motorcycle", "vehicle",
@@ -286,7 +298,7 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # On Qualcomm it runs on the NPU as a float model; the
             # precompiled 8-bit build below is first choice on that chip
             # where it is installed.
-            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            licence=_OURS_ON_YOLOX + "; data CC BY 4.0",
             # 0.4: its best mean F1 on the validation and on the test split.
             family="yolox", file="seabed-yolox-s-1280.onnx", input=1280, conf=0.4,
             labels=_SEABED_LABELS,
@@ -295,15 +307,31 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             ),
         ),
         CatalogueEntry(
+            id="pool-yolox-s",
+            summary="YOLOX-s trained on swimming pools seen from above (people in the water)",
+            # Fine-tuned from Megvii's COCO YOLOX-s weights on the RF100
+            # "aerial pool" set (CC BY 4.0); the pipeline README credits it.
+            # A first model: 946 images of underwater hockey and lane racing.
+            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            # 0.4: where people found and false boxes balance on the held-out
+            # videos (87 % found, 90 % of boxes right on the view from above).
+            family="yolox", file="pool-yolox-s-640.onnx", input=640, conf=0.4,
+            # In the model's order. ``umpire`` is the data set's referee in
+            # the water (underwater hockey): a person in the water all the same.
+            labels=("swimmer", "swimmer_under", "head", "umpire"),
+            checksums=(
+                ("pool-yolox-s-640.onnx", "a481f4ea56201ab79cd0fa8b800772b665d9111f3da0a24d8fa5e69f54024940"),
             id="seabed-yolox-s-qcs8275-w8a8",
             summary="YOLOX-s trained on underwater ROV footage, 8-bit, compiled for the QCS8275 NPU",
             # seabed-yolox-s made the way the 8-bit aerial build is: head
             # split into boxes and scores, quantised on Qualcomm AI Hub
             # against 100 of its own training images (range scheme min_max)
             # and compiled for the chip. models/README.md has the recipe and
-            # the numbers: on a Ventuno Q the model call takes 11.9 ms, and
-            # validation mAP50 is 0.476 against 0.490 for the float model.
-            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            # the numbers: in the running detector on a Ventuno Q a whole
+            # 1080p frame takes 30.5 ms against 61 ms for the float model,
+            # and validation mAP50 is 0.476 against 0.490. The 0.4 floor was
+            # checked for this build too: its mean F1 is flat from 0.3 to 0.45.
+            licence=_OURS_ON_YOLOX + "; data CC BY 4.0",
             family="yolox", file="seabed-yolox-s-qcs8275/w8a8/model.onnx", input=1280, conf=0.4,
             backend="ort", providers="QNNExecutionProvider:htp", soc="QCS8275",
             labels=_SEABED_LABELS,
@@ -336,6 +364,8 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "classic": ("yolo26n",),
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s-qcs8275-w8a8", "aerial-yolox-s"),
+        "seabed": ("seabed-yolox-s",),
+        "pool": ("pool-yolox-s",),
         "seabed": ("seabed-yolox-s-qcs8275-w8a8", "seabed-yolox-s"),
     },
     "cpu": {
@@ -346,6 +376,7 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s",),
         "seabed": ("seabed-yolox-s",),
+        "pool": ("pool-yolox-s",),
     },
 }
 

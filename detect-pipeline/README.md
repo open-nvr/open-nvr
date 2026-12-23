@@ -461,7 +461,10 @@ provider together, so they cannot disagree:
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
-| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
+| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
+| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
+| `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
+| `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -502,7 +505,8 @@ overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
 Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
-Aerial Apache-2.0 or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
+Aerial Apache-2.0, Seabed or Pool, or empty for the model the system runs. `auto` is not offered per camera,
+Aerial (YOLOX-s) or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
 asks for the same one (`camera_models.py`); the camera's worker restarts
@@ -574,9 +578,12 @@ names it was given. The tracked classes are still `DETECT_LABELS` (default
 assignment: add `boat`, `jetski`, `life_saving`, `buoy` there for a camera
 over water.
 
-**On Apache-2.0 code: `aerial-yolox`.** The same job, data, split and
+**Built on YOLOX: `aerial-yolox`.** The same job, data, split and
 classes, fine-tuned from Megvii's COCO YOLOX-s weights instead of
-Ultralytics' YOLO26n, for a deployment that cannot take AGPL code. Both
+Ultralytics' YOLO26n. No part of it comes from Ultralytics, so its licence
+is OpenNVR's to give: AGPL-3.0-or-later, or a commercial licence from us
+for a product that cannot ship AGPL (see "Licence of our own models"
+below). Both
 models were scored by one script (pycocotools, up to 300 boxes an image) on
 the same images; the table's YOLO26n numbers are from that script, so they
 differ a little from Ultralytics' own above:
@@ -664,6 +671,22 @@ anyone will rely on:
   has been timed on one camera only (below).
 - Data: SeaClear Marine Debris Dataset, CC BY 4.0 (TU Delft and the
   SeaClear project, doi:10.4121/4f1dff25-e157-4399-a5d4-478055461689).
+- Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
+  OpenNVR (see "Licence of our own models" below).
+
+**Licence of our own models.** Three detectors here were trained by
+OpenNVR, and their weights carry these terms:
+
+| Model | Built on | Licence of the weights |
+| --- | --- | --- |
+| `aerial` (YOLO26n) | Ultralytics YOLO26n, AGPL-3.0 | AGPL-3.0. A commercial licence for it is Ultralytics' to give, not ours |
+| `aerial-yolox` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+| `seabed` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+
+For a commercial licence write to contact@opennvr.org. The stock YOLOX
+models (`accurate`, `fast`, and YOLOX-tiny on a CPU) are Megvii's weights,
+unchanged or only quantised, and stay Apache-2.0. Megvii's notice and the
+data credits travel with every file (`NOTICE`).
 
 The tracked classes are still `DETECT_LABELS` or the camera's own
 assignment, and none of the seabed names are in the default: add the ones
@@ -674,21 +697,102 @@ SHA-256 is in `profiles.py`). It is not in a weights image yet: copy it
 into the weights volume the way the offline step below shows, and restart
 the detector.
 
+**The pool model.** The stock models find few people in a pool seen from
+above: a body lying in the water, half of it under the surface, is not the
+standing person they learned. `pool` runs a YOLOX-s fine-tuned on pools
+filmed from above, for a camera over a swimming pool. Its classes are
+`swimmer` (a body at the surface), `swimmer_under` (a body under the
+surface), `head` (a cap or head above the water) and `umpire` (the data
+set's referee in the water, a person in the water like any other). Like
+the aerial and seabed models it is never chosen by `auto` and is usually a
+camera's own choice.
+
+It is a first model, good for trying the whole path, not for watching
+swimmers:
+
+| | |
+| --- | --- |
+| File | `pool-yolox-s-640.onnx` in the weights volume (`DETECT_WEIGHTS_DIR`), checked against its SHA-256 |
+| Input | 640 pixels |
+| Floor | 0.4 |
+| Classes | 4: `swimmer`, `swimmer_under`, `head`, `umpire` |
+| People in the water found, view straight down | 1,100 of 1,271 (87 %), 90 % of its boxes right; under the surface 164 of 216 |
+| People in the water found, angled view | 419 of 510 (82 %), 86 % of its boxes right; under the surface 57 of 92 |
+| The stock YOLOX-s on the same images, at 0.25 | 166 of 1,271 and 6 of 510 |
+| Training | from Megvii's COCO YOLOX-s weights, 100 epochs (the last 15 without mosaic), 640 px, YOLOX at 6ddff48 |
+
+- Found means a box of any of the three body classes over a labelled
+  person at IoU 0.5, on videos and venues kept out of training (8 drone
+  videos, 4 venues), through this pipeline's detector class on whole
+  images. Heads are not counted.
+- Surface or under is the weak part. Of the people labelled under the
+  surface, the model says `swimmer_under` for 128 of 216 from straight
+  above and 30 of 92 from an angle; the rest are missed or called
+  `swimmer`. Of the people at the surface it calls 45 of 836 and 8 of 362
+  `swimmer_under`. A timer built on this class needs footage of the pool
+  it watches.
+- The data is 946 images: a drone straight above games of underwater
+  hockey, and lane races filmed from the stands. No leisure pool, wave
+  pool, slide, crowd, child or float is in it, and no ordinary CCTV camera.
+  Expect less at a new site until footage from it has been added.
+- The images were stretched to a square before labelling, so people in
+  them are narrower than a camera shows them.
+- Not yet run through this pipeline's motion crops, and not timed on a CPU
+  or an NPU, so the catalogue carries no measured numbers for it.
+- Data: the "aerial pool" set of Roboflow 100, published as CC BY 4.0
+  (Ciaglia et al., arXiv:2211.13523). Its race images come from Swimm400
+  (Jacquelin, Vuillemot and Duffner, 2021).
+
+The tracked classes are still `DETECT_LABELS` or the camera's own
+assignment, and none of the pool names are in the default: add the ones to
+track there, or select the camera for an app that declares them. The file
+is not a public download: `pool-yolox-s-640.onnx` (35.8 MB; the SHA-256
+is in `profiles.py`) comes with the Splashwise app, whose installation
+copies it into the weights volume. Without the file the profile reports
+the model as not installed and the camera stays on the system's model.
 **`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
-is: on a Ventuno Q, in a running stack with a second camera on another
-model, a detector call for the seabed camera took about 140 ms and the
-camera held 4 frames a second. The catalogue also knows an 8-bit build
-compiled for the QCS8275, made the way the aerial one is. Measured on a
-Ventuno Q with the scoring script (not yet in the running detector), the
-NPU shared with a running stack:
+is. An 8-bit build compiled for the QCS8275, made the way the aerial one
+is, takes about half the time in the running detector. Measured on a
+Ventuno Q in a running stack, the test camera playing a 1080p ROV clip
+with its motion gate off, a second camera on YOLOX-m throughout:
 
 | | Float | 8-bit, compiled |
 | --- | --- | --- |
-| Validation mAP50 / mAP50-95 (862 images) | 0.490 / 0.328 (on a CPU) | 0.476 / 0.302 |
-| Test mAP50 / mAP50-95 (856 images) | 0.413 / 0.278 (on a CPU) | 0.397 / 0.260 |
-| Model call, back-to-back | not measured | 11.9 ms |
-| Model call, over the validation set | not measured | 15.2 ms |
-| Load | about 6 s | 0.2 to 0.3 s |
+| Detector call, nothing tracked (one whole frame) | 61 ms | 30.5 ms |
+| Detector call, objects tracked (up to three regions) | about 140 ms | 57 ms |
+| Frames a second, the seabed camera | 3.8 to 4.0 | 3.8 to 3.9 |
+| NPU memory, both models loaded | 157 MiB | 117 MiB |
+| Load | 5.5 s | 0.24 s |
+| One whole frame through the detector class, back-to-back | 48.7 ms | 17.9 ms |
+| Model call alone, back-to-back | not measured | 11.9 ms |
+
+The second camera held about 4 frames a second in every run. The float
+figure with objects tracked is from an earlier run of the same clip.
+
+What it finds, scored on the labelled splits (the float model on a CPU,
+the 8-bit build on the board):
+
+| | Float | 8-bit, compiled |
+| --- | --- | --- |
+| Validation mAP50 / mAP50-95 (862 images) | 0.490 / 0.328 | 0.476 / 0.302 |
+| Test mAP50 / mAP50-95 (856 images) | 0.413 / 0.278 | 0.397 / 0.260 |
+| Validation, at the 0.4 floor: mean F1 / precision / recall | 0.531 / 0.625 / 0.462 | 0.514 / 0.626 / 0.435 |
+| Test, at the 0.4 floor: mean F1 / precision / recall | 0.479 / 0.604 / 0.396 | 0.460 / 0.580 / 0.381 |
+
+- The 8-bit build keeps the 0.4 floor. Its mean F1 is flat from 0.3 to
+  0.45 (0.510 to 0.514 on validation), so no other floor is better.
+- It loses about 6 % of the float model's recall on validation and 4 % on
+  test.
+- On 60 frames of the unlabelled clip it made 370 detections against 474
+  for the float model and matched 70.7 % of them (same class, IoU 0.5);
+  90.5 % of its own matched one of the float model's. Lowering its floor
+  does not close that gap (79 % at 0.25, with as many detections as the
+  float model). Neither model is the truth on that clip: this is two weak
+  models disagreeing, more than the aerial builds do (99.3 %).
+- In ten minutes of the clip in the running detector, picked by the
+  Seabed Survey app, it wrote 460 events in 15 classes with scores from
+  0.48 to 0.95. The clip has no labels, so that count says it works, not
+  how right it is.
 
 The `seabed` profile names both builds and follows the rule
 `aerial-yolox` follows: the 8-bit build when its two files are installed,

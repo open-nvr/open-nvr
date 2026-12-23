@@ -80,8 +80,19 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the app only. An answer says `truncated` when the window held more than
   it returns (the operator's findings route says it too), and
   `newest=True` asks for the newest part first.
+- **A detection model for a camera over a swimming pool: `pool`.** A
+  camera's Detection model field now also offers Pool: a YOLOX-s
+  (Apache-2.0) fine-tuned on pools filmed from above, which names a body at
+  the surface (`swimmer`), a body under it (`swimmer_under`) and heads. On
+  videos kept out of training it finds 82 to 87 % of the people in the
+  water where the stock model finds 1 to 13 %. It is a first model, from
+  946 images of underwater hockey and lane racing, not tried on a leisure
+  pool or an ordinary CCTV camera. `auto` never chooses it
+  (`DETECT_PROFILE=pool` runs it for the whole box). The weights file is
+  not a public download: it comes with the Splashwise app.
+
 - **A detection model for underwater vehicles: `seabed`.** A camera's
-  Detection model field now also offers Seabed: a YOLOX-s (Apache-2.0)
+  Detection model field now also offers Seabed: a YOLOX-s
   fine-tuned on ROV footage from the SeaClear data set, which names litter
   by item and material, animals, plants and the vehicle's own parts (40
   classes). It is a first model: mAP50 0.41 on water it has not seen, and
@@ -89,10 +100,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`DETECT_PROFILE=seabed` runs it for the whole box). The weights file is
   not in a weights image yet: copy it into the weights volume.
 
-- **The aerial model on Apache-2.0 code.** A camera's Detection model
-  field now also offers Aerial, Apache-2.0: a YOLOX-s fine-tuned on the
-  same drone footage, split and classes as the YOLO26n aerial model, for a
-  deployment that cannot take AGPL code (`DETECT_PROFILE=aerial-yolox`).
+- **The aerial model built on YOLOX.** A camera's Detection model
+  field now also offers Aerial (YOLOX-s): a YOLOX-s fine-tuned on the
+  same drone footage, split and classes as the YOLO26n aerial model, with
+  no part from Ultralytics (`DETECT_PROFILE=aerial-yolox`).
   Scored next to it by one script on the same images it finds as much or
   more: validation mAP50 0.836 against 0.816, life-saving gear 0.57
   against 0.47. The YOLOX detector now takes a model's own class names
@@ -109,8 +120,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   build when its files are installed, pass their checksums and the chip
   matches, the float model otherwise. Measured on a Ventuno Q with the
   scoring script: validation mAP50 0.476 against 0.490 for the float model
-  and mAP50-95 0.302 against 0.328; the model call takes 11.9 ms. It has
-  not yet run in the running detector. The compiled files are not
+  and mAP50-95 0.302 against 0.328; the model call takes 11.9 ms. In the
+  running detector a call on a whole 1080p frame takes 30.5 ms against
+  61 ms for the float model, and 57 ms against about 140 ms once objects
+  are tracked; the floor stays at 0.4. The compiled files are not
   published yet, so every box keeps the float model until they are
   installed; `detect-pipeline/models/README.md` has the recipe.
 
@@ -247,6 +260,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   picture for one box as plain data, for a settings page to come.
 
 ### Changed
+
+- **The aerial YOLOX-s and the seabed model are AGPL-3.0-or-later.** The
+  weights OpenNVR trained from Megvii's YOLOX-s (`aerial-yolox`, `seabed`,
+  float and compiled) were described as Apache-2.0. They are now licensed
+  like the rest of OpenNVR, AGPL-3.0-or-later, with a commercial licence
+  available from contact@opennvr.org for a product that cannot ship AGPL.
+  The stock YOLOX models stay Apache-2.0, and Megvii's notice still travels
+  with ours. The camera's Detection model field calls the first one
+  "Aerial (YOLOX-s)". The files and their checksums are unchanged.
 
 - **A role is Administrator or Custom.** Everything (`full_access`) is no
   longer a checkbox among the permissions: the Permissions page asks first
@@ -4230,14 +4252,14 @@ USB webcam on Windows goes live.
 
 - **App SDK 0.9.0.** Publishes the Look step of an AI workflow —
   `opennvr_app_sdk.agent.run_look()` with `DecisionSpec`, `Decision`,
-  `Limits` and the trace rows (#651, by @Emart29) — and the registry's
+  `Limits` and the trace rows (#651) — and the registry's
   `open_vocab_detection` task in the validator's known set, both of which
   0.1.8 shipped on `main` without a PyPI release. Additive; nothing in
   0.8.0 changes.
 
 - **App SDK 0.10.0.** Publishes the Investigate step:
   `opennvr_app_sdk.agent.run_investigate()`, `resume()`, `Suspended` and
-  `Tool` (#670, #674, by @Emart29), which `main` carried since 0.9.0
+  `Tool` (#670, #674), which `main` carried since 0.9.0
   without a PyPI release. Additive; nothing in 0.9.0 changes.
 
 - **App SDK 0.11.0.** Publishes what `main` carried since 0.10.0 without a
