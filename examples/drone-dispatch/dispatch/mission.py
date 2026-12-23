@@ -123,6 +123,7 @@ class Limits:
     position_timeout_s: float = 10.0  # no position for this long while steering: home
     arm_timeout_s: float = 90.0       # pre-arm checks take a while after power-on
     climb_timeout_s: float = 60.0
+    follow_radius_m: float = 100.0    # a person further than this from the camera's point is not flown to
     link_timeout_s: float = 5.0       # no message for this long: the link is down
     resend_s: float = 3.0             # a command not yet seen to work is sent again
 
@@ -147,6 +148,7 @@ class Mission:
     _homeward_seen: bool = False                       # the autopilot has taken up the return
     _hold_at: tuple[float, float, float] | None = None  # lat, lon, height of a hold
     _airborne_at: float | None = None                  # when it armed: max_mission_s counts from here
+    _moved: bool = False                               # the target has moved since the dispatch: keep going to it
     _climb_from: tuple[float, float] | None = None     # sent on from below the cruise height: climb here first
 
     # ── what a person asks for ────────────────────────────────────
@@ -182,7 +184,17 @@ class Mission:
             if not fence:
                 raise Refused("the drone's own geofence is off (FENCE_ENABLE is 0); turn it on "
                               "in the autopilot")
+        self.reachable(tel, point)
+        if self.phase == IDLE and tel.armed:
+            raise Refused("the drone is already armed by someone else")
+
+    def reachable(self, tel: Telemetry, point: Point) -> None:
+        """Raise :class:`Refused` when ``point`` is out of range or outside
+        the drone's own geofence."""
+        lim = self.limits
         home = self.home if self.phase != IDLE and self.home else tel.at
+        if home is None:
+            raise Refused("the drone has no GPS fix")
         far = distance_m(home, point.at)
         if far > lim.max_range_m:
             raise Refused(f"{point.name} is {far:.0f} m from home; the limit is "
@@ -211,13 +223,12 @@ class Mission:
             if kinds & 1 and height > top - margin:
                 raise Refused(f"the way to {point.name} is flown at {height:.0f} m, above the "
                               f"drone's own geofence (height {top:.0f} m)")
-        if self.phase == IDLE and tel.armed:
-            raise Refused("the drone is already armed by someone else")
 
     def dispatch(self, tel: Telemetry, point: Point, by: str, now: float) -> str:
         """Start a dispatch, or send a drone that is already out to a new
         point. Returns "dispatched" or "retargeted"."""
         self.check(tel, point, now)
+        self._moved = False
         if self.phase in (ENROUTE, ON_SCENE, HOLDING):
             self.target, self.by = point, by
             low = (tel.rel_alt_m or 0.0) < lim_low(self.limits)
@@ -230,6 +241,21 @@ class Mission:
         self.home, self.started_at, self.events, self.bad = tel.at, now, [], set()
         self._enter(ARMING, now, f"dispatch to {point.name} approved by {by}")
         return "dispatched"
+
+    def move_target(self, tel: Telemetry, point: Point) -> bool:
+        """The one the drone was sent to has moved: go there instead. The
+        dispatch stays the same one, with the same clocks. False when the
+        drone is not on its way or on scene (a hold stays a hold);
+        :class:`Refused` when the new place is out of bounds."""
+        if self.phase not in (ARMING, CLIMBING, ENROUTE, ON_SCENE):
+            return False
+        self.reachable(tel, point)
+        self.target, self._moved = point, True
+        return True
+
+    def note(self, now: float, text: str) -> None:
+        """Something a person should read, that changes no phase."""
+        self._note(now, text)
 
     def recall(self, by: str, now: float, tel: Telemetry | None = None) -> bool:
         """Home, now. True when there was something to recall.
@@ -394,8 +420,9 @@ class Mission:
                 return self._go_home(now, "time on scene is up", bad=False)
             if self.phase == HOLDING:
                 return self._resend(now, [Goto(*self._hold_at)])
-            if scene_alt != leg_alt:
-                # Over the point: now down to the height surveyed for it.
+            if self._moved or scene_alt != leg_alt:
+                # Over the point: now down to the height surveyed for it, or
+                # on after a target that moves.
                 return self._resend(now, [Goto(self.target.lat, self.target.lon, scene_alt)])
         return []
 
