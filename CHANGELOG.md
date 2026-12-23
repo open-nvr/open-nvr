@@ -8,6 +8,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **MoveNet in the adapter catalogue: body points on a model a paid app
+  may use.** The `movenet-pose-estimation` adapter (Google's MoveNet,
+  Apache-2.0; ai-adapter) is listed on the AI models page and has a
+  compose service. It answers the same task as YOLO Pose
+  (`pose_estimation`) with the same result shape, but finds nobody by
+  itself: the caller sends the person boxes the detector already made.
+  It is not part of the `apps` profile, which already starts YOLO Pose
+  for that task. Add `movenet` to `OPENNVR_EXAMPLE_PROFILE`; it registers
+  with KAI-C as `movenet`, and an app calls it by that name. Its image
+  tag is `MOVENET_ADAPTER_TAG` (`main` until the next adapter release).
+
 - **App SDK 0.18.0: lost tracks, id jumps and the photo of the moment.**
   Three faults found while testing a people-watching app on recorded
   clips, fixed once for every app. Each is opt-in; an app that changes
