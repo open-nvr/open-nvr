@@ -105,6 +105,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the app only. An answer says `truncated` when the window held more than
   it returns (the operator's findings route says it too), and
   `newest=True` asks for the newest part first.
+- **A detection model for a camera under the water of a pool:
+  `pool-underwater`.** A camera's Detection model field now also offers
+  Pool, underwater camera: a YOLOX-s (Apache-2.0) fine-tuned on one pool
+  filmed from under the water, which names the person it finds
+  `swimming`, `struggling` or `drowning`. It is a first model from one
+  pool and one session, scored only on later frames of that recording
+  (AP50 0.77; `drowning` 0.55), and it is not a drowning detector: an app
+  should hold its names over time before saying anything. `auto` never
+  chooses it. Through the pipeline's detector on the test part it names
+  `drowning` right on 78 of 266 frames and calls the rest `swimming`. The
+  weights file is not a public download: it comes with the Splashwise app.
 - **A detection model for a camera over a swimming pool: `pool`.** A
   camera's Detection model field now also offers Pool: a YOLOX-s
   (Apache-2.0) fine-tuned on pools filmed from above, which names a body at
@@ -524,6 +535,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `DETECT_DETECTOR` value now logs an error; it used to run the stub
   detector without a word.
 ### Fixed
+
+- **The detector did not start.** A merge left the detector's
+  catalogue of models (`profiles.py`) with a syntax error, so the detect
+  pipeline could not be imported. The catalogue is whole again, the
+  Qualcomm `seabed` row is no longer written twice, and the doubled rows
+  in the pipeline README are gone.
 
 - **A whole frame is padded to the model's square, not stretched.** The
   YOLO and YOLOX detectors now letterbox an image that is not square, the
