@@ -1121,6 +1121,86 @@ services:
       - opennvr_internal
 
   # ──────────────────────────────────────────────────────────────
+  # MoveNet: body points from a model a paid app may use (Apache-2.0).
+  # Its own profile, and not `apps`: that profile already starts
+  # yolo-pose for the same task (pose_estimation), and two adapters
+  # answering one task in one profile is what
+  # test_adapter_catalog_is_deployable forbids. An app that wants this
+  # one calls it by its KAI-C name, `movenet`. Start it by adding
+  # `movenet` to OPENNVR_EXAMPLE_PROFILE in .env.
+  movenet-adapter:
+    profiles: [movenet]
+    # Its own tag variable, for the reason yolo-pose-adapter gives: the
+    # releases ADAPTER_TAG named before this adapter was published have
+    # no movenet-adapter image.
+    image: ghcr.io/open-nvr/movenet-adapter:${MOVENET_ADAPTER_TAG:-latest}
+    container_name: opennvr_movenet_adapter
+    logging: *svc-logs
+    restart: unless-stopped
+    environment:
+      - OPENNVR_ADAPTER_TOKEN=${INTERNAL_API_KEY}
+    networks:
+      - opennvr_internal
+    healthcheck:
+      # /health answers 200 in every state; "error" means the model can
+      # never load, and a status-code check alone would call that healthy.
+      test: ["CMD", "python", "-c", "import httpx, sys; r = httpx.get('http://127.0.0.1:9015/health', timeout=2); sys.exit(0 if r.status_code == 200 and r.json().get('status') != 'error' else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 20
+
+  movenet-register:
+    profiles: [movenet]
+    image: alpine:3.20
+    container_name: opennvr_movenet_register
+    logging: *svc-logs
+    restart: "no"
+    depends_on:
+      opennvr-core:
+        condition: service_healthy
+      movenet-adapter:
+        condition: service_healthy
+        # Optional, as for the face adapters: an adapter that cannot load
+        # must not fail the whole `up`.
+        required: false
+    environment:
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY}
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        name="movenet"
+        url="http://movenet-adapter:9015"
+        echo "Auto-registering '$$name' -> $$url with KAI-C…"
+        i=0
+        while [ $$i -lt 30 ]; do
+          if wget -q -O- \
+               --header="Content-Type: application/json" \
+               --header="X-Internal-Api-Key: $${INTERNAL_API_KEY}" \
+               --post-data="{\"name\":\"$$name\",\"url\":\"$$url\"}" \
+               http://opennvr-core:8100/api/v1/adapters/register >/dev/null 2>&1; then
+            echo "Registered '$$name'."
+            if wget -q -O- \
+                 --header="X-Internal-Api-Key: $${INTERNAL_API_KEY}" \
+                 --header="X-Actor: install" \
+                 --post-data="" \
+                 "http://opennvr-core:8100/api/v1/adapters/$$name/permissions/approve-all" >/dev/null 2>&1; then
+              echo "Approved '$$name' declared permissions (install-time grant, audited)."
+            else
+              echo "WARN: could not approve '$$name' permissions — if body points 403, grant them via the AI models page." >&2
+            fi
+            exit 0
+          fi
+          i=$$((i+1)); echo "register attempt $$i/30 failed (adapter warming up?); retry in 5s"; sleep 5
+        done
+        echo "WARN: could not register '$$name' after retries — body points will 404 until it is registered via the AI models page." >&2
+        exit 0
+    networks:
+      - opennvr_internal
+
+  # ──────────────────────────────────────────────────────────────
   fast-plate-ocr-adapter:
     profiles: [apps, license-plate-recognition]
     image: ghcr.io/open-nvr/fast-plate-ocr-adapter:${ADAPTER_TAG:-latest}

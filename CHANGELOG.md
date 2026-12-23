@@ -8,6 +8,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **MoveNet in the adapter catalogue: body points on a model a paid app
+  may use.** The `movenet-pose-estimation` adapter (Google's MoveNet,
+  Apache-2.0; ai-adapter) is listed on the AI models page and has a
+  compose service. It answers the same task as YOLO Pose
+  (`pose_estimation`) with the same result shape, but finds nobody by
+  itself: the caller sends the person boxes the detector already made.
+  It is not part of the `apps` profile, which already starts YOLO Pose
+  for that task. Add `movenet` to `OPENNVR_EXAMPLE_PROFILE`; it registers
+  with KAI-C as `movenet`, and an app calls it by that name. Its image
+  tag is `MOVENET_ADAPTER_TAG` (`main` until the next adapter release).
+
 - **App SDK 0.18.0: lost tracks, id jumps and the photo of the moment.**
   Three faults found while testing a people-watching app on recorded
   clips, fixed once for every app. Each is opt-in; an app that changes
@@ -69,6 +80,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the app only. An answer says `truncated` when the window held more than
   it returns (the operator's findings route says it too), and
   `newest=True` asks for the newest part first.
+- **A detection model for a camera over a swimming pool: `pool`.** A
+  camera's Detection model field now also offers Pool: a YOLOX-s
+  (Apache-2.0) fine-tuned on pools filmed from above, which names a body at
+  the surface (`swimmer`), a body under it (`swimmer_under`) and heads. On
+  videos kept out of training it finds 82 to 87 % of the people in the
+  water where the stock model finds 1 to 13 %. It is a first model, from
+  946 images of underwater hockey and lane racing, not tried on a leisure
+  pool or an ordinary CCTV camera. `auto` never chooses it
+  (`DETECT_PROFILE=pool` runs it for the whole box). The weights file is
+  not a public download: it comes with the Splashwise app.
+
 - **A detection model for underwater vehicles: `seabed`.** A camera's
   Detection model field now also offers Seabed: a YOLOX-s
   fine-tuned on ROV footage from the SeaClear data set, which names litter
