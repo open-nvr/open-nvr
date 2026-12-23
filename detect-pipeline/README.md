@@ -460,6 +460,9 @@ provider together, so they cannot disagree:
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
+| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
+| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
+| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
 | `manual` | the `DETECT_*` settings as written | the same |
@@ -502,6 +505,7 @@ overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
 Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
+Aerial Apache-2.0, Seabed or Pool, or empty for the model the system runs. `auto` is not offered per camera,
 Aerial (YOLOX-s) or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
@@ -693,6 +697,59 @@ SHA-256 is in `profiles.py`). It is not in a weights image yet: copy it
 into the weights volume the way the offline step below shows, and restart
 the detector.
 
+**The pool model.** The stock models find few people in a pool seen from
+above: a body lying in the water, half of it under the surface, is not the
+standing person they learned. `pool` runs a YOLOX-s fine-tuned on pools
+filmed from above, for a camera over a swimming pool. Its classes are
+`swimmer` (a body at the surface), `swimmer_under` (a body under the
+surface), `head` (a cap or head above the water) and `umpire` (the data
+set's referee in the water, a person in the water like any other). Like
+the aerial and seabed models it is never chosen by `auto` and is usually a
+camera's own choice.
+
+It is a first model, good for trying the whole path, not for watching
+swimmers:
+
+| | |
+| --- | --- |
+| File | `pool-yolox-s-640.onnx` in the weights volume (`DETECT_WEIGHTS_DIR`), checked against its SHA-256 |
+| Input | 640 pixels |
+| Floor | 0.4 |
+| Classes | 4: `swimmer`, `swimmer_under`, `head`, `umpire` |
+| People in the water found, view straight down | 1,100 of 1,271 (87 %), 90 % of its boxes right; under the surface 164 of 216 |
+| People in the water found, angled view | 419 of 510 (82 %), 86 % of its boxes right; under the surface 57 of 92 |
+| The stock YOLOX-s on the same images, at 0.25 | 166 of 1,271 and 6 of 510 |
+| Training | from Megvii's COCO YOLOX-s weights, 100 epochs (the last 15 without mosaic), 640 px, YOLOX at 6ddff48 |
+
+- Found means a box of any of the three body classes over a labelled
+  person at IoU 0.5, on videos and venues kept out of training (8 drone
+  videos, 4 venues), through this pipeline's detector class on whole
+  images. Heads are not counted.
+- Surface or under is the weak part. Of the people labelled under the
+  surface, the model says `swimmer_under` for 128 of 216 from straight
+  above and 30 of 92 from an angle; the rest are missed or called
+  `swimmer`. Of the people at the surface it calls 45 of 836 and 8 of 362
+  `swimmer_under`. A timer built on this class needs footage of the pool
+  it watches.
+- The data is 946 images: a drone straight above games of underwater
+  hockey, and lane races filmed from the stands. No leisure pool, wave
+  pool, slide, crowd, child or float is in it, and no ordinary CCTV camera.
+  Expect less at a new site until footage from it has been added.
+- The images were stretched to a square before labelling, so people in
+  them are narrower than a camera shows them.
+- Not yet run through this pipeline's motion crops, and not timed on a CPU
+  or an NPU, so the catalogue carries no measured numbers for it.
+- Data: the "aerial pool" set of Roboflow 100, published as CC BY 4.0
+  (Ciaglia et al., arXiv:2211.13523). Its race images come from Swimm400
+  (Jacquelin, Vuillemot and Duffner, 2021).
+
+The tracked classes are still `DETECT_LABELS` or the camera's own
+assignment, and none of the pool names are in the default: add the ones to
+track there, or select the camera for an app that declares them. The file
+is not a public download: `pool-yolox-s-640.onnx` (35.8 MB; the SHA-256
+is in `profiles.py`) comes with the Splashwise app, whose installation
+copies it into the weights volume. Without the file the profile reports
+the model as not installed and the camera stays on the system's model.
 **`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
 is. An 8-bit build compiled for the QCS8275, made the way the aerial one
 is, takes about half the time in the running detector. Measured on a
