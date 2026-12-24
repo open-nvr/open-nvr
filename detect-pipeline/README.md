@@ -462,11 +462,9 @@ provider together, so they cannot disagree:
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
-| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
-| `pool-underwater` | YOLOX-s trained on one pool filmed from under the water, Apache-2.0 (below) | the same |
-| `pool-distress` | YOLOX-s trained on pools seen from many cameras, over and under the water, Apache-2.0 (below) | the same |
 | `pool` | YOLOX-s trained on swimming pools seen from above (below) | the same |
 | `pool-underwater` | YOLOX-s trained on one pool filmed from under the water (below) | the same |
+| `pool-distress` | YOLOX-s trained on pools seen from many cameras, over and under the water (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -675,7 +673,7 @@ anyone will rely on:
 - Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
   OpenNVR (see "Licence of our own models" below).
 
-**Licence of our own models.** Five detectors here were trained by
+**Licence of our own models.** Six detectors here were trained by
 OpenNVR, and their weights carry these terms:
 
 | Model | Built on | Licence of the weights |
@@ -685,6 +683,7 @@ OpenNVR, and their weights carry these terms:
 | `seabed` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 | `pool` (YOLOX-s) | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 | `pool-underwater` (YOLOX-s) | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+| `pool-distress` (YOLOX-s) | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 
 For a commercial licence write to contact@opennvr.org. The stock YOLOX
 models (`accurate`, `fast`, and YOLOX-tiny on a CPU) are Megvii's weights,
@@ -861,6 +860,8 @@ in trouble in three, and nothing should act on one frame of it.
   as CC BY 4.0), re-split by source video, 1,523 pictures in training. Many of the second set's
   pictures are frames of videos found on the web whose own terms the
   set does not state, which is why the file is not a public download.
+- Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
+  OpenNVR (see "Licence of our own models" above).
 
 The file, `pool-distress-yolox-s-640.onnx` (35.8 MB; the SHA-256 is in
 `profiles.py`), comes with the Splashwise app, as the underwater one

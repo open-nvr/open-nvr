@@ -107,7 +107,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `newest=True` asks for the newest part first.
 - **A detection model that names a person at a pool swimming or in
   distress: `pool-distress`.** A camera's Detection model field now also
-  offers Pool, swimming or distress (first model): a YOLOX-s (Apache-2.0)
+  offers Pool, swimming or distress (first model): a YOLOX-s
   fine-tuned on the underwater pool set and on pictures from many other
   videos, for a pool camera over or under the water. It is not a drowning
   detector: on videos it had not seen it names 59 of 167 people in
@@ -307,9 +307,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **The aerial YOLOX-s, the seabed and the two pool models are
+- **The aerial YOLOX-s, the seabed and the three pool models are
   AGPL-3.0-or-later.** The weights OpenNVR trained from Megvii's YOLOX-s
-  (`aerial-yolox`, `seabed`, `pool`, `pool-underwater`, float and compiled)
+  (`aerial-yolox`, `seabed`, `pool`, `pool-underwater`, `pool-distress`,
+  float and compiled)
   were described as
   Apache-2.0. They are now licensed
   like the rest of OpenNVR, AGPL-3.0-or-later, with a commercial licence

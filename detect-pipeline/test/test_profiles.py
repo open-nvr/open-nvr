@@ -927,7 +927,7 @@ def test_the_pool_distress_profile_sets_the_yolox_family_and_its_two_names(hardw
     assert out["DETECT_MODEL_ID"] == "pool-distress-yolox-s"
     # The order is the model's: a name out of place calls a swimmer in distress.
     assert out["DETECT_ONNX_LABELS"] == "swimming,distress"
-    assert CATALOGUE["pool-distress-yolox-s"].licence.startswith("Apache-2.0")
+    assert CATALOGUE["pool-distress-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
 
 
 def test_a_camera_can_choose_the_pool_distress_model_when_it_is_installed():
