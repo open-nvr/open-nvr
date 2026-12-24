@@ -117,7 +117,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the Splashwise app.
 - **A detection model for a camera under the water of a pool:
   `pool-underwater`.** A camera's Detection model field now also offers
-  Pool, underwater camera: a YOLOX-s (Apache-2.0) fine-tuned on one pool
+  Pool, underwater camera: a YOLOX-s fine-tuned on one pool
   filmed from under the water, which names the person it finds
   `swimming`, `struggling` or `drowning`. It is a first model from one
   pool and one session, scored only on later frames of that recording
@@ -128,7 +128,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   weights file is not a public download: it comes with the Splashwise app.
 - **A detection model for a camera over a swimming pool: `pool`.** A
   camera's Detection model field now also offers Pool: a YOLOX-s
-  (Apache-2.0) fine-tuned on pools filmed from above, which names a body at
+  fine-tuned on pools filmed from above, which names a body at
   the surface (`swimmer`), a body under it (`swimmer_under`) and heads. On
   videos kept out of training it finds 82 to 87 % of the people in the
   water where the stock model finds 1 to 13 %. It is a first model, from
@@ -307,9 +307,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **The aerial YOLOX-s and the seabed model are AGPL-3.0-or-later.** The
-  weights OpenNVR trained from Megvii's YOLOX-s (`aerial-yolox`, `seabed`,
-  float and compiled) were described as Apache-2.0. They are now licensed
+- **The aerial YOLOX-s, the seabed and the two pool models are
+  AGPL-3.0-or-later.** The weights OpenNVR trained from Megvii's YOLOX-s
+  (`aerial-yolox`, `seabed`, `pool`, `pool-underwater`, float and compiled)
+  were described as
+  Apache-2.0. They are now licensed
   like the rest of OpenNVR, AGPL-3.0-or-later, with a commercial licence
   available from contact@opennvr.org for a product that cannot ship AGPL.
   The stock YOLOX models stay Apache-2.0, and Megvii's notice still travels

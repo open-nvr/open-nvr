@@ -879,7 +879,7 @@ def test_the_pool_profile_sets_the_yolox_family_and_its_four_names(hardware):
     # The order is the model's: a name out of place calls a swimmer under
     # the water one at the surface.
     assert out["DETECT_ONNX_LABELS"] == "swimmer,swimmer_under,head,umpire"
-    assert CATALOGUE["pool-yolox-s"].licence.startswith("Apache-2.0")
+    assert CATALOGUE["pool-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
 
 
 def test_a_camera_can_choose_the_pool_model_when_it_is_installed():
@@ -903,7 +903,7 @@ def test_the_underwater_pool_profile_sets_the_yolox_family_and_its_three_names(h
     assert out["DETECT_MODEL_ID"] == "pool-underwater-yolox-s"
     # The order is the model's: a name out of place calls a swimmer drowning.
     assert out["DETECT_ONNX_LABELS"] == "swimming,struggling,drowning"
-    assert CATALOGUE["pool-underwater-yolox-s"].licence.startswith("Apache-2.0")
+    assert CATALOGUE["pool-underwater-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
 
 
 def test_a_camera_can_choose_the_underwater_pool_model_when_it_is_installed():

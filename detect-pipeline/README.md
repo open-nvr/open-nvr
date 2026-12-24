@@ -465,6 +465,8 @@ provider together, so they cannot disagree:
 | `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
 | `pool-underwater` | YOLOX-s trained on one pool filmed from under the water, Apache-2.0 (below) | the same |
 | `pool-distress` | YOLOX-s trained on pools seen from many cameras, over and under the water, Apache-2.0 (below) | the same |
+| `pool` | YOLOX-s trained on swimming pools seen from above (below) | the same |
+| `pool-underwater` | YOLOX-s trained on one pool filmed from under the water (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -673,7 +675,7 @@ anyone will rely on:
 - Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
   OpenNVR (see "Licence of our own models" below).
 
-**Licence of our own models.** Three detectors here were trained by
+**Licence of our own models.** Five detectors here were trained by
 OpenNVR, and their weights carry these terms:
 
 | Model | Built on | Licence of the weights |
@@ -681,6 +683,8 @@ OpenNVR, and their weights carry these terms:
 | `aerial` (YOLO26n) | Ultralytics YOLO26n, AGPL-3.0 | AGPL-3.0. A commercial licence for it is Ultralytics' to give, not ours |
 | `aerial-yolox` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 | `seabed` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+| `pool` (YOLOX-s) | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+| `pool-underwater` (YOLOX-s) | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 
 For a commercial licence write to contact@opennvr.org. The stock YOLOX
 models (`accurate`, `fast`, and YOLOX-tiny on a CPU) are Megvii's weights,
@@ -741,6 +745,8 @@ swimmers:
 - Data: the "aerial pool" set of Roboflow 100, published as CC BY 4.0
   (Ciaglia et al., arXiv:2211.13523). Its race images come from Swimm400
   (Jacquelin, Vuillemot and Duffner, 2021).
+- Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
+  OpenNVR (see "Licence of our own models" above).
 
 The tracked classes are still `DETECT_LABELS` or the camera's own
 assignment, and none of the pool names are in the default: add the ones to
@@ -796,6 +802,8 @@ drowning detector**, and nothing should act on one frame of it:
 - Data: the Underwater Drowning Detection Dataset (Alzaabi, Alzaabi and
   Kohail, Zayed University; Figshare, doi:10.6084/m9.figshare.29497235),
   published as CC BY 4.0.
+- Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
+  OpenNVR (see "Licence of our own models" above).
 
 The tracked classes are still `DETECT_LABELS` or the camera's own
 assignment, and none of these names are in the default: add them there,
