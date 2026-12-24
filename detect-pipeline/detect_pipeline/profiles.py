@@ -154,7 +154,7 @@ class CatalogueEntry:
 
 
 # The licence of the weights OpenNVR trained from Megvii's YOLOX weights (the
-# aerial YOLOX-s, the seabed and the pool model, in every build). Megvii's Apache-2.0
+# aerial YOLOX-s, the seabed and the two pool models, in every build). Megvii's Apache-2.0
 # notice still travels with them (NOTICE); the stock YOLOX entries, which are
 # Megvii's weights unchanged or only quantised, stay Apache-2.0.
 _OURS_ON_YOLOX = ("AGPL-3.0-or-later (OpenNVR), commercial licence on request; "
@@ -334,7 +334,7 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             # Drowning Detection Dataset (Figshare 29497235, CC BY 4.0); the
             # pipeline README credits it. A first model: one pool, one
             # session, staged, one person in each picture.
-            licence="Apache-2.0 (Megvii); data CC BY 4.0",
+            licence=_OURS_ON_YOLOX + "; data CC BY 4.0",
             # 0.3: its best mean F1 on the part of the recording kept for
             # validation (0.15 on the test part; flat from 0.1 to 0.3).
             family="yolox", file="pool-underwater-yolox-s-640.onnx", input=640, conf=0.3,

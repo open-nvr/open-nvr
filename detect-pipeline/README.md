@@ -460,13 +460,10 @@ provider together, so they cannot disagree:
 | `fast` | YOLOX-s 8-bit (about 60 % of the NPU time) | YOLOX-tiny |
 | `classic` | YOLO26n | YOLO26n |
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
-| `aerial-yolox` | YOLOX-s trained on the same footage, Apache-2.0 (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
-| `seabed` | YOLOX-s trained on underwater ROV footage, Apache-2.0 (below) | the same |
-| `pool` | YOLOX-s trained on swimming pools seen from above (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
-| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
-| `pool-underwater` | YOLOX-s trained on one pool filmed from under the water, Apache-2.0 (below) | the same |
+| `pool` | YOLOX-s trained on swimming pools seen from above (below) | the same |
+| `pool-underwater` | YOLOX-s trained on one pool filmed from under the water (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
 | *(empty)* | `auto`, unless a detector was chosen by hand (below) | CPU image: `auto`, unless a detector was chosen by hand. Intel image: `manual` |
 
@@ -507,8 +504,6 @@ overload is called off when 2 or fewer of the last 10 minutes are over.
 
 **One camera on another model.** A camera's detection settings (Settings,
 Detection) have a Detection model field: Accurate, Fast, Classic, Aerial,
-Aerial (YOLOX-s), Seabed or Pool, or empty for the model the system runs. `auto` is not offered per camera,
-Aerial (YOLOX-s) or Seabed, or empty for the model the system runs. `auto` is not offered per camera,
 Aerial (YOLOX-s), Seabed, Pool or Pool underwater, or empty for the model the system runs. `auto` is not offered per camera,
 because it chooses by the size of the whole fleet. The extra model is
 loaded the first time a camera asks for it and shared by every camera that
@@ -677,7 +672,7 @@ anyone will rely on:
 - Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
   OpenNVR (see "Licence of our own models" below).
 
-**Licence of our own models.** Four detectors here were trained by
+**Licence of our own models.** Five detectors here were trained by
 OpenNVR, and their weights carry these terms:
 
 | Model | Built on | Licence of the weights |
@@ -686,6 +681,7 @@ OpenNVR, and their weights carry these terms:
 | `aerial-yolox` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 | `seabed` (YOLOX-s), float and compiled | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 | `pool` (YOLOX-s) | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
+| `pool-underwater` (YOLOX-s) | Megvii YOLOX-s, Apache-2.0 | AGPL-3.0-or-later, Copyright (c) 2026 OpenNVR. A commercial licence is available from us |
 
 For a commercial licence write to contact@opennvr.org. The stock YOLOX
 models (`accurate`, `fast`, and YOLOX-tiny on a CPU) are Megvii's weights,
@@ -803,6 +799,8 @@ drowning detector**, and nothing should act on one frame of it:
 - Data: the Underwater Drowning Detection Dataset (Alzaabi, Alzaabi and
   Kohail, Zayed University; Figshare, doi:10.6084/m9.figshare.29497235),
   published as CC BY 4.0.
+- Licence of the weights: AGPL-3.0-or-later, or a commercial licence from
+  OpenNVR (see "Licence of our own models" above).
 
 The tracked classes are still `DETECT_LABELS` or the camera's own
 assignment, and none of these names are in the default: add them there,
