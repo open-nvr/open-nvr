@@ -185,3 +185,7 @@ def test_a_camera_that_looks_down_may_choose_the_aerial_model(env):  # noqa: F81
     r = _put(env, profile="pool-underwater")
     assert r.status_code == 200 and r.json()["detection"] == {"profile": "pool-underwater"}
     assert ds.for_pipeline({"profile": "pool-underwater"}) == {"profile": "pool-underwater"}
+    # ... and any pool camera the model that names a person swimming or in distress.
+    r = _put(env, profile="pool-distress")
+    assert r.status_code == 200 and r.json()["detection"] == {"profile": "pool-distress"}
+    assert ds.for_pipeline({"profile": "pool-distress"}) == {"profile": "pool-distress"}

@@ -462,6 +462,9 @@ provider together, so they cannot disagree:
 | `aerial` | YOLO26n trained on drone footage (below) | the same |
 | `aerial-yolox` | YOLOX-s trained on the same footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on the same footage |
 | `seabed` | YOLOX-s trained on underwater ROV footage (below): its 8-bit build compiled for the NPU where that is installed, the float model otherwise | YOLOX-s trained on underwater ROV footage |
+| `pool` | YOLOX-s trained on swimming pools seen from above, Apache-2.0 (below) | the same |
+| `pool-underwater` | YOLOX-s trained on one pool filmed from under the water, Apache-2.0 (below) | the same |
+| `pool-distress` | YOLOX-s trained on pools seen from many cameras, over and under the water, Apache-2.0 (below) | the same |
 | `pool` | YOLOX-s trained on swimming pools seen from above (below) | the same |
 | `pool-underwater` | YOLOX-s trained on one pool filmed from under the water (below) | the same |
 | `manual` | the `DETECT_*` settings as written | the same |
@@ -809,6 +812,60 @@ public download: `pool-underwater-yolox-s-640.onnx` (35.8 MB; the SHA-256
 is in `profiles.py`) comes with the Splashwise app. Without the file the
 profile reports the model as not installed and the camera stays on the
 system's model.
+
+**The pool distress model.** `pool-distress` is for a pool camera of any
+kind, over the water or under it. It runs a YOLOX-s that names the person
+it finds `swimming` or `distress`. Like the other models of their own it
+is never chosen by `auto` and is a camera's own choice.
+
+It is a first model, good for trying the whole path. **It is not a
+drowning detector**: on videos it had not seen it names about one person
+in trouble in three, and nothing should act on one frame of it.
+
+| | |
+| --- | --- |
+| File | `pool-distress-yolox-s-640.onnx` in the weights volume (`DETECT_WEIGHTS_DIR`), checked against its SHA-256 |
+| Input | 640 pixels |
+| Floor | 0.3 |
+| Classes | 2: `swimming`, `distress` |
+| Videos kept out of training (232 pictures), AP50 | 0.471: `swimming` 0.429, `distress` 0.513 |
+| Named right on those, through this pipeline's detector | `distress` 59 of 167 (34 more found but called `swimming`), `swimming` 115 of 215 (7 more called `distress`) |
+| The underwater pool's test part (798 frames), AP50 | 0.852 |
+| Named right on those, through this pipeline's detector | `swimming` 266 of 266, `distress` 266 of 532 (the other 266 called `swimming`) |
+| Training | from Megvii's COCO YOLOX-s weights, 15 epochs, 640 px, YOLOX at 6ddff48 |
+
+- **Unseen videos are the number to read.** The pictures from many
+  videos were split by source video, so the 232 above come from videos
+  the model never saw. There it draws a box over 93 of the 167 people
+  labelled in trouble and names 59 of them `distress`; it draws 113
+  boxes over no labelled person, 9 of them named `distress`. Named right
+  means a box over the labelled person at IoU 0.5 with the right name,
+  on whole pictures at the 0.3 floor.
+- **On the underwater pool it is no better than `pool-underwater`.**
+  That pool's frames are in its training too, and on the test part it
+  names half of the people in trouble `swimming` (the model of that pool
+  alone names 313 of the same 532 `struggling` or `drowning`).
+- **A person treading water or standing is labelled `swimming`** in
+  part of this data, and play is labelled either way. Expect alerts on
+  play and misses of real trouble until footage of the pool in question
+  has been added.
+- An app that uses these names should hold them over time. Splashwise
+  alerts only when one body has been named in trouble on most sightings
+  across some seconds.
+- Not run through this pipeline's motion crops, and not timed on a CPU
+  or an NPU, so the catalogue carries no measured numbers for it.
+- Data: the Underwater Drowning Detection Dataset (Alzaabi, Alzaabi and
+  Kohail, Zayed University; Figshare, doi:10.6084/m9.figshare.29497235),
+  published as CC BY 4.0, 1,941 of its frames in training; and the
+  "Drowning Detect" set (Roboflow Universe, uploader mibugi, published
+  as CC BY 4.0), re-split by source video, 1,523 pictures in training. Many of the second set's
+  pictures are frames of videos found on the web whose own terms the
+  set does not state, which is why the file is not a public download.
+
+The file, `pool-distress-yolox-s-640.onnx` (35.8 MB; the SHA-256 is in
+`profiles.py`), comes with the Splashwise app, as the underwater one
+does. Without it the profile reports the model as not installed and the
+camera stays on the system's model.
 
 **`seabed` on the Qualcomm NPU.** The float model runs on the NPU as it
 is. An 8-bit build compiled for the QCS8275, made the way the aerial one
