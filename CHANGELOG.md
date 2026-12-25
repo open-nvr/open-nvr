@@ -549,6 +549,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **`start.sh` refuses a root shell in a normal user's checkout.** The
+  `sudo` check looked at `SUDO_USER`, which a shell opened with `sudo su`,
+  `su` or `su -` does not have, so an install from one left `.env` owned by
+  root and the next `./start.sh` as the normal user failed with `.env:
+  Permission denied`. The script now looks at who owns the checkout too,
+  and says to leave the root shell and run as that user. A checkout owned
+  by root still runs, and `OPENNVR_ALLOW_SUDO=1` still skips the check.
+
 - **The detector did not start.** A merge left the detector's
   catalogue of models (`profiles.py`) with a syntax error, so the detect
   pipeline could not be imported. The catalogue is whole again, the
