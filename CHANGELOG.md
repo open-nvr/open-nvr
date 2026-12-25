@@ -866,9 +866,9 @@ An Apache-2.0 default detector, new detection models, drones and underwater vehi
   `GET /api/v1/apps/{id}/config` returned every app's whole configuration
   to any signed-in user and to any app key. A user who is not a superuser
   now gets the cameras they may see, with secrets masked; an app key gets
-  its own configuration only. A user with `apps.manage` can still read a
-  secret when they ask for it, and a masked value sent back unchanged
-  does not overwrite the stored one.
+  its own configuration only. Only a superuser reads a stored secret: a
+  user with `apps.manage` may set a new one but never reads it back, and
+  a masked value sent back unchanged does not overwrite the stored one.
 - **The live stream token no longer plays recordings
   (GHSA-8627-hp39-xgqh).** The token from `/api/v1/streams/{id}/info`
   allowed playback as well as live view, whatever the user's permissions.
@@ -878,8 +878,11 @@ An Apache-2.0 default detector, new detection models, drones and underwater vehi
 - **Recordings and app registry routes check the session like every other
   route (GHSA-w4fx-qf45-ppc8).** Fourteen recordings routes and the app
   registry's read routes accepted a session that the rest of the API
-  refuses: one from before a password change, or one of a user who must
-  still enrol an authenticator. They now use the same check.
+  refuses: that of a user who must still enrol an authenticator on a
+  site that requires one. Such an account could play back and export the
+  footage it was granted without enrolling. They now use the same check.
+  (0.1.13 already made these routes refuse a session from before a
+  password reset.)
   - An inactive account gets `400 Inactive user` on these routes, as
     everywhere else. It used to get 401.
 - **The site key and the ONVIF tools stay inside the stack
@@ -899,8 +902,8 @@ An Apache-2.0 default detector, new detection models, drones and underwater vehi
   - **On upgrade:** the route needs `current_password` and, for an account
     with an authenticator, `X-MFA-Code`. Single sign-on accounts cannot
     set either there, and the username can no longer be changed there (an
-    administrator renames accounts). The dashboard does not use this
-    route.
+    administrator renames accounts). The dashboard's My account page
+    already sends both, so it works unchanged.
 - **New accounts start on the viewer role (GHSA-h8w5-g6vx-fhrv).** A new
   single sign-on user whom no role mapping matched got the first role in
   the table, which is admin on a stock install, and the Create user form
