@@ -127,13 +127,25 @@ ${out}"
 fi
 
 # ── 8. the update timer is not refused ──
-# An unknown command again, so no update runs: only the option matters here.
+# Run in an empty folder: with no .env there, a tick does nothing at all.
 start_test "a tick of the update timer passes the root-shell check"
-out=$(run_start "" "no-such-command --from-queue" FAKE_OWNER=alice); rc=$?
-if ! echo "$out" | grep -q "Do not run start.sh" && echo "$out" | grep -q "Unknown command"; then
+EMPTY="$(mktemp -d)"
+out=$(cd "$EMPTY" && run_start "" "update --from-queue" FAKE_OWNER=alice); rc=$?
+rmdir "$EMPTY" 2>/dev/null || true
+if ! echo "$out" | grep -q "Do not run start.sh"; then
     pass
 else
     fail "guard fired for the update timer; rc=${rc}, output:
+${out}"
+fi
+
+# ── 9. only the timer's own command is let through ──
+start_test "--from-queue on another command does not skip the check"
+out=$(run_start "" "up --from-queue" FAKE_OWNER=alice); rc=$?
+if [ "$rc" -eq 1 ] && echo "$out" | grep -q "Do not run start.sh from a root shell"; then
+    pass
+else
+    fail "expected the root-shell refusal; rc=${rc}, output:
 ${out}"
 fi
 

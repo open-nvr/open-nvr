@@ -138,7 +138,7 @@ RUN_AS=""
 if [ "$(id -u)" = "0" ] && [ "${OPENNVR_ALLOW_SUDO:-}" != "1" ]; then
     if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
         RUN_AS="$SUDO_USER"
-    elif [ "${2:-}" != "--from-queue" ]; then
+    elif [ "$COMMAND" != "update" ] || [ "${2:-}" != "--from-queue" ]; then
         RUN_AS=$(ls -ld . 2>/dev/null | awk '{print $3}')
         [[ "$RUN_AS" =~ ^(root|nobody|[0-9]+)$ ]] && RUN_AS=""
     fi
