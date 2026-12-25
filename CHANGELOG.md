@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.14] — 2026-12-25
+
+An Apache-2.0 default detector, new detection models, drones and underwater vehicles, simpler roles, and seven security fixes. The CPU detector is now YOLOX-tiny (Apache-2.0) by default; a camera can run its own detection model, and the AI page shows which detector runs and steps down when the machine does not keep up. New detection models trained by the OpenNVR team: `aerial-yolox`, `seabed`, `pool`, `pool-underwater` and `pool-distress`, licensed AGPL-3.0-or-later with a commercial licence available; `aerial-yolox` and `seabed` use an 8-bit build on the Qualcomm NPU where one is installed. Missions shows a drone's flight live, and Drone Dispatch and Seabed Survey are new example apps. A role is Administrator or Custom, the built-in roles are fixed, and a site has one superuser. Seven security advisories are fixed (**on upgrade: the site key is refused through the web port, and changing your own password or e-mail through the API needs the current password; see Security below**). `./start.sh --main` and `--ref` install a chosen commit, and `start.sh` refuses a root shell in a normal user's checkout. Adapter pins at `0.1.14` (adds the `movenet` body-point adapter, which may be used commercially). App SDK 0.18.0 (`sdk-v0.18.0`, published earlier and unchanged).
+
 ### Added
 
 - **Missions: a drone's flight, live.** A new page under Applications,
@@ -305,6 +309,57 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   model's measured numbers, and `profiles.describe()` returns the whole
   picture for one box as plain data, for a settings page to come.
 
+- **Signed webhooks.** A webhook integration with a signing secret
+  (Settings > Integrations; *Generate* makes one) signs every delivery:
+  `X-OpenNVR-Signature: v1=<HMAC-SHA256 of "<timestamp>.<body>">` with
+  `X-OpenNVR-Timestamp`, so a receiver can check it came from this OpenNVR,
+  unchanged and recent. Every delivery also carries `X-OpenNVR-Delivery`,
+  an id to de-duplicate on. The body is serialised once and those exact
+  bytes sent. The secret is sealed and masked like the others; the
+  existing `X-Auth-Token` is unchanged. `docs/WEBHOOKS.md` has receiver
+  examples in Python and Node, both tested against real deliveries.
+
+- **`DETECT_PROFILE`: choose the detector with one setting.** `auto`,
+  `accurate`, `fast` or `classic` picks a measured model for the hardware
+  (on the Qualcomm NPU image: YOLOX-m, YOLOX-s or YOLO26n) and sets its
+  file, input size, confidence floor, backend and provider together. Empty,
+  the default, leaves the `DETECT_*` settings exactly as they are. The table
+  is in `detect-pipeline/README.md`. The Qualcomm overlay mounts the YOLOX
+  builds from the checkout into the detector container, so on a Ventuno Q
+  the profile is the only setting needed.
+
+- **The dashboard shows what the machine has.** The Vitals tiles now give
+  the CPU cores, the free and total memory and the total recordings disk
+  beside each figure, and a GPU or NPU has its own tile, marked idle when
+  object detection does not run on it. Before, a laptop-sized screen showed
+  percentages only, and a GPU or NPU nobody used did not appear at all. A
+  **Details** button on Host resources lists the same hardware there.
+  `GET /system/resources` carries it as `hardware`.
+- **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
+  beside InsightFace.
+- **YOLOX as a selectable Tier-0 detector (`DETECT_DETECTOR=yolox`), off by
+  default.** YOLOX is Apache-2.0 for code and COCO weights. The detector
+  reads the official ONNX exports, runs on cv2.dnn and on ONNX Runtime
+  (OpenVINO, QNN), and takes its own confidence floor of 0.6 when
+  `DETECT_CONF` is empty, because it scores differently from the default
+  detector. Weights are not shipped; `detect-pipeline/README.md` has the
+  download line, the settings and the measurements. `bench` takes
+  `--detector yolox`, and `evalcmp` takes the `yolox` family and a per-model
+  confidence floor.
+- **YOLOX for the Qualcomm NPU.** The `yolox` detector reads a two-output
+  head (boxes and scores apart), which is what lets an 8-bit model keep its
+  accuracy, and the `ort` backend loads a model precompiled for one chip as
+  it is, without compiling on first start. Such a model that cannot run on
+  its accelerator now fails with a message saying so; it does not fall back
+  to the CPU. `detect-pipeline/models` holds YOLOX-m and YOLOX-s builds for
+  the QCS8275 (Arduino Ventuno Q), not included in the image, with two
+  scripts that reproduce them. Measured there against the default detector
+  at the same number of false alarms: YOLOX-m finds 72 % of labelled people
+  against 64 % and as many vehicles, in the same NPU time (6.5–7.0 ms per
+  crop against 7.5 ms); YOLOX-s takes 4.1–4.7 ms. An unknown
+  `DETECT_DETECTOR` value now logs an error; it used to run the stub
+  detector without a word.
+
 ### Changed
 
 - **The aerial YOLOX-s, the seabed and the three pool models are
@@ -495,58 +550,6 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/apps/attendly.md`, "Moving from InsightFace". The Smart Doorbell
   still uses the InsightFace adapter.
 
-### Added
-
-- **Signed webhooks.** A webhook integration with a signing secret
-  (Settings > Integrations; *Generate* makes one) signs every delivery:
-  `X-OpenNVR-Signature: v1=<HMAC-SHA256 of "<timestamp>.<body>">` with
-  `X-OpenNVR-Timestamp`, so a receiver can check it came from this OpenNVR,
-  unchanged and recent. Every delivery also carries `X-OpenNVR-Delivery`,
-  an id to de-duplicate on. The body is serialised once and those exact
-  bytes sent. The secret is sealed and masked like the others; the
-  existing `X-Auth-Token` is unchanged. `docs/WEBHOOKS.md` has receiver
-  examples in Python and Node, both tested against real deliveries.
-
-- **`DETECT_PROFILE`: choose the detector with one setting.** `auto`,
-  `accurate`, `fast` or `classic` picks a measured model for the hardware
-  (on the Qualcomm NPU image: YOLOX-m, YOLOX-s or YOLO26n) and sets its
-  file, input size, confidence floor, backend and provider together. Empty,
-  the default, leaves the `DETECT_*` settings exactly as they are. The table
-  is in `detect-pipeline/README.md`. The Qualcomm overlay mounts the YOLOX
-  builds from the checkout into the detector container, so on a Ventuno Q
-  the profile is the only setting needed.
-
-- **The dashboard shows what the machine has.** The Vitals tiles now give
-  the CPU cores, the free and total memory and the total recordings disk
-  beside each figure, and a GPU or NPU has its own tile, marked idle when
-  object detection does not run on it. Before, a laptop-sized screen showed
-  percentages only, and a GPU or NPU nobody used did not appear at all. A
-  **Details** button on Host resources lists the same hardware there.
-  `GET /system/resources` carries it as `hardware`.
-- **The SFace adapter is in the adapter catalogue** (`sface-recognition`),
-  beside InsightFace.
-- **YOLOX as a selectable Tier-0 detector (`DETECT_DETECTOR=yolox`), off by
-  default.** YOLOX is Apache-2.0 for code and COCO weights. The detector
-  reads the official ONNX exports, runs on cv2.dnn and on ONNX Runtime
-  (OpenVINO, QNN), and takes its own confidence floor of 0.6 when
-  `DETECT_CONF` is empty, because it scores differently from the default
-  detector. Weights are not shipped; `detect-pipeline/README.md` has the
-  download line, the settings and the measurements. `bench` takes
-  `--detector yolox`, and `evalcmp` takes the `yolox` family and a per-model
-  confidence floor.
-- **YOLOX for the Qualcomm NPU.** The `yolox` detector reads a two-output
-  head (boxes and scores apart), which is what lets an 8-bit model keep its
-  accuracy, and the `ort` backend loads a model precompiled for one chip as
-  it is, without compiling on first start. Such a model that cannot run on
-  its accelerator now fails with a message saying so; it does not fall back
-  to the CPU. `detect-pipeline/models` holds YOLOX-m and YOLOX-s builds for
-  the QCS8275 (Arduino Ventuno Q), not included in the image, with two
-  scripts that reproduce them. Measured there against the default detector
-  at the same number of false alarms: YOLOX-m finds 72 % of labelled people
-  against 64 % and as many vehicles, in the same NPU time (6.5–7.0 ms per
-  crop against 7.5 ms); YOLOX-s takes 4.1–4.7 ms. An unknown
-  `DETECT_DETECTOR` value now logs an error; it used to run the stub
-  detector without a word.
 ### Fixed
 
 - **Camera export lists site cameras; the import template no longer
@@ -849,6 +852,67 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `build` now render the config again in the running nginx and reload it.
   A config that fails `nginx -t` is not loaded: nginx keeps serving the one
   it had, and the start says so.
+
+### Security
+
+- **The camera listing's playback token carries playback only
+  (GHSA-6jc9-622w-7g47).** The fix for GHSA-mj57-gphx-hr4j in 0.1.13 was
+  incomplete: a caller holding the site key, which every app could
+  present, still received the media server's admin token in the camera
+  listing. The listing now mints a token with the `playback` action only,
+  for every caller, and no route hands out the admin token.
+- **An app's settings no longer show its secrets to other users and apps
+  (GHSA-9q8r-7hv9-73x9).** `GET /api/v1/apps` and
+  `GET /api/v1/apps/{id}/config` returned every app's whole configuration
+  to any signed-in user and to any app key. A user who is not a superuser
+  now gets the cameras they may see, with secrets masked; an app key gets
+  its own configuration only. Only a superuser reads a stored secret: a
+  user with `apps.manage` may set a new one but never reads it back, and
+  a masked value sent back unchanged does not overwrite the stored one.
+- **The live stream token no longer plays recordings
+  (GHSA-8627-hp39-xgqh).** The token from `/api/v1/streams/{id}/info`
+  allowed playback as well as live view, whatever the user's permissions.
+  It now carries playback only for a user with `recordings.view`. The
+  same routes also skipped the camera check for a camera in the bin; they
+  now check it.
+- **Recordings and app registry routes check the session like every other
+  route (GHSA-w4fx-qf45-ppc8).** Fourteen recordings routes and the app
+  registry's read routes accepted a session that the rest of the API
+  refuses: that of a user who must still enrol an authenticator on a
+  site that requires one. Such an account could play back and export the
+  footage it was granted without enrolling. They now use the same check.
+  (0.1.13 already made these routes refuse a session from before a
+  password reset.)
+  - An inactive account gets `400 Inactive user` on these routes, as
+    everywhere else. It used to get 401.
+- **The site key and the ONVIF tools stay inside the stack
+  (GHSA-q3fg-r8c2-95qp).** The site key was accepted on requests that
+  came in through the web port, and the ONVIF tools could be pointed at
+  core's own services.
+  - **On upgrade:** nginx answers 404 on `/api/v1/internal/`, and core
+    treats the site key on a request that came through nginx as no key.
+    Apps and platform components reach core at `http://opennvr-core:8000`
+    and are not affected; a script of your own that sends the site key to
+    the public address stops working. Core logs each refusal.
+  - The ONVIF tools refuse loopback, unspecified and cloud-metadata
+    addresses, and core's own container networks.
+- **Changing your own password or e-mail needs the current password
+  (GHSA-3qjp-4xjr-9fm3).** `PUT /api/v1/users/me` changed either with a
+  session alone, so a stolen session could take the account over.
+  - **On upgrade:** the route needs `current_password` and, for an account
+    with an authenticator, `X-MFA-Code`. Single sign-on accounts cannot
+    set either there, and the username can no longer be changed there (an
+    administrator renames accounts). The dashboard's My account page
+    already sends both, so it works unchanged.
+- **New accounts start on the viewer role (GHSA-h8w5-g6vx-fhrv).** A new
+  single sign-on user whom no role mapping matched got the first role in
+  the table, which is admin on a stock install, and the Create user form
+  started on the same role. Both now start on `viewer`; with no viewer
+  role, the sign-in is refused.
+  - Once, on the first start after the upgrade, a system event lists the
+    active accounts that hold a full-access role and marks the ones made
+    by single sign-on. Nothing is changed automatically: review that
+    list.
 
 ## [0.1.13] — 2026-12-11
 
@@ -8629,7 +8693,8 @@ address in the README.
 
 ---
 
-[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/open-nvr/open-nvr/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/open-nvr/open-nvr/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/open-nvr/open-nvr/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/open-nvr/open-nvr/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/open-nvr/open-nvr/compare/v0.1.10...v0.1.11
