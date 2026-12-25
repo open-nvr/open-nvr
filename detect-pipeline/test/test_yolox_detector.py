@@ -311,3 +311,18 @@ def test_eighty_names_that_are_not_coco_on_an_eighty_class_model_are_said(caplog
         det.detect(np.zeros((S, S, 3), dtype=np.uint8))
     said = [r for r in caplog.records if "as COCO models do" in r.getMessage()]
     assert len(said) == 1 and "thing0" in said[0].getMessage()
+
+
+def test_a_tall_frame_is_padded_on_the_right_as_yolox_trains():
+    head = _head()
+    _put(head, 0, dx=0.5, dy=0.5, w_cells=4, h_cells=4, obj=0.95, cls=0, prob=0.9)
+    backend = _FakeBackend(head)
+    det = OnnxYoloxDetector(backend_impl=backend, input_size=S)
+    found = det.detect(np.zeros((S, S // 2, 3), dtype=np.uint8))      # twice as tall as wide
+    blob = backend.blobs[0][0]
+    assert (blob[:, :, -1] == 114).all() and (blob[:, :, 0] == 0).all()   # right padded, left is the picture
+    plain = OnnxYoloxDetector(backend_impl=_FakeBackend(head), input_size=S).detect(
+        np.zeros((S, S, 3), dtype=np.uint8))
+    # The same head, read through the padding: x doubles, y stays.
+    assert found[0].box[1] == pytest.approx(plain[0].box[1])
+    assert found[0].box[0] == pytest.approx(min(1.0, plain[0].box[0] * 2))

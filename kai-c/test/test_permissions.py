@@ -396,6 +396,8 @@ def test_get_permissions_json_shape(kaic_client):
         ],
         "granted": ["gpu"],
         "pending": [],
+        # A seed keeps no receipt (#941).
+        "receipt": None,
     }
 
     # A runtime-registered adapter keeps the human gate → pending shape.
@@ -416,6 +418,7 @@ def test_get_permissions_json_shape(kaic_client):
         ],
         "granted": [],
         "pending": ["gpu"],
+        "receipt": "saved",
     }
 
 

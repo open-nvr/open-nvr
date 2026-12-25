@@ -492,7 +492,9 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert d["profiles"]["fast"] == [S]
     assert d["would_run"] == {"auto": S, "accurate": M, "fast": S, "classic": "yolo26n",
                               "aerial": "aerial-26n", "aerial-yolox": "aerial-yolox-s",
-                              "seabed": "seabed-yolox-s"}
+                              "seabed": "seabed-yolox-s", "pool": "pool-yolox-s",
+                              "pool-underwater": "pool-underwater-yolox-s",
+                              "pool-distress": "pool-distress-yolox-s"}
     other = describe(env, soc="QCS6490")
     assert "compiled for QCS8275" in {e["id"]: e for e in other["entries"]}[M]["problem"]
     cpu = describe({"DETECT_WEIGHTS_DIR": str(tmp_path / "none")}, soc="")
@@ -500,7 +502,9 @@ def test_describe_is_what_a_settings_page_needs(tmp_path):
     assert (cpu["profile"], cpu["implicit"], cpu["selected"]) == ("auto", True, "yolo26n")
     assert cpu["would_run"]["accurate"] == cpu["would_run"]["fast"] == "yolox-tiny"
     assert [e["id"] for e in cpu["entries"]] == ["yolox-tiny", "yolo26n", "aerial-26n",
-                                                 "aerial-yolox-s", "seabed-yolox-s"]
+                                                 "aerial-yolox-s", "seabed-yolox-s",
+                                                 "pool-yolox-s", "pool-underwater-yolox-s",
+                                                 "pool-distress-yolox-s"]
 
 
 def test_a_changed_copy_in_the_weights_volume_does_not_hide_the_good_one(tmp_path, caplog):
@@ -674,6 +678,9 @@ def test_auto_never_runs_the_aerial_model():
         assert "aerial-26n" not in rows["auto"]
         assert "aerial-yolox-s" not in rows["auto"]
         assert "seabed-yolox-s" not in rows["auto"]
+        assert "pool-yolox-s" not in rows["auto"]
+        assert "pool-underwater-yolox-s" not in rows["auto"]
+        assert "pool-distress-yolox-s" not in rows["auto"]
 
 
 def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
@@ -687,7 +694,7 @@ def test_a_camera_can_choose_the_aerial_model_when_it_is_installed():
 
 def test_only_models_of_their_own_carry_names():
     for e in CATALOGUE.values():
-        assert bool(e.labels) == e.id.startswith(("aerial-", "seabed-")), e.id
+        assert bool(e.labels) == e.id.startswith(("aerial-", "seabed-", "pool-")), e.id
         assert len(set(e.labels)) == len(e.labels)
 
 
@@ -858,3 +865,75 @@ def test_a_camera_can_choose_the_seabed_model_when_it_is_installed():
     entry, problem = camera_entry("seabed", {}, nothing, soc="")
     assert entry is None and "not installed" in problem
 
+
+# --- pool: the model for a camera over a swimming pool ---------------------
+
+@pytest.mark.parametrize("hardware", [{}, QC])
+def test_the_pool_profile_sets_the_yolox_family_and_its_four_names(hardware):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="pool"), everything)
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/pool-yolox-s-640.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "640"
+    assert out["DETECT_CONF"] == "0.4"
+    assert out["DETECT_MODEL_ID"] == "pool-yolox-s"
+    # The order is the model's: a name out of place calls a swimmer under
+    # the water one at the surface.
+    assert out["DETECT_ONNX_LABELS"] == "swimmer,swimmer_under,head,umpire"
+    assert CATALOGUE["pool-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
+
+
+def test_a_camera_can_choose_the_pool_model_when_it_is_installed():
+    from detect_pipeline.profiles import camera_entry
+
+    entry, problem = camera_entry("pool", {}, everything, soc="")
+    assert problem is None and entry.id == "pool-yolox-s"
+    entry, problem = camera_entry("pool", {}, nothing, soc="")
+    assert entry is None and "not installed" in problem
+
+
+# --- pool-underwater: the model for a camera under the water of a pool -----
+
+@pytest.mark.parametrize("hardware", [{}, QC])
+def test_the_underwater_pool_profile_sets_the_yolox_family_and_its_three_names(hardware):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="pool-underwater"), everything)
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/pool-underwater-yolox-s-640.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "640"
+    assert out["DETECT_CONF"] == "0.3"
+    assert out["DETECT_MODEL_ID"] == "pool-underwater-yolox-s"
+    # The order is the model's: a name out of place calls a swimmer drowning.
+    assert out["DETECT_ONNX_LABELS"] == "swimming,struggling,drowning"
+    assert CATALOGUE["pool-underwater-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
+
+
+def test_a_camera_can_choose_the_underwater_pool_model_when_it_is_installed():
+    from detect_pipeline.profiles import camera_entry
+
+    entry, problem = camera_entry("pool-underwater", {}, everything, soc="")
+    assert problem is None and entry.id == "pool-underwater-yolox-s"
+    entry, problem = camera_entry("pool-underwater", {}, nothing, soc="")
+    assert entry is None and "not installed" in problem
+
+
+# --- pool-distress: a person at a pool named swimming or in distress -------
+
+@pytest.mark.parametrize("hardware", [{}, QC])
+def test_the_pool_distress_profile_sets_the_yolox_family_and_its_two_names(hardware):
+    out = apply_profile(dict(hardware, DETECT_PROFILE="pool-distress"), everything)
+    assert out["DETECT_DETECTOR"] == "yolox"
+    assert out["DETECT_ONNX_MODEL"] == "/app/model_weights/pool-distress-yolox-s-640.onnx"
+    assert out["DETECT_ONNX_INPUT"] == "640"
+    assert out["DETECT_CONF"] == "0.3"
+    assert out["DETECT_MODEL_ID"] == "pool-distress-yolox-s"
+    # The order is the model's: a name out of place calls a swimmer in distress.
+    assert out["DETECT_ONNX_LABELS"] == "swimming,distress"
+    assert CATALOGUE["pool-distress-yolox-s"].licence.startswith("AGPL-3.0-or-later (OpenNVR)")
+
+
+def test_a_camera_can_choose_the_pool_distress_model_when_it_is_installed():
+    from detect_pipeline.profiles import camera_entry
+
+    entry, problem = camera_entry("pool-distress", {}, everything, soc="")
+    assert problem is None and entry.id == "pool-distress-yolox-s"
+    entry, problem = camera_entry("pool-distress", {}, nothing, soc="")
+    assert entry is None and "not installed" in problem

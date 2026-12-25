@@ -45,15 +45,23 @@ os.environ.setdefault("MAVLINK20", "1")    # MAVLink 2 messages and dialect
 
 from opennvr_app_sdk import Action, AppManifest, ContractApp, Param  # noqa: E402
 from opennvr_app_sdk.config import load_yaml  # noqa: E402
+from opennvr_app_sdk.nats_loop import NatsSubscriberMixin  # noqa: E402
+from opennvr_app_sdk.tier0 import TIER0_SUBJECT_PREFIX  # noqa: E402
 
 from dispatch import commands  # noqa: E402
-from dispatch.geo import Point, camera_handle, find_point  # noqa: E402
+from dispatch.geo import Point, camera_handle, distance_m, find_point  # noqa: E402
+from dispatch.ground import Ground, Spot  # noqa: E402
 from dispatch.mission import (  # noqa: E402
+    ARMING,
+    CLIMBING,
+    ENROUTE,
     IDLE,
+    ON_SCENE,
     Limits,
     Mission,
     Refused,
 )
+from dispatch.sightings import Seen, Sightings, track_key  # noqa: E402
 from dispatch.telemetry import Telemetry  # noqa: E402
 
 logger = logging.getLogger("drone-dispatch")
@@ -87,6 +95,18 @@ ALERT_QUEUE = 200
 ORPHAN_AFTER_S = 3.0
 #: A slow multicopter cruise. The leg's time limit must cover the range at this speed.
 SLOW_CRUISE_MPS = 5.0
+#: A followed person who moved less than this is where the drone was sent.
+FOLLOW_STEP_M = 3.0
+#: Not seen for this long: the person is out of sight.
+LOST_AFTER_S = 5.0
+#: Nobody runs faster than this. A track that moves further between two looks
+#: (beyond what the projection may be off by) has passed to somebody else.
+RUN_MPS = 10.0
+JUMP_SLACK_M = 8.0
+#: A phase in which the drone may keep after the person it was sent to.
+FOLLOWS_IN = (ARMING, CLIMBING, ENROUTE, ON_SCENE)
+#: A surveyed spot further than this from its camera's point is a typing mistake.
+GROUND_MAX_M = 1000.0
 
 MANIFEST = AppManifest(
     id="drone-dispatch",
@@ -107,12 +127,16 @@ MANIFEST = AppManifest(
                           "the id this app speaks as: set the autopilot's SYSID_MYGCS to it so "
                           "its link failsafe watches this app."),
         Param("points", list, default=[],
-              description="One per fixed camera: {camera, name, lat, lon, alt_m?}: the "
-                          "surveyed place the drone is sent when that camera alerts."),
+              description="One per fixed camera: {camera, name, lat, lon, alt_m?, ground?, "
+                          "follow?}: the surveyed place the drone is sent when that camera "
+                          "alerts. ground is 4 or more {image: [x, y], lat, lon}, spots known "
+                          "in the picture (fractions of the frame from the top left) and on "
+                          "the ground: with them the drone is sent to the person instead. "
+                          "follow: true lets it keep after that person without asking again."),
         Param("limits", dict, default={},
               description="cruise_alt_m, max_range_m, min_battery_pct, rtl_battery_pct, "
                           "arrive_radius_m, on_scene_max_s, enroute_timeout_s, max_mission_s, "
-                          "require_fence."),
+                          "follow_radius_m, require_fence."),
         Param("dry_run", bool, default=False,
               description="Decide and log every command, send none."),
     ],
@@ -120,8 +144,12 @@ MANIFEST = AppManifest(
         Action("dispatch", "Send the drone",
                params=[Param("camera", str, default="",
                              description="The camera that raised the alert: its id, "
-                                         "cam3, or its name.")],
-               description="Arms, takes off and flies to that camera's surveyed point. "
+                                         "cam3, or its name."),
+                       Param("track_id", str, default="",
+                             description="The alert's track, on a camera with a surveyed "
+                                         "ground: go to that person.")],
+               description="Arms, takes off and flies to that camera's surveyed point, or to "
+                           "the person where the camera's ground is surveyed. "
                            "A drone already out is sent to the new point.",
                confirm=True),
         Action("recall", "Bring it home",
@@ -157,6 +185,8 @@ class AppConfig:
     log_path: str | None = None
     contract_port: int | None = None
     opennvr_url: str | None = None
+    grounds: dict[str, Ground] = field(default_factory=dict)   # by camera: pixel to ground
+    follow: frozenset[str] = frozenset()                       # cameras whose person is followed
 
 
 def _number(raw: dict, key: str, low: float, high: float) -> float:
@@ -169,6 +199,24 @@ def _number(raw: dict, key: str, low: float, high: float) -> float:
     if not low <= value <= high:
         raise ValueError(f"config: {key} is between {low:g} and {high:g}")
     return value
+
+
+def _parse_ground(raw: Any, point: Point, where: str) -> Ground:
+    if not isinstance(raw, list):
+        raise ValueError(f"{where} is a list of {{image: [x, y], lat, lon}}")  # noqa: TRY004
+    spots = []
+    for i, s in enumerate(raw):
+        image = s.get("image") if isinstance(s, dict) else None
+        if not isinstance(image, list) or len(image) != 2:
+            raise ValueError(f"{where}[{i}] is {{image: [x, y], lat, lon}}")
+        u, v = (_number({"image": x}, "image", 0, 1) for x in image)
+        spots.append(Spot(u, v, _number(s, "lat", -90, 90), _number(s, "lon", -180, 180)))
+        if distance_m((spots[-1].lat, spots[-1].lon), point.at) > GROUND_MAX_M:
+            raise ValueError(f"{where}[{i}] is more than {GROUND_MAX_M:.0f} m from {point.name}")
+    try:
+        return Ground(spots)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from None
 
 
 def parse_config(raw: dict[str, Any]) -> AppConfig:
@@ -192,7 +240,7 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
     if vehicle.app_system_id == vehicle.system_id:
         raise ValueError("config: vehicle.app_system_id must differ from the vehicle's system_id")
 
-    points, seen = [], set()
+    points, seen, grounds, follow = [], set(), {}, set()
     for i, p in enumerate(raw.get("points") or []):
         if not isinstance(p, dict):
             raise ValueError(f"config: points[{i}] must be a mapping")  # noqa: TRY004
@@ -206,6 +254,17 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
         alt = _number(p, "alt_m", 2, 120) if p.get("alt_m") is not None else None
         points.append(Point(camera=handle, name=str(p.get("name") or handle), lat=lat, lon=lon,
                             alt_m=alt))
+        if p.get("ground") is not None:
+            grounds[handle] = _parse_ground(p["ground"], points[-1], f"config: points[{i}].ground")
+        if not isinstance(p.get("follow", False), bool):
+            raise ValueError(f"config: points[{i}].follow is true or false")
+        if p.get("follow"):
+            if handle not in grounds:
+                raise ValueError(f"config: points[{i}].follow needs that point's 'ground'")
+            follow.add(handle)
+    if grounds and not (raw.get("nats_url") or raw.get("opennvr_url")):
+        raise ValueError("config: a point's 'ground' needs nats_url: where people are comes "
+                         "from the live detections on OpenNVR's bus")
     if not points:
         raise ValueError("config: 'points' must list at least one camera's point")
 
@@ -213,7 +272,8 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
     ranges = {"cruise_alt_m": (2, 120), "max_range_m": (10, 20_000),
               "min_battery_pct": (0, 100), "rtl_battery_pct": (0, 100),
               "arrive_radius_m": (1, 100), "on_scene_max_s": (10, 3600),
-              "enroute_timeout_s": (30, 7200), "max_mission_s": (60, 14_400)}
+              "enroute_timeout_s": (30, 7200), "max_mission_s": (60, 14_400),
+              "follow_radius_m": (5, 500)}
     for key in given:
         if key == "require_fence":
             if not isinstance(given[key], bool):
@@ -247,7 +307,8 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
         nats_url=str(raw.get("nats_url") or "").strip() or None,
         nats_token=str(raw["nats_token"]) if raw.get("nats_token") else None,
         log_path=str(raw["log_path"]) if raw.get("log_path") else None,
-        contract_port=raw.get("contract_port"), opennvr_url=raw.get("opennvr_url"))
+        contract_port=raw.get("contract_port"), opennvr_url=raw.get("opennvr_url"),
+        grounds=grounds, follow=frozenset(follow))
 
 
 def load_config(path: str) -> AppConfig:
@@ -257,7 +318,17 @@ def load_config(path: str) -> AppConfig:
 # ── The app ────────────────────────────────────────────────────────
 
 
-class DroneDispatch(ContractApp):
+@dataclass
+class Following:
+    """The person the drone was sent to, while it keeps after them."""
+
+    point: Point                    # the surveyed point of the camera that sees them
+    last: Seen                      # where they were at the last look
+    in_sight: bool = True
+    told: set[str] = field(default_factory=set)     # what has been said once already
+
+
+class DroneDispatch(NatsSubscriberMixin, ContractApp):
     """One link thread reads the vehicle, steps the mission and sends what
     it asks for. Actions arrive on the contract server's thread and only
     change the mission; the link thread does the sending."""
@@ -274,6 +345,11 @@ class DroneDispatch(ContractApp):
     def setup(self) -> None:
         self.tel = Telemetry(system_id=self.cfg.vehicle.system_id)
         self.mission = Mission(limits=self.cfg.limits)
+        self.sightings = Sightings(self.cfg.grounds)
+        for camera, ground in self.cfg.grounds.items():
+            logger.info("%s: ground surveyed, largest error between the spots %.1f m "
+                        "(always 0 with 4 spots)", camera, ground.error_m)
+        self._following: Following | None = None
         self.sent: list[str] = []       # the last commands, as text, for /state
         self.history: list[dict[str, Any]] = []
         self._told = 0                  # mission events already announced
@@ -305,14 +381,22 @@ class DroneDispatch(ContractApp):
                     known = ", ".join(f"{p.name} ({p.camera})" for p in self.cfg.points)
                     return {"ok": False, "error": f"no point is set for camera "
                                                   f"{params.get('camera')!r}. Points: {known}"}
+                place, seen, why = self._aim(point, params.get("track_id"), now)
                 try:
-                    what = self.mission.dispatch(self.tel, point, by, now)
+                    what = self.mission.dispatch(self.tel, place, by, now)
                 except Refused as exc:
                     logger.warning("dispatch to %s refused: %s", point.name, exc)
                     return {"ok": False, "error": f"Not sent: {exc}."}
                 if what == "dispatched":
                     self._told = 0          # a new dispatch: its events start over
-                return {"ok": True, "result": what, "to": point.name, "phase": self.mission.phase}
+                self._following = (Following(point, seen)
+                                   if seen and point.camera in self.cfg.follow else None)
+                out = {"ok": True, "result": what, "to": place.name, "phase": self.mission.phase}
+                if why:
+                    # Which of the two it was, and why: never left to be guessed.
+                    self.mission.note(now, why)
+                    out["aim"] = why
+                return out
             if name == "recall":
                 contact = self.tel.fresh(now, self.cfg.limits.link_timeout_s)
                 done = self.mission.recall(by, now, self.tel)
@@ -336,6 +420,108 @@ class DroneDispatch(ContractApp):
                 return {"ok": True, "result": "holding", "phase": self.mission.phase}
         raise KeyError(name)
 
+    # ── the person, not the point ─────────────────────────────────
+
+    def _aim(self, point: Point, wanted: Any, now: float) -> tuple[Point, Seen | None, str]:
+        """Where a dispatch to ``point`` goes: to the person the camera saw,
+        when it is known who and where, and to the surveyed point otherwise.
+        With the sighting, and the reason in words (empty for a camera
+        whose ground is not surveyed). Never a guess between two people."""
+        if point.camera not in self.cfg.grounds:
+            return point, None, ""
+        track = track_key(wanted)
+        seen, why = None, ""
+        if track is not None:
+            seen = self.sightings.last(point.camera, track, now)
+            why = "the alert's person was not seen on the surveyed ground"
+        else:
+            people = self.sightings.in_view(point.camera, now)
+            seen = people[0] if len(people) == 1 else None
+            why = (f"{len(people)} people are in view and the alert does not say which"
+                   if people else "nobody is in view on the surveyed ground")
+        if seen is None:
+            if not self.bus_status()["connected"]:
+                why = "the live detections are not arriving"
+            return point, None, f"going to the surveyed point: {why}"
+        place, off = self._person_at(point, seen.at), distance_m(seen.at, point.at)
+        if off > self.cfg.limits.follow_radius_m:
+            return point, None, (f"going to the surveyed point: the person is {off:.0f} m from it, "
+                                 f"the limit is {self.cfg.limits.follow_radius_m:.0f} m")
+        try:
+            self.mission.reachable(self.tel, place)
+        except Refused as exc:
+            return point, None, f"going to the surveyed point: {exc}"
+        return place, seen, (f"going to the person, seen {now - seen.t:.0f} s ago "
+                             f"{off:.0f} m from the surveyed point")
+
+    def _person_at(self, point: Point, at: tuple[float, float]) -> Point:
+        # A height below the cruise height was surveyed for the point alone,
+        # not for wherever the person is.
+        high = point.alt_m if point.alt_m and point.alt_m > self.cfg.limits.cruise_alt_m else None
+        return Point(camera=point.camera, name=f"the person at {point.name}", lat=at[0], lon=at[1],
+                     alt_m=high)
+
+    def _follow_person(self, now: float) -> None:
+        """Move the target after the person the drone was sent to. A hold, a
+        recall, a pilot, the end of the dispatch or a track that passed to
+        somebody else ends it, and only a new yes starts it again."""
+        f = self._following
+        if f is None:
+            return
+        if self.mission.phase not in FOLLOWS_IN:
+            self._following = None
+            return
+
+        def say(what: str, text: str) -> None:
+            if what not in f.told:
+                f.told.add(what)
+                self.mission.note(now, text)
+
+        seen = self.sightings.last(f.point.camera, f.last.track, now)
+        f.in_sight = seen is not None and now - seen.t <= LOST_AFTER_S
+        if not f.in_sight:
+            say("lost", "the camera lost sight of the person; staying with where they were last seen")
+            return
+        if distance_m(seen.at, f.last.at) > JUMP_SLACK_M + RUN_MPS * (seen.t - f.last.t):
+            self.mission.note(now, "the camera's track passed to somebody else; staying with where "
+                                   "the person was last seen")
+            self._following = None
+            return
+        f.last = seen
+        if distance_m(seen.at, self.mission.target.at) < FOLLOW_STEP_M:
+            return
+        if distance_m(seen.at, f.point.at) > self.cfg.limits.follow_radius_m:
+            say("far", f"the person went further than {self.cfg.limits.follow_radius_m:.0f} m from "
+                       f"{f.point.name}; not following beyond that")
+            return
+        try:
+            self.mission.move_target(self.tel, self._person_at(f.point, seen.at))
+        except Refused as exc:
+            say("refused", f"not following further: {exc}")
+        else:
+            say("moving", "the person is moving; following")
+
+    def _nats_subjects(self) -> list[str]:
+        return [f"{TIER0_SUBJECT_PREFIX}{camera}.completed" for camera in sorted(self.cfg.grounds)]
+
+    def _handle_raw(self, data: bytes, *, subject: str = "") -> None:
+        try:
+            payload = json.loads(data)
+        except ValueError:
+            return
+        if isinstance(payload, dict):
+            self.sightings.update(payload, self._clock())
+
+    async def _watch_people(self) -> None:
+        """Read the live detections for as long as the app runs. The bus
+        being away never touches the drone: dispatches go to the point."""
+        while not self._stop_event.is_set():
+            try:
+                await self._run_nats_loop(once=False)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live detections: %s; trying again in 5 s", exc)
+            await asyncio.sleep(5)
+
     # ── the link ──────────────────────────────────────────────────
 
     def tick(self, link: Any) -> None:
@@ -343,6 +529,7 @@ class DroneDispatch(ContractApp):
         every ``STEP_EVERY_S``; tests call it directly."""
         now = self._clock()
         with self._lock:
+            self._follow_person(now)
             cmds = self.mission.step(self.tel, now)
             messages = [(type(c).__name__, msg) for c in cmds
                         for msg in commands.encode(link.mav, c, self.tel)]
@@ -578,9 +765,14 @@ class DroneDispatch(ContractApp):
 
     async def run(self, *, once: bool = False) -> None:
         self.start_link()
+        watcher = (asyncio.create_task(self._watch_people())
+                   if self.cfg.grounds and not once else None)
         try:
             await super().run(once=once)
         finally:
+            if watcher is not None:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
             self.stop_link()
             if self._alerts is not None:
                 self.drain_alerts(3.0)
@@ -630,13 +822,22 @@ class DroneDispatch(ContractApp):
                 "dispatch": {
                     "phase": m.phase,
                     "to": m.target.name if m.target and m.phase != IDLE else None,
+                    # Where it is going, for a map (the Missions page draws it).
+                    "to_at": ({"lat": m.target.lat, "lon": m.target.lon}
+                              if m.target and m.phase != IDLE else None),
+                    "following": ({"track": self._following.last.track,
+                                   "in_sight": self._following.in_sight}
+                                  if self._following and m.phase in FOLLOWS_IN else None),
                     "by": m.by if m.phase != IDLE else None,
                     "distance_m": None if far is None else round(far, 1),
                     "reason": m.reason or None,
                     "return_not_taken_up": m.return_stuck,
                     "contact_lost": m.link_lost,
                     "events": [{"phase": p, "note": n} for _, p, n in m.events[-10:]]},
-                "points": [{"camera": p.camera, "name": p.name} for p in self.cfg.points],
+                "points": [{"camera": p.camera, "name": p.name, "lat": p.lat, "lon": p.lon,
+                            "ground": p.camera in self.cfg.grounds,
+                            "follow": p.camera in self.cfg.follow}
+                           for p in self.cfg.points],
                 "dry_run": self.cfg.dry_run,
                 "history": self.history[-5:],
             }

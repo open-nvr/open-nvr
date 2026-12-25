@@ -343,6 +343,9 @@ type AdapterPermissionsResp = {
   declared: DeclaredPermission[]
   granted: string[]
   pending: string[]
+  // 'unsaved': KAI-C could not write this registration or its grants to
+  // disk, so a restart would lose them. null: no receipt is kept.
+  receipt?: 'saved' | 'unsaved' | null
 }
 
 const PERMISSION_KIND_ICON: Record<PermissionKind, ReactNode> = {
@@ -371,6 +374,7 @@ function useAdapterPermissions(name: string) {
 }
 
 function AdapterApprovalBadge({ name }: { name: string }) {
+  const { t } = useTranslation()
   const query = useAdapterPermissions(name)
   if (query.isPending) return <Skeleton className="h-5 w-28" />
   // Fail loud, not silent: if we can't read approval status, never imply the
@@ -384,21 +388,32 @@ function AdapterApprovalBadge({ name }: { name: string }) {
     )
   }
   const status = query.data?.approval_status
+  const unsaved = query.data?.receipt === 'unsaved' && (
+    <Badge variant="warning" title={t('adapters.receiptUnsavedHelp')}>
+      <ShieldAlert size={12} /> {t('adapters.receiptUnsaved')}
+    </Badge>
+  )
   if (status === 'approved') {
     return (
-      <Badge variant="success">
-        <ShieldCheck size={12} /> approved
-      </Badge>
+      <>
+        <Badge variant="success">
+          <ShieldCheck size={12} /> approved
+        </Badge>
+        {unsaved}
+      </>
     )
   }
   if (status === 'pending') {
     return (
-      <Badge variant="warning">
-        <ShieldAlert size={12} /> approval required
-      </Badge>
+      <>
+        <Badge variant="warning">
+          <ShieldAlert size={12} /> approval required
+        </Badge>
+        {unsaved}
+      </>
     )
   }
-  return null
+  return unsaved || null
 }
 
 function AdapterPermissionsSection({ name }: { name: string }) {
@@ -470,6 +485,13 @@ function AdapterPermissionsSection({ name }: { name: string }) {
                 <div className="flex items-start gap-2 text-xs text-[var(--warn)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] p-3">
                   <ShieldAlert size={14} className="flex-shrink-0 mt-0.5" />
                   <span>This adapter cannot serve inference until its permissions are approved.</span>
+                </div>
+              )}
+
+              {p.receipt === 'unsaved' && (
+                <div className="flex items-start gap-2 text-xs text-[var(--warn)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] p-3">
+                  <ShieldAlert size={14} className="flex-shrink-0 mt-0.5" />
+                  <span>{t('adapters.receiptUnsavedHelp')}</span>
                 </div>
               )}
 

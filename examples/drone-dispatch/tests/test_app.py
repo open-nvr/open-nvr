@@ -84,6 +84,11 @@ def test_a_whole_dispatch_on_the_wire(rig):
     app.tick(link)
     assert app.state_snapshot()["dispatch"]["phase"] == "on_scene"
     assert app.state_snapshot()["dispatch"]["distance_m"] == 0.0
+    # Where it is going and every surveyed point, for the Missions page's map.
+    state = app.state_snapshot()
+    assert state["dispatch"]["to_at"] == {"lat": POOL.lat, "lon": POOL.lon}
+    assert {"camera": POOL.camera, "name": POOL.name, "lat": POOL.lat, "lon": POOL.lon,
+            "ground": False, "follow": False} in state["points"]
 
     with pytest.raises(KeyError):
         app.on_action("release", {"_actor": "asha"})          # no such action: nothing is let go of

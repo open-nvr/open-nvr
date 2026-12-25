@@ -8,6 +8,42 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Missions: a drone's flight, live.** A new page under Applications,
+  shown once an app reports a vehicle's position (the MAVLink bridge).
+  It puts the drone's camera beside a drawing of the flight so far: the
+  track, where the drone is and which way it points, where it was sent,
+  the surveyed points, and each finding where it was seen. Height or
+  depth, speed, battery, mode and how old the last position is sit
+  above, and a position more than 5 seconds old is marked as old. With
+  Drone Dispatch it shows the phase, the distance to go and the last
+  steps, banners for dry run, lost contact and a return that was not
+  taken up, and Hold and Recall buttons (Recall needs no
+  confirmation). The drawing uses the mission report's rules and
+  colours and needs no map tiles, so it works offline. Drone Dispatch's
+  `/state` now gives the target's and the surveyed points' positions.
+
+- **Drone Dispatch: to the person, not only to the point.** Give a fixed
+  camera 4 or more spots known both in its picture and on the ground
+  (`ground`), and a dispatch goes to where the alert's person stands,
+  worked out from the live detections. It never picks between two people:
+  when it is not clear who or where, the drone goes to the surveyed point
+  as before and says why. With `follow: true` on that camera (off by
+  default) the guard's yes also covers following that one person, within
+  `follow_radius_m`, the range and the drone's geofence; Hold, Recall, a
+  pilot and the time limits end it. Flown on ArduPilot's simulator only,
+  with made-up detections.
+
+- **MoveNet in the adapter catalogue: body points on a model a paid app
+  may use.** The `movenet-pose-estimation` adapter (Google's MoveNet,
+  Apache-2.0; ai-adapter) is listed on the AI models page and has a
+  compose service. It answers the same task as YOLO Pose
+  (`pose_estimation`) with the same result shape, but finds nobody by
+  itself: the caller sends the person boxes the detector already made.
+  It is not part of the `apps` profile, which already starts YOLO Pose
+  for that task. Add `movenet` to `OPENNVR_EXAMPLE_PROFILE`; it registers
+  with KAI-C as `movenet`, and an app calls it by that name. Its image
+  tag is `MOVENET_ADAPTER_TAG` (`main` until the next adapter release).
+
 - **App SDK 0.18.0: lost tracks, id jumps and the photo of the moment.**
   Three faults found while testing a people-watching app on recorded
   clips, fixed once for every app. Each is opt-in; an app that changes
@@ -69,6 +105,38 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the app only. An answer says `truncated` when the window held more than
   it returns (the operator's findings route says it too), and
   `newest=True` asks for the newest part first.
+- **A detection model that names a person at a pool swimming or in
+  distress: `pool-distress`.** A camera's Detection model field now also
+  offers Pool, swimming or distress (first model): a YOLOX-s
+  fine-tuned on the underwater pool set and on pictures from many other
+  videos, for a pool camera over or under the water. It is not a drowning
+  detector: on videos it had not seen it names 59 of 167 people in
+  trouble `distress` through the pipeline's detector (AP50 0.47), and on
+  the underwater pool it is no better than `pool-underwater`. `auto`
+  never chooses it. The weights file is not a public download: it comes
+  with the Splashwise app.
+- **A detection model for a camera under the water of a pool:
+  `pool-underwater`.** A camera's Detection model field now also offers
+  Pool, underwater camera: a YOLOX-s fine-tuned on one pool
+  filmed from under the water, which names the person it finds
+  `swimming`, `struggling` or `drowning`. It is a first model from one
+  pool and one session, scored only on later frames of that recording
+  (AP50 0.77; `drowning` 0.55), and it is not a drowning detector: an app
+  should hold its names over time before saying anything. `auto` never
+  chooses it. Through the pipeline's detector on the test part it names
+  `drowning` right on 78 of 266 frames and calls the rest `swimming`. The
+  weights file is not a public download: it comes with the Splashwise app.
+- **A detection model for a camera over a swimming pool: `pool`.** A
+  camera's Detection model field now also offers Pool: a YOLOX-s
+  fine-tuned on pools filmed from above, which names a body at
+  the surface (`swimmer`), a body under it (`swimmer_under`) and heads. On
+  videos kept out of training it finds 82 to 87 % of the people in the
+  water where the stock model finds 1 to 13 %. It is a first model, from
+  946 images of underwater hockey and lane racing, not tried on a leisure
+  pool or an ordinary CCTV camera. `auto` never chooses it
+  (`DETECT_PROFILE=pool` runs it for the whole box). The weights file is
+  not a public download: it comes with the Splashwise app.
+
 - **A detection model for underwater vehicles: `seabed`.** A camera's
   Detection model field now also offers Seabed: a YOLOX-s
   fine-tuned on ROV footage from the SeaClear data set, which names litter
@@ -239,9 +307,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **The aerial YOLOX-s and the seabed model are AGPL-3.0-or-later.** The
-  weights OpenNVR trained from Megvii's YOLOX-s (`aerial-yolox`, `seabed`,
-  float and compiled) were described as Apache-2.0. They are now licensed
+- **The aerial YOLOX-s, the seabed and the three pool models are
+  AGPL-3.0-or-later.** The weights OpenNVR trained from Megvii's YOLOX-s
+  (`aerial-yolox`, `seabed`, `pool`, `pool-underwater`, `pool-distress`,
+  float and compiled)
+  were described as
+  Apache-2.0. They are now licensed
   like the rest of OpenNVR, AGPL-3.0-or-later, with a commercial licence
   available from contact@opennvr.org for a product that cannot ship AGPL.
   The stock YOLOX models stay Apache-2.0, and Megvii's notice still travels
@@ -490,6 +561,31 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   template is the header and that example row. Files without the new
   columns import as before.
 
+- **The detector did not start.** A merge left the detector's
+  catalogue of models (`profiles.py`) with a syntax error, so the detect
+  pipeline could not be imported. The catalogue is whole again, the
+  Qualcomm `seabed` row is no longer written twice, and the doubled rows
+  in the pipeline README are gone.
+
+- **A whole frame is padded to the model's square, not stretched.** The
+  YOLO and YOLOX detectors now letterbox an image that is not square, the
+  way both were trained (Ultralytics pads both sides, YOLOX the bottom and
+  right), and map the boxes back. Stretching squashed every object along
+  the long side. The live pipeline is unchanged: its regions are square.
+  It matters for tools that run whole frames (`evalcmp`, `bench`) and any
+  future caller: on 12 frames of the survey-drone clip the aerial YOLOX-s
+  found 87 objects instead of 80, and aerial-26n 85 instead of 83.
+
+- **An adapter registration that could not be saved now says so (#941).**
+  KAI-C keeps runtime registrations in a receipt file so they survive a
+  restart. When that write failed, the only sign was a line in KAI-C's own
+  log, and the adapter worked until the next restart forgot it. Each failed
+  change is now an `adapter.receipt_unsaved` event in the audit log, once,
+  and `GET /api/v1/adapters` shows `receipt: "unsaved"` for the adapter until
+  a later write succeeds. A removal that could not be saved, which a restart
+  would bring back, is in the new `receipts_unsaved` list of the same reply.
+  The AI Adapters page marks such an adapter "not saved" and says what to
+  check.
 - **A detector model no camera uses any more is now shown.** A model a
   camera chose stays loaded until the detector restarts, by design. Nothing
   said so: on a Ventuno Q three such models kept 270 MiB of NPU memory and

@@ -94,6 +94,39 @@
   source: https://github.com/open-nvr/ai-adapter/tree/main/adapters/yolo_pose
   contact: https://github.com/open-nvr/ai-adapter/issues
 
+- id: movenet-pose-estimation
+  name: MoveNet Pose
+  summary: >-
+    Body keypoints on a model that may be used commercially: Google's
+    MoveNet (Apache-2.0). Same task and result shape as YOLO Pose, whose
+    Ultralytics model is AGPL-3.0 unless a licence is bought. MoveNet
+    finds nobody by itself: the caller sends the person boxes OpenNVR's
+    detector already made (at most 16), and with none the whole picture
+    is read as one person. CPU only. Not started with the other apps:
+    add the `movenet` profile.
+  version: "0.1.0"
+  tier: first_party
+  image: ghcr.io/open-nvr/movenet-adapter:latest
+  tasks_advertised: [pose_estimation]
+  model:
+    framework: litert
+    modalities_in: [image]
+    modalities_out: [keypoints]
+    fingerprinted: true
+  permissions:
+    gpu: false
+    # Empty: the model file is inside the image and fetching is off.
+    network_egress: []
+    host_filesystem: []
+  scheduling: { max_inflight: 1, fair_queuing: per_camera }
+  supports_stream: false
+  license: AGPL-3.0
+  vendor: open-nvr
+  model_card_url: https://www.kaggle.com/models/google/movenet
+  docs_url: https://github.com/open-nvr/ai-adapter/blob/main/adapters/movenet/README.md
+  source: https://github.com/open-nvr/ai-adapter/tree/main/adapters/movenet
+  contact: https://github.com/open-nvr/ai-adapter/issues
+
 - id: fast-plate-ocr
   name: Fast Plate OCR
   summary: >-

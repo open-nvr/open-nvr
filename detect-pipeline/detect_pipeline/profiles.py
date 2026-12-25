@@ -24,6 +24,17 @@ the operator states an intent, ``DETECT_PROFILE``:
     seabed     a YOLOX-s trained on underwater footage from small ROVs: litter
                by item and material, animals, plants and the vehicle's own
                parts; never chosen by ``auto``, for the same reason
+    pool       a YOLOX-s trained on swimming pools seen from above: people
+               in the water, at the surface or under it, and their heads;
+               never chosen by ``auto``, for the same reason
+    pool-underwater
+               a YOLOX-s trained on one pool filmed from under the water: a
+               person named ``swimming``, ``struggling`` or ``drowning``;
+               never chosen by ``auto``, for the same reason
+    pool-distress
+               a YOLOX-s trained on pools seen from many kinds of camera,
+               over and under the water: a person named ``swimming`` or
+               ``distress``; never chosen by ``auto``, for the same reason
     aerial-yolox
                the same job built on YOLOX: a YOLOX-s trained on the same
                footage, split and classes. Its weights are OpenNVR's own
@@ -87,7 +98,8 @@ log = logging.getLogger("detect_pipeline.profiles")
 
 DEFAULT_WEIGHTS_DIR = "/app/model_weights"
 DEFAULT_MODELS_DIR = "/app/models"
-PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed")
+PROFILE_NAMES = ("auto", "accurate", "fast", "classic", "aerial", "aerial-yolox", "seabed", "pool", "pool-underwater",
+                 "pool-distress")
 #: Set by the service, not by hand: the entry ``auto`` stepped down to after
 #: sustained overload (overload.py). ``auto`` starts from it.
 STEPPED_KEY = "DETECT_AUTO_STEPPED_TO"
@@ -146,16 +158,16 @@ class CatalogueEntry:
     labels: tuple[str, ...] = ()
 
 
-#: The seabed model's class names, the SeaClear data set's own, in the
-#: model's order: litter is item_material, the rov_ classes are the
-#: vehicle's own parts. Both builds of the model share them.
 # The licence of the weights OpenNVR trained from Megvii's YOLOX weights (the
-# aerial YOLOX-s and the seabed model, in every build). Megvii's Apache-2.0
+# aerial YOLOX-s, the seabed and the three pool models, in every build). Megvii's Apache-2.0
 # notice still travels with them (NOTICE); the stock YOLOX entries, which are
 # Megvii's weights unchanged or only quantised, stay Apache-2.0.
 _OURS_ON_YOLOX = ("AGPL-3.0-or-later (OpenNVR), commercial licence on request; "
                   "built on YOLOX (Megvii, Apache-2.0)")
 
+#: The seabed model's class names, the SeaClear data set's own, in the
+#: model's order: litter is item_material, the rov_ classes are the
+#: vehicle's own parts. Both builds of the model share them.
 _SEABED_LABELS = (
     "can_metal", "tarp_plastic", "container_plastic",
     "bottle_plastic", "tube_cement", "plant",
@@ -304,6 +316,58 @@ CATALOGUE: dict[str, CatalogueEntry] = {
             ),
         ),
         CatalogueEntry(
+            id="pool-yolox-s",
+            summary="YOLOX-s trained on swimming pools seen from above (people in the water)",
+            # Fine-tuned from Megvii's COCO YOLOX-s weights on the RF100
+            # "aerial pool" set (CC BY 4.0); the pipeline README credits it.
+            # A first model: 946 images of underwater hockey and lane racing.
+            licence=_OURS_ON_YOLOX + "; data CC BY 4.0",
+            # 0.4: where people found and false boxes balance on the held-out
+            # videos (87 % found, 90 % of boxes right on the view from above).
+            family="yolox", file="pool-yolox-s-640.onnx", input=640, conf=0.4,
+            # In the model's order. ``umpire`` is the data set's referee in
+            # the water (underwater hockey): a person in the water all the same.
+            labels=("swimmer", "swimmer_under", "head", "umpire"),
+            checksums=(
+                ("pool-yolox-s-640.onnx", "a481f4ea56201ab79cd0fa8b800772b665d9111f3da0a24d8fa5e69f54024940"),
+            ),
+        ),
+        CatalogueEntry(
+            id="pool-underwater-yolox-s",
+            summary="YOLOX-s trained on one pool filmed from under the water (swimming, struggling, drowning)",
+            # Fine-tuned from Megvii's COCO YOLOX-s weights on the Underwater
+            # Drowning Detection Dataset (Figshare 29497235, CC BY 4.0); the
+            # pipeline README credits it. A first model: one pool, one
+            # session, staged, one person in each picture.
+            licence=_OURS_ON_YOLOX + "; data CC BY 4.0",
+            # 0.3: its best mean F1 on the part of the recording kept for
+            # validation (0.15 on the test part; flat from 0.1 to 0.3).
+            family="yolox", file="pool-underwater-yolox-s-640.onnx", input=640, conf=0.3,
+            # In the model's order: a name out of place calls a swimmer drowning.
+            labels=("swimming", "struggling", "drowning"),
+            checksums=(
+                ("pool-underwater-yolox-s-640.onnx", "42b05444076e775de0550d9320114fe548fb7018cbe327183ce046048c217706"),
+            ),
+        ),
+        CatalogueEntry(
+            id="pool-distress-yolox-s",
+            summary="YOLOX-s trained on pools seen from many cameras, over and under the water (swimming, distress)",
+            # Fine-tuned from Megvii's COCO YOLOX-s weights on the Underwater
+            # Drowning Detection Dataset (Figshare 29497235, CC BY 4.0) and
+            # the "Drowning Detect" set (Roboflow, published as CC BY 4.0);
+            # the pipeline README credits both and says where the second
+            # set's pictures come from. A first model.
+            licence=_OURS_ON_YOLOX + "; data published as CC BY 4.0",
+            # 0.3: where its mean F1 levels off on the validation pictures
+            # (0.675; 0.677 at 0.4) and is best on the videos kept for testing.
+            family="yolox", file="pool-distress-yolox-s-640.onnx", input=640, conf=0.3,
+            # In the model's order: a name out of place calls a swimmer in distress.
+            labels=("swimming", "distress"),
+            checksums=(
+                ("pool-distress-yolox-s-640.onnx", "c1e99c535c8510c0f927d50c1f03c421948de8a75979981cf3a7591e6ab682b3"),
+            ),
+        ),
+        CatalogueEntry(
             id="seabed-yolox-s-qcs8275-w8a8",
             summary="YOLOX-s trained on underwater ROV footage, 8-bit, compiled for the QCS8275 NPU",
             # seabed-yolox-s made the way the 8-bit aerial build is: head
@@ -348,6 +412,9 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s-qcs8275-w8a8", "aerial-yolox-s"),
         "seabed": ("seabed-yolox-s-qcs8275-w8a8", "seabed-yolox-s"),
+        "pool": ("pool-yolox-s",),
+        "pool-underwater": ("pool-underwater-yolox-s",),
+        "pool-distress": ("pool-distress-yolox-s",),
     },
     "cpu": {
         "auto": ("yolox-tiny", "yolo26n"),
@@ -357,6 +424,9 @@ PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "aerial": ("aerial-26n",),
         "aerial-yolox": ("aerial-yolox-s",),
         "seabed": ("seabed-yolox-s",),
+        "pool": ("pool-yolox-s",),
+        "pool-underwater": ("pool-underwater-yolox-s",),
+        "pool-distress": ("pool-distress-yolox-s",),
     },
 }
 

@@ -25,7 +25,7 @@ as different modes.
 | It does | It never does |
 |---|---|
 | Change the flight mode, arm, take off, fly to a point, return | Send velocity, attitude or motor commands, or switch any output: the autopilot flies, and nothing is dropped |
-| Start a flight after a person's yes (`dispatch` is `confirm=True`) | Start a flight on an alert or an AI result alone |
+| Start a flight after a person's yes (`dispatch` is `confirm=True`), and move it after the person only where `follow` is on | Start a flight on an alert or an AI result alone |
 | Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, `max_mission_s` after take-off however many points it was sent on to, when the point is not reached within `enroute_timeout_s`, when a step does not happen in time, or when the position or the battery level stops arriving | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch, on the way home too |
 | Refuse a dispatch with no contact, no GPS fix, no recent position, no battery reading or a low one, a point beyond `max_range_m` from home, an autopilot that is not ArduPilot, several vehicles on the link and no `system_id`, or the autopilot's geofence off or not reported | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle. It reads them and shows them; it never changes a setting |
 | Take the vehicle's state (armed, mode, position, battery) from the autopilot alone | Believe a companion computer, gimbal or ground station on the same link |
@@ -36,7 +36,7 @@ as different modes.
 
 | Action | Needs a yes | What it does |
 |---|---|---|
-| `dispatch {camera}` | yes | To that camera's point. A drone already out is sent on to the new point. `camera` is an id (`3`, `cam3`) or the camera's name. |
+| `dispatch {camera, track_id?}` | yes | To that camera's point, or to the person where the camera's ground is surveyed. A drone already out is sent on to the new point. `camera` is an id (`3`, `cam3`) or the camera's name. |
 | `recall` | no | Home, now. Before take-off it disarms instead, and keeps asking for 10 seconds in case the arm command was already on its way. With no contact the answer is `recall not delivered yet` with a warning, never `recalled`; the return is sent again every few seconds until the drone answers. After an app restart it also sends home a drone that is armed in the app's steering mode (GUIDED); a drone in any other mode is a pilot's and is left alone. |
 | `hold` | no | Stops where it is and waits, until recalled or its time is up. |
 
@@ -115,7 +115,7 @@ Needs Docker and `uv`. No OpenNVR stack.
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev
-uv run pytest -q                                   # 67 tests, no simulator needed
+uv run pytest -q                                   # 112 tests, no simulator needed
 docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
 uv run python demo/run_demo.py                     # one dispatch, start to landed
 uv run python demo/run_demo.py --scenario retarget # a second alert while it is out
@@ -156,20 +156,69 @@ battery it simulates has run low.
 
 ## Where the drone is sent
 
-Version one flies to **one surveyed point per fixed camera**: accurate
-to the size of what that camera watches. The drone then looks for the person
-with its own camera. With the Aerial model on that camera a person seen
-from above can be detected; it is not found every time, so the operator
-watches the feed. Placing the incident exactly needs a calibration
-from a camera's pixels to the ground, which OpenNVR does not have yet;
-when it does, `dispatch` already takes a new point for a drone that is
-out (the retarget path), so the app follows a subject who moves.
+**To the surveyed point**, one per fixed camera, unless that camera's
+ground is surveyed too. That is accurate to the size of what the camera
+watches. The drone then looks for the person with its own camera. With
+the Aerial model on that camera a person seen from above can be
+detected; it is not found every time, so the operator watches the feed.
+
+**To the person**, when the point has a `ground`: 4 or more spots known
+both in the camera's picture and on the ground. The app then listens to
+that camera's live detections on OpenNVR's bus, takes the feet of the
+person's box, and works out where on the ground they stand.
+
+- With the alert's `track_id` it goes to that person, where they were
+  last seen, up to 2 minutes ago. Without one it goes to the person in
+  view, if there is exactly one. It never picks between two people.
+- In every other case it goes to the surveyed point, and the answer
+  (`aim`) and an alert say why: nobody in view, no detections arriving,
+  the person outside the surveyed ground, further than
+  `follow_radius_m` from the point, or outside the drone's geofence.
+- A height lower than the cruise height is used over the point only. Over
+  a person the drone stays at the cruise height.
+
+**After the person**, when the point also has `follow: true` (off by
+default). The guard's yes then covers following that one person, and the
+drone goes along as they move:
+
+- never further than `follow_radius_m` (100 m) from the camera's point,
+  and never out of range or out of the geofence;
+- the dispatch keeps its clocks: `on_scene_max_s` and `max_mission_s`
+  bring the drone home however much the person moves;
+- out of the camera's sight, the drone stays with the place they were
+  last seen, and says so. It goes on if the same track comes back. A
+  person who gets a new track id is somebody new: that needs a new yes;
+- a track that jumps further than anyone can run has passed to somebody
+  else: the following ends there. Two people who cross close together can
+  still swap ids unnoticed, so the operator watches the feed;
+- `hold`, `recall` or a pilot ends it. Only a new dispatch starts it again.
+
+With `follow` off the drone stays with the place the person was at the
+yes, and every later move needs another one.
+
+It follows with the **fixed camera**, not with the drone's own, so it
+follows only over the ground that was surveyed.
+
+### Surveying a camera's ground
+
+Pick at least 4 spots on the ground that are easy to find in the picture
+(corners of a path, a drain cover), spread around the area that matters,
+no three on one line. For each, write down its place in a snapshot as
+fractions of the width and the height from the top left, and its lat and
+lon. Use the same picture the detector sees, not a cropped one. The
+drone is never sent to a person outside the shape the spots make, since a
+few pixels there can be tens of metres.
+
+A phone's GPS is off by several metres, and the result is no better than
+the spots. A fifth and sixth spot let the app check them against each
+other: it refuses to start when one is more than 5 m off, and logs the
+largest error otherwise. It holds for flat ground, a camera that is not
+moved or zoomed, and a lens without strong fisheye; survey again when
+the camera moves.
 
 ## Not built
 
-- A screen of its own (map, live drone view, buttons): the actions are in
-  the catalog and in workflows only.
-- Pixel-to-ground location and following a moving subject.
+- Following with the drone's own camera, beyond the fixed camera's ground.
 - Releasing a payload. An earlier draft switched a servo or a relay on
   scene; it was taken out because it had no height rule and never read
   back whether the output moved.
@@ -183,5 +232,5 @@ out (the retarget path), so the app follows a subject who moves.
 
 | | |
 |---|---|
-| Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py` |
-| Tests | 67: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
+| Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py`, `dispatch/ground.py` (picture to ground), `dispatch/sightings.py` (who is where) |
+| Tests | 112: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |

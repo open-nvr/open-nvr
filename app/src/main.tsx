@@ -60,6 +60,7 @@ const TourView = lazy(reloadOnStale(() => import('./views/TourView').then((m) =>
 const TourEditor = lazy(reloadOnStale(() => import('./views/TourEditor').then((m) => ({ default: m.TourEditor }))))
 const Cameras = lazy(reloadOnStale(() => import('./views/Cameras').then((m) => ({ default: m.Cameras }))))
 const WebcamPublisher = lazy(reloadOnStale(() => import('./views/WebcamPublisher').then((m) => ({ default: m.WebcamPublisher }))))
+const Missions = lazy(reloadOnStale(() => import('./views/Missions').then((m) => ({ default: m.Missions }))))
 const Vehicles = lazy(reloadOnStale(() => import('./views/Vehicles').then((m) => ({ default: m.Vehicles }))))
 const Occupancy = lazy(reloadOnStale(() => import('./views/Occupancy').then((m) => ({ default: m.Occupancy }))))
 const People = lazy(reloadOnStale(() => import('./views/People').then((m) => ({ default: m.People }))))
@@ -179,6 +180,7 @@ const router = createBrowserRouter([
           { path: 'left-items', element: gated('/left-items', <LeftItems />) },
           { path: 'deliveries', element: gated('/deliveries', <Deliveries />) },
           { path: 'gates', element: gated('/gates', <Gates />) },
+          { path: 'missions', element: gated('/missions', <Missions />) },
           { path: 'notifications', element: gated('/notifications', <Notifications />) },
           { path: 'rbac/*', element: <AccessControl /> },
           // Hidden for now (lib/hiddenFeatures.ts): old links land on the dashboard.

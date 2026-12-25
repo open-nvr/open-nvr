@@ -80,9 +80,12 @@ class DetectionSettingsIn(BaseModel):
     # ``aerial`` is the model for a camera that looks down from above (a
     # drone), and is only ever a camera's own choice; ``aerial-yolox`` is
     # the same job built on YOLOX (YOLOX-s). ``seabed`` is the model for
-    # an underwater vehicle's camera, likewise a camera's own choice.
+    # an underwater vehicle's camera, likewise a camera's own choice, and
+    # ``pool`` the model for a camera over a swimming pool; ``pool-underwater``
+    # the one for a camera under the water of a pool, and ``pool-distress``
+    # the one that names a person at a pool swimming or in distress.
     profile: Literal["accurate", "fast", "classic", "aerial", "aerial-yolox",
-                     "seabed"] | None = None
+                     "seabed", "pool", "pool-underwater", "pool-distress"] | None = None
     # Keep this camera's detection boxes for playback (services/
     # track_history). None = follow the site setting; False = never keep
     # them for this camera. Core's own concern: it is not sent to the
