@@ -325,6 +325,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Render and test both layouts
         run: bash tests/host-hardening/test_nginx_layout.sh
+      # start.sh as root in a normal user's checkout leaves .env owned by
+      # root, and the next start as that user cannot read it.
+      - name: start.sh refuses sudo and a root shell in a user's checkout
+        run: bash tests/host-hardening/test_start_sudo_guard.sh
       # An update's `compose up` leaves a running nginx alone; start.sh
       # re-renders its config in place and reloads it (refresh_nginx_config).
       - name: A running nginx takes the checkout's new config after up
