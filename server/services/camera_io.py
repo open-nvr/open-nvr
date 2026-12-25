@@ -165,7 +165,7 @@ def read_table(data: bytes, filename: str) -> list[tuple[int, dict[str, str]]]:
         for col, cell in zip(columns, cells):
             if col and col not in row:
                 row[col] = _unquote(cell.strip())
-        if row.get("name", "").strip().lower() == TEMPLATE_SAMPLE_NAME.lower():
+        if _is_sample_name(row.get("name", "")):
             # The template's marked example row: left in, it is never imported.
             saw_sample = True
             continue
@@ -298,7 +298,11 @@ def plan_rows(rows: list[tuple[int, dict[str, str]]]) -> list[PlannedCamera]:
 
 def _plan_row(row_no: int, raw: dict[str, str]) -> list[PlannedCamera]:
     source = raw.get("source", "").strip().lower()
-    if source not in _IP_SOURCES:
+    # A row with an address or a URL is a camera to dial, whatever its source
+    # cell says: people's own files have a "source" column too ("ONVIF", a
+    # brand), and an exported site camera has neither.
+    dialled = raw.get("ip_address", "").strip() or raw.get("rtsp_url", "").strip()
+    if source not in _IP_SOURCES and not dialled:
         return [_plan_fed_row(row_no, raw, source)]
     errors: list[str] = []
     name = raw.get("name", "").strip()
@@ -637,6 +641,14 @@ TEMPLATE_EXAMPLES = [
 #: it in never makes a camera; overwrite it and it is an ordinary row.
 TEMPLATE_SAMPLE_NAME = "EXAMPLE – Gate camera (skipped on import)"
 TEMPLATE_SAMPLE = [TEMPLATE_SAMPLE_NAME, *TEMPLATE_EXAMPLES[0][1:]]
+
+
+def _is_sample_name(name: str) -> bool:
+    """The example row's name, whatever became of its dash: a CSV saved in
+    an old encoding (Excel's "CSV (Macintosh)") reads back with another
+    character there, and the row must still not become a camera."""
+    text = name.strip().lower()
+    return text.startswith("example") and text.endswith("(skipped on import)")
 
 
 def to_csv(rows: list[list[Any]]) -> bytes:

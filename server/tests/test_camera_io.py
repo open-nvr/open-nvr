@@ -269,6 +269,29 @@ def test_a_site_camera_row_never_makes_a_camera():
     assert "sites app (Shop 2)" in planned[0].errors[0] and "webcam" in planned[1].errors[0]
 
 
+def test_a_source_cell_in_someones_own_file_does_not_stop_an_ip_camera():
+    # "source" was an unknown column before the export had one; a file that
+    # says ONVIF or a brand there still adds its cameras.
+    planned = _plan("name,ip,source\nGate,10.0.0.5,ONVIF\nDesk,,Hikvision\n")
+    cio.match_existing(planned, [], None)
+    assert planned[0].status == "new" and planned[0].source is None
+    assert planned[0].fields["ip_address"] == "10.0.0.5"
+    # Nothing to dial and not an app here: still an error, never a camera.
+    assert planned[1].status == "error"
+    planned = _plan("name,rtsp_url,source\nYard,rtsp://10.0.0.6:554/s,nvr\n")
+    cio.match_existing(planned, [], None)
+    assert planned[0].status == "new"
+
+
+def test_the_example_row_is_skipped_whatever_became_of_its_dash():
+    for name in ("EXAMPLE Ð Gate camera (skipped on import)", "example - Gate camera (Skipped on import)"):
+        rows = cio.read_table(cio.to_csv([[name, "", "192.168.1.64"], ["Yard", "", "10.0.0.9"]]), "t.csv")
+        assert [r[1]["name"] for r in rows] == ["Yard"]
+    # A real camera whose name only starts the same way is kept.
+    rows = cio.read_table(cio.to_csv([["Example room", "", "10.0.0.9"]]), "t.csv")
+    assert [r[1]["name"] for r in rows] == ["Example room"]
+
+
 def test_the_template_has_one_marked_example_row_that_is_never_imported():
     from openpyxl import load_workbook
 
