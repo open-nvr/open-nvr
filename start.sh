@@ -125,18 +125,41 @@ COMMAND="${1:-start}"
 # then dies with ".env: Permission denied" and nothing can be read back
 # until someone with sudo chowns the checkout (seen on a test box,
 # 2026-11-02). Docker access comes from the docker group, not from root.
-# A genuine root login (no SUDO_USER) is left alone; OPENNVR_ALLOW_SUDO=1
-# overrides for the rare host that really must run this way.
-if [ "$(id -u)" = "0" ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ] \
-   && [ "${OPENNVR_ALLOW_SUDO:-}" != "1" ]; then
-    echo -e "${RED}Do not run start.sh with sudo.${NC}" >&2
+# A root shell (`sudo su`, `su -`) has no SUDO_USER but does the same damage
+# when the checkout belongs to a normal user (seen on a Ventuno Q,
+# #1407), so then the owner of the checkout is who should run it.
+# A genuine root login with a root-owned checkout is left alone, and so is
+# an owner with no account here (a bare uid, or nobody on a squashed NFS
+# mount): there is no one to send the reader to. The update timer keeps
+# running as the user it was enabled with; nobody would see it refused.
+# OPENNVR_ALLOW_SUDO=1 overrides for the rare host that really must run
+# this way.
+RUN_AS=""
+if [ "$(id -u)" = "0" ] && [ "${OPENNVR_ALLOW_SUDO:-}" != "1" ]; then
+    if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+        RUN_AS="$SUDO_USER"
+    elif [ "$COMMAND" != "update" ] || [ "${2:-}" != "--from-queue" ]; then
+        RUN_AS=$(ls -ld . 2>/dev/null | awk '{print $3}')
+        [[ "$RUN_AS" =~ ^(root|nobody|[0-9]+)$ ]] && RUN_AS=""
+    fi
+fi
+if [ -n "$RUN_AS" ]; then
+    if [ "$RUN_AS" = "${SUDO_USER:-}" ]; then
+        echo -e "${RED}Do not run start.sh with sudo.${NC}" >&2
+    else
+        echo -e "${RED}Do not run start.sh from a root shell: this checkout belongs to ${RUN_AS}.${NC}" >&2
+    fi
     echo -e "  ${GRAY}Files it writes (.env, certificates, the checkout) would belong to root and the${NC}" >&2
-    echo -e "  ${GRAY}next ./start.sh as ${SUDO_USER} would fail with '.env: Permission denied'.${NC}" >&2
+    echo -e "  ${GRAY}next ./start.sh as ${RUN_AS} would fail with '.env: Permission denied'.${NC}" >&2
     echo "" >&2
-    echo -e "  Run it as ${SUDO_USER} instead (add the user to the docker group if needed):" >&2
-    echo -e "    ${CYAN}sudo usermod -aG docker ${SUDO_USER} && newgrp docker${NC}" >&2
-    echo -e "  If a previous sudo run already left root-owned files here, give them back first:" >&2
-    echo -e "    ${CYAN}sudo chown -R ${SUDO_USER}:$(id -gn "${SUDO_USER}" 2>/dev/null || echo "${SUDO_USER}") \"$(pwd)\"${NC}" >&2
+    if [ "$RUN_AS" = "${SUDO_USER:-}" ]; then
+        echo -e "  Run it as ${RUN_AS} instead (add the user to the docker group if needed):" >&2
+    else
+        echo -e "  Leave the root shell (exit) and run it as ${RUN_AS} (add the user to the docker group if needed):" >&2
+    fi
+    echo -e "    ${CYAN}sudo usermod -aG docker ${RUN_AS} && newgrp docker${NC}" >&2
+    echo -e "  If a previous root run already left root-owned files here, give them back first:" >&2
+    echo -e "    ${CYAN}sudo chown -R ${RUN_AS}:$(id -gn "${RUN_AS}" 2>/dev/null || echo "${RUN_AS}") \"$(pwd)\"${NC}" >&2
     echo -e "  ${GRAY}(OPENNVR_ALLOW_SUDO=1 skips this check.)${NC}" >&2
     exit 1
 fi
