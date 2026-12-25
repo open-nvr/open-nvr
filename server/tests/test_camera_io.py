@@ -232,6 +232,101 @@ def test_an_export_reads_back_as_an_unchanged_import():
     assert planned[0].status == "unchanged"
 
 
+def _site_cam(id, name, label, managed_by="sites"):
+    cam = _cam(id, name, "0.0.0.0", source_type="publisher", managed_by=managed_by, external_label=label)
+    cam.username = "admin"
+    return cam
+
+
+def test_export_lists_site_cameras_with_their_site_and_leaves_webcams_out():
+    ip = _cam(1, "Gate", "10.0.0.5", "rtsp://10.0.0.5:554/s")
+    site = _site_cam(2, "Server_Ubuntu · CPPLUS · .103", "Server_Ubuntu · 192.168.0.103")
+    webcam = _site_cam(3, "HP HD Camera", None, managed_by=None)
+    rows = cio.export_rows([ip, site, webcam], include_passwords=True)
+    col = {c: i for i, c in enumerate(cio.COLUMNS)}
+    assert [(r[0], r[col["source"]]) for r in rows] == [
+        ("Gate", "ip camera"), ("Server_Ubuntu · CPPLUS · .103", "sites")]
+    assert rows[1][col["site"]] == "Server_Ubuntu · 192.168.0.103"
+    # No placeholder address, no login: the app holds those.
+    assert all(rows[1][col[c]] == "" for c in ("ip_address", "port", "username", "password", "rtsp_url"))
+
+
+def test_a_reimported_export_with_site_cameras_is_unchanged():
+    ip = _cam(1, "Gate", "10.0.0.5", "rtsp://10.0.0.5:554/s")
+    site = _site_cam(2, "Yard", "Shop 2 · 192.168.0.103")
+    body = cio.to_xlsx(cio.export_rows([ip, site], include_passwords=False))
+    planned = cio.plan_rows(cio.read_table(body, "export.xlsx"))
+    cio.match_existing(planned, [ip, site], None)
+    assert [(p.status, p.camera_id, p.source) for p in planned] == [
+        ("unchanged", 1, None), ("unchanged", 2, "sites")]
+    assert planned[1].site == "Shop 2 · 192.168.0.103"
+
+
+def test_a_site_camera_row_never_makes_a_camera():
+    planned = _plan("name,location,source,site\nYard,,sites,Shop 2\nCam,,webcam,\n")
+    cio.match_existing(planned, [], None)
+    assert [p.status for p in planned] == ["error", "error"]
+    assert "sites app (Shop 2)" in planned[0].errors[0] and "webcam" in planned[1].errors[0]
+
+
+def test_a_source_cell_in_someones_own_file_does_not_stop_an_ip_camera():
+    # "source" was an unknown column before the export had one; a file that
+    # says ONVIF or a brand there still adds its cameras.
+    planned = _plan("name,ip,source\nGate,10.0.0.5,ONVIF\nDesk,,Hikvision\n")
+    cio.match_existing(planned, [], None)
+    assert planned[0].status == "new" and planned[0].source is None
+    assert planned[0].fields["ip_address"] == "10.0.0.5"
+    # Nothing to dial and not an app here: still an error, never a camera.
+    assert planned[1].status == "error"
+    planned = _plan("name,rtsp_url,source\nYard,rtsp://10.0.0.6:554/s,nvr\n")
+    cio.match_existing(planned, [], None)
+    assert planned[0].status == "new"
+
+
+def test_the_example_row_is_skipped_whatever_became_of_its_dash():
+    for name in ("EXAMPLE Ð Gate camera (skipped on import)", "example - Gate camera (Skipped on import)"):
+        rows = cio.read_table(cio.to_csv([[name, "", "192.168.1.64"], ["Yard", "", "10.0.0.9"]]), "t.csv")
+        assert [r[1]["name"] for r in rows] == ["Yard"]
+    # A real camera whose name only starts the same way is kept.
+    rows = cio.read_table(cio.to_csv([["Example room", "", "10.0.0.9"]]), "t.csv")
+    assert [r[1]["name"] for r in rows] == ["Example room"]
+
+
+def test_the_template_has_one_marked_example_row_that_is_never_imported():
+    from openpyxl import load_workbook
+
+    body = cio.to_xlsx(cio.TEMPLATE_EXAMPLES, with_help=True)
+    wb = load_workbook(io.BytesIO(body))
+    assert wb.sheetnames == ["Cameras", "Examples", "How to fill"]
+    cams = wb["Cameras"]
+    assert cams["C1"].value == "IP address" and cams.auto_filter.ref is None
+    assert cams["A2"].value == cio.TEMPLATE_SAMPLE_NAME and cams["A2"].comment is not None
+    assert cams["A2"].fill.fgColor.rgb.endswith("FFF2CC") and cams.freeze_panes == "A3"
+    assert {str(d.sqref) for d in cams.data_validations.dataValidation} == {"K3:K202", "M3:M202"}
+    # Left in, the example row is skipped: a template with nothing added has no cameras.
+    with pytest.raises(cio.ImportFileError, match="only the example row"):
+        cio.read_table(body, "template.xlsx")
+
+
+def test_the_example_row_is_skipped_and_the_rest_imported():
+    rows = cio.read_table(cio.to_csv([cio.TEMPLATE_SAMPLE, ["Yard", "", "10.0.0.9"]]), "t.csv")
+    assert [r[1]["name"] for r in rows] == ["Yard"]
+    # Overwritten with a real camera's name, it is an ordinary row.
+    rows = cio.read_table(cio.to_csv([["Gate camera", *cio.TEMPLATE_SAMPLE[1:]]]), "t.csv")
+    assert [r[1]["name"] for r in rows] == ["Gate camera"]
+
+
+def test_an_excel_export_with_readable_headers_reads_back():
+    cam = _cam(1, "Gate", "10.0.0.5", "rtsp://10.0.0.5:554/s")
+    rows = cio.read_table(cio.to_xlsx(cio.export_rows([cam], False)), "x.xlsx")
+    assert rows[0][1]["ip_address"] == "10.0.0.5" and rows[0][1]["rtsp_url"] == "rtsp://10.0.0.5:554/s"
+
+
+def test_a_lone_site_column_still_means_location():
+    rows = _rows("name,site,ip\nGate,North,10.0.0.5\n")
+    assert rows[0][1]["location"] == "North" and "site" not in rows[0][1]
+
+
 # ── Through the API ─────────────────────────────────────────────────────────
 
 
@@ -381,11 +476,15 @@ def test_a_bad_file_is_a_422(env):
 
 def test_template_downloads_in_both_formats(env):
     r = env.tc.get("/api/v1/cameras/import/template", params={"format": "csv"})
-    assert r.status_code == 200 and r.content.startswith("﻿name,".encode())
+    # The header and the marked example row, which is skipped on import.
+    assert r.status_code == 200 and cio.TEMPLATE_SAMPLE_NAME in r.content.decode("utf-8-sig")
+    with pytest.raises(cio.ImportFileError, match="only the example row"):
+        cio.read_table(r.content, "template.csv")
     r = env.tc.get("/api/v1/cameras/import/template")
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxml")
-    planned = cio.plan_rows(cio.read_table(r.content, "t.xlsx"))
-    assert len(planned) == 18  # 2 cameras and a 16-channel NVR
+    # The examples, on their own sheet, are valid rows: 2 cameras and a 16-channel NVR.
+    planned = cio.plan_rows(cio.read_table(cio.to_csv(cio.TEMPLATE_EXAMPLES), "examples.csv"))
+    assert len(planned) == 18 and all(p.status == "new" for p in planned)
 
 
 def test_export_needs_mfa_for_passwords_and_is_audited(env):

@@ -549,6 +549,18 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detector without a word.
 ### Fixed
 
+- **Camera export lists site cameras; the import template no longer
+  imports its examples.** An export skipped every camera that comes from
+  the Sites app, so a system with only site cameras exported an empty
+  file. Site cameras are now exported with two new columns, `source` and
+  `site`, and with no address or credentials. Webcams are still left out.
+  On import, a site-camera row matches the existing camera and is never
+  created. The Excel template is a styled sheet with dropdowns that
+  starts with one yellow example row, skipped on import, so leaving it in
+  never adds a camera; more examples are on a separate sheet. The CSV
+  template is the header and that example row. Files without the new
+  columns import as before.
+
 - **`start.sh` refuses a root shell in a normal user's checkout.** The
   `sudo` check looked at `SUDO_USER`, which a shell opened with `sudo su`,
   `su` or `su -` does not have, so an install from one left `.env` owned by

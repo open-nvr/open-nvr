@@ -37,6 +37,9 @@ type PreviewRow = {
   port: number | null
   rtsp_url: string | null
   camera_id: number | null
+  /** A site camera: the app feeding it (e.g. "sites"), and where it is. */
+  source?: string | null
+  site?: string | null
   changes: string[]
   errors: string[]
 }
@@ -140,17 +143,22 @@ export function CameraImportDialog({ onClose, onImported }: { onClose: () => voi
   const footer = job ? (
     <div className="flex items-center justify-end gap-2">
       {job.state === 'done' && <Button variant="outline" onClick={downloadResults}><Download size={14} /> {t('cameraIo.downloadResults')}</Button>}
-      <Button variant={job.state === 'done' ? 'primary' : 'ghost'} onClick={onClose}>
+      <Button variant={job.state === 'done' ? 'primary' : 'outline'} onClick={onClose}>
         {job.state === 'done' ? t('cameraIo.close') : t('cameraIo.closeKeepRunning')}
       </Button>
     </div>
   ) : (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {preview && <Button variant="ghost" onClick={() => input.current?.click()} disabled={busy}>{t('cameraIo.otherFile')}</Button>}
-      <Button variant="ghost" onClick={onClose}>{t('cameraIo.cancel')}</Button>
-      {preview && (
+      {preview && <Button variant="ghost" className="mr-auto" onClick={() => input.current?.click()} disabled={busy}><Upload size={14} /> {t('cameraIo.otherFile')}</Button>}
+      <Button variant="outline" onClick={onClose}>{t('cameraIo.cancel')}</Button>
+      {preview ? (
         <Button variant="primary" onClick={start} disabled={busy || willApply === 0}>
           {busy ? t('cameraIo.starting') : t('cameraIo.importN', { count: willApply })}
+        </Button>
+      ) : (
+        // Before a file is read, Import opens the file picker.
+        <Button variant="primary" onClick={() => input.current?.click()} disabled={busy}>
+          <Upload size={14} /> {t('cameraIo.import')}
         </Button>
       )}
     </div>
@@ -158,7 +166,8 @@ export function CameraImportDialog({ onClose, onImported }: { onClose: () => voi
 
   return (
     <Modal open title={title} onClose={onClose} closeOnBackdrop={false} footer={footer}
-      widthClassName="w-[calc(100vw-2rem)] max-w-5xl" data-testid="camera-import">
+      // Narrow until there is a preview table to show, then wide enough for it.
+      widthClassName={clsx('w-[calc(100vw-2rem)]', preview && !job ? 'max-w-5xl' : 'max-w-3xl')} data-testid="camera-import">
       <input ref={input} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         className="hidden" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} data-testid="camera-import-file" />
       {error && (
@@ -170,37 +179,47 @@ export function CameraImportDialog({ onClose, onImported }: { onClose: () => voi
       {job ? (
         <JobView job={job} />
       ) : !preview ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
+          {/* 1. Get the template, 2. drop the filled file, then the rules. */}
+          <div className="flex flex-col gap-2 border border-[var(--border)] bg-[var(--bg-2)] px-3 py-2 sm:flex-row sm:items-center sm:gap-3">
+            <FileSpreadsheet size={22} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+            <div className="min-w-0">
+              <div className="text-sm font-medium">{t('cameraIo.templateTitle')}</div>
+              <p className="text-xs text-[var(--text-dim)]">{t('cameraIo.templateHelp')}</p>
+            </div>
+            <div className="flex shrink-0 flex-col items-center gap-1">
+              <Button size="sm" variant="outline" onClick={() => void downloadTemplate('xlsx')}>
+                <Download size={14} /> {t('cameraIo.templateExcel')}
+              </Button>
+              <button type="button" onClick={() => void downloadTemplate('csv')}
+                className="whitespace-nowrap text-xs text-[var(--text-dim)] underline-offset-2 hover:text-[var(--text)] hover:underline">
+                {t('cameraIo.templateCsv')}
+              </button>
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => input.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
             onDragLeave={() => setDragging(false)}
             onDrop={(e) => { e.preventDefault(); setDragging(false); void pick(e.dataTransfer.files?.[0]) }}
-            className={clsx('flex w-full flex-col items-center justify-center gap-2 border-2 border-dashed px-4 py-10 text-sm transition-colors',
+            className={clsx('flex w-full flex-col items-center justify-center gap-1 border-2 border-dashed px-4 py-4 text-sm transition-colors',
               dragging ? 'border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]' : 'border-[var(--border)] hover:border-[var(--accent)]')}
             disabled={busy}
           >
-            <Upload size={22} className="text-[var(--accent)]" />
+            <Upload size={20} className="text-[var(--accent)]" />
             <span className="font-medium">{busy ? t('cameraIo.reading', { name: file?.name ?? '' }) : t('cameraIo.dropHere')}</span>
-            <span className="text-xs text-[var(--text-dim)]">{t('cameraIo.formats')}</span>
+            <span className="text-xs text-[var(--text-dim)]">{t('cameraIo.formats')} {t('cameraIo.safeNote')}</span>
           </button>
           <div className="grid gap-3 text-xs text-[var(--text-dim)] sm:grid-cols-2">
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               <div className="text-sm font-medium text-[var(--text)]">{t('cameraIo.oneRowTitle')}</div>
               <p>{t('cameraIo.oneRowHelp')}</p>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               <div className="text-sm font-medium text-[var(--text)]">{t('cameraIo.nvrTitle')}</div>
               <p>{t('cameraIo.nvrHelp')}</p>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <FileSpreadsheet size={14} className="text-[var(--text-dim)]" />
-            <span className="text-[var(--text-dim)]">{t('cameraIo.template')}</span>
-            <Button size="sm" variant="outline" onClick={() => void downloadTemplate('xlsx')}>Excel</Button>
-            <Button size="sm" variant="outline" onClick={() => void downloadTemplate('csv')}>CSV</Button>
-            <span className="text-[var(--text-dim)]">{t('cameraIo.safeNote')}</span>
           </div>
         </div>
       ) : (
@@ -234,8 +253,10 @@ export function CameraImportDialog({ onClose, onImported }: { onClose: () => voi
                     <td className="px-2 py-1.5 font-mono tabular-nums text-[var(--text-dim)]">{r.row}{r.channel != null && <span>·{r.channel}</span>}</td>
                     <td className="truncate px-2 py-1.5" title={r.name ?? ''}>{r.name || '—'}</td>
                     <td className="truncate px-2 py-1.5" title={r.location ?? ''}>{r.location || <span className="text-[var(--text-dim)]">—</span>}</td>
-                    <td className="truncate px-2 py-1.5 font-mono text-[11px]" title={r.rtsp_url ?? r.ip_address ?? ''}>
-                      {r.rtsp_url || (r.ip_address ? `${r.ip_address}${r.port ? `:${r.port}` : ''} · ${t('cameraIo.byOnvif')}` : '—')}
+                    <td className="truncate px-2 py-1.5 font-mono text-[11px]" title={r.source ? [r.source, r.site].filter(Boolean).join(' · ') : (r.rtsp_url ?? r.ip_address ?? '')}>
+                      {r.source
+                        ? [r.source, r.site].filter(Boolean).join(' · ')
+                        : r.rtsp_url || (r.ip_address ? `${r.ip_address}${r.port ? `:${r.port}` : ''} · ${t('cameraIo.byOnvif')}` : '—')}
                     </td>
                     <td className="px-2 py-1.5"><Badge variant={STATUS_VARIANT[r.status]}>{t(`cameraIo.status.${r.status}`)}</Badge></td>
                     <td className="px-2 py-1.5 text-[var(--text-dim)]">
@@ -369,7 +390,7 @@ export function CameraExportDialog({ filters, onClose }: {
     <Modal open title={t('cameraIo.exportTitle')} onClose={onClose} widthClassName="w-[calc(100vw-2rem)] max-w-md" data-testid="camera-export"
       footer={(
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>{t('cameraIo.cancel')}</Button>
+          <Button variant="outline" onClick={onClose}>{t('cameraIo.cancel')}</Button>
           <Button variant="primary" onClick={run} disabled={busy || (withPasswords && !stepUpReady(mfa))}>
             <Download size={14} /> {busy ? t('cameraIo.exporting') : t('cameraIo.export')}
           </Button>
@@ -377,10 +398,18 @@ export function CameraExportDialog({ filters, onClose }: {
       )}>
       <div className="space-y-4 text-sm">
         <p className="text-[var(--text-dim)]">{filtered ? t('cameraIo.exportFiltered') : t('cameraIo.exportAll')}</p>
-        <fieldset className="flex gap-4">
+        <fieldset className="space-y-2">
           <legend className="mb-1 text-xs font-medium text-[var(--text-dim)]">{t('cameraIo.format')}</legend>
-          <label className="flex items-center gap-2"><input type="radio" checked={format === 'xlsx'} onChange={() => setFormat('xlsx')} /> Excel (.xlsx)</label>
-          <label className="flex items-center gap-2"><input type="radio" checked={format === 'csv'} onChange={() => setFormat('csv')} /> CSV</label>
+          {([['xlsx', 'Excel (.xlsx)', t('cameraIo.formatExcelHint')], ['csv', 'CSV (.csv)', t('cameraIo.formatCsvHint')]] as const).map(([value, label, hint]) => (
+            <label key={value} className={clsx('flex cursor-pointer items-start gap-2 border p-2',
+              format === value ? 'border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]' : 'border-[var(--border)] hover:border-[var(--accent)]')}>
+              <input type="radio" className="mt-1" checked={format === value} onChange={() => setFormat(value)} />
+              <span>
+                <span className="block font-medium">{label}</span>
+                <span className="block text-xs text-[var(--text-dim)]">{hint}</span>
+              </span>
+            </label>
+          ))}
         </fieldset>
         <div className="space-y-2">
           <Checkbox label={t('cameraIo.withPasswords')} checked={withPasswords} onChange={(e) => setWithPasswords(e.target.checked)} className="!items-center !text-sm" />

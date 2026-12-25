@@ -1146,12 +1146,16 @@ def camera_import_template(
     format: Literal["csv", "xlsx"] = "xlsx",
     current_user: User = Depends(require_cameras_manage),
 ):
-    """An empty import file with example rows (and, as Excel, a sheet
-    explaining every column)."""
+    """An import file to fill. Both formats start with one marked example
+    row that is skipped on import. As Excel: a formatted Cameras sheet, an
+    Examples sheet and a sheet explaining every column. As CSV: the header
+    and the example row."""
     from services import camera_io
 
-    rows = camera_io.TEMPLATE_EXAMPLES
-    body = camera_io.to_xlsx(rows, with_help=True) if format == "xlsx" else camera_io.to_csv(rows)
+    if format == "xlsx":
+        body = camera_io.to_xlsx(camera_io.TEMPLATE_EXAMPLES, with_help=True)
+    else:
+        body = camera_io.to_csv([camera_io.TEMPLATE_SAMPLE])
     return _sheet_response(body, format, "camera-import-template")
 
 
