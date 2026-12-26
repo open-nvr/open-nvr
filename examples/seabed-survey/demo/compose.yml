@@ -39,6 +39,8 @@ services:
     profiles: [pilot]
     image: opennvr/mavlink-bridge:demo
     entrypoint: ["python", "-u", "/demo/pilot.py"]
+    # Stopped in mid-dive, it brings the ROV up first.
+    stop_grace_period: 2m
     volumes: ["./pilot.py:/demo/pilot.py:ro"]
     networks: [vehicle]
 

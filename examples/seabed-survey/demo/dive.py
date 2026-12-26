@@ -222,20 +222,27 @@ def follow(core: Core, camera_id: int, env: dict[str, str], depth: float) -> lis
     pilot = subprocess.Popen(
         demo_stack.compose_command(HERE / "compose.yml", "--profile", "pilot", "run", "--rm", "-T",
                                    "pilot", "dive", "tcp:vehicle:5760", str(depth)),
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=os.environ | env)
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=os.environ | env,
+        start_new_session=True)                     # Ctrl+C is ours to pass on
     threading.Thread(target=lambda: [print(ln, end="", flush=True) for ln in pilot.stdout],
                      daemon=True).start()
     said: set[str] = set()
-    while pilot.poll() is None:
-        time.sleep(2)
-        for f in finds(core, camera_id, since):
-            where = f.get("where") or {}
-            # The vehicle's own parts are no find; each kind is said once.
-            if f["label"] in said or f["label"].startswith("rov_") or where.get("depth_m") is None:
-                continue
-            said.add(f["label"])
-            print(f"            FOUND  {spoken(f['label'])}, {f['score']:.0%} sure, "
-                  f"at {where['depth_m']:.1f} m", flush=True)
+    try:
+        while pilot.poll() is None:
+            time.sleep(2)
+            for f in finds(core, camera_id, since):
+                where = f.get("where") or {}
+                # The vehicle's own parts are no find; each kind is said once.
+                if f["label"] in said or f["label"].startswith("rov_") or where.get("depth_m") is None:
+                    continue
+                said.add(f["label"])
+                print(f"            FOUND  {spoken(f['label'])}, {f['score']:.0%} sure, "
+                      f"at {where['depth_m']:.1f} m", flush=True)
+    except KeyboardInterrupt:
+        print("\nStopping: the ROV comes up first", flush=True)
+        docker("stop", *docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
+                               "--filter", "label=com.docker.compose.service=pilot").split())
+        raise
     if pilot.returncode:
         raise Stop(f"the dive was cut short: {pilot.stderr.read().strip()[-400:]}")
     return finds(core, camera_id, since)
@@ -330,7 +337,7 @@ def main() -> int:
         print(f"\nStopped: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("\nStopped here. An ROV that was diving comes up by itself.")
+        print("\nStopped here.")
         return 130
     return 0
 

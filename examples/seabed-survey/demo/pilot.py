@@ -68,7 +68,7 @@ class Rov:
         self.depth = self.heading = None
         self.moving = (0.0, 0.0, 0.0)
         self.has_position = False
-        self.t0 = self.beat = time.monotonic()
+        self.t0, self.beat = time.monotonic(), 0.0
 
     def say(self, text: str) -> None:
         depth = "" if self.depth is None else f"{max(0.0, self.depth):4.1f} m"
@@ -107,11 +107,17 @@ class Rov:
             (act or self.look)()
 
     def arm(self, on: bool) -> None:
-        def ask():
-            self.link.mav.command_long_send(1, 1, m.MAV_CMD_COMPONENT_ARM_DISARM, 0,
-                                            1 if on else 0, 0, 0, 0, 0, 0, 0)
+        """Until it stays so: with nobody at the sticks the autopilot's own
+        failsafe is on, and it can disarm once more just after the pilot armed."""
+        since = [time.monotonic()]
+
+        def ask() -> None:
+            if bool(self.link.motors_armed()) != on:
+                since[0] = time.monotonic()
+                self.link.mav.command_long_send(1, 1, m.MAV_CMD_COMPONENT_ARM_DISARM, 0,
+                                                1 if on else 0, 0, 0, 0, 0, 0, 0)
             self.look()
-        self.until("arm" if on else "disarm", lambda: bool(self.link.motors_armed()) == on, 20, ask)
+        self.until("arm" if on else "disarm", lambda: time.monotonic() - since[0] > 2, 30, ask)
 
 
 def dive(rov: Rov, first: float) -> None:
@@ -142,7 +148,13 @@ def dive(rov: Rov, first: float) -> None:
 
 def main() -> int:
     # Stopped from outside (Ctrl+C in dive.py), it still comes up.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    # A second signal does not stop it on the way.
+    def stop(*_) -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, signal.SIG_IGN)
+        sys.exit(1)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, stop)
     what, link = sys.argv[1:3]
     rov = Rov(link)
     if what == "ready":
