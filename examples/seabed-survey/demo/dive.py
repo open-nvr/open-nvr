@@ -243,6 +243,9 @@ def follow(core: Core, camera_id: int, env: dict[str, str], depth: float) -> lis
         docker("stop", *docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
                                "--filter", "label=com.docker.compose.service=pilot").split())
         raise
+    # Out of the water. Left alone with its motors off, the simulated ROV
+    # would sink, and Missions would show it.
+    compose(env, "stop", "-t", "1", "rov")
     if pilot.returncode:
         raise Stop(f"the dive was cut short: {pilot.stderr.read().strip()[-400:]}")
     return finds(core, camera_id, since)
