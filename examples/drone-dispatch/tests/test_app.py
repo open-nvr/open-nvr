@@ -106,6 +106,8 @@ def test_a_whole_dispatch_on_the_wire(rig):
         "drone_arming", "drone_climbing", "drone_enroute", "drone_on_scene",
         "drone_returning", "drone_idle"]
     assert {a.camera_id for a in alerts.fired} == {"cam3"}
+    # The apps bus refuses an alert under any name but the app's own.
+    assert {a.source.name for a in alerts.fired} == {"drone-dispatch"}
     (row,) = [json.loads(x) for x in (tmp_path / "dispatch.jsonl").read_text().splitlines()]
     assert row["to"] == "Pool" and row["by"] == "asha" and row["outcome"] == "recalled by asha"
     assert app.state_snapshot()["history"][0]["took_s"] == 90.0

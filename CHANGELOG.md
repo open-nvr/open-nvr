@@ -6,6 +6,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Drone Dispatch's alerts reach the inbox.** Every step of a flight,
+  and every problem (a pilot took over, contact lost, low battery), was
+  sent under the wrong app name and refused by the apps bus, with only a
+  line in the app's own log. Flights were not affected.
+
 ## [0.1.14] — 2026-12-25
 
 An Apache-2.0 default detector, new detection models, drones and underwater vehicles, simpler roles, and seven security fixes. The CPU detector is now YOLOX-tiny (Apache-2.0) by default; a camera can run its own detection model, and the AI page shows which detector runs and steps down when the machine does not keep up. New detection models trained by the OpenNVR team: `aerial-yolox`, `seabed`, `pool`, `pool-underwater` and `pool-distress`, licensed AGPL-3.0-or-later with a commercial licence available; `aerial-yolox` and `seabed` use an 8-bit build on the Qualcomm NPU where one is installed. Missions shows a drone's flight live, and Drone Dispatch and Seabed Survey are new example apps. A role is Administrator or Custom, the built-in roles are fixed, and a site has one superuser. Seven security advisories are fixed (**on upgrade: the site key is refused through the web port, and changing your own password or e-mail through the API needs the current password; see Security below**). `./start.sh --main` and `--ref` install a chosen commit, and `start.sh` refuses a root shell in a normal user's checkout. Adapter pins at `0.1.14` (adds the `movenet` body-point adapter, which may be used commercially). App SDK 0.18.0 (`sdk-v0.18.0`, published earlier and unchanged).
