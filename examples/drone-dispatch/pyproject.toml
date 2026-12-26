@@ -7,7 +7,7 @@ license = { text = "AGPL-3.0" }
 
 dependencies = [
     "PyYAML>=6.0,<7.0",
-    # MAVLink 1 and 2 over UDP, TCP and serial. The app commands ArduPilot only.
+    # MAVLink 1 and 2 over UDP, TCP and serial. The app commands ArduPilot and PX4.
     "pymavlink>=2.4.41",
     "opennvr-app-sdk",
 ]

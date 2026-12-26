@@ -59,6 +59,7 @@ IDLE, ARMING, CLIMBING, ENROUTE, ON_SCENE, HOLDING, RETURNING, PILOT = (
 AIRBORNE = (CLIMBING, ENROUTE, ON_SCENE, HOLDING)
 #: The autopilot's own ways home: seeing one means "returning", whoever chose it.
 HOMEWARD_MODES = ("RTL", "SMART_RTL", "LAND", "AUTO_RTL")
+#: The mode the app flies in, by ArduPilot's name; on PX4 it is sent as Hold.
 GUIDED = "GUIDED"
 #: After a dispatch is cancelled before take-off, how long a late "armed"
 #: is still answered with a disarm: the arm command may already be on its way.
@@ -160,9 +161,9 @@ class Mission:
             raise Refused(f"the drone is busy ({self.phase})")
         if not tel.fresh(now, lim.link_timeout_s):
             raise Refused("no contact with the drone")
-        if not tel.is_ardupilot:
-            raise Refused("the vehicle on this link does not run ArduPilot, the only autopilot "
-                          "this app can command")
+        if not (tel.is_ardupilot or tel.is_px4):
+            raise Refused("the vehicle on this link runs neither ArduPilot nor PX4, the "
+                          "autopilots this app can command")
         if not tel.is_multicopter:
             raise Refused("the vehicle on this link is not a multicopter")
         if tel.adopted and tel.others:
@@ -178,11 +179,11 @@ class Mission:
         if tel.battery_pct < lim.min_battery_pct:
             raise Refused(f"battery at {tel.battery_pct} %, {lim.min_battery_pct} % needed")
         if lim.require_fence:
-            fence = tel.params.get("FENCE_ENABLE")
-            if fence is None:
+            fence = tel.fence
+            if fence.on is None:
                 raise Refused("the drone has not reported whether its geofence is on")
-            if not fence:
-                raise Refused("the drone's own geofence is off (FENCE_ENABLE is 0); turn it on "
+            if not fence.on:
+                raise Refused(f"the drone's own geofence is off ({fence.off_because}); turn it on "
                               "in the autopilot")
         self.reachable(tel, point)
         if self.phase == IDLE and tel.armed:
@@ -199,30 +200,21 @@ class Mission:
         if far > lim.max_range_m:
             raise Refused(f"{point.name} is {far:.0f} m from home; the limit is "
                           f"{lim.max_range_m:.0f} m")
-        p = tel.params
-        if p.get("FENCE_ENABLE"):
-            # The autopilot ignores a goal outside its fence without a word
-            # (seen on the simulator: the drone just stays where it is), so
-            # such a point is refused here, with the reason.
-            kinds = int(p.get("FENCE_TYPE", 3))        # 1 = height, 2 = circle; unreported: both
-            margin = p.get("FENCE_MARGIN", 0.0)
-            radius, top = p.get("FENCE_RADIUS"), p.get("FENCE_ALT_MAX")
-            # Each setting is its own answer from the autopilot, and one can
-            # be lost on a radio link. A fence whose size is not known is not
-            # a fence the point has been checked against.
-            if kinds & 2 and radius is None:
-                raise Refused("the drone's geofence is on but it has not reported its radius "
-                              "(FENCE_RADIUS) yet; try again in a few seconds")
-            if kinds & 1 and top is None:
-                raise Refused("the drone's geofence is on but it has not reported its height "
-                              "(FENCE_ALT_MAX) yet; try again in a few seconds")
-            if kinds & 2 and far > radius - margin:
+        fence = tel.fence
+        if fence.on:
+            # The autopilot ignores a goal outside its fence, ArduPilot
+            # without a word (seen on the simulator: the drone just stays
+            # where it is), so such a point is refused here, with the reason.
+            for what, setting in fence.missing:
+                raise Refused(f"the drone's geofence is on but it has not reported its {what} "
+                              f"({setting}) yet; try again in a few seconds")
+            if fence.radius_m is not None and far > fence.radius_m - fence.margin_m:
                 raise Refused(f"{point.name} is {far:.0f} m from home, outside the drone's own "
-                              f"geofence (radius {radius:.0f} m)")
+                              f"geofence (radius {fence.radius_m:.0f} m)")
             height = max(lim.cruise_alt_m, point.alt_m or lim.cruise_alt_m)
-            if kinds & 1 and height > top - margin:
+            if fence.height_m is not None and height > fence.height_m - fence.margin_m:
                 raise Refused(f"the way to {point.name} is flown at {height:.0f} m, above the "
-                              f"drone's own geofence (height {top:.0f} m)")
+                              f"drone's own geofence (height {fence.height_m:.0f} m)")
 
     def dispatch(self, tel: Telemetry, point: Point, by: str, now: float) -> str:
         """Start a dispatch, or send a drone that is already out to a new
@@ -266,7 +258,7 @@ class Mission:
         drone a pilot is flying, in any other mode, is left alone."""
         if (self.phase == IDLE and self._cancel_until is None and tel is not None
                 and tel.fresh(now, self.limits.link_timeout_s)
-                and tel.armed and tel.mode == GUIDED):
+                and tel.armed and tel.steering):
             self.target, self.by, self.home = None, by, None
             self.started_at, self.events, self.bad = now, [], set()
             self._airborne_at = self._climb_from = None
@@ -332,7 +324,7 @@ class Mission:
             if tel.mode in HOMEWARD_MODES:
                 self._homeward_seen, self.return_stuck = True, False
                 return []
-            if tel.mode == GUIDED and not self._homeward_seen:
+            if tel.steering and not self._homeward_seen:
                 if not self.return_stuck and now - self.phase_at > RETURN_GRACE_S:
                     # Still asked for, every few seconds; but a person must know it is not coming.
                     self.return_stuck = True
@@ -351,13 +343,13 @@ class Mission:
                 self._enter(IDLE, now, self.reason, bad=True)
                 self._cancel_until = now + CANCEL_WATCH_S       # the last arm command may still land
                 return [Disarm()] if tel.armed else []
-            if tel.armed and (tel.mode != GUIDED or not self._arm_sent):
+            if tel.armed and (not tel.steering or not self._arm_sent):
                 # Armed, and not by this dispatch: a pilot or a ground
                 # station got there first. Theirs; the app only watches.
                 self.reason = f"someone else armed the drone ({tel.mode}) before this dispatch did"
                 self._enter(PILOT, now, self.reason, bad=True)
                 return []
-            if tel.mode != GUIDED:
+            if not tel.steering:
                 return self._resend(now, [SetMode(GUIDED)])
             if not tel.armed:
                 sending = self._resend(now, [Arm()])
@@ -376,7 +368,7 @@ class Mission:
             self._homeward_seen = True
             self._enter(RETURNING, now, self.reason, bad=True)
             return []
-        if tel.mode != GUIDED:
+        if not tel.steering:
             self.reason = f"a pilot took over ({tel.mode})"
             self._enter(PILOT, now, self.reason, bad=True)
             return []

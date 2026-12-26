@@ -79,6 +79,9 @@ FAILSAFE_PARAMS = ("FENCE_ENABLE", "FENCE_TYPE", "FENCE_RADIUS", "FENCE_ALT_MAX"
 #: The ones a dispatch is refused without. One lost answer on a radio link
 #: must not cost 30 seconds, so these are asked for again sooner.
 NEEDED_PARAMS = ("FENCE_ENABLE", "FENCE_TYPE", "FENCE_RADIUS", "FENCE_ALT_MAX")
+PX4_FAILSAFE_PARAMS = ("GF_ACTION", "GF_MAX_HOR_DIST", "GF_MAX_VER_DIST", "COM_LOW_BAT_ACT",
+                       "NAV_DLL_ACT", "RTL_RETURN_ALT")
+PX4_NEEDED_PARAMS = PX4_FAILSAFE_PARAMS[:3]
 PARAM_RETRY_EVERY_S = 5.0
 STEP_EVERY_S = 0.5
 #: The app says "I am here" to the autopilot this often, as a ground station
@@ -120,7 +123,7 @@ MANIFEST = AppManifest(
     requires_tasks=[],
     params=[
         Param("vehicle", dict, default={},
-              description="{name, connection, system_id?, baud?, app_system_id?}. An ArduPilot "
+              description="{name, connection, system_id?, baud?, app_system_id?}. An ArduPilot or PX4 "
                           "multicopter. connection as pymavlink names it, e.g. "
                           "udpin:0.0.0.0:14551 or tcp:sitl:5762. system_id is needed when the "
                           "link carries more than one vehicle. app_system_id (default 253) is "
@@ -559,7 +562,7 @@ class DroneDispatch(NatsSubscriberMixin, ContractApp):
         """True once per flight: the drone is armed in the steering mode and
         no dispatch is known. Called under the lock."""
         t, m = self.tel, self.mission
-        flying = (m.phase == IDLE and m._cancel_until is None and t.armed and t.mode == "GUIDED"
+        flying = (m.phase == IDLE and m._cancel_until is None and t.armed and t.steering
                   and t.fresh(now, self.cfg.limits.link_timeout_s))
         if not flying:
             self._orphan_since, self._orphan_told = None, False
@@ -627,7 +630,7 @@ class DroneDispatch(NatsSubscriberMixin, ContractApp):
                 link.mav.command_long_send(sysid, 1, mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL,
                                            0, msg_id, 500_000, 0, 0, 0, 0, 0)
             link.mav.request_data_stream_send(sysid, 1, mavutil.mavlink.MAV_DATA_STREAM_ALL, 2, 1)
-            for name in FAILSAFE_PARAMS:
+            for name in PX4_FAILSAFE_PARAMS if self.tel.is_px4 else FAILSAFE_PARAMS:
                 link.mav.param_request_read_send(sysid, self.tel.component_id, name.encode(), -1)
         except Exception as exc:  # noqa: BLE001 — a link that cannot send: the mission will say so
             logger.debug("telemetry request failed: %s", exc)
@@ -664,7 +667,8 @@ class DroneDispatch(NatsSubscriberMixin, ContractApp):
                         self._request_streams(link)
                         asked = asked_needed = now
                     elif now - asked_needed > PARAM_RETRY_EVERY_S:
-                        missing = tuple(n for n in NEEDED_PARAMS if n not in self.tel.params)
+                        needed = PX4_NEEDED_PARAMS if self.tel.is_px4 else NEEDED_PARAMS
+                        missing = tuple(n for n in needed if n not in self.tel.params)
                         if missing:
                             self._request_params(link, missing)
                         asked_needed = now
@@ -791,9 +795,20 @@ class DroneDispatch(NatsSubscriberMixin, ContractApp):
         def on(name: str) -> bool | None:
             return None if name not in p else bool(p[name])
 
+        out = {"geofence_on": self.tel.fence.on}
+        if self.tel.is_px4:
+            # PX4's link failsafe listens for any ground station, so whether
+            # it would notice this app going cannot be read from a setting.
+            return out | {"geofence_radius_m": p.get("GF_MAX_HOR_DIST"),
+                          "geofence_height_m": p.get("GF_MAX_VER_DIST"),
+                          "low_battery_action_set": on("COM_LOW_BAT_ACT"),
+                          "link_loss_action_set": on("NAV_DLL_ACT"),
+                          "link_loss_watches_this_app": None,
+                          "return_height_m": p.get("RTL_RETURN_ALT"),
+                          "geofence_required": self.cfg.limits.require_fence}
         height = p["RTL_ALT_M"] if "RTL_ALT_M" in p else p["RTL_ALT"] / 100.0 if "RTL_ALT" in p else None
         watched = p.get("MAV_GCS_SYSID", p.get("SYSID_MYGCS"))
-        return {"geofence_on": on("FENCE_ENABLE"),
+        return out | {
                 "geofence_radius_m": p.get("FENCE_RADIUS"),
                 "geofence_height_m": p.get("FENCE_ALT_MAX"),
                 "low_battery_action_set": on("BATT_FS_LOW_ACT"),
