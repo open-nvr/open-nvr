@@ -55,6 +55,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A goal never asks PX4 to change its mode, so it cannot take the drone
   back from a pilot. `demo/run_demo.py --autopilot px4` flies it on PX4's
   simulator; not flown on a real drone.
+- **The drone story with one command.**
+  `python3 examples/drone-dispatch/demo/stack/demo.py`, beside a running
+  OpenNVR: a person in a camera clip is detected, the guard is asked, and
+  on yes a simulated drone (ArduPilot or PX4) flies to them, live on the
+  Missions page, comes home and leaves its mission report. `--down`
+  removes it.
 
 ## [0.1.14] — 2026-12-25
 
