@@ -1,0 +1,67 @@
+# What dive.py puts beside a running OpenNVR: a camera that plays footage
+# from a real ROV, a simulated ROV, and the two apps. A project of its own:
+# it joins the stack's networks and changes none of its services. Started by
+# dive.py, which fills in the DEMO_* values.
+name: rov-demo
+
+x-app: &app
+  restart: unless-stopped
+  # The configs are written by dive.py without the site key; it is filled in
+  # here, inside the container, so it is never written to the disk.
+  entrypoint: ["sh", "-c", "sed \"s|@KEY@|$$OPENNVR_INTERNAL_API_KEY|\" /demo/$$APP.yml > /tmp/config.yml && exec python $$SCRIPT --config /tmp/config.yml $$ARGS"]
+
+services:
+  cameras:
+    # The fake-camera rig (docs/FAKE_CAMERAS.md) with the ROV's footage.
+    image: bluenviron/mediamtx:1.15.5-ffmpeg
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/fakecams/entrypoint.sh"]
+    environment: { FAKECAM_VIDEO_DIR: /videos }
+    volumes:
+      - ../../../scripts/fakecams/entrypoint.sh:/opt/fakecams/entrypoint.sh:ro
+      - ${DEMO_OUT:-./out}/clips:/videos:ro
+    networks:
+      stack: { ipv4_address: "${DEMO_CAMERAS_IP:-}" }
+
+  rov:
+    # ArduSub, a BlueROV2's own autopilot, on its simulator: six thrusters,
+    # a pressure sensor and a compass. The same third party's image as the
+    # drone's (examples/drone-dispatch/demo/compose.yml), pinned.
+    image: radarku/ardupilot-sitl@sha256:2364ae14e190e4cdd5d0839b3a55e6b5c6a980d9ff0000b1be7b8baae6fd50f1
+    platform: linux/amd64
+    working_dir: /tmp
+    entrypoint: ["/ardupilot/build/sitl/bin/ardusub", "-S", "-I0", "--model", "vectored", "--speedup", "1",
+                 "--home", "43.3300,5.3300,0,90", "--defaults", "/ardupilot/Tools/autotest/default_params/sub.parm"]
+    networks: { vehicle: { aliases: [vehicle] } }
+
+  # The person at the sticks, for one dive (pilot.py).
+  pilot:
+    profiles: [pilot]
+    image: opennvr/mavlink-bridge:demo
+    entrypoint: ["python", "-u", "/demo/pilot.py"]
+    volumes: ["./pilot.py:/demo/pilot.py:ro"]
+    networks: [vehicle]
+
+  mavlink-bridge:
+    <<: *app
+    build: { context: ../../.., dockerfile: examples/mavlink-bridge/Dockerfile }
+    image: opennvr/mavlink-bridge:demo
+    hostname: mavlink-bridge
+    environment: { APP: bridge, SCRIPT: mavlink_bridge.py, OPENNVR_INTERNAL_API_KEY: "${INTERNAL_API_KEY:?}" }
+    volumes: ["${DEMO_OUT:-./out}/config:/demo:ro"]
+    networks: [apps, vehicle]
+
+  seabed-survey:
+    <<: *app
+    build: { context: ../../.., dockerfile: examples/seabed-survey/Dockerfile }
+    image: opennvr/seabed-survey:demo
+    hostname: seabed-survey
+    environment: { APP: survey, SCRIPT: seabed_survey.py, ARGS: serve, OPENNVR_INTERNAL_API_KEY: "${INTERNAL_API_KEY:?}" }
+    volumes: ["${DEMO_OUT:-./out}/config:/demo:ro"]
+    networks: [apps]
+
+networks:
+  # The ROV's own tether: nothing but the simulator, its pilot and the bridge.
+  vehicle: { internal: true }
+  apps: { external: true, name: "${DEMO_NET_APPS:-open-nvr_opennvr_apps}" }
+  stack: { external: true, name: "${DEMO_NET_STACK:-open-nvr_opennvr_internal}" }

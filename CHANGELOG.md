@@ -111,6 +111,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on yes a simulated drone (ArduPilot or PX4) flies to them, live on the
   Missions page, comes home and leaves its mission report. `--down`
   removes it.
+- **An ROV's dive with one command.**
+  `python3 examples/seabed-survey/demo/dive.py`, beside a running OpenNVR:
+  a simulated ROV (ArduSub) dives and surveys the bottom while the seabed
+  model looks at a real ROV's footage; the finds show live on Missions with
+  their depth, and the mission report and the litter list are saved.
 
 ## [0.1.14] — 2026-12-25
 
