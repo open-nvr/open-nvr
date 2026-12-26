@@ -697,9 +697,9 @@ prepare_environment() {
         else
             pg_ram_gb=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))
         fi
-        if (( pg_ram_gb >= 16 )); then
+        if (( pg_ram_gb >= 15 )); then
             pg_shared="1GB"; pg_cache="4GB"
-        elif (( pg_ram_gb >= 8 )); then
+        elif (( pg_ram_gb >= 7 )); then
             pg_shared="512MB"; pg_cache="2GB"
         elif (( pg_ram_gb > 0 && pg_ram_gb <= 4 )); then
             pg_shared="128MB"; pg_cache="512MB"
