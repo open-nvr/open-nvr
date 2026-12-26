@@ -477,6 +477,22 @@ def test_ask_a_person_waits_and_a_reply_carries_the_run_on(gate):
     assert answer_and_wait(gate, a.id, "Refuse", 2) is False
 
 
+def test_an_app_that_refuses_fails_the_step_with_its_reason(gate, monkeypatch):
+    """`ok: false` is an answer, not an error: it was recorded as done."""
+    import routers.apps as apps
+    from models import WorkflowApproval
+
+    async def refuse(*a, **kw):
+        return {"ok": False, "error": "Not opened: the barrier is blocked."}
+    monkeypatch.setattr(apps, "call_app_action", refuse)
+    (run_id,) = fire(gate, gate_alert())
+    answer_and_wait(gate, gate.db.query(WorkflowApproval).one().id, "Let in", 2)
+    gate.db.expire_all()
+    (step,) = gate.db.query(WorkflowRunStep).filter_by(run_id=run_id, kind="app")
+    assert (step.outcome, step.reason) == ("failed", "Not opened: the barrier is blocked.")
+    assert gate.db.get(WorkflowRun, run_id).status == "done"     # the rest still runs
+
+
 def test_a_reply_after_a_restart_resumes_the_run(gate):
     from models import WorkflowApproval
     (run_id,) = fire(gate, gate_alert())
