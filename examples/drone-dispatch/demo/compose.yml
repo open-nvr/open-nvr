@@ -28,3 +28,22 @@ services:
       - "127.0.0.1:5760:5760"
       - "127.0.0.1:5762:5762"
       - "127.0.0.1:5763:5763"
+
+  # PX4's own simulator with its built-in quadcopter, for --autopilot px4.
+  # Its ground-station link is UDP 18570 and its companion link 14580.
+  px4:
+    profiles: [px4]
+    # Pinned to the build these flights were made on.
+    image: px4io/px4-sitl-sih@sha256:357f7c1fb2f6cd37e5040a73f6bcb72aac42c9c6aaf536f6332bef15e33e3fb0
+    platform: linux/amd64
+    container_name: drone-dispatch-px4
+    # Its console reads a terminal; without one it prints its prompt without end.
+    stdin_open: true
+    tty: true
+    environment:
+      PX4_HOME_LAT: "12.9716"
+      PX4_HOME_LON: "77.5946"
+      PX4_HOME_ALT: "900"
+    ports:
+      - "127.0.0.1:18570:18570/udp"
+      - "127.0.0.1:14580:14580/udp"

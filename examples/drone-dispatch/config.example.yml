@@ -1,4 +1,4 @@
-# Drone Dispatch. One ArduPilot multicopter, and one surveyed point per fixed camera.
+# Drone Dispatch. One ArduPilot or PX4 multicopter, and one surveyed point per fixed camera.
 
 vehicle:
   name: patrol-1
@@ -12,7 +12,8 @@ vehicle:
   #                       # autopilot's MAV_GCS_SYSID (SYSID_MYGCS on older
   #                       # firmware) to the same number and FS_GCS_ENABLE
   #                       # to 1: then the autopilot brings the drone home
-  #                       # by itself when this app or its link is lost
+  #                       # by itself when this app or its link is lost.
+  #                       # PX4 needs NAV_DLL_ACT 2 instead, and no id
 
 # Where the drone is sent when that camera raises the alert. Survey
 # each point once (a phone's GPS over the spot is enough to start).
@@ -50,7 +51,8 @@ limits:
                           # it was sent on to. Keep it inside the battery's time
   # follow_radius_m: 100  # a person further than this from the point is not flown to
   # require_fence: true   # no dispatch while the autopilot's geofence
-  #                       # (FENCE_ENABLE) is off or not reported
+  #                       # (FENCE_ENABLE; on PX4 GF_ACTION with a
+  #                       # distance) is off or not reported
 
 # dry_run: true           # decide and log every command, send none
 
