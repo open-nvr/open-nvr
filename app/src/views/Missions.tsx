@@ -208,10 +208,16 @@ export function Missions() {
   const stale = age == null || age > STALE_S
   const d = ds?.dispatch
   const out = Boolean(d?.phase && d.phase !== 'idle')
+  // The app's own drone is on the page, not another vehicle (an ROV). Its
+  // target and points belong on that map only. Recall stays within reach
+  // on every page while the drone is out.
+  const dispatchHere = !current || (ds?.vehicle?.name
+    ? current.vehicle === ds.vehicle.name
+    : current.kind !== 'underwater')           // the app has not said which is its own
   const returning = d?.phase === 'returning'
   // Coming home, the point it was sent to is no longer where it is going.
-  const target: MapPoint | null = out && !returning && d?.to_at ? { ...d.to_at, name: d.to ?? '' } : null
-  const points: MapPoint[] = (ds?.points ?? [])
+  const target: MapPoint | null = dispatchHere && out && !returning && d?.to_at ? { ...d.to_at, name: d.to ?? '' } : null
+  const points: MapPoint[] = (dispatchHere ? ds?.points ?? [] : [])
     .filter((p) => p.lat != null && p.lon != null)
     .map((p) => ({ lat: p.lat!, lon: p.lon!, name: p.name }))
   const counts = useMemo(() => {
@@ -334,7 +340,7 @@ export function Missions() {
         </Card>
       </div>
 
-      {dispatchApp && (
+      {dispatchApp && (dispatchHere || out) && (
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2">
@@ -410,6 +416,7 @@ export function Missions() {
                   </div>
                   <div className="text-[var(--text-dim)]">
                     {fmt.time(f.seen_at)}
+                    {f.where?.depth_m != null && <> · {t('missions.depthValue', { m: tenths(f.where.depth_m) })}</>}
                     {f.where == null && <> · {t('missions.findings.unplaced')}</>}
                   </div>
                 </li>
