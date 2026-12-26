@@ -249,6 +249,12 @@ When `timeout` (default `5m`) passes with no answer, the run takes the
 of "Let in" can never open a gate on silence. Approvals are their own
 records: acknowledging alerts never clears one.
 
+**On the Missions page.** A question with a reply that sends the drone
+(an `app: drone-dispatch` step under it) also shows on top of
+**Applications > Missions**, with a picture from the camera, the replies
+as buttons and the time left. If the drone app then refuses, the page says
+why. It needs `workflows.approve`.
+
 **From Telegram.** Turn on *Ask a person here* on a Telegram
 integration (Settings > Integrations) and list who may answer, one
 `Telegram user id = OpenNVR username` per line. Each question then also
@@ -311,4 +317,5 @@ All under `/api/v1`, with a login token.
 | `GET workflows/{id}/runs?limit&before` | its runs, newest first | `workflows.view` |
 | `GET workflows/runs/{run_id}` | one run, step by step | `workflows.view` |
 | `GET approvals?open=true` | approvals waiting (for cameras you can see) | `workflows.approve` |
+| `GET approvals/{id}` | one approval; after an answer, `run_status` and `problems` (what it set off that did not work) | `workflows.approve` |
 | `POST approvals/{id}` `{reply}` | answer one | `workflows.approve` |

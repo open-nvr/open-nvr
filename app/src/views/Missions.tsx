@@ -19,7 +19,8 @@
 
 // Missions — a vehicle's flight, live: its camera, a drawing of where it
 // has been and what it found there, how it is doing, and (with the Drone
-// Dispatch app) where it was sent and the two buttons that stop it.
+// Dispatch app) the question whether to send it, where it was sent and the
+// two buttons that stop it.
 //
 // Lit up by an app that reports a vehicle's position (`vehicle_telemetry`:
 // the MAVLink bridge). Works for an ROV as well as a drone: depth stands in
@@ -44,8 +45,10 @@ import {
 } from '../components/ui'
 import { AuthedImage } from '../components/AuthedImage'
 import { LiveCameraPanel } from '../components/live/LiveCameraPanel'
+import { DispatchQuestions } from '../components/missions/DispatchQuestions'
 import { MissionMap, type MapPoint } from '../components/missions/MissionMap'
 import { missionsService, type Finding, type Pose, type TrackedVehicle } from '../services/missionsService'
+import { usePermissions } from '../hooks/usePermissions'
 import { ageSeconds, labelColour, lastFlight } from '../lib/missionMap'
 import type { RegisteredApp } from './AppCatalog'
 import { AppQueryError } from './apps/AppQueryError'
@@ -97,6 +100,7 @@ export function Missions() {
   const { t } = useTranslation()
   const fmt = useDateFormat()
   const qc = useQueryClient()
+  const { hasPermission } = usePermissions()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000)
@@ -220,7 +224,7 @@ export function Missions() {
     return [...c.entries()].sort((a, b) => b[1] - a[1])
   }, [findings])
 
-  const header = (
+  const pageHeader = (
     <PageHeader
       title={t('missions.title')}
       description={t('missions.description')}
@@ -249,6 +253,14 @@ export function Missions() {
         </>
       }
     />
+  )
+  // Under the title in every state of the page: a guard is asked even when
+  // the drone's position cannot be read just now.
+  const header = (
+    <>
+      {pageHeader}
+      {dispatchApp && hasPermission('workflows.approve') && <DispatchQuestions appId={dispatchApp.id} now={now} />}
+    </>
   )
 
   if (vehiclesQuery.isError) {
