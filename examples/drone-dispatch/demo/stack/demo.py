@@ -22,24 +22,29 @@ removes it.
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import json
 import math
-import os
 import select
 import shutil
 import subprocess
 import sys
 import time
 import urllib.request
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEMO = HERE.parent
 REPO = HERE.parents[3]
+sys.path.insert(0, str(REPO / "scripts"))
+
+import demo_stack  # noqa: E402
+from demo_stack import (  # noqa: E402
+    Core, Stop, camera, docker, have_image, hears, leave_the_sites_own, pick, state, switch_on, wait)
+
 OUT = DEMO / "out" / "stack"
 CLIPS = DEMO / "clips"
-CORE = "opennvr_core"
+PROJECT = "drone-demo"
 WORKFLOW = "Drone demo: send it to the person"
 YARD, DRONE = "demo-yard", "demo-drone"
 APPS = ("intrusion-detection", "mavlink-bridge", "drone-dispatch")
@@ -55,105 +60,8 @@ YARD_AT = (0.0, 110.0)
 SPOTS = [((0.02, 0.30), (-22, 22)), ((0.70, 0.27), (22, 22)),
          ((1.00, 0.70), (10, -18)), ((0.30, 0.80), (-8, -18))]
 
-#: Runs inside core, as scripts/fakecams/register_fake_cameras.py does: it
-#: signs in as the first administrator with core's own key, so no password is
-#: asked for and no token leaves the container. One JSON request a line.
-IN_CORE = r"""
-import json, os, sys, urllib.error, urllib.request, warnings
-warnings.filterwarnings("ignore")
-sys.path.insert(0, "/app/server"); os.chdir("/app/server")
-from core.auth import create_access_token
-from core.database import SessionLocal
-from models import User
-def token():
-    db = SessionLocal()
-    try:
-        u = (db.query(User).filter(User.is_active.is_(True), User.is_superuser.is_(True))
-             .order_by(User.id).first())
-        return create_access_token({"sub": u.username}) if u else None
-    finally:
-        db.close()
-for line in sys.stdin:
-    q = json.loads(line); t = token()
-    if t is None:
-        out = [0, "OpenNVR has no administrator yet: finish its set-up page first"]
-    else:
-        data = None if q["body"] is None else json.dumps(q["body"]).encode()
-        r = urllib.request.Request("http://127.0.0.1:8000/api/v1" + q["path"], data=data,
-            method=q["method"], headers={"Authorization": "Bearer " + t,
-                                         "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(r, timeout=30) as a: out = [a.status, a.read().decode()]
-        except urllib.error.HTTPError as e: out = [e.code, e.read().decode()]
-        except OSError as e: out = [0, str(e)]
-    print("@@" + json.dumps(out), flush=True)
-"""
-
-
-class Stop(Exception):
-    """The demo cannot go on; the text says why and what to do."""
-
-
-class Core:
-    """OpenNVR's own API, called from inside its container."""
-
-    def __init__(self) -> None:
-        self.p = subprocess.Popen(["docker", "exec", "-i", CORE, "python", "-u", "-c", IN_CORE],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True)
-
-    def ask(self, method: str, path: str, body=None) -> tuple[int, object]:
-        self.p.stdin.write(json.dumps({"method": method, "path": path, "body": body}) + "\n")
-        self.p.stdin.flush()
-        for line in self.p.stdout:
-            if line.startswith("@@"):
-                status, text = json.loads(line[2:])
-                try:
-                    return status, json.loads(text)
-                except ValueError:
-                    return status, text
-        raise Stop(f"lost contact with {CORE}")
-
-    def must(self, method: str, path: str, body=None):
-        status, out = self.ask(method, path, body)
-        if status not in (200, 201):
-            raise Stop(f"OpenNVR answered {status or 'nothing'} to {method} {path}: {str(out)[:400]}")
-        return out
-
-
-# ── small things ───────────────────────────────────────────────────
-
-
-def docker(*args: str) -> str:
-    r = subprocess.run(["docker", *args], capture_output=True, text=True)
-    if r.returncode:
-        raise Stop(f"docker {args[0]} failed: {(r.stderr or r.stdout).strip()[-600:]}")
-    return r.stdout
-
-
-def have_image(name: str) -> bool:
-    return subprocess.run(["docker", "image", "inspect", name],
-                          capture_output=True).returncode == 0
-
-
-def compose(env: dict[str, str], *args: str) -> str:
-    r = subprocess.run(["docker", "compose", "--env-file", str(REPO / ".env"),
-                        "-f", str(HERE / "compose.yml"), *args],
-                       capture_output=True, text=True, env=os.environ | env)
-    if r.returncode:
-        raise Stop(f"docker compose {' '.join(args[-3:])} failed:\n"
-                   f"{(r.stdout + r.stderr).strip()[-1500:]}")
-    return r.stdout
-
-
-def wait(what: str, ok, timeout: float, every: float = 1.0):
-    """``ok()``'s first true answer; a dead end after ``timeout`` seconds."""
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < timeout:
-        if got := ok():
-            return got
-        time.sleep(every)
-    raise Stop(f"gave up after {timeout:.0f} s waiting for {what}")
+compose = partial(demo_stack.compose, HERE / "compose.yml")
+ours = partial(demo_stack.ours, PROJECT)
 
 
 def ground(home: tuple[float, float]) -> tuple[dict, list[dict]]:
@@ -218,28 +126,6 @@ then:
 # ── the steps ──────────────────────────────────────────────────────
 
 
-def find_stack() -> dict[str, str]:
-    """The running OpenNVR's networks, and an address there for the cameras."""
-    try:
-        nets = json.loads(docker("inspect", CORE, "--format", "{{json .NetworkSettings.Networks}}"))
-    except FileNotFoundError:
-        raise Stop("Docker is not installed") from None
-    except Stop:
-        raise Stop("OpenNVR is not running here. Start it first: ./start.sh") from None
-    found = {}
-    for var, end in (("DEMO_NET_APPS", "_opennvr_apps"), ("DEMO_NET_STACK", "_opennvr_internal")):
-        name = next((n for n in nets if n.endswith(end)), None)
-        if name is None:
-            raise Stop(f"{CORE} is not on a network named *{end}; is OpenNVR up to date?")
-        found[var] = name
-    subnet = json.loads(docker("network", "inspect", found["DEMO_NET_STACK"], "--format",
-                               "{{json .IPAM.Config}}"))[0]["Subnet"]
-    # Beside the fake-camera rig's own .90.10; the last addresses of a smaller net.
-    net = ipaddress.ip_network(subnet)
-    ip = net[90 * 256 + 11] if net.num_addresses > 91 * 256 else net[-12]
-    return found | {"DEMO_CAMERAS_IP": str(ip), "DEMO_OUT": str(OUT)}
-
-
 def clips(yard: str | None, drone: str | None) -> None:
     CLIPS.mkdir(exist_ok=True)
 
@@ -277,24 +163,6 @@ def clips(yard: str | None, drone: str | None) -> None:
             shutil.copyfile(src, dst)
 
 
-def camera(core: Core, name: str, ip: str) -> int:
-    url = f"rtsp://{ip}:8554/{name}"
-    got = core.must("GET", "/cameras/?limit=500&active_only=false")
-    for c in got.get("cameras") or got.get("items") or []:
-        if c["name"] == name:
-            if c.get("rtsp_url") != url:
-                raise Stop(f"there is already another camera named {name}; rename or remove it")
-            return c["id"]
-    return core.must("POST", "/cameras/?force=true", {
-        "name": name, "description": "Drone demo: a clip on a loop", "location": "drone-demo",
-        "ip_address": ip, "port": 8554, "rtsp_url": url})["id"]
-
-
-def state(core: Core, app: str) -> dict:
-    status, out = core.ask("GET", f"/apps/{app}/status")
-    return (out.get("state") or {}) if status == 200 and isinstance(out, dict) else {}
-
-
 def look_from_above(core: Core, camera_id: int) -> None:
     """The drone's camera runs the Aerial model, where it is installed: the
     stock ones find little from above. A model chosen by hand is kept."""
@@ -314,7 +182,7 @@ def look_from_above(core: Core, camera_id: int) -> None:
 def px4_sends_to_the_bridge() -> None:
     """PX4 opens a second link of its own, to the bridge, as a real drone is
     set up to send to the box."""
-    bridge = docker("ps", "-q", "--filter", "label=com.docker.compose.project=drone-demo",
+    bridge = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
                     "--filter", "label=com.docker.compose.service=mavlink-bridge").strip()
     nets = json.loads(docker("inspect", bridge, "--format", "{{json .NetworkSettings.Networks}}"))
     ip = next(n["IPAddress"] for name, n in nets.items() if name.endswith("_vehicle"))
@@ -326,37 +194,8 @@ def px4_sends_to_the_bridge() -> None:
     wait("PX4 to start", started, 60)
 
 
-def switch_on(core: Core, app: str) -> None:
-    """Registered and on: OpenNVR remembers that --down switched it off."""
-    wait(f"{app} to register", lambda: core.ask("GET", f"/apps/{app}/cameras")[0] == 200, 60)
-    core.must("POST", f"/apps/{app}/enable")
-
-
-def pick(core: Core, app: str, camera_id: int) -> None:
-    """Choose the camera for the app, as its owner does on the app's page: an
-    app is given the detections of its own cameras only."""
-    got = core.must("GET", f"/apps/{app}/cameras")
-    if not any(c["id"] == camera_id and c["picked"] for c in got["cameras"]):
-        core.must("PUT", f"/skills/{got['skill']}/cameras/{camera_id}",
-                  {"consumer": got["consumer"]})
-
-
-def hears(core: Core, app: str) -> bool:
-    status, out = core.ask("GET", f"/apps/{app}/status")
-    return status == 200 and bool(((out.get("health") or {}).get("bus") or {}).get("messages"))
-
-
-def ours(app: str) -> bool:
-    return bool(docker("ps", "-q", "--filter", "label=com.docker.compose.project=drone-demo",
-                       "--filter", f"label=com.docker.compose.service={app}").strip())
-
-
 def check_apps(core: Core) -> None:
-    """An app of the same name that the site itself runs is left alone."""
-    for a in core.must("GET", "/apps"):
-        if a["id"] in APPS and not ours(a["id"]) and state(core, a["id"]):
-            raise Stop(f"this site already runs its own {a['name']}. The demo would replace it: "
-                       "use another machine, or stop that app first")
+    leave_the_sites_own(core, PROJECT, APPS)
     if ours("drone-dispatch"):
         if (state(core, "drone-dispatch").get("dispatch") or {}).get("phase", "idle") != "idle":
             raise Stop("the drone of an earlier run is still out. Recall it on the Missions page "
@@ -434,7 +273,7 @@ def fly(core: Core, stay: float) -> dict:
 
 
 def run(args: argparse.Namespace) -> None:
-    env = find_stack()
+    env = demo_stack.find_stack(OUT, 11)
     core = Core()
     core.must("GET", "/apps")
 
@@ -442,7 +281,7 @@ def run(args: argparse.Namespace) -> None:
     check_apps(core)
     clips(args.yard_clip, args.drone_clip)
     compose(env, "up", "-d", "cameras")
-    yard, drone = (camera(core, n, env["DEMO_CAMERAS_IP"]) for n in (YARD, DRONE))
+    yard, drone = (camera(core, n, env["DEMO_CAMERAS_IP"], PROJECT) for n in (YARD, DRONE))
     look_from_above(core, drone)
     point, spots = ground(HOME)
     if args.ground:
@@ -521,7 +360,7 @@ def run(args: argparse.Namespace) -> None:
 def down() -> None:
     env = {"DEMO_OUT": str(OUT), "INTERNAL_API_KEY": "unused"}
     try:
-        env = find_stack()
+        env = demo_stack.find_stack(OUT, 11)
         core = Core()
         phase = (state(core, "drone-dispatch").get("dispatch") or {}).get("phase", "idle") \
             if ours("drone-dispatch") else "idle"
