@@ -12,6 +12,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and every problem (a pilot took over, contact lost, low battery), was
   sent under the wrong app name and refused by the apps bus, with only a
   line in the app's own log. Flights were not affected.
+### Added
+
+- **Drone Dispatch flies PX4 drones too.** The app reads from the
+  vehicle whether it runs ArduPilot or PX4 and speaks its language: PX4's
+  modes, heights above sea level and geofence settings. The mission and
+  its limits are the same. PX4 ships with a geofence action but no
+  distance, which is no fence, so a dispatch is refused until one is set.
+  A goal never asks PX4 to change its mode, so it cannot take the drone
+  back from a pilot. `demo/run_demo.py --autopilot px4` flies it on PX4's
+  simulator; not flown on a real drone.
 
 ## [0.1.14] — 2026-12-25
 
