@@ -17,6 +17,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Uninstall removes the updater's cosign image.** The updater pulls it by
+  digest, so Docker keeps no tag for it and the uninstaller did not
+  recognise it: 169 MB stayed on the disk. It is now matched by the exact
+  digest OpenNVR pins, in `uninstall.sh` and `uninstall.ps1`; another
+  version of cosign on the machine is left alone.
 - **A workflow says when an app refused.** An app that answered "I will
   not" (Drone Dispatch: no contact, low battery, no geofence) was recorded
   as done. The step is now recorded as failed with the app's reason, and

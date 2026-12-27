@@ -216,7 +216,9 @@ images_line() {
 
 # The third-party images this install names: `image:` lines of its compose
 # files, FROM and COPY --from of its Dockerfiles (inline ones included), with
-# ${VAR:-default} read as the default. Only exact repository:tag references.
+# ${VAR:-default} read as the default. Only exact references: a pin with a
+# digest (repo:tag@sha256:...) is listed as repo:tag and as repo@sha256:...,
+# because Docker keeps no tag for an image pulled that way.
 pinned_images() {
     {
         cat "$ROOT"/docker-compose*.yml "$ROOT"/compose*.yml 2>/dev/null \
@@ -225,10 +227,25 @@ pinned_images() {
             | grep -E '^[[:space:]]*(FROM[[:space:]]|COPY[[:space:]].*--from=)' \
             | sed -E 's/^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?//; s/^[[:space:]]*COPY[[:space:]].*--from=//; s/[[:space:]].*$//'
         # The image the updater verifies signatures with (scripts/update-host.sh).
-        sed -n 's/^UPD_COSIGN="\([^"@]*\).*/\1/p' "$ROOT"/scripts/update-host.sh 2>/dev/null
+        sed -n 's/^UPD_COSIGN="\([^"]*\)".*/\1/p' "$ROOT"/scripts/update-host.sh 2>/dev/null
     } | sed -E 's/[[:space:]]*#.*$//; s/["'"'"']//g; s/\$\{[A-Za-z_0-9]+:-([^{}]*)\}/\1/g; s/\$\{[A-Za-z_0-9]+:-([^{}]*)\}/\1/g; s/[[:space:]]+$//' \
       | grep -vE '\$|^(ghcr\.io/open-nvr/|opennvr/)' \
-      | grep -E '^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$' | grep -E '[:/]' | sort -u
+      | grep -E '^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$' | grep -E '[:/]' \
+      | sed -E 's/^([^@]*[^@:/]):([^@:/]+)@(sha256:[0-9a-f]+)$/\1:\2\
+\1@\3/' | sort -u
+}
+
+# The repository@digest of an untagged image that is one of the pinned ones,
+# for when `docker images` prints no digest (Docker 29): Docker is asked for
+# the image's own. Prints nothing for any other image, another version of the
+# same repository included.
+# $1 id, $2 the pinned list.
+pinned_ref_by_id() {
+    local ref
+    while IFS= read -r ref; do
+        if [ -n "$ref" ] && in_lines "$2" "$ref"; then printf '%s' "$ref"; return 0; fi
+    done <<< "$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null)"
+    return 0
 }
 
 # How to name an image for `docker image rm`. An image pulled by digest only
@@ -306,7 +323,7 @@ collect() {
     done <<< "$PROJECTS"
 
     IMAGES=""; IMAGES_MB=0; BASE_IMAGES=""; BASE_MB=0
-    local ours size pinned
+    local ours size pinned ref
     pinned="$(pinned_images)"
     local name
     while IFS='|' read -r name id size digest; do
@@ -314,6 +331,10 @@ collect() {
         # Whose it is goes by the repository; what to remove by the reference
         # (Docker 29 prints no digest for a digest-pinned pull: then its id).
         line=$(image_ref "$name" "$id" "$digest")
+        if [ "$line" = "$id" ]; then
+            ref=$(pinned_ref_by_id "$id" "$pinned")
+            line="${ref:-$line}"
+        fi
         used_elsewhere "$line" && continue
         ours=0
         in_lines "$labelled" "$line" && ours=1
