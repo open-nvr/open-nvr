@@ -13,6 +13,28 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the page. It now shows with the app's own drone, and on every page while
   that drone is out, so Recall stays within reach. Each finding under
   water says how deep it was seen.
+- **With the motion gate off, the detector looks at the whole picture.**
+  It looked at the largest square in the middle, so 44% of a 16:9 picture
+  was never searched. And on a machine that keeps up with one region a
+  frame, that one look went to a small crop around an object already
+  found, so a moving camera (a drone, an ROV) saw nothing new until that
+  track had expired. The picture is now covered in full and first, by
+  squares side by side when the budget has room for them and otherwise in
+  one padded look; close looks at the tracks get the rest.
+- **Drone Dispatch's alerts reach the inbox.** Every step of a flight,
+  and every problem (a pilot took over, contact lost, low battery), was
+  sent under the wrong app name and refused by the apps bus, with only a
+  line in the app's own log. Flights were not affected.
+### Added
+
+- **Drone Dispatch flies PX4 drones too.** The app reads from the
+  vehicle whether it runs ArduPilot or PX4 and speaks its language: PX4's
+  modes, heights above sea level and geofence settings. The mission and
+  its limits are the same. PX4 ships with a geofence action but no
+  distance, which is no fence, so a dispatch is refused until one is set.
+  A goal never asks PX4 to change its mode, so it cannot take the drone
+  back from a pilot. `demo/run_demo.py --autopilot px4` flies it on PX4's
+  simulator; not flown on a real drone.
 
 ## [0.1.14] — 2026-12-25
 
