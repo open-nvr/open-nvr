@@ -172,7 +172,7 @@ function Get-PinnedImages {
     $dockerfiles = @(Get-ChildItem -Path (Join-Path $Root 'Dockerfile'), (Join-Path $Root '*\Dockerfile'), (Join-Path $Root 'scripts\*\Dockerfile'), (Join-Path $Root 'examples\*\Dockerfile') -File -ErrorAction SilentlyContinue)
     # The image the updater verifies signatures with (scripts\update-host.ps1).
     foreach ($l in @(Get-Content (Join-Path $Root 'scripts\update-host.ps1') -ErrorAction SilentlyContinue)) {
-        if ($l -match '^\$UpdCosign\s*=\s*"([^"@]+)') { $refs += $Matches[1] }
+        if ($l -match '^\$UpdCosign\s*=\s*"([^"]+)"') { $refs += $Matches[1] }
     }
     foreach ($f in $dockerfiles) {
         foreach ($l in @(Get-Content $f.FullName -ErrorAction SilentlyContinue)) {
@@ -186,7 +186,12 @@ function Get-PinnedImages {
         $r = $r -replace '\$\{[A-Za-z_0-9]+:-([^{}]*)\}', '$1'
         $r = $r -replace '\$\{[A-Za-z_0-9]+:-([^{}]*)\}', '$1'
         if ($r -match '\$' -or $r -like 'ghcr.io/open-nvr/*' -or $r -like 'opennvr/*') { continue }
-        if ($r -cmatch '^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$' -and $r -match '[:/]') { $out += $r }
+        if ($r -cmatch '^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$' -and $r -match '[:/]') {
+            # Docker keeps no tag for an image pulled as repo:tag@sha256:...:
+            # list such a pin as repo:tag and as repo@sha256:...
+            if ($r -match '^([^@]*[^@:/]):([^@:/]+)@(sha256:[0-9a-f]+)$') { $out += "$($Matches[1]):$($Matches[2])"; $out += "$($Matches[1])@$($Matches[3])" }
+            else { $out += $r }
+        }
     }
     return @($out | Sort-Object -Unique)
 }
@@ -249,6 +254,12 @@ function Find-Install {
         $parts = $row -split '\|', 4
         $size = if ($parts.Count -ge 3) { $parts[2] } else { '' }
         $line = Get-ImageRef $parts[0] $parts[1] $(if ($parts.Count -ge 4) { $parts[3] } else { '' })
+        # Docker 29 prints no digest for an image pulled by digest: ask for it.
+        if ($line -eq $parts[1]) {
+            foreach ($ref in @(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $parts[1] 2>$null)) {
+                if ($ref -and ($pinned -contains $ref)) { $line = $ref; break }
+            }
+        }
         # An image a container of another stack runs is never ours to remove.
         if (($otherUsed -contains $line) -or ($otherUsed -contains ($line -replace ':latest$', ''))) { continue }
         # Whose it is goes by the repository; what to remove by the reference.

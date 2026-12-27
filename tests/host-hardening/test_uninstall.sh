@@ -80,13 +80,27 @@ case "$1" in
         ;;
     images)
         if [ -n "$filter" ]; then src=$(list_labelled "$S/image-labels"); else src=$(cat "$S/images"); fi
-        while IFS= read -r n; do
+        # A row is a name, or for an image pulled by digest name|id|repo@digest.
+        while IFS='|' read -r n id ref; do
             [ -n "$n" ] || continue
-            row="$n"; [[ "$fmt" == *ID* ]] && row="$row|abc123"; [[ "$fmt" == *Size* ]] && row="$row|1.5GB"
+            row="$n"; [[ "$fmt" == *ID* ]] && row="$row|${id:-abc123}"; [[ "$fmt" == *Size* ]] && row="$row|1.5GB"
+            # Docker 29 leaves the digest of such an image empty; older ones print it.
+            if [[ "$fmt" == *Digest* ]]; then
+                row="$row|"; [ -n "$ref" ] && [ -f "$S/prints-digests" ] && row="$row${ref#*@}"
+            fi
             printf '%s\n' "$row"
         done <<< "$src"
         ;;
     image)
+        if [ "$2" = inspect ]; then
+            row=$(grep -F "|${args[$((${#args[@]} - 1))]}|" "$S/images") || exit 1
+            printf '%s\n\n' "${row##*|}"
+            exit 0
+        fi
+        # By repo@digest or by id: the row that has it.
+        if grep -qE "\|$3(\||\$)" "$S/images"; then
+            grep -vE "\|$3(\||\$)" "$S/images" > "$S/images.new"; mv "$S/images.new" "$S/images"; exit 0
+        fi
         # Like Docker: no removal while a container runs the image.
         if cut -d'|' -f4 "$S/containers" | grep -qxF -e "$3" -e "${3%:latest}"; then exit 1; fi
         drop "$S/images" "$3"
@@ -305,6 +319,24 @@ suite() {
        && has images postgres:15-alpine && has images busybox:1.36 \
        && printf '%s' "$out" | grep -q "Also delete OpenNVR's 6 images" && printf '%s' "$out" | grep -q 'Base images removed'; then pass
     else fail "rc=$rc missing=[$missing] left=[$left]: $out"; fi
+
+    # The updater pulls cosign as repo:tag@digest, which Docker lists without a
+    # tag; Docker 29 prints no digest either (dvms, 2026-12-27: it stayed).
+    local docker_kind pinned_cosign="ghcr.io/sigstore/cosign/cosign@sha256:b03690aa52bf" other_cosign="ghcr.io/sigstore/cosign/cosign@sha256:0ddc0516"
+    for docker_kind in "Docker 29 (no digest printed)" "an older Docker (digest printed)"; do
+        start_test "$run: the updater's cosign image goes, another cosign version stays: $docker_kind"
+        fixture "${WD_LABEL:-}"
+        untyped
+        [[ "$docker_kind" == "Docker 29"* ]] || touch "$STATE/prints-digests"
+        printf 'UPD_COSIGN="%s"\n' "${pinned_cosign/@/:v2.4.1@}" > "$SITE/scripts/update-host.sh"
+        printf '$UpdCosign      = "%s"\n' "${pinned_cosign/@/:v2.4.1@}" > "$SITE/scripts/update-host.ps1"
+        printf 'ghcr.io/sigstore/cosign/cosign:<none>|%s|%s\n' b03690aa52bf "$pinned_cosign" 0ddc05160ddc "$other_cosign" >> "$STATE/images"
+        out=$($run --yes); rc=$?
+        missing=$(neighbours_missing)
+        if [ $rc -eq 0 ] && [ -z "$missing" ] && ! grep -qF "$pinned_cosign" "$STATE/images" \
+           && grep -qF "$other_cosign" "$STATE/images" && ! has images alpine:3.20; then pass
+        else fail "rc=$rc missing=[$missing] cosign left: $(grep cosign "$STATE/images"): $out"; fi
+    done
 
     start_test "$run: answering n to the images keeps them, and only them"
     fixture "${WD_LABEL:-}"
