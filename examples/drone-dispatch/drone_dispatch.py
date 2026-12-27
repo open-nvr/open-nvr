@@ -704,7 +704,7 @@ class DroneDispatch(NatsSubscriberMixin, ContractApp):
         logger.log(logging.WARNING if bad else logging.INFO, "%s: %s", phase, note)
         if self._alerts is None:
             return
-        from opennvr_app_sdk.alerts import Alert
+        from opennvr_app_sdk.alerts import Alert, AlertSource
 
         target = self.mission.target
         alert = Alert(
@@ -712,7 +712,11 @@ class DroneDispatch(NatsSubscriberMixin, ContractApp):
             camera_id=target.camera if target else "", severity="high" if bad else "low",
             alert_type="drone_problem" if bad else f"drone_{phase}", tags=["drone-dispatch"],
             evidence={"vehicle": self.cfg.vehicle.name, "phase": phase,
-                      "point": target.name if target else None})
+                      "point": target.name if target else None},
+            # Said here, not left to set_default_source: that holds for the
+            # thread that called it, and this runs on the link's. The bus
+            # refuses an alert that does not carry this app's name.
+            source=AlertSource(kind="app", name=MANIFEST.id, version=MANIFEST.version))
         # Handed over, never waited for: a bus that is slow or down must not
         # hold up the thread that reads the drone and steps the mission.
         try:

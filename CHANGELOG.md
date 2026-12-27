@@ -6,6 +6,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Drone Dispatch's alerts reach the inbox.** Every step of a flight,
+  and every problem (a pilot took over, contact lost, low battery), was
+  sent under the wrong app name and refused by the apps bus, with only a
+  line in the app's own log. Flights were not affected.
 ### Added
 
 - **Drone Dispatch flies PX4 drones too.** The app reads from the
