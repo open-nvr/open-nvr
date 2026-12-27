@@ -8,6 +8,14 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **With the motion gate off, the detector looks at the whole picture.**
+  It looked at the largest square in the middle, so 44% of a 16:9 picture
+  was never searched. And on a machine that keeps up with one region a
+  frame, that one look went to a small crop around an object already
+  found, so a moving camera (a drone, an ROV) saw nothing new until that
+  track had expired. The picture is now covered in full and first, by
+  squares side by side when the budget has room for them and otherwise in
+  one padded look; close looks at the tracks get the rest.
 - **Drone Dispatch's alerts reach the inbox.** Every step of a flight,
   and every problem (a pilot took over, contact lost, low battery), was
   sent under the wrong app name and refused by the apps bus, with only a

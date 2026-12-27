@@ -490,3 +490,55 @@ def test_reverification_order_is_stable_for_equal_ages(monkeypatch):
     pipe.process_frame(_frame(1))
     tb = captured["tb"]
     assert [ids[b] for b in tb] == sorted(ids[b] for b in tb)
+
+
+# ── the whole picture (gate off, a moving camera) ──────────────────
+
+WIDE = (1080, 1920)
+EVERYWHERE = [(0, 0, 1920, 1080)]
+
+
+def _covered(regions, frame_shape) -> bool:
+    import numpy as np
+    seen = np.zeros(frame_shape, bool)
+    for x1, y1, x2, y2 in regions:
+        seen[y1:y2, x1:x2] = True
+    return bool(seen.all())
+
+
+def test_motion_everywhere_is_looked_at_everywhere():
+    """One square around "the whole frame" was its middle: 44% of a 16:9
+    picture was never looked at with the motion gate off."""
+    for shape in (WIDE, (1920, 1080), (480, 640), (640, 640), (1080, 3840)):
+        for budget in (None, 1, 2, 4, 8):
+            regions, _ = select_regions([(0, 0, shape[1], shape[0])], [], shape, 320,
+                                        max_regions=budget)
+            assert _covered(regions, shape), (shape, budget, regions)
+            assert budget is None or len(regions) <= budget
+    # The largest squares when there is room for them: they keep the resolution.
+    assert select_regions(EVERYWHERE, [], WIDE, 320, max_regions=2)[0] == [
+        (0, 0, 1080, 1080), (840, 0, 1920, 1080)]
+
+
+def test_a_track_does_not_take_the_only_look_at_a_moving_picture():
+    """With one region a frame, a track's crop took it, and a moving camera
+    saw nothing new until that track had died."""
+    track = (900, 500, 960, 560)
+    assert select_regions(EVERYWHERE, [track], WIDE, 320, max_regions=1) == (EVERYWHERE, True)
+    regions, capped = select_regions(EVERYWHERE, [track], WIDE, 320, max_regions=3)
+    assert len(regions) == 3 and not capped         # room for it: a closer look as well
+
+
+def test_the_whole_picture_reaches_the_detector_unsquashed():
+    seen = []
+
+    class _Shapes:
+        def detect(self, crop):
+            seen.append(crop.shape[:2])
+            return [RawDetection("person", 0.9, (0.5, 0.5, 0.75, 1.0))]
+
+    pipe = DetectPipeline(_FakeSource(1), _FakeMotion(box=(0, 0, W, H)), _Shapes(),
+                          Tracker((H, W), TrackConfig(fps=5, min_initialized=1)), max_regions=1)
+    result = pipe.process_frame(_frame(0))
+    assert seen == [(H, W)]
+    assert [d.box for d in result.detections] == [(W // 2, H // 2, W * 3 // 4, H)]
