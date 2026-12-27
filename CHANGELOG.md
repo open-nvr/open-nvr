@@ -8,6 +8,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Missions beside an ROV.** The Drone Dispatch card, with its Hold and
+  Recall buttons, showed under every vehicle, as if they moved the one on
+  the page. It now shows with the app's own drone, and on every page while
+  that drone is out, so Recall stays within reach. Each finding under
+  water says how deep it was seen.
 - **With the motion gate off, the detector looks at the whole picture.**
   It looked at the largest square in the middle, so 44% of a 16:9 picture
   was never searched. And on a machine that keeps up with one region a
