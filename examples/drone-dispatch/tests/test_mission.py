@@ -233,14 +233,14 @@ def test_a_battery_reading_lost_in_flight_sends_it_home_and_a_late_arm_after_the
     assert mission.step(tel, 92.0) == [Disarm()]
 
 
-def test_refused_for_px4_no_battery_reading_a_stale_position_or_an_unnamed_vehicle_among_several(vehicle):
-    px4 = Telemetry()
-    px4.update(vehicle.heartbeat(autopilot=m.MAV_AUTOPILOT_PX4, mode=4 << 16), 0.0)
+def test_refused_for_an_unknown_autopilot_no_battery_reading_a_stale_position_or_an_unnamed_vehicle_among_several(vehicle):
+    other = Telemetry()
+    other.update(vehicle.heartbeat(autopilot=m.MAV_AUTOPILOT_GENERIC, mode=4), 0.0)
     for msg in (vehicle.position(), vehicle.gps(), vehicle.battery()):
-        px4.update(msg, 0.0)
-    assert px4.mode == str(4 << 16)                          # never read through ArduPilot's table
-    with pytest.raises(Refused, match="does not run ArduPilot"):
-        Mission().dispatch(px4, POOL, "asha", 0.0)
+        other.update(msg, 0.0)
+    assert other.mode == "4"                          # never read through ArduPilot's table
+    with pytest.raises(Refused, match="neither ArduPilot nor PX4"):
+        Mission().dispatch(other, POOL, "asha", 0.0)
 
     tel = ready(vehicle)
     tel.battery_pct = None

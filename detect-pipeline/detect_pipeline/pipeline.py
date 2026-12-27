@@ -194,6 +194,24 @@ def _area(b: Box) -> float:
 
 
 
+def whole_picture(frame_shape: tuple[int, int], budget: int | None) -> list[Box]:
+    """The regions that together show all of the picture.
+
+    One square cannot: on a 16:9 camera the largest one leaves out 44% of
+    it. Squares side by side when the budget has room for them (they keep
+    the resolution), else the picture as it is, which the detectors pad.
+    """
+    height, width = frame_shape
+    side, length = sorted((height, width))
+    n = -(-length // side)
+    if n == 1 or (budget is not None and n > budget):
+        return [(0, 0, width, height)]
+    starts = [round(i * (length - side) / (n - 1)) for i in range(n)]
+    if width >= height:
+        return [(x, 0, x + side, side) for x in starts]
+    return [(0, y, side, y + side) for y in starts]
+
+
 def select_regions(
     motion_boxes: list[Box],
     track_boxes: list[Box],
@@ -211,6 +229,12 @@ def select_regions(
     candidates beyond the budget are simply not scanned this frame — the
     tracker's ``scanned_regions`` contract makes their tracks coast, and the
     caller rotates ``track_boxes`` so the budget round-robins across frames.
+
+    Motion over the whole picture (the gate switched off, a moving camera)
+    is looked at first and in full, see :func:`whole_picture`; the tracks get
+    what is left of the budget. They used to get their reserve first: with a
+    budget of one region, the only look of the frame went to a small crop
+    around an object already found, and nothing new was seen meanwhile.
 
     Returns ``(regions, capped)`` — ``capped`` is True when at least one
     candidate was dropped by the budget (never silently: the service exports
@@ -236,6 +260,11 @@ def select_regions(
                 added += 1
 
     motion, tracks = list(motion_boxes), list(track_boxes)
+    height, width = frame_shape
+    if any(b[0] <= 0 and b[1] <= 0 and b[2] >= width and b[3] >= height for b in motion):
+        kept.extend(whole_picture(frame_shape, max_regions))
+        _take(tracks, len(tracks), 1)
+        return kept, len(attempted) < len(tracks)
     if max_regions is None:
         _take(motion, len(motion), 0)
         _take(tracks, len(tracks), 1)
@@ -381,7 +410,14 @@ class DetectPipeline:
             stages["decode"] = time.monotonic() - _t
             _t = time.monotonic()
             for region in regions:
-                crop = crop_and_resize(bgr, region, self.model_size[0], self.model_size[1])
+                x1, y1, x2, y2 = region
+                if x2 - x1 == y2 - y1:
+                    crop = crop_and_resize(bgr, region, self.model_size[0], self.model_size[1])
+                else:
+                    # The whole picture in one look: the detector pads it
+                    # the way its model was trained; resizing it here would
+                    # squash every object.
+                    crop = bgr[y1:y2, x1:x2]
                 try:
                     raws = self.detector.detect(crop)
                 except Exception:
