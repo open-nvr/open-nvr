@@ -6,6 +6,17 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Drone Dispatch flies PX4 drones too.** The app reads from the
+  vehicle whether it runs ArduPilot or PX4 and speaks its language: PX4's
+  modes, heights above sea level and geofence settings. The mission and
+  its limits are the same. PX4 ships with a geofence action but no
+  distance, which is no fence, so a dispatch is refused until one is set.
+  A goal never asks PX4 to change its mode, so it cannot take the drone
+  back from a pilot. `demo/run_demo.py --autopilot px4` flies it on PX4's
+  simulator; not flown on a real drone.
+
 ## [0.1.14] — 2026-12-25
 
 An Apache-2.0 default detector, new detection models, drones and underwater vehicles, simpler roles, and seven security fixes. The CPU detector is now YOLOX-tiny (Apache-2.0) by default; a camera can run its own detection model, and the AI page shows which detector runs and steps down when the machine does not keep up. New detection models trained by the OpenNVR team: `aerial-yolox`, `seabed`, `pool`, `pool-underwater` and `pool-distress`, licensed AGPL-3.0-or-later with a commercial licence available; `aerial-yolox` and `seabed` use an 8-bit build on the Qualcomm NPU where one is installed. Missions shows a drone's flight live, and Drone Dispatch and Seabed Survey are new example apps. A role is Administrator or Custom, the built-in roles are fixed, and a site has one superuser. Seven security advisories are fixed (**on upgrade: the site key is refused through the web port, and changing your own password or e-mail through the API needs the current password; see Security below**). `./start.sh --main` and `--ref` install a chosen commit, and `start.sh` refuses a root shell in a normal user's checkout. Adapter pins at `0.1.14` (adds the `movenet` body-point adapter, which may be used commercially). App SDK 0.18.0 (`sdk-v0.18.0`, published earlier and unchanged).

@@ -8,17 +8,17 @@ for that camera, holds it there, and brings it home.
 ```
 fixed camera ──alert──► workflow: "Send the drone?" ──yes──► dispatch {camera}
                                                                   │
-            drone (ArduPilot)       ◄──── MAVLink goals ──────────┘
+            drone (ArduPilot, PX4)  ◄──── MAVLink goals ──────────┘
                      │
                      └── position ──► MAVLink bridge ──► track, geotagged findings, mission report
 ```
 
-**Status: simulator demo.** It has flown ArduPilot's simulator only. It
-has not flown a real drone, and it is not in the catalog.
+**Status: simulator demo.** It has flown ArduPilot's and PX4's
+simulators only. It has not flown a real drone, and it is not in the catalog.
 
-**ArduPilot multicopters only.** The flight modes it asks for are
-ArduPilot's. A PX4 vehicle is refused: PX4 reads the same mode numbers
-as different modes.
+**ArduPilot and PX4 multicopters.** The app reads which one it is from
+the vehicle's own heartbeat; there is nothing to set. Any other autopilot
+is refused. What differs on PX4 is [below](#px4).
 
 ## What it does, and what it never does
 
@@ -27,7 +27,7 @@ as different modes.
 | Change the flight mode, arm, take off, fly to a point, return | Send velocity, attitude or motor commands, or switch any output: the autopilot flies, and nothing is dropped |
 | Start a flight after a person's yes (`dispatch` is `confirm=True`), and move it after the person only where `follow` is on | Start a flight on an alert or an AI result alone |
 | Come home on a recall, at `rtl_battery_pct`, after `on_scene_max_s`, `max_mission_s` after take-off however many points it was sent on to, when the point is not reached within `enroute_timeout_s`, when a step does not happen in time, or when the position or the battery level stops arriving | Fight a pilot: a mode change it did not ask for makes it stop sending and only watch, on the way home too |
-| Refuse a dispatch with no contact, no GPS fix, no recent position, no battery reading or a low one, a point beyond `max_range_m` from home, an autopilot that is not ArduPilot, several vehicles on the link and no `system_id`, or the autopilot's geofence off or not reported | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle. It reads them and shows them; it never changes a setting |
+| Refuse a dispatch with no contact, no GPS fix, no recent position, no battery reading or a low one, a point beyond `max_range_m` from home, an autopilot that is neither ArduPilot nor PX4, several vehicles on the link and no `system_id`, or the autopilot's geofence off or not reported | Replace the autopilot's own geofence, battery and link failsafes: set those on the vehicle. It reads them and shows them; it never changes a setting |
 | Take the vehicle's state (armed, mode, position, battery) from the autopilot alone | Believe a companion computer, gimbal or ground station on the same link |
 | Say "I am here" to the autopilot once a second, as a ground station does, so the autopilot's own link failsafe can tell when the app is gone | Take a drone someone else armed: if the drone is armed before the app's own arm command went out, the app stops and only watches |
 | Send the drone home when the app is stopped while it is out, and say so loudly when it finds a drone in the air that it is not steering | Carry a dispatch across a restart: a restarted app does not know the flight. It says so, and `recall` brings the drone home |
@@ -60,6 +60,8 @@ every 30 seconds after, and shows them in `/state` under
 `vehicle.failsafes`. The fence settings a dispatch cannot start without
 are asked for again every 5 seconds until they arrive:
 
+(PX4's settings are [below](#px4).)
+
 | In `/state` | ArduPilot setting | What the app does with it |
 |---|---|---|
 | `geofence_on` | `FENCE_ENABLE` | Off or not reported: every dispatch is refused, and the refusal says why. A site that flies without a fence on purpose sets `limits.require_fence: false` |
@@ -90,6 +92,28 @@ a dry run). While the app has no contact it sends nothing but the return
 it was already asked for, shows `contact_lost` in `/state`, and raises a
 high alert when contact goes and when it comes back.
 
+## PX4
+
+The mission, its limits and its refusals are the same. What differs:
+
+| | On PX4 |
+|---|---|
+| The mode it flies in | Hold (`AUTO_LOITER`), where PX4 takes a goal, and PX4's own take-off mode on the way up |
+| The geofence | `GF_ACTION` must be 2 or more (hold, return, terminate, land) **and** `GF_MAX_HOR_DIST` or `GF_MAX_VER_DIST` above 0. PX4 ships with an action and both distances at 0, which is no fence: a dispatch is refused until one is set |
+| Low battery, lost link, return height | `COM_LOW_BAT_ACT`, `NAV_DLL_ACT` (2 is return), `RTL_RETURN_ALT` |
+| Lost link | PX4 listens for **any** ground station, not one id. If another ground station is connected too, PX4 does not notice that this app is gone; `link_loss_watches_this_app` stays empty |
+
+**A pilot takes over by choosing any mode but Hold**, or by moving the
+sticks where PX4 is set to give way to them (`COM_RC_OVERRIDE`). The app
+then stops and only watches. **Switching to Hold does not stop it:** it
+is the mode the drone is already in, so the app cannot tell. To stop the
+drone where it is, use the app's `hold`.
+
+A goal the app sends never asks PX4 to change its mode. A goal that is
+still on its way when a pilot takes over is ignored, so it cannot take
+the drone back. (PX4 logs each such goal as "command 192 unsupported", and
+flies to it all the same while it is in Hold.)
+
 ## What it tells people
 
 Every step of a dispatch is an alert on the camera the dispatch was for:
@@ -115,15 +139,19 @@ Needs Docker and `uv`. No OpenNVR stack.
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev
-uv run pytest -q                                   # 112 tests, no simulator needed
+uv run pytest -q                                   # 128 tests, no simulator needed
 docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
 uv run python demo/run_demo.py                     # one dispatch, start to landed
 uv run python demo/run_demo.py --scenario retarget # a second alert while it is out
 uv run python demo/run_demo.py --scenario app-lost # the app dies on scene; the autopilot brings it home
 docker compose -f demo/compose.yml down
+
+docker compose -f demo/compose.yml --profile px4 up -d px4   # PX4's simulated copter
+uv run python demo/run_demo.py --autopilot px4               # the same three scenarios
+docker compose -f demo/compose.yml --profile px4 down
 ```
 
-The simulator refuses to arm for the first minute or so while its
+ArduPilot's simulator refuses to arm for the first minute or so while its
 position estimate settles; the demo asks again, and prints the
 autopilot's reason each time. The simulator starts with its geofence
 off and 150 m wide, and with no link failsafe, so the demo first sets the
@@ -132,10 +160,11 @@ geofence on and 300 m wide, `FS_GCS_ENABLE` 1, and the ground-station id
 set to the app's. The app itself never writes a setting.
 
 In the `app-lost` flight the app's link is closed on scene without a
-word to the drone. On the simulator the autopilot turned for home 5
-seconds later and landed, because it had stopped hearing the app's
-heartbeat. Start the simulator again before the next flight if the
-battery it simulates has run low.
+word to the drone. The autopilot turns for home by itself and lands,
+because it has stopped hearing the app's heartbeat: ArduPilot's simulator
+after 5 seconds, PX4's after 18 (it waits 10 seconds, then holds for 5
+before it returns). Start the simulator again before the next flight if
+the battery it simulates has run low.
 
 ## On a stack
 
@@ -224,7 +253,7 @@ the camera moves.
   back whether the output moved.
 - Carrying a dispatch across an app restart (see above: it says the
   drone is out and offers the return).
-- Light and loudspeaker control; more than one drone; PX4.
+- Light and loudspeaker control; more than one drone.
 - MAVLink signing: anyone who can reach the vehicle's link can command
   it, with or without this app. Keep the link on a network you trust.
 - Any check of local flight rules. Flying beyond line of sight needs
@@ -233,4 +262,4 @@ the camera moves.
 | | |
 |---|---|
 | Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py`, `dispatch/ground.py` (picture to ground), `dispatch/sightings.py` (who is where) |
-| Tests | 112: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
+| Tests | 128: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
