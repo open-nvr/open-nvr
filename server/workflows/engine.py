@@ -1029,10 +1029,13 @@ class _Walker:
                                  "app": spec["id"], "action": spec["action"],
                                  "param_keys": sorted((spec.get("args") or {}).keys())})
         try:
-            await call_app_action(self.db, app, spec["action"], dict(spec.get("args") or {}),
-                                  user)
+            answer = await call_app_action(self.db, app, spec["action"],
+                                           dict(spec.get("args") or {}), user)
         except HTTPException as err:
             return "failed", str(err.detail)[:300]
+        # An app that will not do it says so in a normal answer.
+        if isinstance(answer, dict) and answer.get("ok") is False:
+            return "failed", str(answer.get("error") or f"{spec['id']} refused")[:300]
         return "done", f"as {user.username}"
 
     async def _raise_alert(self, spec: dict[str, Any], severity: str,

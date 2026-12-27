@@ -174,3 +174,41 @@ def test_what_is_refused(env):
     env.db.commit()
     r = env.client.post(f"/api/v1/approvals/{a['id']}", json={"reply": "Yes"})
     assert r.status_code == 409 and r.json()["detail"] == "Already timed out"
+
+
+def test_a_question_names_the_apps_each_reply_sets_in_motion(env):
+    """So the Missions page shows the questions that send a drone, only."""
+    (a,) = env.client.get("/api/v1/approvals").json()
+    assert a["camera_id"] == 4 and a["reply_apps"] == {"Yes": [], "No": []}
+    env.db.query(WorkflowVersion).update({"yaml": FLOW.replace('[ log: "yes" ]', """
+      - app: { id: drone-dispatch, action: dispatch, args: { camera: "{camera_id}" } }
+      - match: "{camera}"
+        cases:
+          gate: [ app: { id: gate-control, action: open } ]
+""")})
+    env.db.commit()
+    (a,) = env.client.get("/api/v1/approvals").json()
+    assert a["reply_apps"] == {"Yes": ["drone-dispatch", "gate-control"], "No": []}
+    # A version that is gone or cannot be read: still a question to answer.
+    env.db.query(WorkflowVersion).update({"yaml": "then: []"})
+    env.db.commit()
+    assert env.client.get("/api/v1/approvals").json()[0]["reply_apps"] == {}
+
+
+def test_what_the_reply_set_off_and_did_not_work_is_told(env):
+    a = env.client.get("/api/v1/approvals").json()[0]
+    assert a["problems"] == [] and a["run_status"] == "waiting"
+    env.db.query(WorkflowApproval).update({"state": "answered", "reply": "Yes"})
+    for seq, (path, outcome, reason) in enumerate((("then[0].Yes[0]", "failed", "Not sent: battery 20 %."),
+                                                  ("then[0].Yes[1]", "done", None),
+                                                  ("then[1]", "failed", "another step's")), start=1):
+        env.db.add(WorkflowRunStep(run_id=env.run_id, seq=seq, step_path=path, kind="app",
+                                   status="done", outcome=outcome, reason=reason))
+    env.db.commit()
+    env.db.expire_all()
+    url = f"/api/v1/approvals/{a['id']}"
+    assert env.client.get(url).json()["problems"] == ["Not sent: battery 20 %."]
+    env.scope["visible"] = {1}
+    assert env.client.get(url).status_code == 404
+    env.scope["visible"], env.who["user"] = None, VIEWER
+    assert env.client.get(url).status_code == 403

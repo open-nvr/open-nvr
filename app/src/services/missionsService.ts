@@ -63,6 +63,10 @@ export const missionsService = {
   /** One finding's picture (needs the sign-in, so not a bare <img src>). */
   getFindingPicture: (path: string, signal?: AbortSignal) =>
     api.get(path, { responseType: 'blob', signal }),
+  /** The questions workflows are asking now (needs workflows.approve). */
+  getApprovals: () => api.get('/api/v1/approvals'),
+  getApproval: (id: number) => api.get(`/api/v1/approvals/${id}`),
+  answerApproval: (id: number, reply: string) => api.post(`/api/v1/approvals/${id}`, { reply }),
   /** The last flight as one page that opens offline. */
   getVehicleReportHtml: (cameraId: number) =>
     api.get(`/api/v1/vehicles/${cameraId}/report`, { params: { format: 'html' }, responseType: 'text' }),

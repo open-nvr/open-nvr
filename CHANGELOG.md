@@ -6,6 +6,21 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Missions: answer "Send the drone?" on the page.** When a workflow
+  asks a person before it sends the drone, the question shows on top of
+  Missions with a picture from the camera, its replies as buttons and the
+  time left. Until now it could only be answered through Telegram or the
+  API. It needs *Answer workflow approvals*, and only questions that would
+  send the drone show there.
+
+### Fixed
+
+- **A workflow says when an app refused.** An app that answered "I will
+  not" (Drone Dispatch: no contact, low battery, no geofence) was recorded
+  as done. The step is now recorded as failed with the app's reason, and
+  Missions shows it to whoever said yes.
 ### Fixed
 
 - **Missions beside an ROV.** The Drone Dispatch card, with its Hold and
