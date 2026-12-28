@@ -240,9 +240,13 @@ def test_an_inline_comment_is_not_part_of_the_value(tmp_path):
         "QUOTED=\"a # b\"\n"
         "STARTS=#foo\n"          # no space after the '=', so it is the value
         "NOTE= # a note\n"       # a space after the '=', so the value is empty
+        "BOTH=\"a # b\"  # a note\n"   # the comment starts after the closing quote
+        "SINGLE='p#q' # a note\n"
+        "TAB=0.1.9\t# a note\n"
     )
     assert envfile.read_env(f) == {"CORE_TAG": "0.1.9", "HASH": "a#b", "QUOTED": "a # b",
-                                   "STARTS": "#foo", "NOTE": ""}
+                                   "STARTS": "#foo", "NOTE": "", "BOTH": "a # b",
+                                   "SINGLE": "p#q", "TAB": "0.1.9"}
 
 
 def test_a_comment_in_env_does_not_make_a_pin_look_hand_set(tmp_path):

@@ -21,6 +21,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The updater reads a comment after a pin in `.env` as a comment.** A
+  line such as `CORE_TAG=0.1.14   # ours` was read with the comment as part
+  of the tag, so the updater took the pin for one set by hand, left it out
+  of the update, and the site got the new release's other images with the
+  old core. It now ends an unquoted value at the comment, as Compose and
+  `start.sh` do; a quoted value keeps what is inside its quotes.
 - **Uninstall removes the updater's cosign image.** The updater pulls it by
   digest, so Docker keeps no tag for it and the uninstaller did not
   recognise it: 169 MB stayed on the disk. It is now matched by the exact

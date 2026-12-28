@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 
 _SAFE = re.compile(r"^[A-Za-z0-9_.:/@+,=-]*$")
+# A quoted value with a comment after its closing quote: KEY="a # b"  # note
+_QUOTED_THEN_COMMENT = re.compile(r"""^(["'])(.*?)\1\s+#.*$""")
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -23,9 +25,13 @@ def read_env(path: Path) -> dict[str, str]:
         key, _, raw = line.partition("=")
         value = raw.strip()
         # " # ..." after a value is a comment, as compose reads one and as
-        # scripts/update-host.sh reads one; a '#' with no space in front of it
-        # belongs to the value, including one that starts it. A quoted value
-        # keeps everything inside it.
+        # start.sh reads one (get_env_var, and the same sed in
+        # scripts/install.sh); a '#' with no space in front of it belongs to
+        # the value, including one that starts it. A quoted value keeps
+        # everything inside its quotes, with or without a comment after them.
+        quoted = _QUOTED_THEN_COMMENT.match(value)
+        if quoted:
+            value = quoted.group(1) + quoted.group(2) + quoted.group(1)
         if not (len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"):
             if value.startswith("#") and raw[:1] in (" ", "\t"):
                 value = ""  # KEY= # a note: the value is empty
