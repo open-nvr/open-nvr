@@ -769,6 +769,64 @@
             - opennvr_apps
     command: docker compose up -d stockwise stockwise-edge
 
+- id: storewise
+  name: Storewise
+  summary: "For shops and showrooms: people in and out at the entrance, visits and how long people stay in each part of the floor, and sales conversion, hour by hour, from the cameras already there."
+  category: retail
+  version: "0.2.0"
+  # Not released yet: this is the build of the private repository's main
+  # branch, pinned by its digest, so the one-click installer checks the
+  # signature of exactly this image. At its first release the tag becomes
+  # the version and the entry gains `updates: registry` and `signing`, as
+  # Attendly's has.
+  image: ghcr.io/open-nvr/storewise:main
+  image_digest: sha256:947b462dd6890c090860e1274e74e4accb6eee34199b760380121bb6ca9c2da6
+  # First-party, closed source (docs/APP_LISTING_TERMS.md §1): no
+  # build_context and no source — the image is built and signed by
+  # OpenNVR's CI in a private open-nvr repository.
+  license: proprietary
+  # A licensed app with a built-in trial (its manifest's terms: 14 days,
+  # 4 cameras). docs/apps/storewise.md, "Licence and trial".
+  pricing: paid
+  price_note: 14-day trial built in; a licence per server
+  entitlement: license_key
+  trial_request_url: https://opennvr.org/trial
+  requires_tasks: [object_detection]
+  # Reserved by the app's manifest; Storewise raises no alert yet.
+  emits: [storewise]
+  docs_url: https://github.com/open-nvr/open-nvr/blob/main/docs/apps/storewise.md
+  author: OpenNVR
+  contact: https://github.com/open-nvr/open-nvr/issues
+  network_egress: []
+  # Its page reaches the LAN through storewise-edge, as Stockwise's does.
+  edge: true
+  install:
+    compose: |
+      # INFORMATIONAL — this service already ships in
+      # docker-compose.apps.yml (with its data volume); you do NOT paste
+      # this anywhere. Run the command below and compose brings it up
+      # from the shipped overlay, which also publishes the app's page on
+      # host port 9340 (the catalog card opens it).
+      services:
+        storewise:
+          profiles: [apps]
+          image: ${STOREWISE_IMAGE:-ghcr.io/open-nvr/storewise:main}
+          restart: unless-stopped
+          command: ["--config", "config.docker.yml"]
+          environment:
+            - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
+            - NATS_URL=nats://nats:4222
+            - OPENNVR_URL=http://opennvr-core:8000
+            - KAIC_URL=http://opennvr-core:8100
+          expose:
+            - "9330"
+            - "9340"
+          volumes:
+            - opennvr_storewise_data:/data
+          networks:
+            - opennvr_apps
+    command: docker compose up -d storewise storewise-edge
+
 - id: sites
   name: Remote sites
   summary: Cameras at other places (shops, branches, warehouses), sent here by a small agent at each place over an outgoing connection, so nothing is opened on their router. Each place shows as a site with its own health, cameras and agent. A licensed feature with a free trial; Administration → Sites starts it once installed.
