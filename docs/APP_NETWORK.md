@@ -90,8 +90,8 @@ sees the LAN. Not for "the alert is annoying" — the Allow button is.
 
 ## Apps with a page
 
-Attendly and Stockwise serve their own web page on a host port (9300,
-9360). Docker publishes nothing from an `internal` network, and joining
+Attendly, Stockwise and Storewise serve their own web page on a host port
+(9300, 9360, 9340). Docker publishes nothing from an `internal` network, and joining
 `opennvr_internal` to get a port would also give the app a route to the
 LAN and the internet that skips the proxy, and to platform services that
 take no credential. So the app stays on `opennvr_apps` and a separate
@@ -103,7 +103,7 @@ forwarder publishes the port:
                  + opennvr_apps
 ```
 
-`attendly-edge` / `stockwise-edge` / `guard-scan-compliance-edge` (`nginx/app-edge`, stock
+`attendly-edge` / `stockwise-edge` / `storewise-edge` / `guard-scan-compliance-edge` (`nginx/app-edge`, stock
 `nginx:1.27-alpine`) is a TCP forward and nothing else: it never sees
 plaintext, holds no key, and has no other listener. The app sees every
 connection come from the forwarder's address, which neither app uses.

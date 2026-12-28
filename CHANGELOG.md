@@ -8,6 +8,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Storewise in the App Catalog.** A paid app for shops and showrooms:
+  people in and out at the entrance, visits and stay per zone, and sales
+  conversion, hour by hour, on its own page (port 9340). A 14-day trial
+  for up to 4 cameras is built in. See `docs/apps/storewise.md`.
 - **Missions: answer "Send the drone?" on the page.** When a workflow
   asks a person before it sends the drone, the question shows on top of
   Missions with a picture from the camera, its replies as buttons and the

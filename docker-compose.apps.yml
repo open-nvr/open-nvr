@@ -114,7 +114,7 @@ services:
   # only. See docs/APP_NETWORK.md.
   # ──────────────────────────────────────────────────────────────
   egress-proxy:
-    profiles: [apps, default-apps, loitering-detection, occupancy-counting, line-crossing, abandoned-object, intrusion-detection, guard-scan-compliance, license-plate-recognition, gate-controller, alert-notifier, smart-doorbell, package-delivery, footage-search, home-assistant-relay, camera-tamper, gate-watch, garbage-dumping, ppe-check, attendly, stockwise, seabed-survey]
+    profiles: [apps, default-apps, loitering-detection, occupancy-counting, line-crossing, abandoned-object, intrusion-detection, guard-scan-compliance, license-plate-recognition, gate-controller, alert-notifier, smart-doorbell, package-delivery, footage-search, home-assistant-relay, camera-tamper, gate-watch, garbage-dumping, ppe-check, attendly, stockwise, storewise, seabed-survey]
     build:
       context: .
       dockerfile: scripts/egress-proxy/Dockerfile
@@ -1995,6 +1995,102 @@ services:
       - opennvr_apps_edge
       - opennvr_apps
 
+  # Storewise (docs/apps/storewise.md): people in and out of a shop, visits
+  # and stay per zone, and sales conversion, from the person tracks core
+  # already makes. First-party and closed source, like Attendly: no build
+  # section.
+  #
+  # The tag is the build of the private repository's main branch, pinned
+  # by digest in apps_index.yml. Storewise has had no release yet: when it
+  # has one, this default and the index entry name that version, and the
+  # entry gains `updates: registry`.
+  storewise:
+    profiles: [apps, storewise]
+    image: ${STOREWISE_IMAGE:-ghcr.io/open-nvr/storewise:main}
+    # `missing`, as for Attendly: `build` with no build section is an error.
+    pull_policy: missing
+    container_name: opennvr_storewise
+    hostname: storewise
+    logging: *svc-logs
+    restart: unless-stopped
+    # The image's default names a config.yml it does not carry; this is
+    # the one it ships for running beside OpenNVR.
+    command: ["--config", "config.docker.yml"]
+    depends_on:
+      nats:
+        condition: service_healthy
+      opennvr-core:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_started
+      # The certificate the HTTPS listener serves: OpenNVR's own.
+      nginx-certs-init:
+        condition: service_completed_successfully
+    # No ports: here. HTTPS (container :9341) reaches the LAN through
+    # storewise-edge; plain HTTP stays on :9340 inside the Docker
+    # network, for the healthcheck. 9330 is the app contract core calls.
+    expose:
+      - "9330"
+    environment:
+      # The shop's hours and the day's totals are local times; match core's TZ.
+      - TZ=${TZ:-Asia/Kolkata}
+      - OPENNVR_INTERNAL_API_KEY=${INTERNAL_API_KEY}
+      - NATS_URL=nats://nats:4222
+      - OPENNVR_URL=http://opennvr-core:8000
+      - KAIC_URL=http://opennvr-core:8100
+      - OPENNVR_APP_KEY_FILE=/data/app.key
+      - STOREWISE_PORT=9340
+      - STOREWISE_TLS_PORT=9341
+      - STOREWISE_TLS_CERT_FILE=/certs/server.crt
+      - STOREWISE_TLS_KEY_FILE=/certs/server.key
+      # Where the catalog's "Open app" sends the browser. Blank =
+      # https://{host}:9340/ (the catalog fills {host}); set for a reverse
+      # proxy or a public hostname.
+      - STOREWISE_PUBLIC_URL=${STOREWISE_PUBLIC_URL:-}
+      - HTTP_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
+      - HTTPS_PROXY=${APPS_EGRESS_PROXY_URL-http://egress-proxy:3128}
+      - NO_PROXY=opennvr-core,nats,nats-apps,egress-proxy,mediamtx,detect-pipeline,ollama,localhost,127.0.0.1
+    volumes:
+      # The hour rows' own key, and the licence verdict.
+      - opennvr_storewise_data:/data
+      - ./nginx-certs:/certs:ro
+      - ./data/plugin-keys/storewise:/run/opennvr-plugin:ro
+    # opennvr_apps only, as for Attendly.
+    networks:
+      - opennvr_apps
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx, sys; sys.exit(0 if httpx.get('http://127.0.0.1:9340/health', timeout=3).status_code == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+  # The LAN door of storewise's page (nginx/app-edge): a TCP forward from
+  # host :9340 to storewise:9341, as stockwise-edge is for Stockwise. TLS
+  # passes through to the app. The app installer starts it with the app
+  # (`edge: true` in apps_index.yml).
+  storewise-edge:
+    profiles: [apps, storewise]
+    image: nginx:1.27-alpine
+    container_name: opennvr_storewise_edge
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      storewise:
+        condition: service_started
+    ports:
+      # LAN edge — bind host follows nginx; auth: the app's own login.
+      - "${NGINX_BIND_HOST:-0.0.0.0}:9340:9340"
+    environment:
+      - NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx
+      - APP_EDGE_LISTEN=9340
+      - APP_EDGE_UPSTREAM=storewise:9341
+    volumes:
+      - ./nginx/app-edge:/etc/nginx/templates:ro
+    networks:
+      - opennvr_apps_edge
+      - opennvr_apps
+
   # Remote sites (docs/PLUGIN_FEATURES.md): a plugin that provides the
   # "sites" feature. Core's gateway forwards /api/v1/sites and
   # /api/v1/site-agent to it, at the address core's feature table names
@@ -3270,7 +3366,7 @@ services:
       - ADAPTER_URL=http://open-vocab-adapter:9012
 
 networks:
-  # Where an app's LAN door lives (attendly-edge, stockwise-edge): a
+  # Where an app's LAN door lives (attendly-edge, stockwise-edge, storewise-edge): a
   # normal bridge, because Docker publishes no port from an internal
   # network. Only the forwarders join it; the apps stay on opennvr_apps.
   opennvr_apps_edge:
@@ -3286,6 +3382,7 @@ volumes:
   # and its own face database (the SFace adapter's).
   opennvr_attendly_data:
   opennvr_stockwise_data:
+  opennvr_storewise_data:
   opennvr_sface_attendly_faces:
   # Generated config.yml files (mounted read-only by each app).
   opennvr_loitering_config:
