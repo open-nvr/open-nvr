@@ -20,8 +20,17 @@ def read_env(path: Path) -> dict[str, str]:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
-        key, _, value = line.partition("=")
-        value = value.strip()
+        key, _, raw = line.partition("=")
+        value = raw.strip()
+        # " # ..." after a value is a comment, as compose reads one and as
+        # scripts/update-host.sh reads one; a '#' with no space in front of it
+        # belongs to the value, including one that starts it. A quoted value
+        # keeps everything inside it.
+        if not (len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"):
+            if value.startswith("#") and raw[:1] in (" ", "\t"):
+                value = ""  # KEY= # a note: the value is empty
+            else:
+                value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         out[key.strip()] = value

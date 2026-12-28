@@ -229,6 +229,31 @@ def test_env_is_read_like_compose(tmp_path):
     assert envfile.read_env(tmp_path / "missing") == {}
 
 
+def test_an_inline_comment_is_not_part_of_the_value(tmp_path):
+    # start.sh's own reader drops " # ..." (scripts/update-host.sh), and so does
+    # compose for an unquoted value. A trailing comment must not become part of
+    # the value, or the updater reads a tag the stack is not running.
+    f = tmp_path / ".env"
+    f.write_text(
+        "CORE_TAG=0.1.9  # pinned by ops\n"
+        "HASH=a#b\n"
+        "QUOTED=\"a # b\"\n"
+        "STARTS=#foo\n"          # no space after the '=', so it is the value
+        "NOTE= # a note\n"       # a space after the '=', so the value is empty
+    )
+    assert envfile.read_env(f) == {"CORE_TAG": "0.1.9", "HASH": "a#b", "QUOTED": "a # b",
+                                   "STARTS": "#foo", "NOTE": ""}
+
+
+def test_a_comment_in_env_does_not_make_a_pin_look_hand_set(tmp_path):
+    f = tmp_path / ".env"
+    f.write_text("CORE_TAG=0.1.8  # pinned by ops\nADAPTER_TAG=0.1.8\n")
+    result = check.decide(site(env=envfile.read_env(f)), NEW)
+    assert isinstance(result, check.Plan), getattr(result, "reason", result)
+    assert result.pins == {"CORE_TAG": "0.1.9", "ADAPTER_TAG": "0.1.9"}
+    assert not [w for w in result.warnings if "set by hand" in w]
+
+
 def test_kv_files_refuse_anything_a_shell_could_misread(tmp_path):
     envfile.write_kv(tmp_path / "ok", {"CORE_TAG": "0.1.9", "IMG": "ghcr.io/x@sha256:ab"})
     assert (tmp_path / "ok").read_text() == "CORE_TAG=0.1.9\nIMG=ghcr.io/x@sha256:ab\n"
