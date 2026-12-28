@@ -139,7 +139,7 @@ Needs Docker and `uv`. No OpenNVR stack.
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev
-uv run pytest -q                                   # 128 tests, no simulator needed
+uv run pytest -q                                   # 135 tests, no simulator needed
 docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
 uv run python demo/run_demo.py                     # one dispatch, start to landed
 uv run python demo/run_demo.py --scenario retarget # a second alert while it is out
@@ -165,6 +165,50 @@ because it has stopped hearing the app's heartbeat: ArduPilot's simulator
 after 5 seconds, PX4's after 18 (it waits 10 seconds, then holds for 5
 before it returns). Start the simulator again before the next flight if
 the battery it simulates has run low.
+
+## The whole story, with one command
+
+On a machine with a running OpenNVR (`./start.sh`):
+
+```bash
+python3 examples/drone-dispatch/demo/stack/demo.py
+```
+
+A person walks past a fixed camera, OpenNVR's detector finds them, the
+Intrusion app raises an alert, a workflow asks the guard, and on yes the
+drone takes off and flies to that person. **Missions** shows it live, it
+comes home, and the mission report is saved as one HTML file. The command
+sets everything up, waits for Enter, and asks the guard's question in its
+own window; an answer given elsewhere (Telegram, the API) counts too.
+
+| | |
+|---|---|
+| Real | The detection, the alert, the workflow and its answer, the autopilot's own flight code, the app |
+| Not real | The drone is a simulator. Both cameras are clips on a loop, so the drone's picture does not follow its flight, and what its camera finds is placed where the simulated drone was. Where the yard is on the ground is made up |
+
+| Option | |
+|---|---|
+| `--yes [SECONDS]` | a rehearsal: starts without Enter and says yes by itself |
+| `--autopilot px4` | a PX4 drone instead of ArduPilot |
+| `--stay 45` | seconds over the person before it comes home; **Recall** on the page is sooner |
+| `--follow` | the yes also covers following them |
+| `--yard-clip`, `--drone-clip` | your own clips; or put `yard.mp4` and `drone.mp4` in `demo/clips/` |
+| `--ground FILE` | surveyed spots for your own yard clip |
+| `--build` | build the three apps again after changing their code |
+| `--down` | remove what it added; the two cameras and their recordings stay |
+
+- **Do the first run where there is internet**: it builds three images and
+  fetches a simulator and, if there is no yard clip, OpenCV's sample of
+  people crossing a yard. After that it needs none.
+- With no drone clip it shows a stand-in that is not aerial and says so.
+  With the Aerial model installed (`docker compose run --rm
+  aerial-weights-init`, then `docker compose restart detect-pipeline`) the
+  drone's camera uses it.
+- It is a Docker project of its own, `drone-demo`. It stops with a message
+  if the site already runs its own Intrusion, bridge or dispatch app.
+- It acts as the site's first administrator, from inside core's container,
+  so whoever can run Docker on the machine can run it. Use a demo machine,
+  not a site that guards something.
 
 ## On a stack
 
@@ -262,4 +306,4 @@ the camera moves.
 | | |
 |---|---|
 | Files | `drone_dispatch.py` (app, config, actions, link), `dispatch/mission.py` (the decisions; pure), `dispatch/commands.py` (everything it can send), `dispatch/telemetry.py`, `dispatch/geo.py`, `dispatch/ground.py` (picture to ground), `dispatch/sightings.py` (who is where) |
-| Tests | 128: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |
+| Tests | 135: every path of a dispatch on real MAVLink messages, what goes on the wire, and the workflow safety rule |

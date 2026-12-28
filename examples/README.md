@@ -483,13 +483,14 @@ and PX4's simulators only; never on a real drone.**
 | Adapters | (none) |
 | Difficulty | ⭐⭐⭐ advanced |
 | Best for learning | An action that moves something in the world, behind a person's yes; limits checked before every step |
-| Tests | 128 (no simulator needed); scripted flights on ArduPilot and PX4 SITL in `demo/` |
+| Tests | 135 (no simulator needed); scripted flights on ArduPilot and PX4 SITL in `demo/` |
 
 ```bash
 cd examples/drone-dispatch && uv sync --extra dev
 uv run pytest -q
 docker compose -f demo/compose.yml up -d           # ArduPilot's simulated copter
 uv run python demo/run_demo.py                     # one dispatch, start to landed
+python3 demo/stack/demo.py                         # on a running OpenNVR: alert, a person's yes, flight, report
 ```
 
 ---
