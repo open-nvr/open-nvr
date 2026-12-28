@@ -206,6 +206,7 @@ _EXPECTED_IDS = {
     "ppe-check",
     "attendly",
     "stockwise",
+    "storewise",
     "sites",
     "gold-bar-desk",
     "xray-screening",
