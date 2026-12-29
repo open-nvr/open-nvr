@@ -19,6 +19,26 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   API. It needs *Answer workflow approvals*, and only questions that would
   send the drone show there.
 
+### Security
+
+- **The alarm relay URL is held to the webhook target guard.** The alarm
+  action webhook skipped the check the integration webhooks use, so a user
+  holding `alerts.manage` could point it at a cloud metadata address or at
+  a host outside `webhook_allowed_hosts`, and read the HTTP status back
+  through the action test. Saving such a URL now answers 422, and a URL
+  stored earlier is refused when the action fires. Reported by Ugur Celik
+  (ucsurf), coordinated disclosure.
+  **On upgrade:** if `webhook_allowed_hosts` is set, it now covers the
+  alarm relay too. A hooter or siren relay whose host is not in the list
+  stops firing until you add it; the Alarms page shows "This relay will
+  not fire" with the reason under the relay URL.
+- **The webhook target guard knows the metadata address in its other
+  spellings.** `http://2852039166/`, `http://[::ffff:169.254.169.254]/`
+  and a hostname that resolves to a metadata address passed the check,
+  which compared plain IP addresses only. All three are refused now, for
+  the alarm relay and for webhook, Slack, Teams and Home Assistant
+  integrations.
+
 ### Fixed
 
 - **The updater reads a comment after a pin in `.env` as a comment.** A

@@ -34,6 +34,13 @@ def _no_allowlist(monkeypatch):
     "http://169.254.169.254/latest/meta-data/",
     "http://169.254.169.254/",
     "http://169.254.170.2/v2/credentials",
+    # The same address in the spellings the resolver also takes.
+    "http://2852039166/latest/meta-data/",
+    "http://0xa9fea9fe/",
+    "http://169.254.43518/",
+    "http://[::ffff:169.254.169.254]/",
+    "http://[::ffff:a9fe:a9fe]/",
+    "http://[fd00:ec2::254]/",
 ])
 def test_cloud_metadata_is_refused(url):
     assert _webhook_target_refusal(url) is not None
@@ -72,3 +79,20 @@ def test_allowlist_does_not_re_admit_metadata(monkeypatch):
     monkeypatch.setattr(settings, "webhook_allowed_hosts",
                         "169.254.169.254", raising=False)
     assert _webhook_target_refusal("http://169.254.169.254/") is not None
+
+
+def test_a_name_that_resolves_to_metadata_is_refused_at_send(monkeypatch):
+    """The URL alone cannot show this; the send-time check asks DNS."""
+    from services import integration_service as isvc
+
+    answers = {"metadata.google.internal": ["169.254.169.254"],
+               "sneaky.example": ["93.184.216.34", "::ffff:169.254.169.254"],
+               "hooks.slack.com": ["3.3.3.3"]}
+    monkeypatch.setattr(isvc, "_resolved_addresses",
+                        lambda host: answers.get(host, []))
+    assert isvc.webhook_send_refusal(
+        "http://metadata.google.internal/computeMetadata/v1/") is not None
+    assert isvc.webhook_send_refusal("https://sneaky.example/x") is not None
+    assert isvc.webhook_send_refusal("https://hooks.slack.com/x") is None
+    # Unresolvable: the request fails on its own, so this is no refusal.
+    assert isvc.webhook_send_refusal("http://ntfy.local/t") is None

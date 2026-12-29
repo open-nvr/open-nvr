@@ -24,6 +24,7 @@ import { playTestSound } from '../lib/alarmSound'
 import { usePermissions } from '../hooks/usePermissions'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { api } from '../lib/api'
+import { extractApiError } from '../lib/apiError'
 import { apiService } from '../lib/apiService'
 import {
   alertsInboxService,
@@ -445,7 +446,13 @@ type ActionsShape = {
     to_numbers: string[]
     mode: 'call' | 'sms' | 'both'
   }
-  webhook: { enabled: boolean; url: string; method: 'POST' | 'GET' }
+  webhook: {
+    enabled: boolean
+    url: string
+    method: 'POST' | 'GET'
+    // Why the server will not send to the STORED url, when it will not.
+    refused?: string | null
+  }
 }
 
 function AlarmActionsCard() {
@@ -465,7 +472,8 @@ function AlarmActionsCard() {
     staleTime: 30_000,
   })
 
-  const current = draft ?? cfg.data?.actions ?? null
+  const stored = cfg.data?.actions ?? null
+  const current = draft ?? stored
 
   const save = useMutation({
     mutationFn: async () => {
@@ -607,6 +615,12 @@ function AlarmActionsCard() {
             value={current.webhook.url}
             onChange={(e) => patchWh({ url: e.target.value })}
           />
+          {stored?.webhook.refused &&
+            current.webhook.url === stored.webhook.url && (
+              <div className="text-[12px] text-[var(--danger)]">
+                This relay will not fire: {stored.webhook.refused}
+              </div>
+            )}
           <label className="flex items-center gap-2">
             Method
             <select
@@ -644,7 +658,10 @@ function AlarmActionsCard() {
           {test.isPending ? 'Testing…' : 'Send test action'}
         </button>
         {save.isError && (
-          <span className="text-[12px] text-[var(--danger)]">save failed</span>
+          <span className="text-[12px] text-[var(--danger)]">
+            {/* The server says why it refused a relay URL (422). */}
+            {extractApiError(save.error, 'save failed')}
+          </span>
         )}
       </div>
       {testOut !== null && (
