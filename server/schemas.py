@@ -279,6 +279,10 @@ class CameraCreate(CameraBase):
         return v
 
     password: str | None = Field(None, max_length=255)
+    # Run object detection (the detect pipeline) on the new camera. On by
+    # default, as before; the Add Camera dialog asks, so a small box adding
+    # many cameras need not start detection on all of them (issue #1437).
+    detection_enabled: bool = True
 
     @model_validator(mode="before")
     @classmethod

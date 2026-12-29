@@ -210,6 +210,53 @@ def test_a_blank_cell_never_changes_a_camera():
     assert planned[0].status == "unchanged"
 
 
+# ── Object detection column (issue #1437) ────────────────────────────────
+
+DET_HEADER = "name,ip_address,detection\n"
+
+
+def test_a_detection_cell_says_whether_the_camera_detects():
+    planned = _plan(DET_HEADER + "A,10.0.0.5,no\nB,10.0.0.6,yes\nC,10.0.0.7,\n")
+    assert [p.fields.get("detection_enabled") for p in planned] == [False, True, None]
+    assert all(p.status == "new" for p in planned)
+
+
+def test_a_bad_detection_cell_says_why():
+    [p] = _plan(DET_HEADER + "A,10.0.0.5,maybe\n")
+    assert p.status == "error" and "detection 'maybe' should be yes or no" in p.errors
+
+
+def test_the_detection_column_reads_under_its_other_spellings():
+    [p] = _plan("Camera Name,IP,Object Detection\nA,10.0.0.5,off\n")
+    assert p.fields["detection_enabled"] is False
+
+
+def test_detection_changes_a_camera_and_null_reads_as_on():
+    on, off, legacy = _cam(1, "A", "10.0.0.5"), _cam(2, "B", "10.0.0.6"), _cam(3, "C", "10.0.0.7")
+    on.detection_enabled, off.detection_enabled, legacy.detection_enabled = True, False, None
+    planned = _plan(DET_HEADER + "A,10.0.0.5,no\nB,10.0.0.6,no\nC,10.0.0.7,yes\n")
+    cio.match_existing(planned, [on, off, legacy], None)
+    assert [(p.status, p.changes) for p in planned] == [
+        ("update", ["detection_enabled"]), ("unchanged", []), ("unchanged", [])]
+
+
+def test_export_writes_detection_and_reads_back_unchanged():
+    on, off, legacy = _cam(1, "A", "10.0.0.5"), _cam(2, "B", "10.0.0.6"), _cam(3, "C", "10.0.0.7")
+    on.detection_enabled, off.detection_enabled, legacy.detection_enabled = True, False, None
+    rows = cio.export_rows([on, off, legacy], include_passwords=False)
+    col = cio.COLUMNS.index("detection")
+    assert [r[col] for r in rows] == ["yes", "no", "yes"]
+    for body, name in ((cio.to_csv(rows), "e.csv"), (cio.to_xlsx(rows), "e.xlsx")):
+        planned = cio.plan_rows(cio.read_table(body, name))
+        cio.match_existing(planned, [on, off, legacy], None)
+        assert [p.status for p in planned] == ["unchanged"] * 3
+
+
+def test_every_template_row_fills_every_column():
+    assert all(len(r) == len(cio.COLUMNS) for r in cio.TEMPLATE_EXAMPLES)
+    assert set(cio.COLUMNS) <= set(cio.COLUMN_HELP) and set(cio.COLUMNS) <= set(cio.COLUMN_LABELS)
+
+
 # ── Export ───────────────────────────────────────────────────────────────
 
 
@@ -302,7 +349,8 @@ def test_the_template_has_one_marked_example_row_that_is_never_imported():
     assert cams["C1"].value == "IP address" and cams.auto_filter.ref is None
     assert cams["A2"].value == cio.TEMPLATE_SAMPLE_NAME and cams["A2"].comment is not None
     assert cams["A2"].fill.fgColor.rgb.endswith("FFF2CC") and cams.freeze_panes == "A3"
-    assert {str(d.sqref) for d in cams.data_validations.dataValidation} == {"K3:K202", "M3:M202"}
+    # Dropdowns: Active (K), Detection (L), Vendor (N).
+    assert {str(d.sqref) for d in cams.data_validations.dataValidation} == {"K3:K202", "L3:L202", "N3:N202"}
     # Left in, the example row is skipped: a template with nothing added has no cameras.
     with pytest.raises(cio.ImportFileError, match="only the example row"):
         cio.read_table(body, "template.xlsx")
@@ -377,7 +425,8 @@ def env(monkeypatch, tmp_path):
                      manufacturer=camera_create.manufacturer, model=camera_create.model,
                      firmware_version=camera_create.firmware_version,
                      serial_number=camera_create.serial_number, hardware_id=camera_create.hardware_id,
-                     owner_id=owner_id, is_active=True)
+                     owner_id=owner_id, is_active=True,
+                     detection_enabled=camera_create.detection_enabled)
         cam.password = camera_create.password
         db.add(cam)
         db.commit()
@@ -459,6 +508,19 @@ def test_updates_only_when_asked(env):
     assert _run(env, moved, mode="add_update")["counts"].get("updated") == 1
     s = env.Session()
     assert s.query(Camera).filter_by(name="Gate").one().location == "East"
+
+
+def test_an_import_adds_and_changes_cameras_with_detection_off(env):
+    text = DET_HEADER + "Quiet,192.168.1.70,no\nBusy,192.168.1.71,\n"
+    assert _run(env, text)["counts"] == {"created": 2}
+    s = env.Session()
+    assert {c.name: c.detection_enabled for c in s.query(Camera).all()} == {"Quiet": False, "Busy": True}
+    s.close()
+    flipped = DET_HEADER + "Quiet,192.168.1.70,yes\nBusy,192.168.1.71,no\n"
+    assert _run(env, flipped, mode="add_update")["counts"] == {"updated": 2}
+    s = env.Session()
+    assert {c.name: c.detection_enabled for c in s.query(Camera).all()} == {"Quiet": True, "Busy": False}
+    s.close()
 
 
 def test_an_operator_cannot_change_someone_elses_camera(env):
@@ -580,3 +642,19 @@ def test_bulk_add_refuses_an_empty_list_and_too_many(env):
     assert r.status_code == 422
     r = env.tc.post("/api/v1/cameras/bulk", json={"source": "onvif:x", "cameras": _channel_rows(*range(1, cio.MAX_CHANNELS + 2))})
     assert r.status_code == 422 and "at once" in r.json()["detail"].lower()
+
+
+def test_bulk_add_with_detection_off_adds_every_channel_without_it(env):
+    rows = [dict(r, detection_enabled=False) for r in _channel_rows(1, 2)]
+    assert _bulk(env, rows)["counts"] == {"created": 2}
+    s = env.Session()
+    assert [c.detection_enabled for c in s.query(Camera).filter(Camera.ip_address == NVR_IP)] == [False, False]
+    s.close()
+
+
+def test_bulk_add_without_the_field_keeps_detection_on(env):
+    """API clients from before issue #1437 send no detection_enabled."""
+    _bulk(env, _channel_rows(1))
+    s = env.Session()
+    assert s.query(Camera).filter(Camera.ip_address == NVR_IP).one().detection_enabled is True
+    s.close()
