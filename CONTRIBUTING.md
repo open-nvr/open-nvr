@@ -339,6 +339,14 @@ opening the PR saves a review cycle.
 | `ai-adapter` | Adapter authoring / SDK changes |
 | `performance` | Latency / throughput / memory regressions |
 
+## Using AI tools
+
+You may use AI tools to help you contribute. You answer for what you submit, you must be able to explain it, and a substantial generated part is disclosed in the PR description. The rules, including those for issues, reviews and security reports, are in [AI_POLICY.md](AI_POLICY.md).
+
+## Mentoring programmes
+
+Applicants to Google Summer of Code will find the projects we would mentor, and how to prepare a proposal, in the [2027 ideas list](docs/GSOC_2027_IDEAS.md).
+
 ## Code of conduct
 
 We want this to stay a project people enjoy contributing to. The expectation is welcoming, inclusive language and respectful disagreement; personal attacks, harassment, doxxing, and inflammatory off-topic posting are not part of that. The full text is in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report violations to **contact@opennvr.org** — reports are confidential.
