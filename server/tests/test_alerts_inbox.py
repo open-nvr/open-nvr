@@ -64,6 +64,15 @@ from services.alerts_inbox import (  # noqa: E402
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_dns(monkeypatch):
+    """Saving or firing the alarm relay asks DNS what its host resolves
+    to; the suite must not (a ``.local`` name costs seconds to fail)."""
+    from services import integration_service as isvc
+
+    monkeypatch.setattr(isvc, "_resolved_addresses", lambda host: [])
+
+
 @pytest.fixture()
 def db(monkeypatch):
     monkeypatch.setitem(sys.modules, "core.database", cdb)
@@ -406,22 +415,28 @@ def test_actions_config_masks_the_secret_and_keeps_it_on_blank(client):
                   json={"min_severity": "fatal"}).status_code == 422
 
 
-def test_actions_webhook_url_is_held_to_the_webhook_target_guard(
-        client, monkeypatch):
-    """alerts.manage is not "may aim the server at cloud metadata or past
-    webhook_allowed_hosts": the save answers 422 and stores nothing."""
+@pytest.fixture()
+def no_allowlist(monkeypatch):
     from core.config import settings
 
-    tc, _, _ = client
     monkeypatch.setattr(settings, "webhook_allowed_hosts", "", raising=False)
+    return settings
+
+
+def test_actions_webhook_url_is_held_to_the_webhook_target_guard(
+        client, no_allowlist, monkeypatch):
+    """alerts.manage is not "may aim the server at cloud metadata or past
+    webhook_allowed_hosts": the save answers 422 and stores nothing."""
+    tc, _, _ = client
     hook = {"enabled": True, "method": "GET",
             "url": " http://169.254.169.254/latest/meta-data/ "}
-    assert tc.put("/alerts-inbox/actions",
-                  json={"webhook": hook}).status_code == 422
+    out = tc.put("/alerts-inbox/actions", json={"webhook": hook})
+    assert out.status_code == 422
+    assert "POST" not in out.json()["detail"]      # it was a GET
     assert tc.get("/alerts-inbox/actions").json()["actions"]["webhook"][
         "url"] == ""
 
-    monkeypatch.setattr(settings, "webhook_allowed_hosts", "hooks.slack.com",
+    monkeypatch.setattr(no_allowlist, "webhook_allowed_hosts", "hooks.slack.com",
                         raising=False)
     hook["url"] = "https://untrusted.example/hook"
     assert tc.put("/alerts-inbox/actions",
@@ -429,7 +444,38 @@ def test_actions_webhook_url_is_held_to_the_webhook_target_guard(
     hook["url"] = "https://hooks.slack.com/services/T/B/x"
     out = tc.put("/alerts-inbox/actions", json={"webhook": hook})
     assert out.status_code == 200
-    assert out.json()["actions"]["webhook"]["url"] == hook["url"]
+    saved = out.json()["actions"]["webhook"]
+    assert saved["url"] == hook["url"] and saved["refused"] is None
+
+
+def test_a_stored_relay_the_allowlist_refuses_does_not_block_other_saves(
+        client, no_allowlist, monkeypatch):
+    """The page sends the whole webhook object with every save. A relay
+    stored before the allowlist covered it must not turn "change a phone
+    number" into a 422 — and must be SHOWN as refused, because it will
+    not fire."""
+    tc, _, _ = client
+    relay = {"enabled": True, "method": "GET",
+             "url": "http://192.168.1.50/relay/0?turn=on"}
+    assert tc.put("/alerts-inbox/actions",
+                  json={"webhook": relay}).status_code == 200
+
+    monkeypatch.setattr(no_allowlist, "webhook_allowed_hosts", "hooks.slack.com",
+                        raising=False)
+    shown = tc.get("/alerts-inbox/actions").json()["actions"]["webhook"]
+    assert "webhook_allowed_hosts" in shown["refused"]
+
+    # Exactly what the page sends back, the read-only field included.
+    out = tc.put("/alerts-inbox/actions", json={
+        "min_severity": "critical", "twilio": {"from_number": "+2000"},
+        "webhook": shown})
+    assert out.status_code == 200
+    assert out.json()["actions"]["twilio"]["from_number"] == "+2000"
+    assert out.json()["actions"]["webhook"]["url"] == relay["url"]
+
+    # A different URL the allowlist refuses is still turned away.
+    assert tc.put("/alerts-inbox/actions", json={"webhook": {
+        **relay, "url": "http://192.168.1.51/on"}}).status_code == 422
 
 
 def test_stored_alert_dispatches_actions_only_at_or_above_min_severity(

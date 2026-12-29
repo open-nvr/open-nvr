@@ -40,6 +40,13 @@ def sent(monkeypatch):
     monkeypatch.setattr(httpx, "get", _record)
     monkeypatch.setattr(httpx, "post", _record)
     monkeypatch.setattr(settings, "webhook_allowed_hosts", "", raising=False)
+    from services import integration_service as isvc
+
+    # No DNS in the suite: one name is pointed at metadata, the rest are
+    # taken as they are written.
+    monkeypatch.setattr(
+        isvc, "_resolved_addresses",
+        lambda host: ["169.254.169.254"] if host == "metadata.test" else [host])
     return calls
 
 
@@ -47,6 +54,9 @@ def sent(monkeypatch):
 @pytest.mark.parametrize("url", [
     "http://169.254.169.254/latest/meta-data/",
     "http://169.254.170.2/v2/credentials",
+    "http://2852039166/latest/meta-data/",
+    "http://[::ffff:169.254.169.254]/",
+    "http://metadata.test/computeMetadata/v1/",
     "file:///etc/passwd",
 ])
 def test_dispatch_refuses_metadata_and_non_http(url, method, sent):
@@ -73,4 +83,3 @@ def test_dispatch_still_sends_to_ordinary_targets(sent):
          "method": "POST"}, {})
     assert res == {"action": "webhook", "ok": True, "detail": "HTTP 200"}
     assert sent == ["http://192.168.1.50:8123/api/webhook/abc"]
-

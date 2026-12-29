@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -78,6 +79,38 @@ def verify_webhook(secret: str, body: bytes, timestamp: str | None, signature: s
     return hmac.compare_digest(sign_webhook(secret, body, ts), signature)
 
 
+_METADATA_REFUSAL = "Refusing to send to the cloud metadata endpoint"
+
+
+def _is_metadata_address(addr) -> bool:
+    """``addr`` is a cloud metadata address, written plainly or as an
+    IPv4-mapped IPv6 address (``::ffff:169.254.169.254``)."""
+    from core.config import _METADATA_ADDRESSES
+
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return addr in _METADATA_ADDRESSES or (
+        mapped is not None and mapped in _METADATA_ADDRESSES)
+
+
+def _literal_address(host: str):
+    """The address ``host`` IS, or None when it is a name.
+
+    Includes the spellings the resolver takes as an IPv4 address without
+    asking DNS — ``2852039166``, ``0xa9fea9fe``, ``169.254.43518`` — which
+    ``ipaddress`` alone reads as names."""
+    import ipaddress
+    import socket
+
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.ip_address(socket.inet_aton(host))
+    except (OSError, ValueError):
+        return None
+
+
 def _webhook_target_refusal(url: str) -> str | None:
     """An operator-facing reason to refuse this webhook target, or None.
 
@@ -87,41 +120,79 @@ def _webhook_target_refusal(url: str) -> str | None:
 
     * cloud instance metadata (169.254.169.254 and friends), which no
       real webhook targets and which hands out cloud credentials to
-      anyone who can aim a POST at it; and
+      anyone who can aim a request at it; and
     * anything outside ``settings.webhook_allowed_hosts`` when the
       operator has set that allowlist.
 
-    Superuser-only today, so this is hardening rather than a privilege
-    boundary — but "superuser" is not "may read the cloud account's
-    credentials", and metadata is exactly that escalation.
+    This is a privilege boundary, not only hardening: the alarm relay
+    URL is set by anyone holding ``alerts.manage``, and neither that nor
+    "superuser" means "may read the cloud account's credentials".
+
+    Reads the URL only — no DNS — so it is safe on the event loop. A
+    NAME that resolves to metadata is ``webhook_send_refusal``'s job.
     """
     from urllib.parse import urlparse
 
-    from core.config import _METADATA_ADDRESSES, settings
+    from core.config import settings
 
     try:
         parsed = urlparse(url)
+        host = (parsed.hostname or "").strip().lower()
     except Exception:
         return "Webhook URL could not be parsed"
     if parsed.scheme not in ("http", "https"):
         return "Webhook URL must be http or https"
-    host = (parsed.hostname or "").strip().lower()
     if not host:
         return "Webhook URL has no host"
 
-    try:
-        import ipaddress
-
-        if ipaddress.ip_address(host) in _METADATA_ADDRESSES:
-            return "Refusing to POST to the cloud metadata endpoint"
-    except ValueError:
-        pass   # a hostname, not an IP literal
+    addr = _literal_address(host)
+    if addr is not None and _is_metadata_address(addr):
+        return _METADATA_REFUSAL
 
     allow = [h.strip().lower() for h in
              (settings.webhook_allowed_hosts or "").split(",") if h.strip()]
     if allow and host not in allow:
         return (f"Host {host!r} is not in webhook_allowed_hosts; "
                 "add it there to allow this destination")
+    return None
+
+
+def _resolved_addresses(host: str) -> list[str]:
+    """What ``host`` resolves to; empty when it does not resolve (the
+    request then fails on its own)."""
+    import socket
+
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, ValueError):
+        return []
+    return [str(info[4][0]).split("%")[0] for info in infos]
+
+
+def webhook_send_refusal(url: str) -> str | None:
+    """``_webhook_target_refusal`` plus the check it cannot make from the
+    URL alone: a NAME that resolves to a cloud metadata address
+    (``metadata.google.internal``, or any record someone points there).
+
+    Blocking — it asks DNS — so call it from a thread, never the event
+    loop. The name is resolved again when the request is made, so a
+    record that changes between the two answers is not caught here; the
+    allowlist is the control for a site that needs that closed.
+    """
+    import ipaddress
+    from urllib.parse import urlparse
+
+    refusal = _webhook_target_refusal(url)
+    if refusal is not None:
+        return refusal
+    host = (urlparse(url).hostname or "").strip().lower()
+    for text in _resolved_addresses(host):
+        try:
+            addr = ipaddress.ip_address(text)
+        except ValueError:
+            continue
+        if _is_metadata_address(addr):
+            return _METADATA_REFUSAL
     return None
 
 
@@ -236,7 +307,7 @@ class IntegrationService:
         if not url:
             return {"success": False, "message": "Missing Webhook URL"}
 
-        refusal = _webhook_target_refusal(url)
+        refusal = await asyncio.to_thread(webhook_send_refusal, url)
         if refusal:
             return {"success": False, "message": refusal}
 
@@ -289,7 +360,7 @@ class IntegrationService:
         url, token = (config.get("url") or "").rstrip("/"), config.get("token")
         if not url or not token:
             return {"success": False, "message": "the integration has no URL or token"}
-        refusal = _webhook_target_refusal(url)
+        refusal = await asyncio.to_thread(webhook_send_refusal, url)
         if refusal:
             return {"success": False, "message": refusal}
         domain, _, name = service.partition(".")
@@ -322,7 +393,7 @@ class IntegrationService:
         url, token = (config.get("url") or "").rstrip("/"), config.get("token")
         if not url or not token:
             return {"success": False, "message": "Missing URL or token"}
-        refusal = _webhook_target_refusal(url)
+        refusal = await asyncio.to_thread(webhook_send_refusal, url)
         if refusal:
             return {"success": False, "message": refusal}
         async with httpx.AsyncClient(transport=transport) as client:
