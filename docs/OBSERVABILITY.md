@@ -122,7 +122,25 @@ at scrape time. A scrape never probes a camera or MediaMTX.
 | `opennvr_camera_recording_state{camera, state}` | the camera list's recording badge, as one series per state with 1 on the current one: `recording`, `degraded` (segments arrive but hold no playable video), `not_recording`, `stalled` (the recording watchdog's alarm), `never`, `off` |
 | `opennvr_camera_last_recording_timestamp_seconds{camera}` | when the newest indexed segment started |
 | `opennvr_camera_footage_last_24h_bytes{camera}`, `…_seconds{camera}` | the footage indexed over the last 24 hours: what a day of this camera costs on disk, and how much of the day it covers |
+| `opennvr_camera_footage_sample_age_seconds` | how old the two footage values above are. Summing a day of segments is the one cost here that grows with cameras × footage, so it is taken at most every 5 minutes, on a scrape; a camera added since the last sum has no footage sample until the next |
 | `opennvr_alerts_unacknowledged{severity}` | alerts in the inbox nobody has acknowledged, by severity, on every camera; `low` to `critical` are reported even at 0 |
+| `opennvr_task_up{task, kind}` | 1 while a background loop (`kind="periodic"`: camera status, recording watchdog, reconciler, retention, disk pressure, system monitor, DB maintenance, apps-bus watch) or supervised consumer (`kind="consumer"`: alerts inbox, plate/occupancy/Tier-0 consumers, workflow engine, …) is working. 0 when a periodic loop has not completed a pass in three of its intervals (and never sooner than 5 minutes), or a consumer restarted three times in the last hour. One crash is not 0: the supervisor restarts it a minute later |
+| `opennvr_task_last_success_timestamp_seconds{task}` | when a periodic loop last completed a pass |
+| `opennvr_task_restarts_total{task}` | how often a consumer crashed and was restarted since core started |
+
+**No Prometheus needed for the task alert.** The same check runs inside
+core once a minute and turns a change of health into one system event,
+`background_task_<task>`: critical while the task is down, info when it
+recovers. It shows where the other system alerts show: a toast in the open
+app (red when raised, green when resolved; a desktop notification too if
+the tab is in the background and notifications are allowed), and a row on
+**Alerts → System**, e.g. "Background Task Recording Watchdog · raised —
+Recording watchdog has stopped: no completed run for 3 h (it normally runs
+every 2 min)…". With **Send alerts to enabled integrations** on
+(Configuration → System Health), a task going down is also sent to email,
+webhook, Slack and Teams, at most once per task per re-notify cooldown;
+recoveries are not sent. While everything works nothing is shown. It costs a read
+of an in-memory table; the database is written only when a task's health changes.
 
 `camera` is `cam<id>`, the label the Tier-0 pipeline's series carry, so
 the two join without relabelling.

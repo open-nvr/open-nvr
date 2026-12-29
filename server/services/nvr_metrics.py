@@ -41,6 +41,7 @@ the two join in PromQL without relabelling. Nothing is labelled by user.
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -63,6 +64,72 @@ ALERT_SEVERITIES = ("low", "medium", "high", "critical")
 #: read through ``ix_recordings_start_time``: bounded however long the
 #: retention is, which is what makes it affordable at scrape frequency.
 FOOTAGE_WINDOW = timedelta(hours=24)
+
+#: How long one footage sample is served before a scrape takes a new one.
+#: Summing a day of segments for every camera is the one scrape cost that
+#: grows with cameras x segments, and a day's total does not move in five
+#: minutes; every other value here stays read per scrape. No timer runs:
+#: with nobody scraping, nothing is summed at all.
+FOOTAGE_SAMPLE_SECONDS = 300.0
+
+
+class _FootageSample:
+    """The last 24 h footage sum, and when (monotonic) it was taken."""
+
+    def __init__(self) -> None:
+        self.taken_at: float | None = None
+        self.covered: frozenset[int] = frozenset()
+        self.by_camera: dict[int, tuple[float, float]] = {}
+
+
+_footage = _FootageSample()
+
+
+def _monotonic() -> float:
+    # A seam for tests that moves this module's clock only.
+    return time.monotonic()
+
+
+def reset_for_tests() -> None:
+    global _footage
+    _footage = _FootageSample()
+
+
+def _footage_for(db: Session, camera_ids: list[int], now: datetime
+                 ) -> tuple[_FootageSample, float]:
+    """The footage sample, retaken when older than FOOTAGE_SAMPLE_SECONDS.
+
+    Returns it with its age in seconds. A camera added since the sample is
+    not in ``covered``, so it is left out until the next one rather than
+    reported as a day with no footage.
+    """
+    from models import Recording
+
+    global _footage
+    mono = _monotonic()
+    sample = _footage
+    if sample.taken_at is None or mono - sample.taken_at >= FOOTAGE_SAMPLE_SECONDS:
+        fresh = _FootageSample()
+        fresh.by_camera = {
+            cid: (size, seconds)
+            for cid, size, seconds in (
+                db.query(
+                    Recording.camera_id,
+                    func.coalesce(func.sum(Recording.file_size), 0),
+                    func.coalesce(func.sum(Recording.duration), 0),
+                )
+                .filter(
+                    Recording.start_time >= now - FOOTAGE_WINDOW,
+                    Recording.camera_id.in_(camera_ids),
+                )
+                .group_by(Recording.camera_id)
+                .all()
+            )
+        }
+        fresh.covered = frozenset(camera_ids)
+        fresh.taken_at = mono
+        _footage = sample = fresh
+    return sample, mono - sample.taken_at
 
 
 def _handle(camera_id: int) -> str:
@@ -207,8 +274,14 @@ def _cameras(db: Session, now: datetime) -> list[Gauge]:
         "record all day is a day with gaps in it.",
         ("camera",),
     )
+    footage_age = Gauge(
+        "opennvr_camera_footage_sample_age_seconds",
+        "How old the footage_last_24h values are. They are summed at most "
+        "every 5 minutes, on a scrape, not on every scrape. A camera added "
+        "since the last sum has no footage sample until the next.",
+    )
     families = [registered, info, online, recording, last_segment,
-                footage_bytes, footage_seconds]
+                footage_bytes, footage_seconds, footage_age]
 
     cameras = (
         db.query(Camera)
@@ -246,22 +319,8 @@ def _cameras(db: Session, now: datetime) -> list[Gauge]:
         degraded = degraded_cameras(db, camera_ids)
     except Exception:  # as in the camera list: a badge never costs the scrape
         degraded = set()
-    footage = {
-        cid: (size, seconds)
-        for cid, size, seconds in (
-            db.query(
-                Recording.camera_id,
-                func.coalesce(func.sum(Recording.file_size), 0),
-                func.coalesce(func.sum(Recording.duration), 0),
-            )
-            .filter(
-                Recording.start_time >= now - FOOTAGE_WINDOW,
-                Recording.camera_id.in_(camera_ids),
-            )
-            .group_by(Recording.camera_id)
-            .all()
-        )
-    }
+    sample, sample_age = _footage_for(db, camera_ids, now)
+    footage_age.set(round(sample_age, 3))
 
     for cam in cameras:
         handle = {"camera": _handle(cam.id)}
@@ -283,9 +342,10 @@ def _cameras(db: Session, now: datetime) -> list[Gauge]:
 
         if newest is not None:
             last_segment.set(newest.timestamp(), handle)
-        size, seconds = footage.get(cam.id, (0, 0))
-        footage_bytes.set(size or 0, handle)
-        footage_seconds.set(round(float(seconds or 0), 3), handle)
+        if cam.id in sample.covered:
+            size, seconds = sample.by_camera.get(cam.id, (0, 0))
+            footage_bytes.set(size or 0, handle)
+            footage_seconds.set(round(float(seconds or 0), 3), handle)
     return families
 
 
@@ -313,6 +373,39 @@ def _alerts(db: Session) -> list[Gauge]:
     return [unacknowledged]
 
 
+def _tasks() -> list[Gauge]:
+    """Background loops and consumers, from core.background_tasks' record."""
+    from core.background_tasks import task_health
+
+    up = Gauge(
+        "opennvr_task_up",
+        "1 while a background loop or consumer is working, 0 when a periodic "
+        "loop has missed three passes (and at least 5 minutes) or a consumer "
+        "restarted three times in an hour. The same state raises a "
+        "background_task_<task> system alert.",
+        ("task", "kind"),
+    )
+    last = Gauge(
+        "opennvr_task_last_success_timestamp_seconds",
+        "Unix time a periodic loop last completed a pass. Absent until its "
+        "first one.",
+        ("task",),
+    )
+    restarts = Gauge(
+        "opennvr_task_restarts_total",
+        "Times a supervised consumer crashed and was restarted since core "
+        "started. A counter in meaning; restarts with core.",
+        ("task",),
+    )
+    for t in task_health():
+        up.set(1 if t["up"] else 0, {"task": t["name"], "kind": t["kind"]})
+        if t["last_success"] is not None:
+            last.set(t["last_success"], {"task": t["name"]})
+        if t["kind"] == "consumer":
+            restarts.set(t["restarts"], {"task": t["name"]})
+    return [up, last, restarts]
+
+
 def render(db: Session, *, version: str, uptime_seconds: float,
            now: datetime | None = None) -> str:
     """The whole exposition, read fresh, in a stable order."""
@@ -323,6 +416,7 @@ def render(db: Session, *, version: str, uptime_seconds: float,
         *_host(now.timestamp()),
         *_cameras(db, now),
         *_alerts(db),
+        *_tasks(),
     ]
     lines: list[str] = []
     for family in families:

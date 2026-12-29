@@ -314,3 +314,50 @@ def test_signed_media_urls_are_redacted_in_every_request_log_record(monkeypatch)
     blob = repr(records)
     assert _TOKEN not in blob and _TOKEN[3:20] not in blob
     assert blob.count("/api/v1/media/s/<redacted>") >= 3
+
+
+def test_mediamtx_hooks_log_only_failures(monkeypatch):
+    """MediaMTX calls a hook once per closed segment per camera, so a
+    success is not logged (its volume grows with the camera count and says
+    nothing). A failure, above all a 401 for a wrong X-MTX-Secret that
+    nothing else records, still gets exactly one lean line without the
+    query string, and every hook answer still carries a correlation id."""
+    from fastapi import HTTPException
+
+    import middleware.request_logging as rl
+
+    records: list = []
+
+    class _Capture:
+        def log_action(self, action, **kw):
+            records.append((action, kw))
+
+        def error(self, msg, **kw):
+            records.append(("error", {"message": msg, **kw}))
+
+    monkeypatch.setattr(rl, "api_logger", _Capture())
+
+    app = FastAPI()
+    app.add_middleware(RequestLoggingMiddleware)
+
+    @app.get("/api/v1/mediamtx/hooks/segment-complete")
+    def hook(ok: bool = True, token: str = ""):
+        if not ok:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        return {"ok": True}
+
+    c = TestClient(app)
+    r = c.get("/api/v1/mediamtx/hooks/segment-complete?path=cam1",
+              headers={"X-Correlation-Id": "hook-1"})
+    assert r.status_code == 200
+    assert r.headers["X-Correlation-Id"] == "hook-1"
+    assert records == []
+
+    r = c.get("/api/v1/mediamtx/hooks/segment-complete?ok=false&token=s3cr3t")
+    assert r.status_code == 401
+    assert r.headers["X-Correlation-Id"]
+    assert [a for a, _ in records] == ["api.request_complete"]
+    data = records[0][1]["extra_data"]
+    assert data["status_code"] == 401
+    assert data["path"] == "/api/v1/mediamtx/hooks/segment-complete"
+    assert "s3cr3t" not in repr(records)

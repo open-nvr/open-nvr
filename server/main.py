@@ -547,7 +547,12 @@ async def lifespan(app: FastAPI):
     # mid-flight (field incident: the alerts-inbox consumer was killed
     # one second after subscribing — "coroutine ignored GeneratorExit" —
     # and the site lost its alarm chain until the next restart).
-    from core.background_tasks import run_consumer_forever, spawn_background
+    from core.background_tasks import (
+        mark_success,
+        register_periodic,
+        run_consumer_forever,
+        spawn_background,
+    )
 
     spawn_background(background_mediamtx_provisioning(),
                      name="mediamtx-provisioning")
@@ -558,6 +563,7 @@ async def lifespan(app: FastAPI):
         try:
             from services.retention_service import retention_service
 
+            register_periodic("retention-cleanup", 24 * 60 * 60, first_due_s=60)
             # Wait a bit before first cleanup (allow system to fully start)
             await asyncio.sleep(60)  # Wait 60 seconds after startup
 
@@ -572,6 +578,7 @@ async def lifespan(app: FastAPI):
                         retention_service.cleanup_old_recordings
                     )
                     main_logger.info(f"Retention cleanup completed: {stats}")
+                    mark_success("retention-cleanup")
                 except Exception as e:
                     main_logger.error(f"Retention cleanup failed: {e}", exc_info=True)
 
@@ -595,12 +602,15 @@ async def lifespan(app: FastAPI):
             from core.database import engine as _engine
             from services import db_maintenance_service as dbm
 
+            register_periodic("db-maintenance", 24 * 60 * 60, first_due_s=30)
             await asyncio.sleep(30)  # let startup's own DB work finish first
             await asyncio.to_thread(dbm.run_startup, _engine)
+            mark_success("db-maintenance")
             while True:
                 await asyncio.sleep(24 * 60 * 60)
                 try:
                     await asyncio.to_thread(dbm.nightly_maintenance, _engine)
+                    mark_success("db-maintenance")
                 except Exception as e:
                     main_logger.error(f"Nightly DB maintenance failed: {e}", exc_info=True)
         except Exception as e:
@@ -617,6 +627,7 @@ async def lifespan(app: FastAPI):
             from services.event_bus_service import publish_system_alert
             from services.retention_service import retention_service
 
+            register_periodic("disk-pressure", 5 * 60, first_due_s=120)
             await asyncio.sleep(120)
             while True:
                 try:
@@ -648,6 +659,7 @@ async def lifespan(app: FastAPI):
                                 },
                             },
                         )
+                    mark_success("disk-pressure")
                 except Exception as e:
                     main_logger.error(f"Disk pressure check failed: {e}", exc_info=True)
                 await asyncio.sleep(5 * 60)
@@ -667,11 +679,14 @@ async def lifespan(app: FastAPI):
             )
 
             monitor = get_system_monitor()
+            register_periodic("system-monitor", SAMPLE_INTERVAL_SECONDS,
+                              first_due_s=STARTUP_DELAY_SECONDS)
             await asyncio.sleep(STARTUP_DELAY_SECONDS)
             main_logger.info("Starting system resource monitor (15s cadence)")
             while True:
                 try:
                     await monitor.run_once()
+                    mark_success("system-monitor")
                 except Exception as e:
                     main_logger.error(f"System monitor pass failed: {e}", exc_info=True)
                 await asyncio.sleep(SAMPLE_INTERVAL_SECONDS)
@@ -679,6 +694,49 @@ async def lifespan(app: FastAPI):
             main_logger.error(f"System monitor scheduler failed: {e}", exc_info=True)
 
     spawn_background(background_system_monitor(), name="system-monitor")
+
+    # Background-task health: a loop above (or a supervised consumer below)
+    # that died, wedged or keeps crashing becomes one edge-triggered
+    # critical system alert, instead of one log line nobody reads. Reads an
+    # in-memory record once a minute; writes only when health changes.
+    async def background_task_health_watch():
+        async def _loop():
+            from services import task_health_watch as thw
+            from services.event_bus_service import publish_system_alert
+
+            # Its own health is the consumer record run_consumer_forever
+            # keeps (restarts); it is not registered as periodic too, which
+            # would give two records the same alert type.
+            while True:
+                await asyncio.sleep(thw.CHECK_INTERVAL_S)
+                rows = await asyncio.to_thread(thw.check_once)
+                for row in rows:
+                    # A recovery is good news: info, not a second warning.
+                    log = (main_logger.warning if row["event_state"] == "active"
+                           else main_logger.info)
+                    log(row["description"] or row["event_type"])
+                    # The row is already stored (Alerts page); the live copy
+                    # and the integrations send are best-effort and must
+                    # never take the checker down.
+                    try:
+                        await publish_system_alert(
+                            alert_type=row["event_type"],
+                            state=row["event_state"],
+                            severity=row["severity"],
+                            payload={"description": row["description"],
+                                     **(row.get("data") or {})},
+                        )
+                    except Exception as e:
+                        main_logger.warning(f"Task alert publish failed: {e}")
+                    # After the toast: a slow mail server must not delay it.
+                    try:
+                        await thw.notify_integrations(row)
+                    except Exception as e:
+                        main_logger.warning(f"Task alert integration notify failed: {e}")
+
+        await run_consumer_forever("Task health watch", _loop)
+
+    spawn_background(background_task_health_watch(), name="task-health-watch")
 
     # OpenNVR updates: results and newly found versions become host-level
     # alerts like the monitor's (services/update_notifier.py).
@@ -704,10 +762,13 @@ async def lifespan(app: FastAPI):
             )
             from services.stall_reconnect import run_pass as reconnect_stalled
 
+            register_periodic("recording-watchdog", CHECK_INTERVAL_SECONDS,
+                              first_due_s=180)
             await asyncio.sleep(180)  # let cameras provision + first segments land
             while True:
                 try:
                     result = await asyncio.to_thread(check_recording_health)
+                    mark_success("recording-watchdog")
                     # Publish stall/recovery transitions live — the DB row
                     # alone only surfaces on the next manual page load.
                     for t in result.get("transitions", []):
@@ -744,10 +805,13 @@ async def lifespan(app: FastAPI):
                                              settings.nats_apps_monitor_url)
             if not url:
                 return
+            register_periodic("apps-bus-watch", apps_bus_watch.CHECK_INTERVAL_S,
+                              first_due_s=30)
             await asyncio.sleep(30)  # let nats-apps come up and dial the leaf
             while True:
                 try:
                     await asyncio.to_thread(apps_bus_watch.check_once, url)
+                    mark_success("apps-bus-watch")
                 except Exception as e:
                     main_logger.error(f"Apps-bus watch failed: {e}", exc_info=True)
                 await asyncio.sleep(apps_bus_watch.CHECK_INTERVAL_S)

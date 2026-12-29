@@ -253,10 +253,15 @@ class CameraStatusService:
             db.close()
 
     async def reconcile_loop(self) -> None:
+        from core.background_tasks import mark_success, register_periodic
+
+        register_periodic("camera-status", RECONCILE_INTERVAL_SECONDS,
+                          first_due_s=RECONCILE_INITIAL_DELAY_SECONDS)
         await asyncio.sleep(RECONCILE_INITIAL_DELAY_SECONDS)
         while True:
             try:
                 await self.reconcile_once()
+                mark_success("camera-status")
             except asyncio.CancelledError:
                 raise
             except Exception:

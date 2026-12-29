@@ -66,6 +66,17 @@ def _is_slim_path(path: str) -> bool:
     return path.startswith(_EVENTS_PREFIX) and path.endswith(_SLIM_SUFFIXES)
 
 
+# MediaMTX's hook calls (segment-create/complete, path-ready/not-ready) come
+# from MediaMTX itself, one per closed segment per camera, so their volume
+# grows with the camera count. Two full records each (header dumps included)
+# only ever said "the recorder is recording", and cost CPU on the event loop.
+# A success is now logged by nobody; the handlers log their own failures. A
+# non-2xx/3xx answer — above all a 401 for a wrong X-MTX-Secret, which
+# nothing else records — still gets one lean line, so a broken hook or
+# someone probing the hook door stays visible.
+_HOOK_PREFIX = "/api/v1/mediamtx/hooks/"
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """Middleware to log all incoming HTTP requests and responses."""
 
@@ -100,6 +111,9 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         if request.url.path.startswith(_QUIET_PREFIXES):
             return await call_next(request)
+        if request.url.path.startswith(_HOOK_PREFIX):
+            return await self._dispatch_hook(request, call_next, request_id,
+                                             correlation_id)
         slim = _is_slim_path(request.url.path)
         # A signed media URL (HA-112) carries its credential in the PATH, so
         # every record below logs these two instead of the raw path / URL.
@@ -206,3 +220,54 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
             # Re-raise the exception
             raise exc
+
+    async def _dispatch_hook(
+        self,
+        request: Request,
+        call_next: Callable,
+        request_id: str,
+        correlation_id: str,
+    ) -> Response:
+        """MediaMTX hook: silent on success, one lean record otherwise.
+
+        Only the path is logged, never the query string: a hook's query can
+        carry the fallback token, and the segment path is in the handler's
+        own error lines when it matters. An exception still gets the error
+        record every other path gets, then propagates.
+        """
+        start_time = time.time()
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            # As before this change: a crashing hook is one error record.
+            api_logger.error(
+                f"Request failed: {request.method} {request.url.path}",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "process_time_seconds": round(time.time() - start_time, 3),
+                    "exception_type": type(exc).__name__,
+                    "request_id": request_id,
+                },
+                exc_info=True,
+            )
+            raise
+        if response.status_code >= 400:
+            client_host = request.client.host if request.client else "unknown"
+            api_logger.log_action(
+                "api.request_complete",
+                message=(
+                    f"{request.method} {request.url.path} - "
+                    f"{response.status_code}"
+                ),
+                extra_data={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "process_time_seconds": round(time.time() - start_time, 3),
+                    "correlation_id": correlation_id,
+                },
+                ip_address=client_host,
+                request_id=request_id,
+            )
+        return response
