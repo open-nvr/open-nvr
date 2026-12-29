@@ -19,6 +19,16 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   API. It needs *Answer workflow approvals*, and only questions that would
   send the drone show there.
 
+### Security
+
+- **The alarm relay URL is held to the webhook target guard.** The alarm
+  action webhook skipped the check the integration webhooks use, so a user
+  holding `alerts.manage` could point it at a cloud metadata address or at
+  a host outside `webhook_allowed_hosts`, and read the HTTP status back
+  through the action test. Saving such a URL now answers 422, and a URL
+  stored earlier is refused when the action fires. Reported by Ugur Celik
+  (ucsurf), coordinated disclosure.
+
 ### Fixed
 
 - **The updater reads a comment after a pin in `.env` as a comment.** A
