@@ -458,6 +458,15 @@ async def put_alarm_actions(
     if payload.twilio is not None:
         incoming["twilio"] = payload.twilio
     if payload.webhook is not None:
+        # Same guard as the integration webhooks: alerts.manage is not
+        # "may aim the server at cloud metadata or past the allowlist".
+        raw_url = payload.webhook.get("url")
+        if isinstance(raw_url, str) and raw_url.strip():
+            from services.integration_service import _webhook_target_refusal
+
+            refusal = _webhook_target_refusal(raw_url.strip())
+            if refusal is not None:
+                raise HTTPException(status_code=422, detail=refusal)
         incoming["webhook"] = payload.webhook
     merged = save_action_config(db, incoming)
     logger.info("alarm actions config updated by %s", current_user.username)

@@ -406,6 +406,32 @@ def test_actions_config_masks_the_secret_and_keeps_it_on_blank(client):
                   json={"min_severity": "fatal"}).status_code == 422
 
 
+def test_actions_webhook_url_is_held_to_the_webhook_target_guard(
+        client, monkeypatch):
+    """alerts.manage is not "may aim the server at cloud metadata or past
+    webhook_allowed_hosts": the save answers 422 and stores nothing."""
+    from core.config import settings
+
+    tc, _, _ = client
+    monkeypatch.setattr(settings, "webhook_allowed_hosts", "", raising=False)
+    hook = {"enabled": True, "method": "GET",
+            "url": " http://169.254.169.254/latest/meta-data/ "}
+    assert tc.put("/alerts-inbox/actions",
+                  json={"webhook": hook}).status_code == 422
+    assert tc.get("/alerts-inbox/actions").json()["actions"]["webhook"][
+        "url"] == ""
+
+    monkeypatch.setattr(settings, "webhook_allowed_hosts", "hooks.slack.com",
+                        raising=False)
+    hook["url"] = "https://untrusted.example/hook"
+    assert tc.put("/alerts-inbox/actions",
+                  json={"webhook": hook}).status_code == 422
+    hook["url"] = "https://hooks.slack.com/services/T/B/x"
+    out = tc.put("/alerts-inbox/actions", json={"webhook": hook})
+    assert out.status_code == 200
+    assert out.json()["actions"]["webhook"]["url"] == hook["url"]
+
+
 def test_stored_alert_dispatches_actions_only_at_or_above_min_severity(
         client, monkeypatch):
     """The severity gate is the difference between 'the guard's phone

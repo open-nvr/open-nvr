@@ -306,6 +306,13 @@ def _dispatch_webhook(wh: dict, alert: dict) -> dict:
     url = wh["url"]
     if not url:
         return {"action": "webhook", "ok": False, "detail": "no URL configured"}
+    # Checked at send time too, not only on save: a URL stored before the
+    # guard existed, or before the allowlist was tightened, must not fire.
+    from services.integration_service import _webhook_target_refusal
+
+    refusal = _webhook_target_refusal(url)
+    if refusal is not None:
+        return {"action": "webhook", "ok": False, "detail": refusal}
     try:
         if wh["method"] == "GET":
             resp = httpx.get(url, timeout=_WEBHOOK_TIMEOUT_S)
