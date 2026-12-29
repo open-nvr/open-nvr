@@ -423,6 +423,8 @@ Frigate is the right call for many homelabs, and [we say so](docs/COMPARISONS.md
 - 🧭 **Design questions:** [Discussions](https://github.com/open-nvr/open-nvr/discussions).
 - 🔐 **Security reports:** a [private advisory](https://github.com/open-nvr/open-nvr/security/advisories/new).
 - 🌱 **A first contribution:** issues labelled [good first issue](https://github.com/open-nvr/open-nvr/labels/good%20first%20issue) are finishable in an evening.
+- 🎓 **Google Summer of Code 2027:** the projects we would mentor are in the [2027 ideas list](docs/GSOC_2027_IDEAS.md).
+- 🤖 **Using AI tools to contribute:** read the [AI tool usage policy](AI_POLICY.md) first.
 
 The most valuable help, in order: build an app or adapter and tell us · follow the [open-nvr organisation](https://github.com/open-nvr) · star the repository.
 
