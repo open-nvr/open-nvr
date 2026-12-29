@@ -1,0 +1,106 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "organisation",
+    "role": "owner",
+    "name": "OpenNVR (CryptoVoIP Technologies Pvt Ltd)",
+    "email": "contact@opennvr.org",
+    "description": "OpenNVR is maintained by Varun Pratap Singh and Suraj Raj Bhandari, who created the project and are its two main developers. Both are based in India and work through CryptoVoIP Technologies Pvt Ltd, the Indian company behind the project. The project is funded by the maintainers' time and by paid services around the software: deployment help, supported installations and custom detector work. The public code is AGPL-3.0-or-later and the SDKs are Apache-2.0; a commercial licence is offered in addition, under a contributor licence agreement. Work paid for by grants is published under the free licences.",
+    "webpageUrl": {
+      "url": "https://www.opennvr.org",
+      "wellKnown": "https://www.opennvr.org/.well-known/funding-manifest-urls"
+    }
+  },
+  "projects": [
+    {
+      "guid": "open-nvr",
+      "name": "OpenNVR",
+      "description": "OpenNVR is a free, self-hosted network video recorder built in India. It records and streams ONVIF and RTSP cameras from any maker, and runs object detection, licence plate reading and search on the operator's own machine, with no cloud account and no outbound connections by default. It exists because most recorders sold today send footage and accounts to the vendor, and many have a record of security failures. In OpenNVR cameras sit on an isolated network behind a gateway. Every detector declares what it needs and is approved by the operator before it runs, and every inference is written to an audit trail. Detectors and applications are written against open interfaces with published SDKs. The project went public in March 2026, has 23 contributors, and ships a release every two to four weeks.",
+      "webpageUrl": {
+        "url": "https://www.opennvr.org",
+        "wellKnown": "https://www.opennvr.org/.well-known/funding-manifest-urls"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/open-nvr/open-nvr"
+      },
+      "licenses": ["spdx:AGPL-3.0-or-later", "spdx:Apache-2.0"],
+      "tags": ["security", "privacy", "server", "internet-of-things", "machine-learning", "storage", "networking"]
+    },
+    {
+      "guid": "ai-adapter",
+      "name": "OpenNVR AI Adapter",
+      "description": "The detector side of OpenNVR. It defines the open adapter contract, a small HTTP and WebSocket interface that lets any detection model run as a governed detector, and ships the adapter SDK, a conformance kit and the reference adapters. An adapter must declare the GPU, file paths and network access it needs before it can run, and an operator's policy can refuse it at registration.",
+      "webpageUrl": {
+        "url": "https://www.opennvr.org/ai-adapters",
+        "wellKnown": "https://www.opennvr.org/.well-known/funding-manifest-urls"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/open-nvr/ai-adapter"
+      },
+      "licenses": ["spdx:AGPL-3.0-or-later"],
+      "tags": ["security", "machine-learning", "artificial-intelligence", "api", "developer-tools"]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank",
+        "type": "bank",
+        "description": "Bank transfer to the project's account in India. Details are shared with funders on request at contact@opennvr.org."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "recordings-reliability",
+        "status": "active",
+        "name": "Milestone 1: recordings you can rely on",
+        "description": "Two maintainers, part-time, months 1 to 2. Footage keeps its camera identity on disk, so a lost database no longer maps old recordings to the wrong camera, with a quarantine and recovery flow (#237). A camera that is connected but sends no video is reconnected (#1279). Deleting a camera stops its stream and recording (#926). The storage location can be changed from Settings (#983) and the installer warns about storage (#771). Shipped in a tagged release with tests and upgrade notes.",
+        "amount": 200000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": ["bank"]
+      },
+      {
+        "guid": "access-control",
+        "status": "active",
+        "name": "Milestone 2: access control that holds",
+        "description": "Two maintainers, part-time, months 3 to 4. View permissions for live video and recordings are enforced on the stream and playback routes (#1155). An administrator can allow or deny any permission for one user (#1154) and see from a camera's page who can access it (#208). Shipped in a tagged release with tests and upgrade notes.",
+        "amount": 200000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": ["bank"]
+      },
+      {
+        "guid": "live-view-everywhere",
+        "status": "active",
+        "name": "Milestone 3: live view that works everywhere",
+        "description": "Two maintainers, part-time, months 5 to 6. Host ports are configurable on Windows, macOS and Linux (#368, #298). Live video survives a change of the server's LAN address (#784), reaches a browser through the HTTPS port, and falls back to low-latency HLS when WebRTC cannot connect (#925). Shipped in a tagged release with tests and upgrade notes.",
+        "amount": 200000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": ["bank"]
+      },
+      {
+        "guid": "test-cameras-and-ci",
+        "status": "active",
+        "name": "Test cameras and CI",
+        "description": "Cameras from makers common in India for the project's test bench, and CI runner time for the end-to-end suite that runs on every change.",
+        "amount": 100000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": ["bank"]
+      },
+      {
+        "guid": "maintenance",
+        "status": "active",
+        "name": "Maintenance and security response",
+        "description": "A year of maintainer time for releases, security fixes, dependency updates and support for new contributors.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": ["bank"]
+      }
+    ]
+  }
+}
