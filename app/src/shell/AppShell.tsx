@@ -132,6 +132,11 @@ const NAV_LABEL_KEYS: Record<string, string> = {
   'Customer Keys (BYOK)': 'nav.customerKeys', Administration: 'nav.administration', Configuration: 'nav.configuration',
   'Media Server Config': 'nav.mediaServerConfig', Integrations: 'nav.integrations', Sites: 'nav.sites', Cloud: 'nav.cloud', Firmware: 'nav.firmware',
   Support: 'nav.support', Applications: 'nav.applications', 'App Catalog': 'nav.appCatalog',
+  // App pages (lib/appVerticals): the link reads the same as the page title.
+  'Vehicles (ANPR)': 'vehicles.title', Occupancy: 'occupancy.title', Tripwires: 'tripwires.title',
+  Loitering: 'loitering.title', Perimeter: 'perimeter.title', 'Left Items': 'leftItems.title',
+  Deliveries: 'deliveries.title', Gates: 'gates.title', Notifications: 'notifications.title',
+  'Smart Doorbell': 'people.title', Missions: 'missions.title',
 }
 
 // Accordion: at most one group is open at a time; its key is persisted.
