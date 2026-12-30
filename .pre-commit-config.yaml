@@ -1,0 +1,30 @@
+# Pre-commit hooks for OpenNVR.
+#
+# Ruff is the single formatting and linting tool for the Python
+# backend in `server/`:
+#   - `ruff format` is Black-compatible.
+#   - `ruff check` lints and also sorts imports.
+# Separate Black and isort hooks are therefore not needed.
+#
+# The line length is 88. The config is discovered from
+# `server/ruff.toml` for files under `server/` (Ruff's hierarchical
+# config discovery), so no explicit config argument is passed and
+# relative paths in that config (per-file-ignores, exclude) match
+# as intended.
+# Hooks are limited to `server/` so other Python areas keep
+# their own configuration and are not reformatted by this file.
+#
+# The Ruff revision is pinned to v0.15.2 to align with the
+# `ruff>=0.15.2` requirement in `server/pyproject.toml`.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # Ruff version.
+    rev: v0.15.2
+    hooks:
+      # Lint and apply safe fixes, including import sorting.
+      - id: ruff-check
+        args: [--fix]
+        files: ^server/.*\.py$
+      # Format code.
+      - id: ruff-format
+        files: ^server/.*\.py$
