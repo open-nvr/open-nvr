@@ -415,6 +415,7 @@ export function AppShell() {
             >
               <option value="en">EN — {t('language.english')}</option>
               <option value="fr">FR — {t('language.french')}</option>
+              <option value="de">DE — {t('language.german')}</option>
             </select>
           </label>
 
