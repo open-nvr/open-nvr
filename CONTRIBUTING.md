@@ -120,7 +120,7 @@ on every commit; CI runs them again on every PR.
 ### Python (server, kai-c, examples, ai-adapter)
 
 - **Python 3.11+.** Type hints required on function signatures.
-- **Black + isort + ruff.** Line length 100, isort uses the `black` profile.
+- **Ruff formats and lints.** `ruff format` (Black-compatible) plus `ruff check`, which also sorts imports. Line length 88, configured in `server/ruff.toml`; `.pre-commit-config.yaml` runs both on commit.
 - **mypy** is informational, not blocking — fix what you can.
 - **Docstrings** on every public function. Google style. If a comment
   explains *why* (not *what*) it gets in; if it parrots the code it doesn't.
