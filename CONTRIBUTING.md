@@ -120,7 +120,7 @@ on every commit; CI runs them again on every PR.
 ### Python (server, kai-c, examples, ai-adapter)
 
 - **Python 3.11+.** Type hints required on function signatures.
-- **Black + isort + ruff.** Line length 100, isort uses the `black` profile.
+- **Ruff formats and lints `server/`.** `ruff format` (Black-compatible) plus `ruff check`, which also sorts imports. Line length 88, configured in `server/ruff.toml`; `.pre-commit-config.yaml` runs both locally on commit for `server/` Python files. CI does not run Ruff yet, and the other Python areas above are not covered by these hooks yet.
 - **mypy** is informational, not blocking — fix what you can.
 - **Docstrings** on every public function. Google style. If a comment
   explains *why* (not *what*) it gets in; if it parrots the code it doesn't.
@@ -338,6 +338,14 @@ opening the PR saves a review cycle.
 | `security` | Security-relevant; coordinate via [SECURITY.md](SECURITY.md) |
 | `ai-adapter` | Adapter authoring / SDK changes |
 | `performance` | Latency / throughput / memory regressions |
+
+## Using AI tools
+
+You may use AI tools to help you contribute. You answer for what you submit, you must be able to explain it, and a substantial generated part is disclosed in the PR description. The rules, including those for issues, reviews and security reports, are in [AI_POLICY.md](AI_POLICY.md).
+
+## Mentoring programmes
+
+Applicants to Google Summer of Code will find the projects we would mentor, and how to prepare a proposal, in the [2027 ideas list](docs/GSOC_2027_IDEAS.md).
 
 ## Code of conduct
 

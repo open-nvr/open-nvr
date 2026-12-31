@@ -3,6 +3,7 @@ export const translations: TranslationCatalog = {
   'language.label': 'Language',
   'language.english': 'English',
   'language.french': 'Français',
+  'language.german': 'Deutsch',
   'nav.dashboard': 'Dashboard',
   'nav.liveView': 'Live View',
   'nav.recordings': 'Recordings',

@@ -50,6 +50,7 @@ Every page starts with `PageHeader`. It renders the page's only `<h1>`, and keep
   - Start the confirm label with the verb (Delete, Remove, Block, Revoke, Forget). Tests click it by that name.
   - `useConfirm` is async, so everything that should happen only on "yes" goes after the `await`.
 - **Every string goes through `t()`**, with an entry in both `locales/en.ts` and `locales/fr.ts`.
+  - `locales/de.ts` is community-maintained: a PR need not add German, and a missing German key falls back to English. German may not define a key English lacks, and must keep the same `{{placeholders}}`.
 - **Keep test hooks stable.** Existing `title`, `placeholder`, `aria-label`, button text and `data-testid` values are what `tests/e2e/harness/selectors.py` finds. If one must change, update the selector in the same commit.
 - **Popups:** Escape closes the topmost one, focus stays inside, and focus returns to the opener. `Modal` does all three; hand-built overlays don't.
   - Pass `closeOnBackdrop={false}` for a form, so a stray click beside it doesn't lose what was typed.

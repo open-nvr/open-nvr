@@ -62,6 +62,15 @@ def flow(*actions: str, state: str = "on") -> str:
             "if:\n  - camera: [yard]\nthen:\n" + body)
 
 
+@pytest.fixture(autouse=True)
+def _no_dns(monkeypatch):
+    """Sending to a webhook or Home Assistant asks DNS what the host
+    resolves to; the suite must not (a ``.local`` name costs seconds)."""
+    from services import integration_service as isvc
+
+    monkeypatch.setattr(isvc, "_resolved_addresses", lambda host: [])
+
+
 @pytest.fixture()
 def env(monkeypatch):
     sql = create_engine("sqlite://", connect_args={"check_same_thread": False},

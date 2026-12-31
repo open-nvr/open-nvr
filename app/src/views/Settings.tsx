@@ -120,6 +120,7 @@ const SETTINGS_REDIRECTS: Record<string, string> = {
 
 const SETTINGS_LABEL_KEYS: Record<string, string> = {
   'Camera-Config': 'settings.cameraConfig', 'Device Settings': 'settings.deviceSettings', 'Streaming & Recording': 'settings.streamingRecording', Zones: 'settings.zones',
+  Masks: 'settings.masks', Detection: 'settings.detection',
   Recording: 'settings.recording', 'Deleted Cameras': 'settings.deletedCameras', 'Media-Source': 'settings.mediaSource',
   Settings: 'settings.settings', 'Media Server Manager': 'settings.mediaServerManager', Firewall: 'settings.firewall', 'API Tokens': 'settings.apiTokens', 'My account': 'settings.myAccount', 'Two-factor sign-in': 'settings.twoFactor', 'OpenNVR Updates': 'settings.updates', Plugins: 'settings.plugins',
   'More Settings': 'settings.moreSettings', WebRTC: 'settings.webrtc', 'Window Settings': 'settings.windowSettings', 'Camera Tours': 'settings.cameraTours',

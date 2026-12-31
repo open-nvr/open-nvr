@@ -174,7 +174,20 @@ def masked_action_config(cfg: dict) -> dict:
     out = json.loads(json.dumps(cfg))
     tw = out.get("twilio", {})
     tw["auth_token_set"] = bool(tw.pop("auth_token_enc", ""))
+    # Why the stored relay URL will not be sent to, or None. A relay that
+    # worked before webhook_allowed_hosts covered it would otherwise just
+    # stop sounding, with a log line as the only trace.
+    wh = out.get("webhook", {})
+    wh["refused"] = _stored_webhook_refusal(wh.get("url") or "")
     return out
+
+
+def _stored_webhook_refusal(url: str) -> str | None:
+    if not url:
+        return None
+    from services.integration_service import _webhook_target_refusal
+
+    return _webhook_target_refusal(url)
 
 
 # ── dispatch ───────────────────────────────────────────────────────
@@ -306,6 +319,14 @@ def _dispatch_webhook(wh: dict, alert: dict) -> dict:
     url = wh["url"]
     if not url:
         return {"action": "webhook", "ok": False, "detail": "no URL configured"}
+    # Checked at send time too, not only on save: a URL stored before the
+    # guard existed, or before the allowlist was tightened, must not fire.
+    # Runs on a worker thread, so the DNS half of the check is fine here.
+    from services.integration_service import webhook_send_refusal
+
+    refusal = webhook_send_refusal(url)
+    if refusal is not None:
+        return {"action": "webhook", "ok": False, "detail": refusal}
     try:
         if wh["method"] == "GET":
             resp = httpx.get(url, timeout=_WEBHOOK_TIMEOUT_S)

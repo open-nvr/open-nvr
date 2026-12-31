@@ -445,7 +445,8 @@ async def put_alarm_actions(
     db: Session = Depends(get_db),
 ):
     from services.alarm_actions import (
-        _SEVERITY_RANK, masked_action_config, save_action_config,
+        _SEVERITY_RANK, load_action_config, masked_action_config,
+        save_action_config,
     )
 
     if payload.min_severity is not None \
@@ -458,6 +459,22 @@ async def put_alarm_actions(
     if payload.twilio is not None:
         incoming["twilio"] = payload.twilio
     if payload.webhook is not None:
+        # Same guard as the integration webhooks: alerts.manage is not
+        # "may aim the server at cloud metadata or past the allowlist".
+        # Only a URL that CHANGES is checked: the page sends the whole
+        # webhook object with every save, and a stored URL the allowlist
+        # now refuses must not block saving a phone number. That URL is
+        # refused when the action fires, and shown as refused on the page.
+        raw_url = payload.webhook.get("url")
+        url = raw_url.strip() if isinstance(raw_url, str) else ""
+        if url and url != load_action_config(db)["webhook"]["url"]:
+            import asyncio as _asyncio
+
+            from services.integration_service import webhook_send_refusal
+
+            refusal = await _asyncio.to_thread(webhook_send_refusal, url)
+            if refusal is not None:
+                raise HTTPException(status_code=422, detail=refusal)
         incoming["webhook"] = payload.webhook
     merged = save_action_config(db, incoming)
     logger.info("alarm actions config updated by %s", current_user.username)
