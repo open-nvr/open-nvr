@@ -44,7 +44,11 @@ _CALL = re.compile(r"""\bt\(\s*['"]([A-Za-z0-9_.\-]+)['"]""")
 
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
-_LANGUAGES = ("en", "fr")
+#: English and French are kept complete by every PR. German is
+#: community-maintained: a key it has not caught up on yet falls back to
+#: English, which is the lookup's own behaviour and preferable to German
+#: nobody on the team can check. Every other check applies to all three.
+_LANGUAGES = ("en", "fr", "de")
 
 
 def _keys(language: str) -> list[str]:
@@ -104,6 +108,14 @@ def test_the_catalogues_define_the_same_keys():
     assert sorted(fr - en) == [], "defined in French, missing in English"
 
 
+def test_german_defines_nothing_english_lacks():
+    """German may lag behind English — a missing key falls back — but a
+    key only German defines is never asked for by anything: a typo, or
+    an English key that was renamed or deleted and left behind here."""
+    en, de = set(_keys("en")), set(_keys("de"))
+    assert sorted(de - en) == [], "defined in German, missing in English"
+
+
 @pytest.mark.parametrize("language", _LANGUAGES)
 def test_no_key_is_defined_twice(language):
     """These files hold many entries per line. A duplicate key is
@@ -113,18 +125,19 @@ def test_no_key_is_defined_twice(language):
     assert dupes == [], f"{language}.ts defines these twice: {dupes}"
 
 
-def test_a_translation_never_drops_an_interpolation():
+@pytest.mark.parametrize("language", ("fr", "de"))
+def test_a_translation_never_drops_an_interpolation(language):
     """``'set by {{by}} at {{at}}'`` translated without ``{{at}}`` loses
     the timestamp with no error anywhere — the sentence just quietly says
     less than the English one."""
-    en, fr = _entries("en"), _entries("fr")
+    en, other = _entries("en"), _entries(language)
     mismatched = {
         key: (sorted(_PLACEHOLDER.findall(value)),
-              sorted(_PLACEHOLDER.findall(fr[key])))
+              sorted(_PLACEHOLDER.findall(other[key])))
         for key, value in en.items()
-        if key in fr
+        if key in other
         and sorted(_PLACEHOLDER.findall(value))
-        != sorted(_PLACEHOLDER.findall(fr[key]))
+        != sorted(_PLACEHOLDER.findall(other[key]))
     }
     assert mismatched == {}, (
-        f"French drops or invents placeholders for: {mismatched}")
+        f"{language}.ts drops or invents placeholders for: {mismatched}")

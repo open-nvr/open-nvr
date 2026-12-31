@@ -1,3 +1,3 @@
-export type Language = 'en' | 'fr'
+export type Language = 'en' | 'fr' | 'de'
 
 export type TranslationCatalog = Record<string, string>

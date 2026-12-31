@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { translations as englishTranslations } from './locales/en'
 import { translations as frenchTranslations } from './locales/fr'
+import { translations as germanTranslations } from './locales/de'
 import type { Language, TranslationCatalog } from './locales/types'
 
 export type { Language, TranslationCatalog } from './locales/types'
@@ -10,17 +11,21 @@ const STORAGE_KEY = 'opennvr.language'
 const translations: Record<Language, TranslationCatalog> = {
   en: englishTranslations,
   fr: frenchTranslations,
+  de: germanTranslations,
 }
 
 function getInitialLanguage(): Language {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored === 'en' || stored === 'fr') return stored
+    if (stored === 'en' || stored === 'fr' || stored === 'de') return stored
   } catch {
     // Storage may be unavailable in private browsing.
   }
 
-  return navigator.language.toLowerCase().startsWith('fr') ? 'fr' : 'en'
+  const browser = navigator.language.toLowerCase()
+  if (browser.startsWith('fr')) return 'fr'
+  if (browser.startsWith('de')) return 'de'
+  return 'en'
 }
 
 type I18nContextValue = {
@@ -63,7 +68,9 @@ export function useTranslation() {
 }
 
 export function getDateLocale(language: Language) {
-  return language === 'fr' ? 'fr-FR' : 'en-US'
+  if (language === 'fr') return 'fr-FR'
+  if (language === 'de') return 'de-DE'
+  return 'en-US'
 }
 
 /**

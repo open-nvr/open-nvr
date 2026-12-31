@@ -8,6 +8,10 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The web app in German.** Pick DE in the language switcher, or let a
+  German browser choose it. Dates and numbers follow `de-DE`. German is
+  maintained by the community: a string that has no German yet shows in
+  English, and a PR does not have to add German.
 - **Storewise in the App Catalog.** A paid app for shops and showrooms:
   people in and out at the entrance, visits and stay per zone, and sales
   conversion, hour by hour, on its own page (port 9340). A 14-day trial
