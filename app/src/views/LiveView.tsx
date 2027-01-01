@@ -575,7 +575,7 @@ export function LiveView() {
                   {/* Camera name header */}
                   <div className="bg-black/80 px-2 py-1 flex items-center justify-between">
                     <span className="text-[10px] font-medium text-white truncate">
-                      {camera?.name || `Camera ${cameraId}`}
+                      {camera?.name || t('common.cameraN', { id: cameraId })}
                     </span>
                     <span className="text-[8px] bg-[var(--critical)] px-1 text-white">{t('live.live')}</span>
                   </div>
@@ -857,7 +857,7 @@ function Tile({
             onError={onStreamError}
             onAttention={setAttention}
             displayAspectOverride={assignedCamera?.display_aspect_ratio}
-            offlineLabel={webcamOfflineLabel(assignedCamera as any)}
+            offlineLabel={webcamOfflineLabel(assignedCamera as any, t)}
             cameraId={cameraId}
             showDetections={showDetections}
             overlayScope="live"
@@ -957,7 +957,7 @@ function Tile({
               {!hasLink && <span className="text-[var(--on-video-warn)]">{t('live.noLink')}</span>}
               {rec === 'recording' ? (
                 <span className="flex items-center gap-1 text-[var(--on-video-danger)]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--on-video-danger)] animate-pulse" aria-hidden="true" />REC
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--on-video-danger)] animate-pulse" aria-hidden="true" />{t('liveView.rec')}
                 </span>
               ) : rec === 'stalled' ? (
                 <span className="text-[var(--on-video-warn)]">{t('dashboard.stalled').toUpperCase()}</span>
@@ -1137,8 +1137,8 @@ function ToolbarContents({
           aria-pressed={showDetections}
           aria-label={t('live.boxes')}
           title={showDetections
-            ? `${t('live.boxes')}: on — tracked objects are outlined with label and confidence`
-            : `${t('live.boxes')}: off — outline tracked objects with label and confidence`}
+            ? t('liveView.boxesOn')
+            : t('liveView.boxesOff')}
         >
           <ScanEye size={12} />
         </HeadButton>
@@ -1152,6 +1152,7 @@ function ToolbarContents({
           aria-label={t('live.fullQuality')}
           title={fullQuality ? t('live.fullQualityOn') : t('live.fullQualityOff')}
         >
+          {/* i18n-ignore */}
           HD
         </HeadButton>
       )}
@@ -1278,18 +1279,19 @@ function CameraPicker({
 }
 
 function MenuOverlay({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation()
   const items = [
-    { icon: <Play />, label: 'Live View', action: 'live' },
-    { icon: <Save />, label: 'Export', action: 'export' },
-    { icon: <ImageIcon />, label: 'Image Search', action: 'image' },
-    { icon: <Book />, label: 'Manual', action: 'manual' },
-    { icon: <HardDrive />, label: 'HDD', action: 'hdd' },
-    { icon: <Camera />, label: 'Camera', action: 'camera' },
-    { icon: <Settings />, label: 'Configuration', action: 'settings', highlight: true },
-    { icon: <Power />, label: 'Shutdown', action: 'shutdown' },
+    { icon: <Play />, label: t('live.title'), action: 'live' },
+    { icon: <Save />, label: t('liveView.menuExport'), action: 'export' },
+    { icon: <ImageIcon />, label: t('liveView.menuImageSearch'), action: 'image' },
+    { icon: <Book />, label: t('liveView.menuManual'), action: 'manual' },
+    { icon: <HardDrive />, label: t('liveView.menuHdd'), action: 'hdd' },
+    { icon: <Camera />, label: t('common.camera'), action: 'camera' },
+    { icon: <Settings />, label: t('liveView.menuConfiguration'), action: 'settings', highlight: true },
+    { icon: <Power />, label: t('liveView.menuShutdown'), action: 'shutdown' },
   ]
   return (
-    <Modal open title="Menu" onClose={onClose} widthClassName="w-[520px] max-w-[92vw]">
+    <Modal open title={t('live.menu')} onClose={onClose} widthClassName="w-[520px] max-w-[92vw]">
       <div className="grid grid-cols-3 gap-3">
         {items.map((it) => (
           <MenuItem key={it.label} item={it as any} onClose={onClose} />
@@ -1303,6 +1305,7 @@ function MenuItem({ item, onClose }: { item: { icon: React.ReactNode; label: str
   const navigate = useNavigate()
   const { showSuccess, showError } = useSnackbar()
   const confirm = useConfirm()
+  const { t } = useTranslation()
   async function handleClick() {
     switch (item.action) {
       case 'live':
@@ -1331,16 +1334,16 @@ function MenuItem({ item, onClose }: { item: { icon: React.ReactNode; label: str
       case 'shutdown':
         try {
           const ok = await confirm({
-            title: 'Shut down the system?',
-            message: 'Live view, recording and every app stop until the machine is powered on again.',
-            confirmLabel: 'Shut down',
+            title: t('liveView.shutdownTitle'),
+            message: t('liveView.shutdownMessage'),
+            confirmLabel: t('liveView.shutdownConfirm'),
             danger: true,
           })
           if (!ok) break
           await apiService.systemShutdown()
-          showSuccess('Shutdown requested. The system may go offline shortly.')
+          showSuccess(t('liveView.shutdownRequested'))
         } catch (e: any) {
-          showError(e?.message || 'Failed to request shutdown')
+          showError(e?.message || t('liveView.shutdownFailed'))
         }
         break
       default:

@@ -7,6 +7,7 @@
  */
 
 import { api } from '../lib/api'
+import type { Translate } from '../locales/types'
 
 export type SitePublisher = {
   camera_id: number
@@ -179,12 +180,12 @@ export type EnrolCode = {
 
 /** Builds of the agent this server serves at /api/v1/site-agent/download/<platform>. */
 export const AGENT_DOWNLOADS: { platform: string; label: string }[] = [
-  { platform: 'windows-amd64', label: 'Windows (x64)' },
-  { platform: 'linux-amd64', label: 'Linux (x64)' },
-  { platform: 'linux-arm64', label: 'Linux (ARM64, Raspberry Pi 4/5)' },
-  { platform: 'linux-arm', label: 'Linux (32-bit ARM, Raspberry Pi OS 32-bit)' },
-  { platform: 'darwin-arm64', label: 'macOS (Apple silicon)' },
-  { platform: 'darwin-amd64', label: 'macOS (Intel)' },
+  { platform: 'windows-amd64', label: 'Windows (x64)' }, // i18n-ignore (platform names)
+  { platform: 'linux-amd64', label: 'Linux (x64)' }, // i18n-ignore
+  { platform: 'linux-arm64', label: 'Linux (ARM64, Raspberry Pi 4/5)' }, // i18n-ignore
+  { platform: 'linux-arm', label: 'Linux (32-bit ARM, Raspberry Pi OS 32-bit)' }, // i18n-ignore
+  { platform: 'darwin-arm64', label: 'macOS (Apple silicon)' }, // i18n-ignore
+  { platform: 'darwin-amd64', label: 'macOS (Intel)' }, // i18n-ignore
 ]
 
 export type CameraLink = {
@@ -249,18 +250,18 @@ export const siteService = {
 }
 
 /** The state shown for a site: what an operator needs to act on first. */
-export function siteStatus(s: Site): { label: string; variant: 'success' | 'warning' | 'neutral' | 'destructive'; hint: string } {
+export function siteStatus(s: Site, t: Translate): { label: string; variant: 'success' | 'warning' | 'neutral' | 'destructive'; hint: string } {
   if (s.revoked_at && !s.enrolled) {
-    return { label: 'Revoked', variant: 'destructive', hint: 'Its agent is cut off. "Set up agent" lets an agent back.' }
+    return { label: t('siteService.revoked'), variant: 'destructive', hint: t('siteService.revokedHint') }
   }
   if (!s.enrolled) {
     return s.code_pending
-      ? { label: 'Waiting for agent', variant: 'warning', hint: 'Waiting for the setup link (or code) to be used on a computer at the site.' }
-      : { label: 'Not set up', variant: 'neutral', hint: '"Set up agent" makes a link to send to the site.' }
+      ? { label: t('siteService.waiting'), variant: 'warning', hint: t('siteService.waitingHint') }
+      : { label: t('siteService.notSetUp'), variant: 'neutral', hint: t('siteService.notSetUpHint') }
   }
   return s.online
-    ? { label: 'Online', variant: 'success', hint: `Agent ${s.agent_version || ''} on ${s.hostname || 'the site'}` }
-    : { label: 'Offline', variant: 'warning', hint: 'The agent has not checked in for a minute: the site\'s power, its internet, or the computer the agent runs on is down.' }
+    ? { label: t('common.online'), variant: 'success', hint: s.hostname ? t('siteService.onlineHint', { version: s.agent_version || '', host: s.hostname }) : t('siteService.onlineHintSite', { version: s.agent_version || '' }) }
+    : { label: t('common.offline'), variant: 'warning', hint: t('siteService.offlineHint') }
 }
 
 /** A camera's relay state at the site (its main stream). */

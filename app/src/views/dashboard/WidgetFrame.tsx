@@ -134,7 +134,7 @@ export const STATE_INK: Record<CamState, string> = {
   online: 'var(--ok)',
   degraded: 'var(--warn)',
   offline: 'var(--text-dim)',
-  error: 'var(--danger)',
+  error: 'var(--danger)', // i18n-ignore
 }
 
 export function formatBytes(v: number | null | undefined): string {
@@ -166,7 +166,7 @@ export const CHART_TOOLTIP_STYLE = {
     borderRadius: 0,
     color: 'var(--text)',
     fontSize: 11,
-    padding: '6px 8px',
+    padding: '6px 8px', // i18n-ignore
   },
   labelStyle: { color: 'var(--text-dim)', marginBottom: 2 },
   itemStyle: { color: 'var(--text)', padding: 0 },

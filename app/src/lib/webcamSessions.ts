@@ -16,6 +16,7 @@
 import { useSyncExternalStore } from 'react'
 import { apiService } from './apiService'
 import { extractApiError } from './apiError'
+import type { Translate } from '../locales/types'
 import { CameraGoneError, SessionExpiredError, WhipPublisher, type PublisherState, type WhipSession } from './whipPublisher'
 import {
   DEFAULT_EXTRAS,
@@ -128,7 +129,7 @@ function wireOnce() {
 
 /** Start (or restart, with a new stream or settings) publishing a camera.
  *  The session takes ownership of the stream. */
-export function startSession(cameraId: number, cameraName: string, stream: MediaStream, settings: WebcamSettings) {
+export function startSession(cameraId: number, cameraName: string, stream: MediaStream, settings: WebcamSettings, t: Translate) {
   wireOnce()
   const old = sessions.get(cameraId)
   if (old) {
@@ -147,7 +148,7 @@ export function startSession(cameraId: number, cameraName: string, stream: Media
         window.setTimeout(() => stopSession(cameraId), 0)
         throw new CameraGoneError()
       }
-      throw new Error(extractApiError(e, 'Could not reach OpenNVR'))
+      throw new Error(extractApiError(e, t('webcamSessions.couldNotReach')))
     }
   }
   const s: Internal = {
@@ -160,7 +161,7 @@ export function startSession(cameraId: number, cameraName: string, stream: Media
     if (sessions.get(cameraId) !== s) return
     s.state = state
     emit()
-  }, publisherExtras)
+  }, t, publisherExtras)
   sessions.set(cameraId, s)
   s.publisher.start(stream)
   emit()

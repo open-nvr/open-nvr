@@ -92,6 +92,7 @@ export function RecordingPauseSetting() {
   const resume = async (cameraId: string) => {
     setBusy(cameraId)
     try {
+      // i18n-ignore (audit reason sent to the server)
       await apiService.setCameraRecording(Number(cameraId), { enabled: true, reason: 'resumed from Settings' })
       queryClient.invalidateQueries({ queryKey: ['cameras'] })
       await load()

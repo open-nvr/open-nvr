@@ -21,6 +21,7 @@ import { api, setAuthToken as apiSetToken, setDeviceToken } from '../lib/api'
 import { apiService } from '../lib/apiService'
 import { stopAllSessions } from '../lib/webcamSessions'
 import { clearFrames } from '../lib/lastFrame'
+import { useTranslation, type Translate } from '../i18n'
 
 type User = {
   id: number
@@ -77,16 +78,16 @@ function getErrorPayload(err: any): any {
   return null
 }
 
-function buildErrorMessage(payload: any, fallback: string): string {
+function buildErrorMessage(payload: any, fallback: string, t: Translate): string {
   if (payload?.error === 'invalid_credentials' && Number.isInteger(payload?.remaining_attempts)) {
     const remaining = Number(payload.remaining_attempts)
-    const noun = remaining === 1 ? 'attempt' : 'attempts'
-    return `${payload.message || fallback}. ${remaining} ${noun} remaining.`
+    return t(remaining === 1 ? 'authContext.attemptsRemaining.one' : 'authContext.attemptsRemaining.other', { message: payload.message || fallback, count: remaining })
   }
   return payload?.message || fallback
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation()
   // Read the saved token synchronously so the very first render already has
   // it and the /me request can start immediately.
   const [state, setState] = useState<AuthState>(() => {
@@ -139,10 +140,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setState({ user: me.data, token: data.access_token, loading: false, checking: false, error: null, setupRequired: false, setupUsername: null })
     } catch (e: any) {
       setToken(null, null)
-      setState((s) => ({ ...s, loading: false, error: e?.data?.detail || e?.message || 'Sign-in failed' }))
+      setState((s) => ({ ...s, loading: false, error: e?.data?.detail || e?.message || t('authContext.signInFailed') }))
       throw e
     }
-  }, [setToken])
+  }, [setToken, t])
 
   const login = useCallback(async (username: string, password: string, code?: string) => {
     setState((s) => ({ ...s, loading: true, error: null }))
@@ -164,14 +165,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Check if first-time setup is required
       if (e?.status === 403 && e?.headers?.['x-setup-required'] === 'true') {
         setState((s) => ({ ...s, loading: false, error: null, setupRequired: true }))
-        const setupErr: any = new Error('First-time setup required')
+        const setupErr: any = new Error(t('authContext.setupRequired'))
         setupErr.setupRequired = true
         throw setupErr
       }
 
       if (e?.status === 423 && payload?.error === 'account_locked') {
         const retryAfterSeconds = Math.max(0, Number(payload.retry_after_seconds || 0))
-        const lockMessage = payload?.message || 'Too many failed login attempts. Please try again later.'
+        const lockMessage = payload?.message || t('authContext.accountLocked')
         setState((s) => ({ ...s, loading: false, error: lockMessage }))
 
         const lockErr: any = new Error(lockMessage)
@@ -183,7 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // If the backend indicates MFA is required/missing, surface a structured error
       if (e?.status === 401 && (String(detail).toLowerCase().includes('mfa') || String(detail).toLowerCase().includes('two'))) {
         setState((s) => ({ ...s, loading: false, error: null }))
-        const mfaErr: any = new Error('MFA required')
+        const mfaErr: any = new Error(t('authContext.mfaRequired'))
         mfaErr.mfaRequired = true
         throw mfaErr
       }
@@ -193,7 +194,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // page can send the person to choose a new one.
       if (e?.status === 403 && payload?.error === 'password_expired' && payload?.reset_token) {
         setState((s) => ({ ...s, loading: false, error: null }))
-        const expiredErr: any = new Error(payload?.message || 'Password expired')
+        const expiredErr: any = new Error(payload?.message || t('authContext.passwordExpired'))
         expiredErr.passwordExpired = true
         expiredErr.resetToken = String(payload.reset_token)
         throw expiredErr
@@ -205,11 +206,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw e
       }
 
-      const message = buildErrorMessage(payload, detail || e?.message || 'Login failed')
+      const message = buildErrorMessage(payload, detail || e?.message || t('authContext.loginFailed'), t)
       setState((s) => ({ ...s, loading: false, error: message }))
       throw e
     }
-  }, [setToken])
+  }, [setToken, t])
 
   const register = useCallback(async (username: string, email: string, password: string) => {
     setState((s) => ({ ...s, loading: true, error: null }))
@@ -218,10 +219,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Auto-login after registration
       await login(username, password)
     } catch (e: any) {
-      const message = e?.data?.detail || e?.message || 'Registration failed'
+      const message = e?.data?.detail || e?.message || t('authContext.registrationFailed')
       setState((s) => ({ ...s, loading: false, error: message }))
     }
-  }, [login])
+  }, [login, t])
 
   const logout = useCallback(async (opts?: { everywhere?: boolean }) => {
     // Tell the server first, while this browser still holds the tokens, so

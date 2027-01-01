@@ -114,8 +114,8 @@ export function MediaSourceSettings() {
             <span>{t('settings.pathMode')}</span>
             <select className="w-40 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_path_mode}
               onChange={(e)=>setCfg({...cfg, mediamtx_path_mode:e.target.value})}>
-              <option value="id">id</option>
-              <option value="ip">ip</option>
+              <option value="id">id</option>{/* i18n-ignore */}
+              <option value="ip">ip</option>{/* i18n-ignore */}
             </select>
           </label>
         </div>
@@ -142,21 +142,21 @@ export function MediaSourceSettings() {
         <div className="border border-[var(--border)] bg-[var(--panel-2)] p-2 space-y-2">
           <div className="text-[var(--text-dim)]">{t('settings.mediaServerApi')}</div>
           <label className="flex items-center justify-between gap-2">
-            <span>Base (with /v3)</span>
+            <span>{t('mediaSourceSettings.apiBase')}</span>
             <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_admin_api||''}
               onChange={(e)=>setCfg({...cfg, mediamtx_admin_api:e.target.value})} />
           </label>
           <label className="flex items-center justify-between gap-2">
-            <span>Token</span>
+            <span>{t('mediaSourceSettings.token')}</span>
             <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_admin_token||''} readOnly={!isSuper}
               onChange={(e)=>setCfg({...cfg, mediamtx_admin_token:e.target.value})} />
           </label>
           <label className="flex items-center justify-between gap-2">
-            <span>Webhook Token</span>
+            <span>{t('mediaSourceSettings.webhookToken')}</span>
             <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.mediamtx_webhook_token||''}
               onChange={(e)=>setCfg({...cfg, mediamtx_webhook_token:e.target.value})} />
           </label>
-          <div className="text-[var(--text-dim)] text-xs">Used to provision media-server paths.</div>
+          <div className="text-[var(--text-dim)] text-xs">{t('mediaSourceSettings.apiHelp')}</div>
         </div>
 
         <div className="border border-[var(--border)] bg-[var(--panel-2)] p-2 space-y-2">
@@ -185,40 +185,40 @@ export function MediaSourceSettings() {
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="flex items-center justify-between gap-2">
-              <span>Video codec</span>
+              <span>{t('mediaSourceSettings.videoCodec')}</span>
               <select className="w-40 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.transcode_video_codec||''}
                 onChange={(e)=>setCfg({...cfg, transcode_video_codec:e.target.value||null})}>
-                <option value="">(auto)</option>
+                <option value="">{t('mediaSourceSettings.auto')}</option>
                 <option value="h264">h264</option>
-                <option value="hevc">hevc</option>
+                <option value="hevc">hevc</option>{/* i18n-ignore */}
               </select>
             </label>
             <label className="flex items-center justify-between gap-2">
-              <span>Audio codec</span>
+              <span>{t('mediaSourceSettings.audioCodec')}</span>
               <select className="w-40 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.transcode_audio_codec||''}
                 onChange={(e)=>setCfg({...cfg, transcode_audio_codec:e.target.value||null})}>
-                <option value="">(auto)</option>
-                <option value="aac">aac</option>
-                <option value="opus">opus</option>
+                <option value="">{t('mediaSourceSettings.auto')}</option>
+                <option value="aac">aac</option>{/* i18n-ignore */}
+                <option value="opus">opus</option>{/* i18n-ignore */}
               </select>
             </label>
             <label className="flex items-center justify-between gap-2">
-              <span>Video bitrate (kbps)</span>
+              <span>{t('mediaSourceSettings.videoBitrate')}</span>
               <input type="number" className="w-36 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.video_bitrate_kbps??''}
                 onChange={(e)=>setCfg({...cfg, video_bitrate_kbps:e.target.value?Number(e.target.value):null})} />
             </label>
             <label className="flex items-center justify-between gap-2">
-              <span>Audio bitrate (kbps)</span>
+              <span>{t('mediaSourceSettings.audioBitrate')}</span>
               <input type="number" className="w-36 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.audio_bitrate_kbps??''}
                 onChange={(e)=>setCfg({...cfg, audio_bitrate_kbps:e.target.value?Number(e.target.value):null})} />
             </label>
             <label className="flex items-center justify-between gap-2">
-              <span>Max FPS</span>
+              <span>{t('mediaSourceSettings.maxFps')}</span>
               <input type="number" className="w-28 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.max_fps??''}
                 onChange={(e)=>setCfg({...cfg, max_fps:e.target.value?Number(e.target.value):null})} />
             </label>
             <label className="flex items-center justify-between gap-2">
-              <span>Scale</span>
+              <span>{t('mediaSourceSettings.scale')}</span>
               <div className="flex items-center gap-2">
                 <input type="number" className="w-24 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.scale_width??''}
                   onChange={(e)=>setCfg({...cfg, scale_width:e.target.value?Number(e.target.value):null})} />

@@ -12,27 +12,29 @@ import { Check, Copy } from 'lucide-react'
 import { Button } from './ui'
 import { useSnackbar } from './Snackbar'
 import { copyText } from '../lib/copyText'
+import { useTranslation } from '../i18n'
 
 export function ServerIdLine({ id }: { id: string }) {
   const { showError } = useSnackbar()
+  const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   return (
     <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--text-dim)]">
-      <span>This server's ID:</span>
+      <span>{t('serverIdLine.label')}</span>
       <code className="font-mono text-[var(--text)] select-all">{id}</code>
-      <Button size="sm" variant="ghost" title="Copy the server ID"
+      <Button size="sm" variant="ghost" title={t('serverIdLine.copy')}
         onClick={async () => {
           try {
             await copyText(id)
             setCopied(true)
             setTimeout(() => setCopied(false), 1500)
           } catch {
-            showError('Could not copy; select the ID and copy it by hand')
+            showError(t('serverIdLine.copyFailed'))
           }
         }}>
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </Button>
-      <span>Send it with your licence request: a licence is made out to one server.</span>
+      <span>{t('serverIdLine.hint')}</span>
     </div>
   )
 }

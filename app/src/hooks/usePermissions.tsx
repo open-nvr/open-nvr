@@ -20,6 +20,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
 import { setAccountAlarmSound } from '../lib/alarmSound'
+import { useTranslation } from '../i18n'
 
 /**
  * Administration permissions act for a non-administrator only while
@@ -72,6 +73,7 @@ const REFRESH_INTERVAL_MS = 120_000
 
 export function PermissionsProvider({ children }: { children: React.ReactNode }) {
   const { token, user } = useAuth()
+  const { t } = useTranslation()
   const [state, setState] = useState<PermissionsState>({
     permissions: [],
     isSuperuser: false,
@@ -117,10 +119,10 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
       setState((s) => ({
         ...s,
         loading: false,
-        error: e?.message || 'Failed to load permissions',
+        error: e?.message || t('usePermissions.loadFailed'),
       }))
     }
-  }, [token])
+  }, [token, t])
 
   useEffect(() => {
     fetchPermissions()

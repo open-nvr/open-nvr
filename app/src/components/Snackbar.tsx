@@ -18,6 +18,7 @@
 
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react'
 import { X, AlertCircle, CheckCircle, Info, AlertTriangle } from 'lucide-react'
+import { useTranslation } from '../i18n'
 
 type SnackbarType = 'error' | 'success' | 'info' | 'warning'
 
@@ -91,6 +92,7 @@ function SnackbarContainer({ snackbars, onClose }: { snackbars: SnackbarMessage[
 
 function SnackbarItem({ snackbar, onClose }: { snackbar: SnackbarMessage, onClose: () => void }) {
   const { type, message } = snackbar
+  const { t } = useTranslation()
 
   // Theme tokens, so a toast reads correctly in the light theme too: a panel
   // surface with the status carried by an inked edge and icon, not by a
@@ -117,7 +119,7 @@ function SnackbarItem({ snackbar, onClose }: { snackbar: SnackbarMessage, onClos
       <button
         onClick={onClose}
         className="absolute top-2 right-2 p-1 text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--panel-2)] transition-colors"
-        aria-label="Close"
+        aria-label={t('common.close')}
       >
         <X size={14} />
       </button>

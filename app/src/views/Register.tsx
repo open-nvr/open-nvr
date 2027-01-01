@@ -19,8 +19,10 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { rich, useTranslation } from '../i18n'
 
 export function Register() {
+  const { t } = useTranslation()
   const { register, loading, error } = useAuth()
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
@@ -33,7 +35,7 @@ export function Register() {
     e.preventDefault()
     setMsg(null)
     if (password !== confirm) {
-      setMsg('Passwords do not match')
+      setMsg(t('register.passwordsMismatch'))
       return
     }
     try {
@@ -47,30 +49,30 @@ export function Register() {
   return (
     <div className="min-h-screen grid place-items-center bg-[var(--bg)] text-[var(--text)] p-4">
       <form onSubmit={onSubmit} className="w-full max-w-sm bg-[var(--panel)] border border-[var(--border)] p-4 space-y-3">
-        <h1 className="text-lg font-semibold">Create account</h1>
+        <h1 className="text-lg font-semibold">{t('register.createAccount')}</h1>
         {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
         {msg && <div className="text-sm text-[var(--warn)]">{msg}</div>}
         <label className="block text-sm">
-          <span className="block mb-1">Username</span>
+          <span className="block mb-1">{t('common.username')}</span>
           <input className="w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={username} onChange={(e) => setUsername(e.target.value)} required minLength={3} />
         </label>
         <label className="block text-sm">
-          <span className="block mb-1">Email</span>
+          <span className="block mb-1">{t('register.email')}</span>
           <input type="email" className="w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </label>
         <label className="block text-sm">
-          <span className="block mb-1">Password</span>
+          <span className="block mb-1">{t('common.password')}</span>
           <input type="password" className="w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
         </label>
         <label className="block text-sm">
-          <span className="block mb-1">Confirm password</span>
+          <span className="block mb-1">{t('register.confirmPassword')}</span>
           <input type="password" className="w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={confirm} onChange={(e) => setConfirm(e.target.value)} required minLength={8} />
         </label>
         <button disabled={loading} className="w-full px-3 py-2 bg-[var(--accent)]/90 text-white disabled:opacity-60">
-          {loading ? 'Creating…' : 'Create account'}
+          {loading ? t('register.creating') : t('register.createAccount')}
         </button>
         <div className="text-xs text-[var(--text-dim)] text-center">
-          Already have an account? <Link to="/login" className="underline">Sign in</Link>
+          {rich(t('register.haveAccount'), { link: c => <Link to="/login" className="underline">{c}</Link> })}
         </div>
       </form>
     </div>

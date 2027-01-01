@@ -23,6 +23,7 @@
 
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useTranslation } from '../i18n'
 
 export function AuthedImage({
   fetchBlob,
@@ -38,6 +39,7 @@ export function AuthedImage({
   className?: string
   onClick?: () => void
 }) {
+  const { t } = useTranslation()
   const blobQuery = useQuery({
     queryKey,
     // The signal is the point: unmounting a row or changing a filter must
@@ -64,7 +66,7 @@ export function AuthedImage({
   if (blobQuery.isError || (blobQuery.isSuccess && !(blobQuery.data instanceof Blob))) {
     return (
       <div className={`grid place-items-center text-[10px] text-[var(--text-dim)] bg-[var(--bg-2)] ${className ?? ''}`}>
-        no photo
+        {t('authedImage.noPhoto')}
       </div>
     )
   }

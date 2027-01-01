@@ -14,6 +14,7 @@
  */
 
 import type { DateFormatters } from '../i18n'
+import type { Translate } from '../locales/types'
 
 export type InstallPhase = 'none' | 'pending' | 'applied' | 'failed' | string
 
@@ -24,12 +25,10 @@ export const RETRY_WATCH_MAX_MS = 30 * 60_000
 export const PENDING_POLL_MS = 2_000
 export const RETRY_POLL_MS = 5_000
 
-export const INSTALL_RETRY_NOTE =
-  'The installer tries again by itself, waiting longer after each failure (up to 15 minutes). ' +
-  'This page keeps checking.'
+/** Translation keys: pass them to t() where they are shown. */
+export const INSTALL_RETRY_NOTE = 'installRetry.retryNote'
 
-export const RETRY_WATCH_ENDED_NOTE =
-  'The installer is still retrying in the background. Reload this page later to see whether it succeeded.'
+export const RETRY_WATCH_ENDED_NOTE = 'installRetry.watchEndedNote'
 
 /**
  * The next poll delay for a request in ``status`` that has been followed
@@ -49,8 +48,8 @@ export function nextInstallPoll(status: InstallPhase | undefined, elapsedMs: num
 /** "Last attempt 02:21:09" from the request's updated_at, or ''. The time
  *  is in the operator's chosen format (the date-format hook's ``time``), not the
  *  browser's: pass the formatters in. */
-export function lastAttemptText(updatedAt: string | null | undefined, fmt: Pick<DateFormatters, 'time'>): string {
+export function lastAttemptText(updatedAt: string | null | undefined, fmt: Pick<DateFormatters, 'time'>, t: Translate): string {
   if (!updatedAt || Number.isNaN(new Date(updatedAt).getTime())) return ''
   const time = fmt.time(updatedAt)
-  return time ? `Last attempt ${time}` : ''
+  return time ? t('installRetry.lastAttempt', { time }) : ''
 }

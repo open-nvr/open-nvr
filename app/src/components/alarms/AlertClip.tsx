@@ -94,7 +94,7 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
       a.href = (data as { download_url: string }).download_url
       a.click()
     } catch (err) {
-      showError(extractApiError(err, 'Could not prepare the clip for download.'))
+      showError(extractApiError(err, t('alertClip.prepareFailed')))
     } finally {
       setExporting(false)
     }
@@ -108,12 +108,12 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
       <div className="mb-2 flex items-center gap-2">
         <Film size={13} className="text-[var(--text-dim)]" />
         <span className="text-[11px] font-medium">
-          Footage: {LEAD_S} s before to {TAIL_S} s after the alarm
+          {t('alertClip.footageWindow', { lead: LEAD_S, tail: TAIL_S })}
         </span>
         {playable && !noFootage && !noDownload && !session.isError && (
           <Button variant="outline" size="sm" className="ml-auto"
                   onClick={download} disabled={exporting}>
-            <Download size={13} /> {exporting ? 'Preparing…' : 'Download'}
+            <Download size={13} /> {exporting ? t('alertClip.preparing') : t('common.download')}
           </Button>
         )}
       </div>
@@ -121,22 +121,21 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
       {!playable ? (
         <Note>
           {cameraId == null
-            ? 'This alarm is not tied to a camera, so it has no footage.'
-            : 'This alarm has no usable time, so its footage cannot be found.'}
+            ? t('alertClip.noCamera')
+            : t('alertClip.noTime')}
         </Note>
       ) : noFootage ? (
         <Note>{t('recordings.noAccess')}</Note>
       ) : session.isPending ? (
         <Skeleton className="h-64" />
       ) : gone && tooFresh ? (
-        <Note>The recording of this moment is still being written. Try again in a minute.</Note>
+        <Note>{t('alertClip.stillWriting')}</Note>
       ) : gone ? (
         <Note>
-          The video of this moment is no longer kept (recordings are held for a shorter
-          time than alarms), or this camera was not recording then.
+          {t('alertClip.noLongerKept')}
         </Note>
       ) : session.isError ? (
-        <Note>{extractApiError(session.error, 'Could not open the footage.')}</Note>
+        <Note>{extractApiError(session.error, t('alertClip.openFailed'))}</Note>
       ) : session.data?.needs_remux && session.data.browser_mp4_url ? (
         <VideoPlayer noAudio={!canHear(cameraId)} mode="playback" mp4Url={session.data.browser_mp4_url}
                      preferredPlaybackType="mp4" className="h-64 w-full" />
@@ -144,7 +143,7 @@ export function AlertClip({ alert }: { alert: InboxAlert }) {
         <VideoPlayer noAudio={!canHear(cameraId)} mode="playback" hlsPlaybackUrl={session.data.manifest_url}
                      className="h-64 w-full" />
       ) : (
-        <Note>No playable footage was returned for this moment.</Note>
+        <Note>{t('alertClip.noPlayable')}</Note>
       )}
     </div>
   )

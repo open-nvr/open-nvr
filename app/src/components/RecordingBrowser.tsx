@@ -19,7 +19,7 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../lib/apiService';
 import { RecordingTimeline } from './RecordingTimeline';
-import { useTranslation, useDateFormat } from '../i18n';
+import { rich, useTranslation, useDateFormat } from '../i18n';
 import { useSnackbar } from './Snackbar';
 
 interface RecordingSegment {
@@ -144,7 +144,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
     const validSegmentPaths = segmentPaths.filter(path => path && path.trim() !== '');
     
     if (validSegmentPaths.length === 0) {
-      showWarning('No complete segments available for analysis. Wait for at least one segment to complete, or select a different recording.');
+      showWarning(t('recordingBrowser.noCompleteSegmentsWarning'));
       return;
     }
 
@@ -212,12 +212,15 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
               <div>
                 <div className="text-[var(--text-dim)]">{t('shared.segments')}</div>
                 <div className="text-[var(--text)] font-medium">
-                  {selectedSession.complete_segment_count} complete
-                  {selectedSession.incomplete_segment_count > 0 && (
-                    <span className="text-[var(--warn)] text-xs ml-1">
-                      (+{selectedSession.incomplete_segment_count} in progress)
-                    </span>
-                  )}
+                  {selectedSession.incomplete_segment_count > 0
+                    ? rich(
+                        t('recordingBrowser.nCompleteInProgress', {
+                          complete: selectedSession.complete_segment_count,
+                          progress: selectedSession.incomplete_segment_count,
+                        }),
+                        { warn: c => <span className="text-[var(--warn)] text-xs ml-1">{c}</span> },
+                      )
+                    : t('recordingBrowser.nComplete', { count: selectedSession.complete_segment_count })}
                 </div>
               </div>
               <div>
@@ -229,7 +232,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
             </div>
             {selectedSession.is_in_progress && (
               <div className="mt-3 p-2 bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] text-xs text-[var(--warn)]">
-                🔄 This recording is still in progress. Only complete segments will be analyzed.
+                {t('recordingBrowser.inProgressNote')}
               </div>
             )}
           </div>
@@ -244,7 +247,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
           </div>
 
           <div className="p-4 border-t border-[var(--border)] text-sm text-[var(--text-dim)]">
-            💡 Drag on the timeline to select a specific time range, or click "Analyze All" to process the entire recording.
+            {t('recordingBrowser.timelineHint')}
           </div>
         </div>
       </div>
@@ -269,7 +272,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
         {/* Filter */}
         <div className="p-4 border-b border-[var(--border)] bg-[var(--panel-2)]">
           <div className="flex gap-3 items-center">
-            <label className="text-sm text-[var(--text)]">Filter by Camera:</label>
+            <label className="text-sm text-[var(--text)]">{t('recordingBrowser.filterByCamera')}</label>
             <select
               className="px-3 py-2 bg-[var(--panel-2)] border border-[var(--border)] text-[var(--text)] text-sm focus:outline-none focus:border-[var(--accent)]"
               value={selectedCameraId || ''}
@@ -291,7 +294,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
               className="px-4 py-2 bg-[var(--panel-2)] hover:bg-[var(--panel)] border border-[var(--border)] text-[var(--text)] text-sm transition-colors"
               disabled={loading}
             >
-              {loading ? '⏳ Loading...' : '🔄 Refresh'}
+              {loading ? t('recordingBrowser.loadingButton') : t('recordingBrowser.refreshButton')}
             </button>
           </div>
         </div>
@@ -301,13 +304,13 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
           {loading ? (
             <div className="text-center py-12 text-[var(--text-dim)]">
               <div className="text-4xl mb-2">⏳</div>
-              Loading recordings...
+              {t('recordingBrowser.loadingRecordings')}
             </div>
           ) : cameraRecordings.length === 0 ? (
             <div className="text-center py-12 text-[var(--text-dim)]">
               <div className="text-4xl mb-2">📹</div>
               <div>{t('shared.noRecordings')}</div>
-              <div className="text-sm mt-2">Record some videos first to use them for AI processing</div>
+              <div className="text-sm mt-2">{t('recordingBrowser.recordFirst')}</div>
             </div>
           ) : (
             <div className="space-y-4">
@@ -323,7 +326,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
                         )}
                       </div>
                       <div className="text-sm text-[var(--text-dim)]">
-                        {camera.dates.length} {camera.dates.length === 1 ? 'date' : 'dates'}
+                        {t(camera.dates.length === 1 ? 'recordingBrowser.dates.one' : 'recordingBrowser.dates.other', { count: camera.dates.length })}
                       </div>
                     </div>
                   </div>
@@ -353,7 +356,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
                                   })}
                                 </div>
                                 <div className="text-sm text-[var(--text-dim)]">
-                                  {dateData.session_count} {dateData.session_count === 1 ? 'session' : 'sessions'}
+                                  {t(dateData.session_count === 1 ? 'recordingBrowser.sessions.one' : 'recordingBrowser.sessions.other', { count: dateData.session_count })}
                                 </div>
                               </div>
                             </div>
@@ -389,37 +392,38 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
                                           </span>
                                           {!hasCompleteSegments && (
                                             <span className="text-xs px-2 py-1 bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)]">
-                                              No Complete Segments
+                                              {t('recordingBrowser.noCompleteSegments')}
                                             </span>
                                           )}
                                           {isPartiallyComplete && (
                                             <span className="text-xs px-2 py-1 bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)]">
-                                              Recording in Progress
+                                              {t('recordingBrowser.recordingInProgress')}
                                             </span>
                                           )}
                                         </div>
                                         <div className="flex gap-4 text-sm text-[var(--text-dim)]">
                                           {hasCompleteSegments ? (
                                             <>
-                                              <span>Duration: {session.complete_duration_formatted}</span>
-                                              <span>Size: {session.size_formatted}</span>
+                                              <span>{t('recordingBrowser.durationValue', { value: session.complete_duration_formatted })}</span>
+                                              <span>{t('recordingBrowser.sizeValue', { value: session.size_formatted })}</span>
                                               <span>
-                                                {session.complete_segment_count} complete
-                                                {session.incomplete_segment_count > 0 && ` + ${session.incomplete_segment_count} in progress`}
+                                                {session.incomplete_segment_count > 0
+                                                  ? t('recordingBrowser.nCompletePlusInProgress', { complete: session.complete_segment_count, progress: session.incomplete_segment_count })
+                                                  : t('recordingBrowser.nComplete', { count: session.complete_segment_count })}
                                               </span>
                                             </>
                                           ) : (
                                             <>
-                                              <span>Duration: N/A</span>
-                                              <span>Size: N/A</span>
-                                              <span>{session.segment_count} {session.segment_count === 1 ? 'segment' : 'segments'}</span>
+                                              <span>{t('recordingBrowser.durationNa')}</span>
+                                              <span>{t('recordingBrowser.sizeNa')}</span>
+                                              <span>{t(session.segment_count === 1 ? 'recordingBrowser.segments.one' : 'recordingBrowser.segments.other', { count: session.segment_count })}</span>
                                             </>
                                           )}
                                         </div>
                                       </div>
                                       {hasCompleteSegments && (
                                         <div className="px-4 py-2 bg-[var(--accent)] text-white text-sm font-medium">
-                                          Select →
+                                          {t('recordingBrowser.select')}
                                         </div>
                                       )}
                                     </div>
@@ -439,7 +443,7 @@ export const RecordingBrowser: React.FC<RecordingBrowserProps> = ({
         </div>
 
         <div className="p-4 border-t border-[var(--border)] text-sm text-[var(--text-dim)] bg-[var(--panel-2)]">
-          💡 Browse by camera and date, then select a recording session to configure AI analysis with timeline selection.
+          {t('recordingBrowser.browseHint')}
         </div>
       </div>
     </div>

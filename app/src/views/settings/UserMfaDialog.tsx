@@ -27,7 +27,7 @@ import { Modal } from '../../components/Modal'
 import { Badge, Button } from '../../components/ui'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
-import { useDateFormat } from '../../i18n'
+import { useDateFormat, useTranslation } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { StepUpCode, stepUpReady, usePasswordStepUp, useSsoStepUp } from '../../components/StepUpCode'
 
@@ -49,6 +49,7 @@ type Props = {
 
 export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const confirm = useConfirm()
   // SSO accounts and password-only accounts confirm without a code.
   const ssoOnly = useSsoStepUp()
@@ -64,9 +65,9 @@ export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
       const { data } = await apiService.userMfaFactors(user.id)
       setFactors((data?.factors ?? []) as Factor[])
     } catch (e) {
-      setError(extractApiError(e, 'Could not load their authenticator apps'))
+      setError(extractApiError(e, t('userMfaDialog.failedLoad')))
     }
-  }, [user.id])
+  }, [user.id, t])
 
   useEffect(() => { load() }, [load])
 
@@ -75,12 +76,13 @@ export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
 
   const act = async (f: Factor, what: 'toggle' | 'remove') => {
     if (isLast(f) && !(await confirm({
-      title: `“${f.label}” is ${user.username}'s only working authenticator app. ` +
-        `${what === 'remove' ? 'Removing' : 'Turning off'} it resets their two-factor sign-in: ` +
-        (user.mfa_required === false
-          ? 'they are signed out and then sign in with their password alone.'
-          : 'they are signed out and set up a new app at their next sign-in.'),
-      confirmLabel: what === 'remove' ? 'Remove and reset' : 'Turn off and reset',
+      title: t(
+        what === 'remove'
+          ? (user.mfa_required === false ? 'userMfaDialog.lastRemovePassword' : 'userMfaDialog.lastRemoveNewApp')
+          : (user.mfa_required === false ? 'userMfaDialog.lastTurnOffPassword' : 'userMfaDialog.lastTurnOffNewApp'),
+        { label: f.label, username: user.username },
+      ),
+      confirmLabel: what === 'remove' ? t('userMfaDialog.removeAndReset') : t('userMfaDialog.turnOffAndReset'),
       danger: true,
     }))) return
     setBusy(true)
@@ -92,7 +94,7 @@ export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
       setFactors((data?.factors ?? []) as Factor[])
       onChanged()
     } catch (e) {
-      setError(extractApiError(e, 'Could not make that change'))
+      setError(extractApiError(e, t('userMfaDialog.failedChange')))
     } finally {
       setBusy(false)
     }
@@ -101,7 +103,7 @@ export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
   return (
     <Modal
       open
-      title={<span className="font-semibold flex items-center gap-2"><KeyRound size={18} /> Two-factor sign-in: {user.username}</span>}
+      title={<span className="font-semibold flex items-center gap-2"><KeyRound size={18} /> {t('userMfaDialog.title', { username: user.username })}</span>}
       onClose={onClose}
       widthClassName="w-[calc(100vw-2rem)] max-w-xl"
       closeOnBackdrop={false}
@@ -112,23 +114,23 @@ export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
           <div className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] text-sm">{error}</div>
         )}
         {factors === null ? (
-          <div className="text-sm text-[var(--text-dim)]">Loading…</div>
+          <div className="text-sm text-[var(--text-dim)]">{t('common.loading')}</div>
         ) : factors.length === 0 ? (
-          <div className="text-sm text-[var(--text-dim)]">{user.username} has no authenticator app set up. They will be asked to set one up at their next sign-in.</div>
+          <div className="text-sm text-[var(--text-dim)]">{t('userMfaDialog.noApps', { username: user.username })}</div>
         ) : (
           <table className="w-full text-sm border border-[var(--border)]">
             <thead className="bg-[var(--panel-2)] text-left">
-              <tr><th className="p-2">App</th><th className="p-2">Status</th><th className="p-2">Last used</th><th className="p-2" /></tr>
+              <tr><th className="p-2">{t('userMfaDialog.app')}</th><th className="p-2">{t('common.status')}</th><th className="p-2">{t('userMfaDialog.lastUsed')}</th><th className="p-2" /></tr>
             </thead>
             <tbody>
               {factors.map((f) => (
                 <tr key={f.id} className="odd:bg-[var(--bg-2)] even:bg-[var(--panel)]">
                   <td className="p-2">{f.label}</td>
-                  <td className="p-2"><Badge variant={f.enabled ? 'success' : 'neutral'}>{f.enabled ? 'On' : 'Off'}</Badge></td>
-                  <td className="p-2 text-xs">{f.last_used_at ? fmt.dateTime(f.last_used_at) : 'Not used yet'}</td>
+                  <td className="p-2"><Badge variant={f.enabled ? 'success' : 'neutral'}>{f.enabled ? t('common.on') : t('common.off')}</Badge></td>
+                  <td className="p-2 text-xs">{f.last_used_at ? fmt.dateTime(f.last_used_at) : t('userMfaDialog.notUsedYet')}</td>
                   <td className="p-2 space-x-2 whitespace-nowrap text-right">
-                    <Button size="sm" disabled={busy || !stepUpReady(code)} onClick={() => act(f, 'toggle')}>{f.enabled ? 'Turn off' : 'Turn on'}</Button>
-                    <Button size="sm" variant="danger" disabled={busy || !stepUpReady(code)} onClick={() => act(f, 'remove')}>Remove</Button>
+                    <Button size="sm" disabled={busy || !stepUpReady(code)} onClick={() => act(f, 'toggle')}>{f.enabled ? t('userMfaDialog.turnOff') : t('userMfaDialog.turnOn')}</Button>
+                    <Button size="sm" variant="danger" disabled={busy || !stepUpReady(code)} onClick={() => act(f, 'remove')}>{t('common.remove')}</Button>
                   </td>
                 </tr>
               ))}
@@ -136,15 +138,15 @@ export function UserMfaDialog({ user, onClose, onReset, onChanged }: Props) {
           </table>
         )}
         <label className="flex flex-col gap-1">
-          <span className="text-xs text-[var(--text-dim)]">{sso ? 'Confirm it is you (needed before a change)' : 'Your MFA code (needed for each change)'}</span>
+          <span className="text-xs text-[var(--text-dim)]">{sso ? t('userMfaDialog.confirmYou') : t('userMfaDialog.mfaCode')}</span>
           <StepUpCode className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm tracking-widest"
             value={code} onChange={setCode} />
         </label>
         <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
-          <span className="text-xs text-[var(--text-dim)]">Lost every app? Reset removes them all and signs {user.username} out.</span>
+          <span className="text-xs text-[var(--text-dim)]">{t('userMfaDialog.lostEvery', { username: user.username })}</span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>Close</Button>
-            {factors !== null && factors.length > 0 && <Button variant="danger" onClick={onReset}>Reset 2FA…</Button>}
+            <Button variant="outline" onClick={onClose}>{t('common.close')}</Button>
+            {factors !== null && factors.length > 0 && <Button variant="danger" onClick={onReset}>{t('userMfaDialog.reset')}</Button>}
           </div>
         </div>
       </div>

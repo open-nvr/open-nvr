@@ -190,7 +190,7 @@ export function SyncPlaybackTile({
           browserMp4Url = res.data.browser_mp4_url
           fileOffsetSec = res.data.file_offset_seconds || 0
         }
-        if (!manifestUrl && !browserMp4Url) throw new Error('No manifest returned')
+        if (!manifestUrl && !browserMp4Url) throw new Error('No manifest returned') // i18n-ignore: caught just below, never shown
       } catch {
         if (token === loadTokenRef.current) {
           inFlightRef.current = null

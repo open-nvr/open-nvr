@@ -25,6 +25,8 @@
  * - Send inference requests using KAI-C format
  */
 
+import type { Translate } from '../locales/types'
+
 export interface AIAdapterCapabilities {
   tasks: string[]
 }
@@ -75,14 +77,14 @@ class KaiCService {
   /**
    * Fetch available tasks/capabilities from AI Adapter
    */
-  async getCapabilities(adapterUrl: string): Promise<AIAdapterCapabilities> {
+  async getCapabilities(adapterUrl: string, t: Translate): Promise<AIAdapterCapabilities> {
     try {
       const response = await fetch(`${adapterUrl}/capabilities`, {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
       })
       if (!response.ok) {
-        throw new Error(`Failed to fetch capabilities: ${response.statusText}`)
+        throw new Error(t('kaiCService.failedCapabilities', { status: response.statusText }))
       }
       return await response.json()
     } catch (error) {
@@ -94,14 +96,14 @@ class KaiCService {
   /**
    * Get schema documentation for a specific task
    */
-  async getTaskSchema(adapterUrl: string, task: string): Promise<AIAdapterSchema> {
+  async getTaskSchema(adapterUrl: string, task: string, t: Translate): Promise<AIAdapterSchema> {
     try {
       const response = await fetch(`${adapterUrl}/schema?task=${encodeURIComponent(task)}`, {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
       })
       if (!response.ok) {
-        throw new Error(`Failed to fetch schema: ${response.statusText}`)
+        throw new Error(t('kaiCService.failedSchema', { status: response.statusText }))
       }
       return await response.json()
     } catch (error) {
@@ -113,14 +115,14 @@ class KaiCService {
   /**
    * Get all available schemas
    */
-  async getAllSchemas(adapterUrl: string): Promise<Record<string, AIAdapterSchema>> {
+  async getAllSchemas(adapterUrl: string, t: Translate): Promise<Record<string, AIAdapterSchema>> {
     try {
       const response = await fetch(`${adapterUrl}/schema`, {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
       })
       if (!response.ok) {
-        throw new Error(`Failed to fetch schemas: ${response.statusText}`)
+        throw new Error(t('kaiCService.failedSchemas', { status: response.statusText }))
       }
       const data = await response.json()
       return data.schemas || {}
@@ -141,7 +143,8 @@ class KaiCService {
    */
   async processStream(
     adapterUrl: string,
-    request: KAIRequest
+    request: KAIRequest,
+    t: Translate
   ): Promise<KAIResponse> {
     try {
       // Determine URI format
@@ -184,7 +187,7 @@ class KaiCService {
         const errorText = await response.text()
         return {
           status: 'error',
-          message: `Adapter failed: ${errorText}`,
+          message: t('kaiCService.adapterFailed', { error: errorText }),
         }
       }
 
@@ -199,7 +202,7 @@ class KaiCService {
     } catch (error: any) {
       return {
         status: 'error',
-        message: error.message || 'Failed to process stream',
+        message: error.message || t('kaiCService.failedProcess'),
       }
     }
   }

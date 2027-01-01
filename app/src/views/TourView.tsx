@@ -544,7 +544,7 @@ export function TourView({ display = false }: { display?: boolean }) {
             <BellRing size={15} className="shrink-0 animate-pulse" aria-hidden="true" />
             <span className="text-xs font-bold tracking-[0.18em] uppercase shrink-0">{t('tours.alert')}</span>
             <span className="text-sm font-medium truncate">
-              {alerts[0].title} · {camById.get(alerts[0].cameraId)?.name ?? t('tours.cameraN', { id: alerts[0].cameraId })}
+              {alerts[0].title || t('tours.alert')} · {camById.get(alerts[0].cameraId)?.name ?? t('tours.cameraN', { id: alerts[0].cameraId })}
               {alerts.length > 1 && ` · ${t('tours.moreAlerts', { count: alerts.length - 1 })}`}
             </span>
             <span className="text-xs font-mono tabular-nums opacity-80 shrink-0">{fmt.time(alerts[0].at)}</span>
@@ -773,7 +773,7 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
           displayAspectOverride={cam?.display_aspect_ratio}
           showDetections={detectionsPreferred()}
           overlayScope="tour"
-          offlineLabel={webcamOfflineLabel(cam as any)}
+          offlineLabel={webcamOfflineLabel(cam as any, t)}
           cameraId={cameraId}
           cover={cover}
           className="w-full h-full !bg-black"
@@ -817,7 +817,7 @@ function TourTile({ cameraId, cam, pausedCamera, playing, spotlit, cover, labelC
         {alert && (
           <span className="shrink-0 inline-flex items-center gap-1 max-w-[55%] px-1.5 py-0.5 bg-[var(--danger)] text-white text-xs font-semibold">
             <BellRing size={12} aria-hidden="true" />
-            <span className="truncate">{alert.title}</span>
+            <span className="truncate">{alert.title || t('tours.alert')}</span>
             <span className="font-mono tabular-nums font-normal opacity-85">{fmt.time(alert.at)}</span>
           </span>
         )}

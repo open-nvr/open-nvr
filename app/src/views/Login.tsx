@@ -206,7 +206,7 @@ export function Login() {
                 className={authInput}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin"
+                placeholder="admin" // i18n-ignore
                 autoComplete="username"
                 autoFocus
                 required

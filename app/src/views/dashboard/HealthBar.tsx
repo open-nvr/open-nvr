@@ -240,7 +240,9 @@ function useServiceHealth() {
             : [t0.health ? `${t0.health.workers_up}/${t0.health.workers_total}` : '', t0Backend ? acceleratorWord(t0Backend.effective) : '']
               .filter(Boolean).join(' · ')
   const detTitle = t0Backend
-    ? `${t0Backend.requested ? `${t0Backend.requested} requested · ` : ''}${t0Backend.effective || 'CPUExecutionProvider'} in use`
+    ? (t0Backend.requested
+        ? t('healthBar.backendRequestedInUse', { requested: t0Backend.requested, effective: t0Backend.effective || 'CPUExecutionProvider' })
+        : t('healthBar.backendInUse', { effective: t0Backend.effective || 'CPUExecutionProvider' }))
     : t0?.reason === 'unreachable' ? t('dashboard.health.detectionDownHint') : undefined
 
   // The server's clock (#1023). Recording times, MFA codes and certificates
@@ -389,7 +391,7 @@ function useChipMode(allowTall: boolean) {
     flatFull: useRef<HTMLDivElement>(null),
     flatShort: useRef<HTMLDivElement>(null),
   }
-  const [mode, setMode] = useState<ChipMode>({ tall: false, label: 'full', wrap: false })
+  const [mode, setMode] = useState<ChipMode>({ tall: false, label: 'full', wrap: false }) // i18n-ignore: layout mode, not text
   useLayoutEffect(() => {
     const row = rowRef.current
     const els = [refs.tallFull.current, refs.tallShort.current, refs.flatFull.current, refs.flatShort.current]
@@ -399,11 +401,11 @@ function useChipMode(allowTall: boolean) {
       const w = row.clientWidth
       const tall = allowTall && row.clientHeight >= TALL_MIN_PX
       const next: ChipMode = tall
-        ? tf.offsetWidth <= w ? { tall, label: 'full', wrap: false }
+        ? tf.offsetWidth <= w ? { tall, label: 'full', wrap: false } // i18n-ignore: layout modes, not text
           : ts.offsetWidth <= w ? { tall, label: 'short', wrap: false }
-            : { tall: false, label: 'short', wrap: true }
+            : { tall: false, label: 'short', wrap: true } // i18n-ignore
         : ff.offsetWidth <= w ? { tall, label: 'full', wrap: false }
-          : fs.offsetWidth <= w ? { tall, label: 'short', wrap: false }
+          : fs.offsetWidth <= w ? { tall, label: 'short', wrap: false } // i18n-ignore
             : { tall: false, label: 'short', wrap: true }
       setMode((p) => (p.tall === next.tall && p.label === next.label && p.wrap === next.wrap ? p : next))
     }
@@ -497,16 +499,16 @@ export function HealthBar({ editing, onRemove, autoHeight }: { editing?: boolean
       {/* The renderings, measured off-screen to pick the mode. */}
       <div className="absolute left-0 top-0 h-0 overflow-hidden invisible pointer-events-none" aria-hidden="true" inert>
         <div ref={refs.tallFull} className="flex w-max h-14">
-          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: true, label: 'full', wrap: false }} measure />)}
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: true, label: 'full', wrap: false }} measure />) /* i18n-ignore: layout mode */}
         </div>
         <div ref={refs.tallShort} className="flex w-max h-14">
-          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: true, label: 'short', wrap: false }} measure />)}
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: true, label: 'short', wrap: false }} measure />) /* i18n-ignore */}
         </div>
         <div ref={refs.flatFull} className="flex w-max h-11">
-          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: false, label: 'full', wrap: false }} measure />)}
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: false, label: 'full', wrap: false }} measure />) /* i18n-ignore */}
         </div>
         <div ref={refs.flatShort} className="flex w-max h-11">
-          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: false, label: 'short', wrap: false }} measure />)}
+          {chips.map((c) => <Chip key={c.key} spec={c} mode={{ tall: false, label: 'short', wrap: false }} measure />) /* i18n-ignore */}
         </div>
       </div>
     </div>

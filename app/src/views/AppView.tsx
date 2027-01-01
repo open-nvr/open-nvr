@@ -59,6 +59,7 @@ import { useAppCameras } from './apps/CameraPicker'
 import { LiveCameraPanel } from '../components/live/LiveCameraPanel'
 import { Modal } from '../components/Modal'
 import { usePermissions } from '../hooks/usePermissions'
+import { rich, useTranslation } from '../i18n'
 
 function useApp(appId: string) {
   return useQuery({
@@ -148,6 +149,7 @@ function remember(key: string, value: string): void {
 }
 
 export function AppView() {
+  const { t } = useTranslation()
   const { appId = '' } = useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -229,17 +231,17 @@ export function AppView() {
     mutationFn: () => apiService.uninstallApp(appId),
     onMutate: () => setRemoveNote(null),
     onSuccess: () => {
-      showSuccess(`Uninstall requested for ${app?.name}`)
+      showSuccess(t('appView.uninstallRequested', { name: app?.name ?? '' }))
       queryClient.invalidateQueries({ queryKey: ['apps'] })
       navigate('/app-catalog')
     },
     onError: (e) => {
       if (isForbidden(e)) {
-        setRemoveNote(extractApiError(e, "One-click uninstall is disabled by your operator (or you don't have permission)."))
+        setRemoveNote(extractApiError(e, t('appView.uninstallDisabled')))
       } else if (isNotFound(e)) {
-        setRemoveNote(`One-click removal covers catalog apps only; ${app?.name ?? 'this app'} was installed another way.`)
+        setRemoveNote(app?.name ? t('appView.catalogOnlyNamed', { name: app.name }) : t('appView.catalogOnly'))
       } else {
-        showError(extractApiError(e, 'Failed to uninstall.'))
+        showError(extractApiError(e, t('appView.failedUninstall')))
       }
     },
   })
@@ -253,14 +255,14 @@ export function AppView() {
     )
   }
   if (appQuery.isError) {
-    return <ErrorCard message={extractApiError(appQuery.error, 'Could not load this app.')} />
+    return <ErrorCard message={extractApiError(appQuery.error, t('appView.failedLoad'))} />
   }
   // Not installed is not an error — it is the listing, which is exactly
   // what someone following a link from the catalog wants to read before
   // deciding. The catalog owns that page; this route just defers to it.
   if (!app) return <UninstalledAppPage appId={appId} />
 
-  const health = status.data?.health?.status ?? (app.enabled ? 'checking…' : 'disabled')
+  const health = status.data?.health?.status ?? (app.enabled ? t('appView.checking') : t('appView.disabled'))
   const uptimeS = status.data?.health?.uptime_s as number | undefined
 
   return (
@@ -285,8 +287,8 @@ export function AppView() {
           {/* Only when something is missing — a "requirement met"
               badge on every healthy app was noise. */}
           {missing.length > 0 && (
-            <Badge variant="warning" title="No installed model provides this, so the app cannot do its job yet.">
-              Needs {missing.map(skillLabel).join(' + ')} — not available
+            <Badge variant="warning" title={t('appView.missingHint')}>
+              {t('appView.needsMissing', { skills: missing.map(skillLabel).join(' + ') })}
             </Badge>
           )}
           <HardwareBadge hardware={(app as { hardware?: HardwareBar | null } | undefined)?.hardware} />
@@ -298,26 +300,26 @@ export function AppView() {
               variant="primary"
               onClick={() => window.open(externalUrl, '_blank', 'noopener,noreferrer')}
               disabled={!app.enabled}
-              title={app.enabled ? externalUrl : 'Enable the app first'}
+              title={app.enabled ? externalUrl : t('appView.enableFirst')}
             >
-              <ExternalLink size={14} /> Open app
+              <ExternalLink size={14} /> {t('appView.openApp')}
             </Button>
           )}
           <AppEnableSwitch app={app} />
           <Button size="sm" variant="outline" onClick={() => setConfigOpen(true)}>
-            <Settings2 size={14} /> Configure
+            <Settings2 size={14} /> {t('common.configure')}
           </Button>
           <Button
             size="sm"
             variant="ghost"
             className="hover:!text-[var(--danger,#ef4444)]"
-            title="Uninstall"
-            aria-label={`Uninstall ${app.name}`}
+            title={t('common.uninstall')}
+            aria-label={t('appView.uninstallName', { name: app.name })}
             onClick={async () => {
               if (await confirm({
-                title: `Uninstall ${app.name}?`,
-                message: `Removes the app from this host, with its settings and camera selection.${uninstallLicenceWarning(app)}`,
-                confirmLabel: 'Uninstall',
+                title: t('appView.uninstallConfirm', { name: app.name }),
+                message: `${t('appView.uninstallMessage')}${uninstallLicenceWarning(app, t)}`,
+                confirmLabel: t('common.uninstall'),
                 danger: true,
               })) uninstall.mutate()
             }}
@@ -355,9 +357,9 @@ export function AppView() {
           <Card className={hasUi && app.enabled ? 'shrink-0' : 'shrink-0 lg:flex-1'}>
             <CardHeader className="flex-wrap gap-y-2">
               <Activity size={16} className="text-[var(--text-dim)]" />
-              <CardTitle>Live</CardTitle>
+              <CardTitle>{t('appView.live')}</CardTitle>
               {app.enabled && status.isFetching && (
-                <span className="text-xs text-[var(--text-dim)]">updating…</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('common.updating')}</span>
               )}
               {/* The app's actions, small, beside the counts they act on;
                   what each one does is in its tooltip. */}
@@ -370,7 +372,7 @@ export function AppView() {
                       className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-0.5 text-xs hover:border-[var(--accent,var(--border))] disabled:opacity-50"
                       onClick={() => setActiveAction(a)}
                       disabled={!app.enabled}
-                      title={!app.enabled ? 'Enable the app first' : a.description || a.label}
+                      title={!app.enabled ? t('appView.enableFirst') : a.description || a.label}
                     >
                       {a.label}
                     </button>
@@ -381,11 +383,11 @@ export function AppView() {
             <CardContent>
               {!app.enabled ? (
                 <div className="text-sm text-[var(--text-dim)] py-6 text-center">
-                  Enable this app to see live activity.
+                  {t('appView.enableToSee')}
                 </div>
               ) : stateSchema.length === 0 ? (
                 <div className="text-sm text-[var(--text-dim)] py-6 text-center">
-                  {status.data ? 'Running — this app exposes no live metrics.' : 'Connecting…'}
+                  {status.data ? t('appView.noMetrics') : t('appView.connecting')}
                 </div>
               ) : (
                 <LiveStateViews appId={app.id} views={stateSchema} />
@@ -395,19 +397,19 @@ export function AppView() {
           {hasUi && app.enabled && (
             <Card>
               <CardHeader>
-                <CardTitle>App dashboard</CardTitle>
+                <CardTitle>{t('appView.dashboard')}</CardTitle>
                 <span className="ml-auto text-xs text-[var(--text-dim)]">
-                  served by the app · refreshes every 15s
+                  {t('appView.dashboardHint')}
                 </span>
               </CardHeader>
               <CardContent>
                 {appUi.isError ? (
                   <div className="text-sm text-[var(--text-dim)]">
-                    The app's dashboard is unreachable right now.
+                    {t('appView.dashboardUnreachable')}
                   </div>
                 ) : (
                   <iframe
-                    title={`${app.name} dashboard`}
+                    title={t('appView.dashboardTitle', { name: app.name })}
                     // No scripts, no navigation, no same-origin: the page
                     // is app-authored HTML — render it inert.
                     sandbox=""
@@ -424,7 +426,7 @@ export function AppView() {
           <div
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize the counts and the camera"
+            aria-label={t('appView.resize')}
             onPointerDown={startDrag}
             className="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center lg:flex"
           >
@@ -459,50 +461,49 @@ export function AppView() {
         {(app.manifest?.description || (app.manifest?.use_cases ?? []).length > 0) && (
           <button type="button" onClick={() => setDetailsOpen(true)}
                   className="inline-flex items-center gap-1 text-[var(--accent,var(--text))] hover:underline">
-            <BookOpen size={12} /> Details
+            <BookOpen size={12} /> {t('common.details')}
           </button>
         )}
         {(app.manifest?.emits ?? []).length > 0 && (
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            Emits
+            {t('appView.emits')}
             {(app.manifest?.emits ?? []).map((e) => (
               <span key={e.name}
                     className={`font-mono text-[11px] ${e.severity === 'high' ? 'text-[var(--danger)]' : 'text-[var(--text)]'}`}
-                    title={e.severity ? `${e.severity} severity` : undefined}>
+                    title={e.severity ? t('appView.severity', { severity: e.severity }) : undefined}>
                 {e.name}
               </span>
             ))}
           </span>
         )}
         {(app.manifest?.requires_scopes ?? []).length > 0 && (
-          <span title={`Granted at registration, audited: ${(app.manifest?.requires_scopes ?? []).join(', ')}`}>
-            {(app.manifest?.requires_scopes ?? []).length} event
-            {(app.manifest?.requires_scopes ?? []).length === 1 ? ' scope' : ' scopes'}
+          <span title={t('appView.scopesHint', { scopes: (app.manifest?.requires_scopes ?? []).join(', ') })}>
+            {t((app.manifest?.requires_scopes ?? []).length === 1 ? 'appView.eventScopes.one' : 'appView.eventScopes.other', { count: (app.manifest?.requires_scopes ?? []).length })}
           </span>
         )}
         {app.manifest?.author && (
-          <span>By <span className="text-[var(--text)]">{app.manifest.author}</span></span>
+          <span>{rich(t('appView.by'), { author: () => <span className="text-[var(--text)]">{app.manifest?.author}</span> })}</span>
         )}
-        {app.manifest?.license && <span>License: {app.manifest.license}</span>}
+        {app.manifest?.license && <span>{t('appView.license', { license: app.manifest.license })}</span>}
         {app.manifest?.website && (
           <a href={app.manifest.website} target="_blank" rel="noreferrer noopener"
              className="inline-flex items-center gap-1 text-[var(--accent,var(--text))] hover:underline">
-            <ExternalLink size={11} /> Website
+            <ExternalLink size={11} /> {t('appView.website')}
           </a>
         )}
         {app.url && (
-          <span>Contract: <span className="font-mono">{app.url}</span></span>
+          <span>{rich(t('appView.contract'), { url: () => <span className="font-mono">{app.url}</span> })}</span>
         )}
         {app.manifest?.contact && (
           <a href={app.manifest.contact} target="_blank" rel="noreferrer noopener"
              className="ml-auto text-[var(--accent,var(--text))] hover:underline">
-            Need SMS/phone alerts, automation, or a custom feature? Contact us →
+            {t('appView.contact')}
           </a>
         )}
       </Card>
 
       {detailsOpen && (
-        <Modal open title={`${app.name} — details`} onClose={() => setDetailsOpen(false)} widthClassName="w-[640px]">
+        <Modal open title={t('appView.detailsTitle', { name: app.name })} onClose={() => setDetailsOpen(false)} widthClassName="w-[640px]">
           <div className="space-y-3 text-sm">
             {(app.manifest?.description ?? '')
               .split(/\n{2,}/)
@@ -513,7 +514,7 @@ export function AppView() {
               ))}
             {(app.manifest?.use_cases ?? []).length > 0 && (
               <div>
-                <div className="text-xs text-[var(--text-dim)] mb-1">What you can do with it</div>
+                <div className="text-xs text-[var(--text-dim)] mb-1">{t('appView.useCases')}</div>
                 <ul className="list-disc pl-5 space-y-0.5">
                   {(app.manifest?.use_cases ?? []).map((u) => (
                     <li key={u}>{u}</li>

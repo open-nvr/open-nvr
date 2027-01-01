@@ -124,7 +124,7 @@ function LiveTile({ cam, spotlit, onSpotlight, playing }: {
           autoPlay
           muted
           displayAspectOverride={cam.display_aspect_ratio}
-          offlineLabel={webcamOfflineLabel(cam as any)}
+          offlineLabel={webcamOfflineLabel(cam as any, t)}
           cameraId={cam.id}
           className="w-full h-full !bg-black"
           showDetections={detectionsPreferred()}
@@ -158,11 +158,11 @@ function LiveTile({ cam, spotlit, onSpotlight, playing }: {
       <div className="pointer-events-none absolute inset-x-0 top-0 h-9 bg-gradient-to-b from-black/75 to-transparent" />
       <div className="pointer-events-none absolute left-2 right-2 top-1.5 flex items-center gap-1.5 text-white">
         <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: STATE_INK[state] }} aria-hidden="true" />
-        <span className="text-[11px] font-medium truncate [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">{cam.name || `Camera ${cam.id}`}</span>
+        <span className="text-[11px] font-medium truncate [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">{cam.name || t('common.cameraN', { id: cam.id })}</span>
         <span className="ml-auto shrink-0 flex items-center leading-none">
           {rec === 'recording' ? (
             <span className="flex items-center gap-1 text-[9px] font-bold tracking-[0.15em] text-[var(--on-video-danger)] [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--on-video-danger)] animate-pulse" aria-hidden="true" />REC
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--on-video-danger)] animate-pulse" aria-hidden="true" />{t('dashboard.rec')}
             </span>
           ) : rec === 'stalled' ? (
             <span className="text-[9px] font-bold tracking-[0.15em] text-[var(--on-video-warn)] [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">{t('dashboard.stalled').toUpperCase()}</span>

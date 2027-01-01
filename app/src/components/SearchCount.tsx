@@ -14,18 +14,18 @@
 import { useId, useState, type SyntheticEvent } from 'react'
 import { Loader2 } from 'lucide-react'
 
-import { useDateFormat } from '../i18n'
+import { useDateFormat, useTranslation } from '../i18n'
 import {
   formatResults, roundEstimate, type CountKind, type ExactStatus,
 } from '../lib/searchCount'
 
 const TIP: Record<ExactStatus | 'idle', string> = {
-  idle: 'Estimated count. Click to count exactly — may take a few seconds.',
-  counting: 'Counting exactly…',
+  idle: 'componentsSearchCount.tip.idle',
+  counting: 'componentsSearchCount.tip.counting',
   done: '',
-  timeout: 'Too many to count right now. Try narrowing the time or camera.',
-  busy: 'Another exact count is still running. Try again in a moment.',
-  error: 'Couldn’t count exactly. Click to try again.',
+  timeout: 'componentsSearchCount.tip.timeout',
+  busy: 'componentsSearchCount.tip.busy',
+  error: 'componentsSearchCount.tip.error',
 }
 
 /** The results count in the toolbar. Plain text when exact; a button with
@@ -41,20 +41,21 @@ export function ResultCount({
 }) {
   const id = useId()
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const num = (v: number) => fmt.number(v)
   const [flip, setFlip] = useState(false)
   const place = (e: SyntheticEvent<HTMLElement>) =>
     setFlip(e.currentTarget.getBoundingClientRect().left + 288 + 8 > window.innerWidth)
 
-  if (kind === 'exact') return <>{formatResults(num, value, kind)}</>
+  if (kind === 'exact') return <>{formatResults(t, num, value, kind)}</>
 
   const counting = status === 'counting'
   const tip = kind === 'lower_bound' && (!status || status === 'done')
-    ? `More than ${num(value)} matched. Click to count exactly — may take a few seconds.`
-    : TIP[status ?? 'idle'] || TIP.idle
+    ? t('componentsSearchCount.moreThanMatched', { count: num(value) })
+    : t(TIP[status ?? 'idle'] || TIP.idle)
   const spoken = kind === 'estimate'
-    ? `Approximately ${num(roundEstimate(value))} results. Count exactly.`
-    : `More than ${num(value)} results. Count exactly.`
+    ? t('componentsSearchCount.spokenEstimate', { count: num(roundEstimate(value)) })
+    : t('componentsSearchCount.spokenMoreThan', { count: num(value) })
 
   return (
     <span className="group relative inline-flex" onMouseEnter={place} onFocus={place}>
@@ -67,7 +68,7 @@ export function ResultCount({
         aria-busy={counting}
         className="inline-flex items-center gap-1 rounded-sm underline decoration-dotted underline-offset-2 hover:text-[var(--accent)] disabled:cursor-progress disabled:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
       >
-        {formatResults(num, value, kind)}
+        {formatResults(t, num, value, kind)}
         {counting && <Loader2 size={12} className="animate-spin" aria-hidden />}
       </button>
       <span

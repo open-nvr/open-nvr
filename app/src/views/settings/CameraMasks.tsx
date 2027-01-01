@@ -145,7 +145,7 @@ export function CameraMasks() {
   }
 
   const remove = async (mask: Mask) => {
-    if (cameraId == null || !(await confirm({ title: t('masks.confirmDelete', { name: mask.name }), confirmLabel: 'Delete', danger: true }))) return
+    if (cameraId == null || !(await confirm({ title: t('masks.confirmDelete', { name: mask.name }), confirmLabel: t('common.delete'), danger: true }))) return
     setBusy(true)
     try {
       await apiService.deleteCameraMask(cameraId, mask.id)
@@ -237,7 +237,7 @@ export function CameraMasks() {
                 {draft.kind === 'object' && (
                   <label className="block space-y-1 sm:col-span-2">
                     <span className="text-sm">{t('masks.labels')}</span>
-                    <input className={inputCls} value={draft.labels} placeholder="person, car"
+                    <input className={inputCls} value={draft.labels} placeholder="person, car" /* i18n-ignore */
                            onChange={(e) => setDraft({ ...draft, labels: e.target.value })} />
                   </label>
                 )}

@@ -10,6 +10,7 @@
  * (start > end, e.g. 22:00-06:00) is normal and shown as such.
  */
 import { useMemo } from 'react'
+import { useTranslation } from '../../i18n'
 
 const HHMM = /^(\d{1,2}):(\d{2})$/
 
@@ -41,6 +42,7 @@ export function TimeWindowEditor({
   value: string
   onChange: (json: string) => void
 }) {
+  const { t } = useTranslation()
   const { start, end } = useMemo(() => parseRange(value), [value])
   const overnight = start && end && start > end
 
@@ -55,7 +57,7 @@ export function TimeWindowEditor({
         value={start}
         onChange={(e) => write(e.target.value, end)}
       />
-      <span className="text-[var(--text-dim)]">to</span>
+      <span className="text-[var(--text-dim)]">{t('timeWindowEditor.to')}</span>
       <input
         type="time"
         className="px-2 py-1 border border-[var(--border)] bg-[var(--bg-2)]"
@@ -63,10 +65,10 @@ export function TimeWindowEditor({
         onChange={(e) => write(start, e.target.value)}
       />
       {overnight && (
-        <span className="text-xs text-[var(--text-dim)]">(overnight — spans midnight)</span>
+        <span className="text-xs text-[var(--text-dim)]">{t('timeWindowEditor.overnight')}</span>
       )}
       {start && end && start === end && (
-        <span className="text-xs text-[var(--warn)]">(start = end → the whole day)</span>
+        <span className="text-xs text-[var(--warn)]">{t('timeWindowEditor.wholeDay')}</span>
       )}
     </div>
   )

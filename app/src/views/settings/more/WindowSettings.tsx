@@ -22,6 +22,7 @@ import { usePermissions } from '../../../hooks/usePermissions'
 import { Plus, Trash2, Grid, LayoutGrid, Eye, EyeOff } from 'lucide-react'
 import { Modal } from '../../../components/Modal'
 import { firstAvailableLayoutId, PREDEFINED_LAYOUTS } from '../../../lib/liveLayouts'
+import { useTranslation, type Translate } from '../../../i18n'
 
 interface WindowDivisionSettings {
   layouts_enabled: Record<string, boolean>
@@ -55,6 +56,7 @@ const defaultSettings: WindowDivisionSettings = {
 }
 
 export function WindowSettings() {
+  const { t } = useTranslation()
   // One layout for the whole site: changing it needs settings.manage (RBAC P3).
   const canSave = usePermissions().hasPermission('settings.manage')
   const [loading, setLoading] = useState(true)
@@ -86,12 +88,13 @@ export function WindowSettings() {
           },
         })
       } catch (e: any) {
-        setError(e?.data?.detail || e?.message || 'Failed to load settings')
+        setError(e?.data?.detail || e?.message || t('windowSettings.loadFailed'))
       } finally {
         setLoading(false)
       }
     })()
     return () => { mounted = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const onSave = async () => {
@@ -99,10 +102,10 @@ export function WindowSettings() {
     setError(null)
     try {
       await apiService.updateWindowSettings(settings)
-      setNotice('Settings saved successfully')
+      setNotice(t('windowSettings.saved'))
       setTimeout(() => setNotice(null), 3000)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to save settings')
+      setError(e?.data?.detail || e?.message || t('windowSettings.saveFailed'))
     } finally {
       setSaving(false)
     }
@@ -140,7 +143,7 @@ export function WindowSettings() {
     } else {
       setEditingLayout({
         id: `custom-${Date.now()}`,
-        name: 'New Layout',
+        name: t('windowSettings.newLayoutName'),
         description: '',
         enabled: true,
         grid_columns: 4,
@@ -165,7 +168,7 @@ export function WindowSettings() {
     setEditingLayout(null)
   }
 
-  if (loading) return <div className="text-sm text-[var(--text-dim)]">Loading…</div>
+  if (loading) return <div className="text-sm text-[var(--text-dim)]">{t('common.loading')}</div>
 
   const allLayouts = Object.keys(PREDEFINED_LAYOUTS)
 
@@ -173,7 +176,7 @@ export function WindowSettings() {
     <div className="space-y-6">
       <h2 className="text-base font-semibold flex items-center gap-2">
         <LayoutGrid size={18} />
-        Window Division Settings
+        {t('windowSettings.title')}
       </h2>
 
       {error && <div className="text-sm text-[var(--danger)] bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] p-2">{error}</div>}
@@ -181,7 +184,7 @@ export function WindowSettings() {
 
       {/* Predefined Layouts */}
       <section className="space-y-3">
-        <h3 className="text-sm font-medium text-[var(--text-dim)]">Predefined Layouts</h3>
+        <h3 className="text-sm font-medium text-[var(--text-dim)]">{t('windowSettings.predefined')}</h3>
         <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {allLayouts.map(id => {
             const layout = PREDEFINED_LAYOUTS[id]
@@ -219,7 +222,7 @@ export function WindowSettings() {
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="text-sm font-medium">{layout.name}</div>
-                    <div className="text-xs text-[var(--text-dim)]">{layout.description}</div>
+                    <div className="text-xs text-[var(--text-dim)]">{layout.description ? t(layout.description) : layout.description}</div>
                   </div>
                 </div>
 
@@ -227,18 +230,18 @@ export function WindowSettings() {
                   <button
                     className={`px-2 py-1 text-xs border ${enabled ? 'border-[var(--ok)] bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)]' : 'border-[var(--border)] bg-[var(--panel-2)] text-[var(--text-dim)]'}`}
                     onClick={() => toggleLayout(id)}
-                    title={enabled ? 'Disable' : 'Enable'}
+                    title={enabled ? t('common.disable') : t('common.enable')}
                   >
                     {enabled ? <Eye size={12} className="inline mr-1" /> : <EyeOff size={12} className="inline mr-1" />}
-                    {enabled ? 'Enabled' : 'Disabled'}
+                    {enabled ? t('common.enabled') : t('common.disabled')}
                   </button>
                   <button
                     className={`px-2 py-1 text-xs border ${isDefault ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]' : 'border-[var(--border)] bg-[var(--panel-2)] text-[var(--text-dim)]'}`}
                     onClick={() => setDefaultLayout(id)}
                     disabled={!enabled}
-                    title="Set as default"
+                    title={t('windowSettings.setAsDefault')}
                   >
-                    {isDefault ? '★ Default' : 'Set Default'}
+                    {isDefault ? t('windowSettings.isDefault') : t('windowSettings.setDefault')}
                   </button>
                 </div>
               </div>
@@ -250,18 +253,18 @@ export function WindowSettings() {
       {/* Custom Layouts */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium text-[var(--text-dim)]">Custom Layouts</h3>
+          <h3 className="text-sm font-medium text-[var(--text-dim)]">{t('windowSettings.custom')}</h3>
           <button
             className="px-3 py-1.5 text-xs border border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)] inline-flex items-center gap-1"
             onClick={() => openEditor()}
           >
-            <Plus size={14} /> Add Custom Layout
+            <Plus size={14} /> {t('windowSettings.addCustom')}
           </button>
         </div>
 
         {settings.custom_layouts.length === 0 ? (
           <div className="text-sm text-[var(--text-dim)] bg-[var(--bg-2)] border border-[var(--border)] p-4 text-center">
-            No custom layouts defined. Click "Add Custom Layout" to create one.
+            {t('windowSettings.noCustom')}
           </div>
         ) : (
           <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -299,7 +302,7 @@ export function WindowSettings() {
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="text-sm font-medium">{layout.name}</div>
-                      <div className="text-xs text-[var(--text-dim)]">{layout.description || 'Custom layout'}</div>
+                      <div className="text-xs text-[var(--text-dim)]">{layout.description || t('windowSettings.customFallback')}</div>
                     </div>
                   </div>
 
@@ -308,14 +311,14 @@ export function WindowSettings() {
                       className="px-2 py-1 text-xs border border-[var(--border)] bg-[var(--panel-2)]"
                       onClick={() => openEditor(layout)}
                     >
-                      Edit
+                      {t('common.edit')}
                     </button>
                     <button
                       className={`px-2 py-1 text-xs border ${isDefault ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]' : 'border-[var(--border)] bg-[var(--panel-2)]'}`}
                       onClick={() => setDefaultLayout(layout.id)}
                       disabled={!layout.enabled}
                     >
-                      {isDefault ? '★ Default' : 'Set Default'}
+                      {isDefault ? t('windowSettings.isDefault') : t('windowSettings.setDefault')}
                     </button>
                     <button
                       className="px-2 py-1 text-xs border border-[var(--danger)] bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]"
@@ -335,11 +338,11 @@ export function WindowSettings() {
       <div className="flex justify-end pt-4 border-t border-[var(--border)]">
         <button
           disabled={saving || !canSave}
-          title={canSave ? undefined : 'Needs the settings.manage permission'}
+          title={canSave ? undefined : t('windowSettings.needsPermission')}
           onClick={onSave}
           className="px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-50"
         >
-          {saving ? 'Saving…' : 'Save Settings'}
+          {saving ? t('common.saving') : t('windowSettings.saveSettings')}
         </button>
       </div>
 
@@ -380,14 +383,14 @@ function cellsOf(t: Tile): Array<[number, number]> {
  * goes past its grid, and two tiles on the same cell draw one camera over
  * another, so both block saving.
  */
-function tileProblems(tiles: Tile[], cols: number, rows: number): string[] {
+function tileProblems(t: Translate, tiles: Tile[], cols: number, rows: number): string[] {
   const covers = tiles.map(t => new Set(cellsOf(t).map(([r, c]) => `${r},${c}`)))
-  return tiles.map((t, i) => {
-    if (t.row + t.rowSpan > rows || t.col + t.colSpan > cols) return 'Goes past the edge of the grid'
+  return tiles.map((tile, i) => {
+    if (tile.row + tile.rowSpan > rows || tile.col + tile.colSpan > cols) return t('windowSettings.pastEdge')
     const clash = tiles
       .map((_, j) => j)
       .filter(j => j !== i && [...covers[i]].some(k => covers[j].has(k)))
-    return clash.length ? `Overlaps tile ${clash.map(n => n + 1).join(', ')}` : ''
+    return clash.length ? t('windowSettings.overlaps', { tiles: clash.map(n => n + 1).join(', ') }) : ''
   })
 }
 
@@ -409,20 +412,21 @@ function CustomLayoutEditor({
   onSave: (layout: CustomLayout) => void
   onCancel: () => void
 }) {
+  const { t } = useTranslation()
   const [form, setForm] = useState(layout)
   const [selectedTile, setSelectedTile] = useState<number | null>(null)
 
   const cols = form.grid_columns
   const rows = form.grid_rows
-  const problems = tileProblems(form.tiles, cols, rows)
+  const problems = tileProblems(t, form.tiles, cols, rows)
   const free = freeCells(form.tiles, cols, rows)
   const problemCount = problems.filter(Boolean).length
   const saveBlocker = form.tiles.length === 0
-    ? 'Add at least one tile.'
+    ? t('windowSettings.needTile')
     : problemCount
-      ? `Fix ${problemCount === 1 ? 'the tile' : `the ${problemCount} tiles`} marked in red before saving.`
+      ? t(problemCount === 1 ? 'windowSettings.fixTiles.one' : 'windowSettings.fixTiles.other', { count: problemCount })
       : !form.name.trim()
-        ? 'Give the layout a name.'
+        ? t('windowSettings.needName')
         : null
 
   const addTileAt = (row: number, col: number) => {
@@ -453,8 +457,8 @@ function CustomLayoutEditor({
   const updateTile = (index: number, field: keyof Tile, value: number) => {
     setForm(prev => ({
       ...prev,
-      tiles: prev.tiles.map((t, i) =>
-        i === index ? { ...t, [field]: value } : t
+      tiles: prev.tiles.map((tile, i) =>
+        i === index ? { ...tile, [field]: value } : tile
       ),
     }))
   }
@@ -462,7 +466,7 @@ function CustomLayoutEditor({
   return (
     <Modal
       open
-      title="Custom Layout Editor"
+      title={t('windowSettings.editorTitle')}
       onClose={onCancel}
       widthClassName="w-[calc(100vw-2rem)] max-w-4xl"
       bodyClassName="p-0"
@@ -474,7 +478,7 @@ function CustomLayoutEditor({
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Layout Name</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('windowSettings.layoutName')}</span>
                 <input
                   type="text"
                   className="bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1 text-sm"
@@ -483,7 +487,7 @@ function CustomLayoutEditor({
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Description</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('common.description')}</span>
                 <input
                   type="text"
                   className="bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1 text-sm"
@@ -495,7 +499,7 @@ function CustomLayoutEditor({
 
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Grid Columns</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('windowSettings.gridColumns')}</span>
                 <input
                   type="number"
                   min={1}
@@ -506,7 +510,7 @@ function CustomLayoutEditor({
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Grid Rows</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('windowSettings.gridRows')}</span>
                 <input
                   type="number"
                   min={1}
@@ -524,29 +528,29 @@ function CustomLayoutEditor({
                 checked={form.enabled}
                 onChange={(e) => setForm(prev => ({ ...prev, enabled: e.target.checked }))}
               />
-              <span className="text-sm">Enabled</span>
+              <span className="text-sm">{t('common.enabled')}</span>
             </label>
 
             {/* Tiles List */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium">Tiles ({form.tiles.length})</span>
+                <span className="text-sm font-medium">{t('windowSettings.tilesCount', { count: form.tiles.length })}</span>
                 <div className="flex items-center gap-2">
                   <button
                     className="px-2 py-1 text-xs border border-[var(--border)] bg-[var(--panel-2)] disabled:opacity-50"
                     onClick={fillEmpty}
                     disabled={!free.length}
-                    title="Put a 1×1 tile in every empty cell"
+                    title={t('windowSettings.fillEmptyHint')}
                   >
-                    Fill empty cells
+                    {t('windowSettings.fillEmpty')}
                   </button>
                   <button
                     className="px-2 py-1 text-xs border border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)] inline-flex items-center gap-1 disabled:opacity-50"
                     onClick={addTile}
                     disabled={!free.length}
-                    title={free.length ? 'Add a tile in the first empty cell' : 'Every cell is taken: add a row or column first'}
+                    title={free.length ? t('windowSettings.addTileHint') : t('windowSettings.gridFull')}
                   >
-                    <Plus size={12} /> Add Tile
+                    <Plus size={12} /> {t('windowSettings.addTile')}
                   </button>
                 </div>
               </div>
@@ -564,20 +568,20 @@ function CustomLayoutEditor({
                   >
                     <div className="flex items-center justify-between">
                       <span>
-                        Tile {i + 1}
+                        {t('windowSettings.tileN', { n: i + 1 })}
                         {problems[i] && <span className="ml-2 text-[var(--danger)]">{problems[i]}</span>}
                       </span>
                       <button
                         className="text-[var(--danger)] hover:text-[var(--danger)]"
                         onClick={(e) => { e.stopPropagation(); removeTile(i) }}
-                        title="Remove tile"
+                        title={t('windowSettings.removeTile')}
                       >
                         <Trash2 size={12} />
                       </button>
                     </div>
                     <div className="mt-1 grid grid-cols-4 gap-2">
                       <label className="flex flex-col">
-                        <span className="text-[10px] text-[var(--text-dim)]">Row</span>
+                        <span className="text-[10px] text-[var(--text-dim)]">{t('windowSettings.row')}</span>
                         <input
                           type="number"
                           min={0}
@@ -589,7 +593,7 @@ function CustomLayoutEditor({
                         />
                       </label>
                       <label className="flex flex-col">
-                        <span className="text-[10px] text-[var(--text-dim)]">Col</span>
+                        <span className="text-[10px] text-[var(--text-dim)]">{t('windowSettings.col')}</span>
                         <input
                           type="number"
                           min={0}
@@ -601,7 +605,7 @@ function CustomLayoutEditor({
                         />
                       </label>
                       <label className="flex flex-col">
-                        <span className="text-[10px] text-[var(--text-dim)]">Height</span>
+                        <span className="text-[10px] text-[var(--text-dim)]">{t('windowSettings.height')}</span>
                         <input
                           type="number"
                           min={1}
@@ -613,7 +617,7 @@ function CustomLayoutEditor({
                         />
                       </label>
                       <label className="flex flex-col">
-                        <span className="text-[10px] text-[var(--text-dim)]">Width</span>
+                        <span className="text-[10px] text-[var(--text-dim)]">{t('windowSettings.width')}</span>
                         <input
                           type="number"
                           min={1}
@@ -633,7 +637,7 @@ function CustomLayoutEditor({
 
           {/* Right: Preview */}
           <div className="space-y-2">
-            <span className="text-sm font-medium">Preview</span>
+            <span className="text-sm font-medium">{t('windowSettings.preview')}</span>
             <div
               className="aspect-video bg-[var(--bg)] border border-[var(--border)]"
               style={{
@@ -652,7 +656,7 @@ function CustomLayoutEditor({
                   className="border border-dashed border-[var(--border)] text-[var(--text-dim)] opacity-60 hover:opacity-100 hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center"
                   style={{ gridRow: `${r + 1}`, gridColumn: `${c + 1}` }}
                   onClick={() => addTileAt(r, c)}
-                  title={`Add a tile at row ${r}, column ${c}`}
+                  title={t('windowSettings.addTileAt', { row: r, col: c })}
                 >
                   <Plus size={14} />
                 </button>
@@ -681,7 +685,7 @@ function CustomLayoutEditor({
               })}
             </div>
             <div className="text-xs text-[var(--text-dim)]">
-              Click an empty cell to add a tile there, or a tile to select it. Use the inputs to set its position and size; Height and Width are in grid cells.
+              {t('windowSettings.editorHelp')}
             </div>
           </div>
         </div>
@@ -692,14 +696,14 @@ function CustomLayoutEditor({
             className="px-4 py-2 border border-[var(--border)] bg-[var(--panel-2)]"
             onClick={onCancel}
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             className="px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-50"
             onClick={() => onSave({ ...form, name: form.name.trim() })}
             disabled={!!saveBlocker}
           >
-            Save Layout
+            {t('windowSettings.saveLayout')}
           </button>
         </div>
     </Modal>

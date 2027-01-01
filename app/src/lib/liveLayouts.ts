@@ -20,6 +20,7 @@ export interface LayoutTile {
 
 export interface LayoutDefinition {
   name: string
+  /** A translation key: pass it to t() where it is shown. */
   description?: string
   gridCols: number
   gridRows: number
@@ -85,27 +86,27 @@ function cells(cols: number, rows: number, taken: (r: number, c: number) => bool
 }
 
 export const PREDEFINED_LAYOUTS: Record<string, LayoutDefinition> = {
-  '1x1': { name: '1×1', description: '1 camera full screen', gridCols: 1, gridRows: 1, tiles: cells(1, 1) },
-  '2x2': { name: '2×2', description: '4 cameras in 2×2 grid', gridCols: 2, gridRows: 2, tiles: cells(2, 2) },
-  '3x3': { name: '3×3', description: '9 cameras in 3×3 grid', gridCols: 3, gridRows: 3, tiles: cells(3, 3) },
-  '4x4': { name: '4×4', description: '16 cameras in 4×4 grid', gridCols: 4, gridRows: 4, tiles: cells(4, 4) },
+  '1x1': { name: '1×1', description: 'liveLayouts.desc.1x1', gridCols: 1, gridRows: 1, tiles: cells(1, 1) },
+  '2x2': { name: '2×2', description: 'liveLayouts.desc.2x2', gridCols: 2, gridRows: 2, tiles: cells(2, 2) },
+  '3x3': { name: '3×3', description: 'liveLayouts.desc.3x3', gridCols: 3, gridRows: 3, tiles: cells(3, 3) },
+  '4x4': { name: '4×4', description: 'liveLayouts.desc.4x4', gridCols: 4, gridRows: 4, tiles: cells(4, 4) },
   '1+5': {
     name: '1+5',
-    description: '1 large + 5 small cameras',
+    description: 'liveLayouts.desc.1plus5',
     gridCols: 3,
     gridRows: 3,
     tiles: [cell(0, 0, 2), ...cells(3, 3, (r, c) => r < 2 && c < 2)],
   },
   '1+7': {
     name: '1+7',
-    description: '1 large + 7 small cameras',
+    description: 'liveLayouts.desc.1plus7',
     gridCols: 4,
     gridRows: 4,
     tiles: [cell(0, 0, 3), ...cells(4, 4, (r, c) => r < 3 && c < 3)],
   },
   '2+8': {
     name: '2+8',
-    description: '2 large + 8 small cameras',
+    description: 'liveLayouts.desc.2plus8',
     gridCols: 4,
     gridRows: 4,
     tiles: [cell(0, 0, 2), cell(0, 2, 2), ...cells(4, 4, (r) => r < 2)],
@@ -113,14 +114,14 @@ export const PREDEFINED_LAYOUTS: Record<string, LayoutDefinition> = {
   // 2×2 large top-left; the other 12 cells of a 4×4 grid are small.
   '1+12': {
     name: '1+12',
-    description: '1 large + 12 small cameras',
+    description: 'liveLayouts.desc.1plus12',
     gridCols: 4,
     gridRows: 4,
     tiles: [cell(0, 0, 2), ...cells(4, 4, (r, c) => r < 2 && c < 2)],
   },
   '4+9': {
     name: '4+9',
-    description: '4 medium + 9 small cameras',
+    description: 'liveLayouts.desc.4plus9',
     gridCols: 5,
     gridRows: 5,
     tiles: [cell(0, 0, 2), cell(0, 2, 2), cell(2, 0, 2), cell(2, 2, 2), ...cells(5, 5, (r, c) => r < 4 && c < 4)],
@@ -129,7 +130,7 @@ export const PREDEFINED_LAYOUTS: Record<string, LayoutDefinition> = {
   // row of six beneath.
   '1+1+10': {
     name: '1+1+10',
-    description: '2 large side-by-side + 10 small',
+    description: 'liveLayouts.desc.1plus1plus10',
     gridCols: 6,
     gridRows: 3,
     tiles: [cell(0, 0, 2), cell(0, 2, 2), ...cells(6, 3, (r, c) => r < 2 && c < 4)],

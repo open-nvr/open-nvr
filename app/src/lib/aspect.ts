@@ -123,13 +123,14 @@ export function snapshotSize(
   return { width: Math.max(1, Math.round(codedHeight * effective!)), height: codedHeight }
 }
 
-/** Presets for the per-camera setting; 'custom' reveals a free-form W:H field. */
+/** Presets for the per-camera setting; 'custom' reveals a free-form W:H field.
+ *  `label` is a translation key: show it with t(option.label). */
 export const ASPECT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'auto', label: 'Auto (detect)' },
-  { value: 'native', label: 'Native (as encoded)' },
-  { value: '16:9', label: '16:9 (widescreen)' },
-  { value: '4:3', label: '4:3 (standard)' },
-  { value: 'custom', label: 'Custom…' },
+  { value: 'auto', label: 'aspect.auto' },
+  { value: 'native', label: 'aspect.native' },
+  { value: '16:9', label: 'aspect.widescreen' },
+  { value: '4:3', label: 'aspect.standard' },
+  { value: 'custom', label: 'aspect.custom' },
 ]
 
 /** True when `value` needs the free-form field rather than a preset. */

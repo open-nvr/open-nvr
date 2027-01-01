@@ -52,7 +52,8 @@ import {
 } from '../lib/searchCount'
 import { AuthedImage } from '../components/AuthedImage'
 import { JourneyPanel } from '../components/JourneyPanel'
-import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
+import { rich, useTranslation, useDateFormat, type DateFormatters, type Translate } from '../i18n'
+import { detectionLabel } from '../lib/detectionLabels'
 import { Badge, Button, EmptyState, SeverityBadge, Skeleton } from '../components/ui'
 import { DataTable, type Column } from '../components/ui/DataTable'
 import { Pagination } from '../components/ui/Pagination'
@@ -204,12 +205,12 @@ type Filters = {
 /** The server names the field; the UI already has a dropper keyed by
  *  Filters. "when" maps to `from` because drop() clears both ends of a
  *  window together — a half-open range is not a thing anyone meant. */
-const RELAXABLE: Record<RelaxHint['drop'], { key: keyof Filters; label: string }> = {
-  text: { key: 'text', label: 'the words' },
-  when: { key: 'from', label: 'the time' },
-  camera_ids: { key: 'cameraIds', label: 'the camera' },
-  labels: { key: 'labels', label: 'the object' },
-  plate: { key: 'plate', label: 'the plate' },
+const RELAXABLE: Record<RelaxHint['drop'], { key: keyof Filters; labelKey: string }> = {
+  text: { key: 'text', labelKey: 'search.relax.text' },
+  when: { key: 'from', labelKey: 'search.relax.when' },
+  camera_ids: { key: 'cameraIds', labelKey: 'search.relax.camera' },
+  labels: { key: 'labels', labelKey: 'search.relax.object' },
+  plate: { key: 'plate', labelKey: 'search.relax.plate' },
 }
 
 /** One entry in the people picker — see GET /search/people. */
@@ -249,7 +250,7 @@ function when(iso: string | null, fmt: DateFormatters): string {
   return sameDay ? time : `${fmt.date(d, { day: 'numeric', month: 'short' })} ${time}`
 }
 
-function rangeLabel(from: string | null, to: string | null, fmt: DateFormatters): string {
+function rangeLabel(from: string | null, to: string | null, fmt: DateFormatters, tr: Translate): string {
   if (!from && !to) return ''
   const f = from ? new Date(from) : null
   const t = to ? new Date(to) : null
@@ -257,7 +258,7 @@ function rangeLabel(from: string | null, to: string | null, fmt: DateFormatters)
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   })
   if (f && t) return `${d(f)} → ${d(t)}`
-  return f ? `after ${d(f)}` : `before ${d(t!)}`
+  return f ? tr('search.range.after', { date: d(f) }) : tr('search.range.before', { date: d(t!) })
 }
 
 /* ----------------------------- Page ----------------------------- */
@@ -705,29 +706,29 @@ export function Search() {
     .map((k) => k.replace(/_/g, ' '))
   const recognisesPeople = (kinds ?? []).includes(PERSON_KIND)
   const pickerHint = recognisesPeople && people.length > 0
-    ? ' To find someone, choose them from the Person list.'
+    ? ` ${t('search.empty.pickerHint')}`
     : ''
   const emptyReason =
     kinds === undefined
-      ? 'Nothing matched. Try an object (car, person), a camera, a time, or a number plate.'
+      ? t('search.empty.generic')
       : sayable.length === 0
-        ? `Nothing matched. You can search by object, camera, time and number plate. To search by colour or description (like “red van”), add a description app from the App Catalog.${pickerHint}`
-        : `Nothing matched. You can search by object, camera, time, number plate and ${sayable.join(', ')}.${pickerHint}`
+        ? `${t('search.empty.noDescriber')}${pickerHint}`
+        : `${t('search.empty.withKinds', { kinds: sayable.join(', ') })}${pickerHint}`
 
   const chips = interp
     ? [
         interp.labels.length > 0 && {
           key: 'labels' as const,
           icon: <Tag size={12} />,
-          label: interp.labels.join(' or '),
-          title: 'Type of object. Several mean “any of these”.',
+          label: interp.labels.map((l) => detectionLabel(t, l)).join(` ${t('search.chip.or')} `),
+          title: t('search.chip.labelsTitle'),
         },
         interp.camera_ids.length > 0 && {
           key: 'cameraIds' as const,
           icon: <CameraIcon size={12} />,
           label: interp.camera_ids.length === 1
             ? cameraName(interp.camera_ids[0])
-            : `${interp.camera_ids.length} cameras`,
+            : t('search.chip.cameras', { count: interp.camera_ids.length }),
           title: interp.camera_ids.map(cameraName).join(', '),
         },
         (interp.from || interp.to) && {
@@ -736,16 +737,16 @@ export function Search() {
           // Your word, not the machine's expansion of it: "yesterday" is
           // what you typed and what you would edit, and the range it
           // became is one hover away.
-          label: interp.matched?.when || rangeLabel(interp.from, interp.to, fmt),
+          label: interp.matched?.when || rangeLabel(interp.from, interp.to, fmt, t),
           title: interp.matched?.when
-            ? `"${interp.matched.when}" = ${rangeLabel(interp.from, interp.to, fmt)}`
-            : 'The time range searched.',
+            ? `"${interp.matched.when}" = ${rangeLabel(interp.from, interp.to, fmt, t)}`
+            : t('search.chip.timeTitle'),
         },
         interp.text && {
           key: 'text' as const,
           icon: <Type size={12} />,
           label: `"${interp.text}"`,
-          title: 'Words to look for in the scene description.',
+          title: t('search.chip.textTitle'),
         },
         ...(interp.attrs ?? []).map((pair) => {
           const person = pair.startsWith(`${PERSON_KIND}:`)
@@ -755,7 +756,7 @@ export function Search() {
             icon: person ? <UserRound size={12} /> : <Sparkles size={12} />,
             label: pair.split(':').slice(1).join(':'),
             title: person
-              ? 'Only visits recognised as this person.'
+              ? t('search.chip.personTitle')
               : `${pair.split(':')[0].replace(/_/g, ' ')}: ${pair.split(':').slice(1).join(':')}`,
           }
         }),
@@ -763,15 +764,15 @@ export function Search() {
           key: 'plate' as const,
           icon: <CarFront size={12} />,
           label: interp.plate,
-          title: 'Number plates containing this.',
+          title: t('search.chip.plateTitle'),
         },
         interp.min_people && interp.min_people > 1 && {
           key: 'minPeople' as const,
           icon: <Users size={12} />,
-          label: `${interp.min_people}+ people together`,
+          label: t('search.chip.peopleTogether', { count: interp.min_people }),
           title: interp.matched?.count
-            ? `"${interp.matched.count}" = at least ${interp.min_people} people in frame at once`
-            : `At least ${interp.min_people} people in frame at once.`,
+            ? t('search.chip.peopleTitleMatched', { word: interp.matched.count, count: interp.min_people })
+            : t('search.chip.peopleTitle', { count: interp.min_people }),
         },
       ].filter(Boolean) as {
         key: keyof Filters; value?: string; icon: React.ReactNode; label: string; title: string
@@ -787,10 +788,10 @@ export function Search() {
       key: 'typed-name',
       tone: 'info',
       icon: <UserRound size={13} />,
-      text: <>Looking for <b>{typedName.value}</b>? Names can’t be typed into search — pick the person instead.</>,
+      text: rich(t('search.notice.typedName'), { name: () => <b>{typedName.value}</b> }),
       action: (
         <Button variant="outline" size="sm" onClick={() => setPerson(typedName.value)}>
-          Show {typedName.value} ({typedName.visits})
+          {t('search.notice.showPerson', { name: typedName.value, count: typedName.visits })}
         </Button>
       ),
     })
@@ -841,18 +842,15 @@ export function Search() {
       key: 'scope',
       tone: 'info',
       icon: <Clock size={13} />,
-      text: (
-        <>
-          No time in the question, so this searched all {data.scope.days} days the box holds
-          ({formatCount(num, counted ? total : data.scope.total, counted ? 'exact' : data.scope.total_kind)}{' '}
-          visits). Add a time to narrow it:
-        </>
-      ),
+      text: t('search.notice.scope', {
+        days: data.scope.days,
+        count: formatCount(num, counted ? total : data.scope.total, counted ? 'exact' : data.scope.total_kind),
+      }),
       action: (
         <span className="flex gap-1">
-          <Button variant="outline" size="sm" onClick={() => narrow(1)}>last 24 h</Button>
-          <Button variant="outline" size="sm" onClick={() => narrow(7)}>7 days</Button>
-          <Button variant="outline" size="sm" onClick={() => narrow(30)}>30 days</Button>
+          <Button variant="outline" size="sm" onClick={() => narrow(1)}>{t('search.notice.last24h')}</Button>
+          <Button variant="outline" size="sm" onClick={() => narrow(7)}>{t('search.notice.days7')}</Button>
+          <Button variant="outline" size="sm" onClick={() => narrow(30)}>{t('search.notice.days30')}</Button>
         </span>
       ),
     })
@@ -864,12 +862,14 @@ export function Search() {
       key: 'corrected',
       tone: 'info',
       icon: <Info size={13} />,
-      text: <>Read {corrections.map(([from, to], i) => (
-        <span key={from}>{i > 0 ? ', ' : ''}<b>{from}</b> as <b>{to}</b></span>
-      ))}.</>,
+      text: rich(t('search.notice.corrected'), {
+        list: () => corrections.map(([from, to], i) => (
+          <span key={from}>{i > 0 ? ', ' : ''}{rich(t('search.notice.correctedPair'), { from: () => <b>{from}</b>, to: () => <b>{to}</b> })}</span>
+        )),
+      }),
       action: (
         <Button variant="outline" size="sm" onClick={() => setLiteral(true)}>
-          Search as typed
+          {t('search.notice.asTyped')}
         </Button>
       ),
     })
@@ -879,23 +879,19 @@ export function Search() {
       key: 'ignored',
       tone: 'info',
       icon: <Info size={13} />,
-      text: <>Skipped: {interp.ignored.join(', ')}</>,
+      text: t('search.notice.skipped', { words: interp.ignored.join(', ') }),
     })
   }
   // The class word was never detected; these rows LOOK like it (frames and
   // captions). Said as a warning, with the strict search one click away.
   if (data?.lookalike && results.length > 0 && !editing) {
     const classes = data.lookalike.classes
+    const lookalikeWhat = data.lookalike.what
     notices.push({
       key: 'lookalike',
       tone: 'warn',
       icon: <Sparkles size={13} />,
-      text: (
-        <>
-          No <b>{data.lookalike.what}</b> was detected in this window. These visits are the ones whose
-          frames or captions look most like one.
-        </>
-      ),
+      text: rich(t('search.notice.lookalike'), { what: () => <b>{detectionLabel(t, lookalikeWhat)}</b> }),
       action: (
         <Button
           variant="outline"
@@ -907,7 +903,7 @@ export function Search() {
             setPage(0)
           }}
         >
-          Only detected {data.lookalike.what}
+          {t('search.notice.onlyDetected', { what: detectionLabel(t, lookalikeWhat) })}
         </Button>
       ),
     })
@@ -921,13 +917,10 @@ export function Search() {
       key: 'relaxed',
       tone: 'warn',
       icon: <Info size={13} />,
-      text: (
-        <>
-          <b>These are not what you searched for.</b> Nothing matched “<b>{relaxed.dropped}</b>”, so
-          these are the {formatCount(num, relaxed.without, relaxed.without_kind)} visits that match the
-          rest of your search.
-        </>
-      ),
+      text: rich(t('search.notice.relaxed', { count: formatCount(num, relaxed.without, relaxed.without_kind) }), {
+        b: (c) => <b>{c}</b>,
+        dropped: () => <b>{relaxed.dropped}</b>,
+      }),
       action: (
         <Button
           variant="outline"
@@ -939,7 +932,7 @@ export function Search() {
             setPage(0)
           }}
         >
-          Search “{relaxed.dropped}” only
+          {t('search.notice.searchOnly', { word: relaxed.dropped })}
         </Button>
       ),
     })
@@ -976,7 +969,7 @@ export function Search() {
       key: 'semantic',
       tone: 'warn',
       icon: <Info size={13} />,
-      text: 'Smart matching is offline, so results match your exact words only.',
+      text: t('search.notice.semanticOffline'),
     })
   }
 
@@ -992,7 +985,7 @@ export function Search() {
   const toolbar = (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-xs">
       <span className="font-medium text-[var(--text)]">
-        {searchQuery.isPending ? 'Searching…' : (
+        {searchQuery.isPending ? t('search.searching') : (
           <ResultCount
             value={total}
             kind={totalKind}
@@ -1006,15 +999,15 @@ export function Search() {
       )}
       <span className="ml-auto flex items-center gap-2">
         {searchQuery.isFetching && !searchQuery.isPending && (
-          <span className="text-[var(--text-dim)]">Updating…</span>
+          <span className="text-[var(--text-dim)]">{t('search.updating')}</span>
         )}
         <SegmentedControl<View>
-          label="View"
+          label={t('common.view')}
           value={view}
           onChange={setView}
           options={[
-            { value: 'grid', label: <LayoutGrid size={14} />, title: 'Thumbnails' },
-            { value: 'table', label: <List size={14} />, title: 'Table' },
+            { value: 'grid', label: <LayoutGrid size={14} />, title: t('search.view.thumbnails') },
+            { value: 'table', label: <List size={14} />, title: t('search.view.table') },
           ]}
         />
       </span>
@@ -1032,7 +1025,7 @@ export function Search() {
       onPageChange={(p) => setPage(p - 1)}
       onPageSizeChange={(n) => { setPageSize(n); setPage(0) }}
       isFetching={searchQuery.isFetching}
-      label="results"
+      label={t('search.resultsNoun')}
     />
   ) : null
 
@@ -1040,8 +1033,8 @@ export function Search() {
     <EmptyState
       icon={<SearchIcon size={24} />}
       title={t('search.failed')}
-      description="Search isn’t responding right now. Check that the OpenNVR server is running, then try again."
-      action={<Button variant="outline" onClick={() => searchQuery.refetch()}>Try again</Button>}
+      description={t('search.failedBody')}
+      action={<Button variant="outline" onClick={() => searchQuery.refetch()}>{t('shared.tryAgain')}</Button>}
     />
   ) : (
     <div className="space-y-3">
@@ -1050,11 +1043,11 @@ export function Search() {
         title={nothingAsked ? t('search.startTitle') : t('search.noneTitle')}
         description={
           nothingAsked
-            ? 'Describe what you want to find in everyday words — an object, a camera, a time, or a number plate.'
+            ? t('search.startBody')
             : relax.length > 0
-              ? 'One of your filters is ruling everything out. Try removing it:'
+              ? t('search.relaxBody')
               : chips.length > 1
-                ? 'Nothing matched all of those together. Try removing a filter above — the time and the words usually narrow it most.'
+                ? t('search.tooNarrowBody')
                 : emptyReason
         }
       />
@@ -1070,10 +1063,11 @@ export function Search() {
                 key={hint.drop}
                 variant="outline"
                 onClick={() => drop(spec.key)}
-                title={estimateNote(hint.would_match_kind)}
+                title={estimateNote(t, hint.would_match_kind)}
               >
-                Without {hint.value ? `“${hint.value}”` : spec.label} —{' '}
-                {formatResults(num, hint.would_match, hint.would_match_kind)}
+                {hint.value
+                  ? t('search.relax.value', { value: hint.value, results: formatResults(t, num, hint.would_match, hint.would_match_kind) })
+                  : t(spec.labelKey, { results: formatResults(t, num, hint.would_match, hint.would_match_kind) })}
               </Button>
             )
           })}
@@ -1168,8 +1162,8 @@ export function Search() {
                   <button
                     type="button"
                     onClick={() => { setDraft(''); run('') }}
-                    title="Clear"
-                    aria-label="Clear"
+                    title={t('common.clear')}
+                    aria-label={t('common.clear')}
                     className="grid h-6 w-6 place-items-center text-[var(--text-dim)] hover:bg-[var(--panel)] hover:text-[var(--text)]"
                   >
                     <X size={14} />
@@ -1177,8 +1171,8 @@ export function Search() {
                 )}
                 {voice !== 'listening' && <button
                   type="submit"
-                  title="Search (Enter)"
-                  aria-label="Search"
+                  title={t('search.submitTitle')}
+                  aria-label={t('common.search')}
                   className={`grid h-6 w-7 place-items-center border transition-colors ${
                     draft.trim()
                       ? 'border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white'
@@ -1194,7 +1188,7 @@ export function Search() {
             <div className="flex items-center gap-2 text-[12px] text-[var(--text-dim)]">
               <Mic size={12} className="shrink-0" />
               <span className="min-w-0 truncate">{voiceNote}</span>
-              <button type="button" onClick={() => setVoiceNote(null)} aria-label="Dismiss" className="ml-auto grid h-5 w-5 shrink-0 place-items-center hover:text-[var(--text)]">
+              <button type="button" onClick={() => setVoiceNote(null)} aria-label={t('common.dismiss')} className="ml-auto grid h-5 w-5 shrink-0 place-items-center hover:text-[var(--text)]">
                 <X size={12} />
               </button>
             </div>
@@ -1206,7 +1200,7 @@ export function Search() {
             <div className="flex flex-wrap items-center gap-2 px-1 text-xs">
               {chips.length > 0 && (
                 <span className="text-[var(--text-dim)]">
-                  {editing ? 'Filters:' : 'Searching for:'}
+                  {editing ? t('search.chipsFilters') : t('search.chipsSearchingFor')}
                 </span>
               )}
               {chips.map((c) => (
@@ -1219,7 +1213,7 @@ export function Search() {
                   <span>{c.label}</span>
                   <button
                     type="button"
-                    aria-label={`Remove ${c.label}`}
+                    aria-label={t('search.removeChip', { label: c.label })}
                     className="ml-0.5 p-0.5 text-[var(--text-dim)] hover:text-[var(--danger)]"
                     onClick={() => drop(c.key, c.value)}
                   >
@@ -1229,13 +1223,13 @@ export function Search() {
               ))}
               {editing && (
                 <Button size="sm" variant="ghost" onClick={() => { setFilters(null); setPage(0) }}>
-                  Undo changes
+                  {t('search.undoChanges')}
                 </Button>
               )}
 
               {nothingAsked && chips.length === 0 && (
                 <>
-                  <span className="text-[var(--text-dim)]">Try</span>
+                  <span className="text-[var(--text-dim)]">{t('search.try')}</span>
                   {EXAMPLES.map((e, i) => (
                     <span key={e} className="inline-flex items-center gap-2">
                       {i > 0 && <span aria-hidden className="text-[var(--border)]">·</span>}
@@ -1256,13 +1250,13 @@ export function Search() {
                   deliberately not searchable words, so this is the way in. */}
               {people.length > 0 && (
                 <label className="ml-auto inline-flex items-center gap-1.5 text-[var(--text-dim)]">
-                  <UserRound size={12} /> Person
+                  <UserRound size={12} /> {t('search.person')}
                   <select
                     value={pickedPerson}
                     onChange={(e) => setPerson(e.target.value)}
                     className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-[var(--text)] outline-none focus:border-[var(--accent)]"
                   >
-                    <option value="">Anyone</option>
+                    <option value="">{t('search.anyone')}</option>
                     {people.map((p) => (
                       <option key={p.value} value={p.value}>
                         {p.value} ({p.visits})
@@ -1302,8 +1296,8 @@ export function Search() {
           dense
           fixed
           minWidth="min-w-[760px]"
-          caption="Search results"
-          columns={tableColumns(fmt, addAttr, setFollowing, page * pageSize)}
+          caption={t('search.tableCaption')}
+          columns={tableColumns(t, fmt, addAttr, setFollowing, page * pageSize)}
           rows={results}
           rowKey={(h) => h.id}
           isPending={searchQuery.isPending}
@@ -1323,14 +1317,14 @@ export function Search() {
             {data?.alerts && data.alerts.length > 0 && (
               <div className="mb-3 rounded-md border border-border bg-muted/30 p-2" data-testid="search-alerts">
                 <div className="mb-1 text-xs font-medium text-muted-foreground">
-                  {data.alerts.length === 1 ? '1 app alert matches' : `${data.alerts.length} app alerts match`}
+                  {data.alerts.length === 1 ? t('search.alerts.one') : t('search.alerts.other', { count: data.alerts.length })}
                 </div>
                 <ul className="space-y-1">
                   {data.alerts.map((a) => (
                     <li key={a.alert_id} className="flex flex-wrap items-baseline gap-x-2 text-sm">
                       <SeverityBadge severity={a.severity} />
                       <span className="font-medium">{a.title}</span>
-                      {a.camera_id != null && <span className="text-muted-foreground">{a.camera_name ?? `camera ${a.camera_id}`}</span>}
+                      {a.camera_id != null && <span className="text-muted-foreground">{a.camera_name ?? t('search.alerts.cameraN', { id: a.camera_id })}</span>}
                       {a.fired_at && <span className="text-muted-foreground">{fmt.dateTime(new Date(a.fired_at))}</span>}
                       {a.source_name && <span className="text-xs text-muted-foreground">{a.source_name}</span>}
                     </li>
@@ -1339,7 +1333,7 @@ export function Search() {
               </div>
             )}
             {data?.alerts && data.alerts.length === 0 && results.length === 0 && (
-              <div className="mb-3 text-sm text-muted-foreground" data-testid="search-alerts-none">No app alert matched in this window either.</div>
+              <div className="mb-3 text-sm text-muted-foreground" data-testid="search-alerts-none">{t('search.alerts.none')}</div>
             )}
             {searchQuery.isPending ? (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] items-start gap-2">
@@ -1393,12 +1387,15 @@ function reportOpened(rank: number) {
 }
 
 /** A claim, said the way a person would read it. */
-function claimTitle(c: Claim): string {
-  const sure = c.confidence != null ? ` (${Math.round(c.confidence * 100)}% sure)` : ''
-  return `${c.kind.replace(/_/g, ' ')}: ${c.value}${sure} — click to find more like this`
+function claimTitle(c: Claim, t: Translate): string {
+  const kind = c.kind.replace(/_/g, ' ')
+  return c.confidence != null
+    ? t('search.claim.titleSure', { kind, value: c.value, percent: Math.round(c.confidence * 100) })
+    : t('search.claim.title', { kind, value: c.value })
 }
 
 function Thumb({ hit, className }: { hit: Hit; className: string }) {
+  const { t } = useTranslation()
   return hit.evidence_url ? (
     // Through the api client, not a bare <img src>: the evidence endpoint
     // is camera-scoped and needs the JWT header, which an <img> cannot send.
@@ -1407,18 +1404,19 @@ function Thumb({ hit, className }: { hit: Hit; className: string }) {
       fetchBlob={(signal) =>
         api.get(`/api/v1/events/${hit.id}/evidence`, { responseType: 'blob', signal })
       }
-      alt={`${hit.label ?? 'object'} on ${hit.camera_name ?? hit.camera_id}`}
+      alt={t('search.thumbAlt', { label: hit.label != null ? detectionLabel(t, hit.label) : t('search.object'), camera: hit.camera_name ?? hit.camera_id })}
       className={className}
     />
   ) : (
     <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] text-[var(--text-dim)]">
       <ImageOff size={16} />
-      No image
+      {t('search.noImage')}
     </span>
   )
 }
 
 function ClaimChips({ claims, onRefine, max }: { claims: Claim[]; onRefine: (c: Claim) => void; max: number }) {
+  const { t } = useTranslation()
   const shown = claims.slice(0, max)
   const rest = claims.length - shown.length
   return (
@@ -1428,7 +1426,7 @@ function ClaimChips({ claims, onRefine, max }: { claims: Claim[]; onRefine: (c: 
           key={`${c.kind}:${c.value}`}
           type="button"
           onClick={() => onRefine(c)}
-          title={claimTitle(c)}
+          title={claimTitle(c, t)}
           className="border border-[var(--border)] bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px] text-[var(--text-dim)] hover:text-[var(--text)] hover:border-[var(--accent)]"
         >
           {c.value}
@@ -1469,6 +1467,7 @@ function ResultCard(
     onFollow: () => void
   },
 ) {
+  const { t } = useTranslation()
   const fmt = useDateFormat()
   const at = hit.anchor?.at ?? hit.started_at
   return (
@@ -1477,7 +1476,7 @@ function ResultCard(
         onClick={() => reportOpened(rank)}
         to={recordingHref(hit)}
         className="group relative block aspect-video focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
-        title={at ? `Play the recording from ${fmt.dateTime(at)}` : 'Open recordings'}
+        title={at ? t('search.playFrom', { time: fmt.dateTime(at) }) : t('search.openRecordings')}
       >
         {/* The whole crop, on black: filling the box cut objects off and
             blew a small crop up past what it can hold. Absolute, because an
@@ -1487,7 +1486,7 @@ function ResultCard(
           <Thumb hit={hit} className="h-full w-full object-contain" />
         </span>
         <span className="absolute left-1.5 top-1.5 flex max-w-[calc(100%-2.5rem)] flex-wrap items-center gap-1">
-          <Badge variant="neutral" className="capitalize">{hit.label ?? hit.event_type}</Badge>
+          <Badge variant="neutral" className="capitalize">{hit.label != null ? detectionLabel(t, hit.label) : hit.event_type}</Badge>
           {hit.plate_text && <Badge variant="info" className="font-mono">{hit.plate_text}</Badge>}
         </span>
         <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100">
@@ -1496,7 +1495,7 @@ function ResultCard(
         {/* Label band, as on Live View: camera and time over the picture. */}
         <span className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-black/80 to-transparent" />
         <span className="pointer-events-none absolute inset-x-2 bottom-1 flex items-center gap-2 text-[11px] text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
-          <span className="truncate font-medium">{hit.camera_name ?? `Camera ${hit.camera_id}`}</span>
+          <span className="truncate font-medium">{hit.camera_name ?? t('common.cameraN', { id: hit.camera_id })}</span>
           <span className="ml-auto shrink-0 tabular-nums text-white/75">{when(at, fmt)}</span>
         </span>
       </Link>
@@ -1519,6 +1518,7 @@ function ResultCard(
 }
 
 function tableColumns(
+  t: Translate,
   fmt: DateFormatters,
   onRefine: (c: Claim) => void,
   onFollow: (id: number) => void,
@@ -1527,7 +1527,7 @@ function tableColumns(
   return [
     {
       key: 'thumb',
-      header: 'Snapshot',
+      header: t('search.col.snapshot'),
       width: 'w-28',
       cell: (h) => (
         <div className="h-12 w-20 overflow-hidden bg-black">
@@ -1537,27 +1537,27 @@ function tableColumns(
     },
     {
       key: 'what',
-      header: 'Object',
+      header: t('search.col.object'),
       width: 'w-28',
-      cell: (h) => <Badge variant="neutral" className="capitalize">{h.label ?? h.event_type}</Badge>,
+      cell: (h) => <Badge variant="neutral" className="capitalize">{h.label != null ? detectionLabel(t, h.label) : h.event_type}</Badge>,
     },
     {
       key: 'camera',
-      header: 'Camera',
+      header: t('common.camera'),
       width: 'w-40',
       cellClassName: 'truncate',
-      cell: (h) => h.camera_name ?? `Camera ${h.camera_id}`,
+      cell: (h) => h.camera_name ?? t('common.cameraN', { id: h.camera_id }),
     },
     {
       key: 'time',
-      header: 'Time',
+      header: t('common.time'),
       width: 'w-36',
       cellClassName: 'tabular-nums text-[var(--text-dim)]',
       cell: (h) => when(h.anchor?.at ?? h.started_at, fmt),
     },
     {
       key: 'plate',
-      header: 'Plate',
+      header: t('search.col.plate'),
       width: 'w-32',
       hideBelow: 'md',
       cellClassName: 'font-mono',
@@ -1565,7 +1565,7 @@ function tableColumns(
     },
     {
       key: 'details',
-      header: 'Details',
+      header: t('common.details'),
       hideBelow: 'lg',
       isAction: true,
       cell: (h) => (
@@ -1581,7 +1581,7 @@ function tableColumns(
     {
       key: 'actions',
       header: '',
-      srHeader: 'Actions',
+      srHeader: t('common.actions'),
       width: 'w-40',
       align: 'right',
       isAction: true,
@@ -1591,9 +1591,9 @@ function tableColumns(
             to={recordingHref(h)}
             onClick={() => reportOpened(offset + i + 1)}
             className="inline-flex items-center gap-1 border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--text-dim)] hover:text-[var(--text)] hover:border-[var(--accent)]"
-            title="Play the recording from this moment"
+            title={t('search.playFromHere')}
           >
-            <Play size={12} /> Play
+            <Play size={12} /> {t('search.play')}
           </Link>
           <FollowButton onFollow={() => onFollow(h.id)} compact />
         </div>

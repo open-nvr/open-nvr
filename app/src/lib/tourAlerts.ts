@@ -72,7 +72,7 @@ export function matchAlert(
   if (rank < SEVERITY_RANK[settings.min_severity]) return null
   const title = typeof p.title === 'string' && p.title.trim()
     ? p.title.trim()
-    : words(String(p.alert_type ?? evt.task ?? 'Alert'))
+    : words(String(p.alert_type ?? evt.task ?? ''))
   return { cameraId, title, severity: SEVERITY_RANK[sev] != null ? sev : 'high' }
 }
 

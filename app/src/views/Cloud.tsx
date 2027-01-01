@@ -18,7 +18,7 @@
 
 import { useEffect, useState } from 'react'
 import { apiService } from '../lib/apiService'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
 import { Play, Square, Server, Plus, Trash2, AlertCircle, CheckCircle, Loader2, Info, Shield, Pencil } from 'lucide-react'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Modal } from '../components/Modal'
@@ -119,6 +119,8 @@ export function Cloud() {
 
   useEffect(() => {
     loadData()
+    // Load once: a language change must not refetch and discard unsaved edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   async function loadData() {
@@ -146,7 +148,7 @@ export function Cloud() {
       setPresets(presetsData.presets || [])
 
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to load cloud settings')
+      setError(e?.data?.detail || e?.message || t('cloud.loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -157,10 +159,10 @@ export function Cloud() {
       setLoading(true)
       setError(null)
       await apiService.updateCloudSettings(cfg)
-      setNotice('Cloud settings saved')
+      setNotice(t('cloud.settingsSaved'))
       setTimeout(() => setNotice(null), 3000)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to save cloud settings')
+      setError(e?.data?.detail || e?.message || t('cloud.saveFailed'))
     } finally {
       setLoading(false)
     }
@@ -189,26 +191,26 @@ export function Cloud() {
       })
       setShowAddDialog(false)
       setEditingTarget(null)
-      setNotice('Stream target saved')
+      setNotice(t('cloud.targetSaved'))
       setTimeout(() => setNotice(null), 3000)
       await loadData()
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to save stream target')
+      setError(e?.data?.detail || e?.message || t('cloud.targetSaveFailed'))
     } finally {
       setLoading(false)
     }
   }
 
   async function deleteStreamTarget(targetId: string) {
-    if (!(await confirm({ title: 'Delete this stream target?', danger: true }))) return
+    if (!(await confirm({ title: t('cloud.deleteTargetConfirm'), danger: true }))) return
     try {
       setLoading(true)
       await apiService.deleteStreamTarget(targetId)
-      setNotice('Stream target deleted')
+      setNotice(t('cloud.targetDeleted'))
       setTimeout(() => setNotice(null), 3000)
       await loadData()
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to delete')
+      setError(e?.data?.detail || e?.message || t('cloud.deleteFailed'))
     } finally {
       setLoading(false)
     }
@@ -218,11 +220,11 @@ export function Cloud() {
     try {
       setLoading(true)
       await apiService.startStream(targetId)
-      setNotice('Stream started')
+      setNotice(t('cloud.streamStarted'))
       setTimeout(() => setNotice(null), 3000)
       await loadData()
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to start stream')
+      setError(e?.data?.detail || e?.message || t('cloud.startFailed'))
     } finally {
       setLoading(false)
     }
@@ -232,11 +234,11 @@ export function Cloud() {
     try {
       setLoading(true)
       await apiService.stopStream(targetId)
-      setNotice('Stream stopped')
+      setNotice(t('cloud.streamStopped'))
       setTimeout(() => setNotice(null), 3000)
       await loadData()
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to stop stream')
+      setError(e?.data?.detail || e?.message || t('cloud.stopFailed'))
     } finally {
       setLoading(false)
     }
@@ -292,7 +294,7 @@ export function Cloud() {
   }
 
   const getCameraName = (target: StreamTarget) => {
-    return target.camera_name || `Camera ${target.camera_id}`
+    return target.camera_name || t('common.cameraN', { id: target.camera_id })
   }
 
   return (
@@ -301,7 +303,7 @@ export function Cloud() {
       {showInfo && (
         <Modal
           open
-          title={<><Info size={18} className="text-[var(--accent)]" /> About Cloud Streaming</>}
+          title={<><Info size={18} className="text-[var(--accent)]" /> {t('cloud.about')}</>}
           onClose={() => setShowInfo(false)}
           widthClassName="w-[calc(100vw-2rem)] max-w-lg"
         >
@@ -309,32 +311,30 @@ export function Cloud() {
               <div>
                 <h4 className="font-medium text-[var(--text)] mb-1">{t('cloud.whatIs')}</h4>
                 <p className="text-[var(--text-dim)]">
-                  Push camera streams to your own streaming servers for real-time viewing 
-                  on mobile apps, web dashboards, or other locations.
+                  {t('cloud.aboutBody')}
                 </p>
               </div>
               <div>
-                <h4 className="font-medium text-[var(--text)] mb-1">Supported Server Types</h4>
+                <h4 className="font-medium text-[var(--text)] mb-1">{t('cloud.supportedTypes')}</h4>
                 <ul className="text-[var(--text-dim)] list-disc list-inside space-y-1">
-                  <li><strong>RTMP:</strong> AntMedia, Nginx-RTMP, Wowza, Red5</li>
-                  <li><strong>RTMPS:</strong> Secure RTMP with TLS encryption</li>
-                  <li><strong>SRT:</strong> Low-latency streaming (Secure Reliable Transport)</li>
+                  <li>{rich(t('cloud.typeRtmp'), { b: c => <strong>{c}</strong> })}</li>
+                  <li>{rich(t('cloud.typeRtmps'), { b: c => <strong>{c}</strong> })}</li>
+                  <li>{rich(t('cloud.typeSrt'), { b: c => <strong>{c}</strong> })}</li>
                 </ul>
               </div>
               <div>
-                <h4 className="font-medium text-[var(--text)] mb-1">Use Cases</h4>
+                <h4 className="font-medium text-[var(--text)] mb-1">{t('cloud.useCases')}</h4>
                 <ul className="text-[var(--text-dim)] list-disc list-inside space-y-1">
-                  <li>Mobile app live viewing backend</li>
-                  <li>Remote monitoring dashboards</li>
-                  <li>Edge-to-cloud NVR replication</li>
-                  <li>Multi-site stream distribution</li>
+                  <li>{t('cloud.useCaseMobile')}</li>
+                  <li>{t('cloud.useCaseDashboards')}</li>
+                  <li>{t('cloud.useCaseReplication')}</li>
+                  <li>{t('cloud.useCaseMultiSite')}</li>
                 </ul>
               </div>
               <div>
-                <h4 className="font-medium text-[var(--text)] mb-1">TLS with Custom Certificates</h4>
+                <h4 className="font-medium text-[var(--text)] mb-1">{t('cloud.tlsTitle')}</h4>
                 <p className="text-[var(--text-dim)]">
-                  If your server uses a self-signed or private CA certificate, 
-                  enable "Use Custom CA" and configure your certificate in the BYOK settings.
+                  {t('cloud.tlsBody')}
                 </p>
               </div>
             </div>
@@ -350,7 +350,7 @@ export function Cloud() {
       {showAddDialog && editingTarget && (
         <Modal
           open
-          title={editingTarget.is_edit ? 'Edit Stream Target' : 'Configure Stream Target'}
+          title={editingTarget.is_edit ? t('cloud.editTarget') : t('cloud.configureTarget')}
           onClose={() => { setShowAddDialog(false); setEditingTarget(null) }}
           widthClassName="w-[calc(100vw-2rem)] max-w-md"
           closeOnBackdrop={false}
@@ -376,9 +376,9 @@ export function Cloud() {
                   value={editingTarget.protocol}
                   onChange={(e) => onProtocolChange(e.target.value)}
                 >
-                  <option value="rtmp">RTMP (Standard)</option>
-                  <option value="rtmps">RTMPS (TLS Encrypted)</option>
-                  <option value="srt">SRT (Low Latency)</option>
+                  <option value="rtmp">{t('cloud.protoRtmp')}</option>
+                  <option value="rtmps">{t('cloud.protoRtmps')}</option>
+                  <option value="srt">{t('cloud.protoSrt')}</option>
                 </select>
               </label>
 
@@ -388,22 +388,22 @@ export function Cloud() {
                   className="input" 
                   value={editingTarget.server_url}
                   onChange={(e) => setEditingTarget({...editingTarget, server_url: e.target.value})}
-                  placeholder={editingTarget.protocol === 'srt' ? 'srt://server:9000' : 'rtmp://server/app'}
+                  placeholder={editingTarget.protocol === 'srt' ? 'srt://server:9000' : 'rtmp://server/app'} // i18n-ignore
                 />
                 <span className="text-xs text-[var(--text-dim)]">
-                  {editingTarget.protocol === 'rtmp' && 'e.g., rtmp://192.168.1.100/live'}
-                  {editingTarget.protocol === 'rtmps' && 'e.g., rtmps://secure.server.com/live'}
-                  {editingTarget.protocol === 'srt' && 'e.g., srt://192.168.1.100:9000'}
+                  {editingTarget.protocol === 'rtmp' && t('cloud.urlExample', { url: 'rtmp://192.168.1.100/live' })}
+                  {editingTarget.protocol === 'rtmps' && t('cloud.urlExample', { url: 'rtmps://secure.server.com/live' })}
+                  {editingTarget.protocol === 'srt' && t('cloud.urlExample', { url: 'srt://192.168.1.100:9000' })}
                 </span>
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)] text-sm">Stream Key / Path (optional)</span>
+                <span className="text-[var(--text-dim)] text-sm">{t('cloud.streamKey')}</span>
                 <input 
                   className="input" 
                   value={editingTarget.stream_key}
                   onChange={(e) => setEditingTarget({...editingTarget, stream_key: e.target.value})}
-                  placeholder={editingTarget.is_edit ? 'Leave empty to keep existing key' : 'camera1 or leave empty'}
+                  placeholder={editingTarget.is_edit ? t('cloud.streamKeyKeep') : t('cloud.streamKeyPlaceholder')}
                 />
               </label>
 
@@ -417,31 +417,31 @@ export function Cloud() {
                   />
                   <span className="text-sm flex items-center gap-1">
                     <Shield size={14} />
-                    Use BYOK CA certificate (for self-signed certs)
+                    {t('cloud.useByokCa')}
                   </span>
                 </label>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[var(--text-dim)] text-sm">Video Codec</span>
+                  <span className="text-[var(--text-dim)] text-sm">{t('cloud.videoCodec')}</span>
                   <select 
                     className="select" 
                     value={editingTarget.video_codec}
                     onChange={(e) => setEditingTarget({...editingTarget, video_codec: e.target.value})}
                   >
-                    <option value="copy">Copy (passthrough)</option>
-                    <option value="libx264">H.264 (re-encode)</option>
-                    <option value="libx265">H.265 (re-encode)</option>
+                    <option value="copy">{t('cloud.codecCopy')}</option>
+                    <option value="libx264">{t('cloud.codecH264')}</option>
+                    <option value="libx265">{t('cloud.codecH265')}</option>
                   </select>
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[var(--text-dim)] text-sm">Video Bitrate</span>
+                  <span className="text-[var(--text-dim)] text-sm">{t('cloud.videoBitrate')}</span>
                   <input 
                     className="input" 
                     value={editingTarget.video_bitrate}
                     onChange={(e) => setEditingTarget({...editingTarget, video_bitrate: e.target.value})}
-                    placeholder="e.g., 4000k (optional)"
+                    placeholder={t('cloud.bitratePlaceholder')}
                     disabled={editingTarget.video_codec === 'copy'}
                   />
                 </label>
@@ -453,14 +453,14 @@ export function Cloud() {
                 className="px-4 py-2 border border-[var(--border)] text-[var(--text-dim)]"
                 onClick={() => { setShowAddDialog(false); setEditingTarget(null) }}
               >
-                Cancel
+                {t('cloud.cancel')}
               </button>
               <button 
                 className="px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-50"
                 onClick={saveStreamTarget}
                 disabled={loading || !editingTarget.server_url}
               >
-                {loading ? <Loader2 className="animate-spin" size={16} /> : 'Save'}
+                {loading ? <Loader2 className="animate-spin" size={16} /> : t('cloud.save')}
               </button>
             </div>
         </Modal>
@@ -470,11 +470,11 @@ export function Cloud() {
       <PageHeader
         title={
           <span className="flex items-center gap-2">
-            Cloud
+            {t('cloud.title')}
             <button 
               onClick={() => setShowInfo(true)} 
               className="text-[var(--text-dim)] hover:text-[var(--accent)] transition-colors"
-              title="Learn about Cloud Streaming"
+              title={t('cloud.learnAbout')}
             >
               <Info size={18} />
             </button>
@@ -514,7 +514,7 @@ export function Cloud() {
         <div className="space-y-4">
           <div className="flex flex-wrap justify-between items-center gap-2">
             <p className="text-sm text-[var(--text-dim)]">
-              Push camera streams to your custom RTMP/RTMPS/SRT servers
+              {t('cloud.streamingIntro')}
             </p>
             <button
               className="btn btn-primary flex items-center gap-2"
@@ -527,11 +527,11 @@ export function Cloud() {
 
           {cameras.length === 0 ? (
             <div className="text-center py-8 text-[var(--text-dim)]">
-              No cameras configured. Add cameras first to enable cloud streaming.
+              {t('cloud.noCameras')}
             </div>
           ) : streamTargets.length === 0 ? (
             <div className="text-center py-8 text-[var(--text-dim)]">
-              No stream targets configured. Click "Add Stream" to get started.
+              {t('cloud.noTargets')}
             </div>
           ) : (
             <div className="space-y-2">
@@ -544,7 +544,7 @@ export function Cloud() {
                         <div className="font-medium">{getCameraName(target)}</div>
                         <div className="text-sm text-[var(--text-dim)] break-all">
                           {target.protocol.toUpperCase()} • {target.server_url}
-                          {target.use_custom_ca && <span className="ml-2 text-xs text-[var(--warn)]">(BYOK CA)</span>}
+                          {target.use_custom_ca && <span className="ml-2 text-xs text-[var(--warn)]">(BYOK CA)</span>}{/* i18n-ignore */}
                         </div>
                       </div>
                     </div>
@@ -557,7 +557,7 @@ export function Cloud() {
                           ? 'bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))]'
                           : 'bg-[var(--badge-neutral-bg)] text-[var(--text-dim)] border border-[var(--border)]'
                       }`}>
-                        {target.running ? 'Streaming' : target.status || 'stopped'}
+                        {target.running ? t('cloud.streaming') : target.status || t('cloud.stopped')}
                       </span>
 
                       {/* Control buttons */}
@@ -566,7 +566,7 @@ export function Cloud() {
                           className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)]"
                           onClick={() => stopStream(target.target_id)}
                           disabled={!canManage}
-                          title="Stop Stream"
+                          title={t('cloud.stopStream')}
                         >
                           <Square size={16} />
                         </button>
@@ -575,7 +575,7 @@ export function Cloud() {
                           className="p-2 bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] hover:bg-[color-mix(in_oklab,var(--ok)_14%,transparent)]"
                           onClick={() => startStream(target.target_id)}
                           disabled={!canManage}
-                          title="Start Stream"
+                          title={t('cloud.startStream')}
                         >
                           <Play size={16} />
                         </button>
@@ -584,7 +584,7 @@ export function Cloud() {
                       <button
                         className="p-2 bg-[var(--panel)] border border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)] hover:border-[var(--border)]"
                         onClick={() => openEditDialog(target)}
-                        title="Edit"
+                        title={t('cloud.edit')}
                         disabled={loading || !canManage}
                       >
                         <Pencil size={16} />
@@ -594,7 +594,7 @@ export function Cloud() {
                         className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)]"
                         onClick={() => deleteStreamTarget(target.target_id)}
                         disabled={!canManage}
-                        title="Delete"
+                        title={t('cloud.delete')}
                       >
                         <Trash2 size={16} />
                       </button>
@@ -612,14 +612,14 @@ export function Cloud() {
         <div className="space-y-4">
           <div className="flex justify-end">
             <button className="btn btn-primary" onClick={saveCloudSettings} disabled={loading || !canManage}>
-              {loading ? <Loader2 className="animate-spin" size={16} /> : 'Save Settings'}
+              {loading ? <Loader2 className="animate-spin" size={16} /> : t('cloud.saveSettings')}
             </button>
           </div>
 
           <div className="bg-[var(--panel-2)] border border-[var(--border)] p-4 space-y-4">
-            <div className="font-medium">Cloud Recording Server</div>
+            <div className="font-medium">{t('cloud.recordingServer')}</div>
             <p className="text-sm text-[var(--text-dim)]">
-              Upload recordings to your cloud recording endpoint (AWS S3, MinIO, DigitalOcean Spaces, or other S3-compatible storage).
+              {t('cloud.recordingIntro')}
             </p>
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -630,7 +630,7 @@ export function Cloud() {
                   checked={cfg.recording.enabled} 
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, enabled: e.target.checked}}))} 
                 />
-                <span>Enable Cloud Recording Upload</span>
+                <span>{t('cloud.enableUpload')}</span>
               </label>
 
               <label className="flex items-center gap-2 md:col-span-2">
@@ -640,72 +640,72 @@ export function Cloud() {
                   checked={!!cfg.recording.use_byok}
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, use_byok: e.target.checked}}))}
                 />
-                <span>Use BYOK Certificates for Cloud Upload</span>
+                <span>{t('cloud.useCertificates')}</span>
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)] text-sm">Endpoint URL</span>
+                <span className="text-[var(--text-dim)] text-sm">{t('cloud.endpoint')}</span>
                 <input 
                   className="input" 
                   value={cfg.recording.server_url} 
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, server_url: e.target.value}}))} 
-                  placeholder="https://s3.amazonaws.com or custom endpoint" 
+                  placeholder={t('cloud.endpointPlaceholder')} 
                 />
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)] text-sm">Bucket Name</span>
+                <span className="text-[var(--text-dim)] text-sm">{t('cloud.bucket')}</span>
                 <input 
                   className="input" 
                   value={cfg.recording.bucket || ''} 
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, bucket: e.target.value}}))} 
-                  placeholder="my-recordings-bucket" 
+                  placeholder="my-recordings-bucket" // i18n-ignore 
                 />
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)] text-sm">Access Key ID</span>
+                <span className="text-[var(--text-dim)] text-sm">{t('cloud.accessKey')}</span>
                 <input 
                   className="input" 
                   value={cfg.recording.access_key || ''} 
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, access_key: e.target.value}}))} 
-                  placeholder="AKIAIOSFODNN7EXAMPLE" 
+                  placeholder="AKIAIOSFODNN7EXAMPLE" // i18n-ignore 
                 />
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)] text-sm">Secret Access Key</span>
+                <span className="text-[var(--text-dim)] text-sm">{t('cloud.secretKey')}</span>
                 <input 
                   className="input" 
                   type="password"
                   value={cfg.recording.secret_key || ''} 
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, secret_key: e.target.value}}))} 
-                  placeholder="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" 
+                  placeholder="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" // i18n-ignore 
                 />
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)] text-sm">Region</span>
+                <span className="text-[var(--text-dim)] text-sm">{t('cloud.region')}</span>
                 <input 
                   className="input" 
                   value={cfg.recording.region || ''} 
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, region: e.target.value}}))} 
-                  placeholder="us-east-1" 
+                  placeholder="us-east-1" // i18n-ignore 
                 />
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)] text-sm">Storage Class</span>
+                <span className="text-[var(--text-dim)] text-sm">{t('cloud.storageClass')}</span>
                 <select 
                   className="select" 
                   value={cfg.recording.storage_class || 'STANDARD'}
                   onChange={(e) => setCfg(s => ({...s, recording: {...s.recording, storage_class: e.target.value}}))}
                 >
-                  <option value="STANDARD">Standard</option>
-                  <option value="STANDARD_IA">Standard-IA (Infrequent Access)</option>
-                  <option value="ONEZONE_IA">One Zone-IA</option>
-                  <option value="GLACIER">Glacier</option>
-                  <option value="DEEP_ARCHIVE">Glacier Deep Archive</option>
+                  <option value="STANDARD">{t('cloud.classStandard')}</option>
+                  <option value="STANDARD_IA">{t('cloud.classStandardIa')}</option>
+                  <option value="ONEZONE_IA">One Zone-IA</option>{/* i18n-ignore */}
+                  <option value="GLACIER">Glacier</option>{/* i18n-ignore */}
+                  <option value="DEEP_ARCHIVE">Glacier Deep Archive</option>{/* i18n-ignore */}
                 </select>
               </label>
             </div>

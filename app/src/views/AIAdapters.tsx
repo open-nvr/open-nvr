@@ -29,7 +29,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Cpu, Database, Globe, HardDrive, Info, Layers, Lock, RefreshCw, ShieldAlert, ShieldCheck, Share2, Server } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
-import { useTranslation, useDateFormat } from '../i18n'
+import { rich, useTranslation, useDateFormat, type Translate } from '../i18n'
+import { detectionLabel } from '../lib/detectionLabels'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useSnackbar } from '../components/Snackbar'
 import { usePermissions } from '../hooks/usePermissions'
@@ -87,7 +88,7 @@ function asStringList(v: unknown): string[] {
 }
 
 /** Pull the interesting contract fields out of whatever shape the adapter reported. */
-function summarizeAdapter(name: string, caps: AdapterInfo | undefined, health: AdapterInfo | undefined) {
+function summarizeAdapter(name: string, caps: AdapterInfo | undefined, health: AdapterInfo | undefined, t: Translate) {
   const status = (health?.status ?? health?.health ?? (typeof health === 'string' ? health : undefined)) as string | undefined
   const contract = adapterContract(caps)          // {url, capabilities:{…}} or flat
   const model = contract.model ?? {}
@@ -95,10 +96,10 @@ function summarizeAdapter(name: string, caps: AdapterInfo | undefined, health: A
   const permissions = contract.permissions ?? {}
   const requestedPerms: string[] = []
   if (permissions.gpu) requestedPerms.push('GPU')
-  for (const host of asStringList(permissions.network_egress)) requestedPerms.push(`egress: ${host}`)
+  for (const host of asStringList(permissions.network_egress)) requestedPerms.push(t('aIAdapters.permEgress', { host }))
   for (const path of asStringList(permissions.host_filesystem)) requestedPerms.push(`fs: ${path}`)
   for (const path of asStringList(permissions.shared_memory_paths)) requestedPerms.push(`shm: ${path}`)
-  if (permissions.host_metadata) requestedPerms.push('host metadata')
+  if (permissions.host_metadata) requestedPerms.push(t('aIAdapters.permHostMetadata'))
   return {
     name,
     status,
@@ -166,27 +167,27 @@ type AdapterMetricsResp = {
 // `adapter_audio_seconds_total`. `_sum`/`_count` pairs (histograms)
 // collapse into a windowed average row; everything else shows its
 // windowed delta. Top rows by value; model-specific by construction.
-function niceDomainKey(raw: string): string {
+function niceDomainKey(raw: string, t: Translate): string {
   const avg = raw.endsWith('_avg')
   const stem = avg ? raw.slice(0, -4) : raw
   const m = stem.match(/^([a-z0-9_]+?)(?:_total)?(?:\{(\w+)="([^"]*)"\})?$/i)
   const base = (m?.[1] ?? stem).replace(/^adapter_/, '').replace(/_/g, ' ')
   const named = m?.[3] ? `${base} · ${m[3]}` : base
-  return avg ? `${named} (avg)` : named
+  return avg ? t('aIAdapters.avgOf', { name: named }) : named
 }
 
-function domainRows(domain: Record<string, number>): { label: string; value: string }[] {
+function domainRows(domain: Record<string, number>, t: Translate): { label: string; value: string }[] {
   const entries = Object.entries(domain)
   const counts = new Map<string, number>()
   for (const [k, v] of entries) if (k.endsWith('_count')) counts.set(k.slice(0, -6), v)
   const rows: { label: string; value: string; sort: number }[] = []
-  const nice = niceDomainKey
+  const nice = (k: string) => niceDomainKey(k, t)
   for (const [k, v] of entries) {
     if (k.endsWith('_count')) continue
     if (k.endsWith('_sum')) {
       const stem = k.slice(0, -4)
       const n = counts.get(stem)
-      if (n && n > 0) rows.push({ label: `${nice(stem)} (avg)`, value: (v / n).toFixed(2), sort: 0 })
+      if (n && n > 0) rows.push({ label: t('aIAdapters.avgOf', { name: nice(stem) }), value: (v / n).toFixed(2), sort: 0 })
       continue
     }
     rows.push({ label: nice(k), value: v % 1 === 0 ? String(v) : v.toFixed(1), sort: v })
@@ -210,11 +211,11 @@ function formatMs(v: number | null | undefined): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`
 }
 
-function formatWindow(seconds: number | undefined): string {
+function formatWindow(seconds: number | undefined, t: Translate): string {
   if (!seconds || seconds <= 0) return ''
-  if (seconds % 3600 === 0) return `last ${seconds / 3600}h`
-  if (seconds % 60 === 0) return `last ${seconds / 60}m`
-  return `last ${seconds}s`
+  if (seconds % 3600 === 0) return t('aIAdapters.windowHours', { n: seconds / 3600 })
+  if (seconds % 60 === 0) return t('aIAdapters.windowMinutes', { n: seconds / 60 })
+  return t('aIAdapters.windowSeconds', { n: seconds })
 }
 
 // ok is green; model errors are the model's fault (amber, tune/rollback);
@@ -226,13 +227,13 @@ function outcomeBarClass(outcome: string): string {
 }
 
 function LatencyBars({ latency, requests }: { latency: AdapterMetricsResp['latency_ms']; requests?: number }) {
+  const { t } = useTranslation()
   const scale = latency?.p99 ?? 0
   if (requests === 0 && latency?.p50 == null) {
     // Scraped fine, asked nothing: dashes here read as "broken" — say what it is.
     return (
       <div className="text-xs text-[var(--text-dim)]">
-        No inference requests in this window — nothing to measure yet. Percentiles appear once something
-        (an app, the agent, a camera task) sends this adapter work.
+        {t('aIAdapters.noRequestsInWindow')}
       </div>
     )
   }
@@ -263,9 +264,10 @@ function LatencyBars({ latency, requests }: { latency: AdapterMetricsResp['laten
 }
 
 function OutcomesSplit({ outcomes }: { outcomes: Record<string, number> }) {
+  const { t } = useTranslation()
   const entries = Object.entries(outcomes ?? {}).filter(([, n]) => n > 0)
   const total = entries.reduce((sum, [, n]) => sum + n, 0)
-  if (total === 0) return <div className="text-xs text-[var(--text-dim)]">No outcomes recorded in this window.</div>
+  if (total === 0) return <div className="text-xs text-[var(--text-dim)]">{t('aIAdapters.noOutcomes')}</div>
   // ok first, then errors — stable, matches the legend order.
   entries.sort(([a], [b]) => (a === 'ok' ? -1 : b === 'ok' ? 1 : a.localeCompare(b)))
   return (
@@ -288,6 +290,7 @@ function OutcomesSplit({ outcomes }: { outcomes: Record<string, number> }) {
 }
 
 function SaturationGauge({ inflight, maxInflight }: { inflight: number; maxInflight: number }) {
+  const { t } = useTranslation()
   const pct = maxInflight > 0 ? Math.round((inflight / maxInflight) * 100) : null
   const warn = pct != null && pct >= 80
   return (
@@ -297,7 +300,7 @@ function SaturationGauge({ inflight, maxInflight }: { inflight: number; maxInfli
           {inflight} / {maxInflight > 0 ? maxInflight : '—'}
         </span>
         <span className="font-mono text-xs text-[var(--text-dim)]">
-          {pct != null ? `${pct}%${warn ? ' — near ceiling' : ''}` : 'no declared ceiling'}
+          {pct != null ? (warn ? t('aIAdapters.nearCeiling', { pct }) : `${pct}%`) : t('aIAdapters.noDeclaredCeiling')}
         </span>
       </div>
       <div className="h-2 bg-[var(--panel-2)] overflow-hidden mt-2">
@@ -309,15 +312,18 @@ function SaturationGauge({ inflight, maxInflight }: { inflight: number; maxInfli
 
 function FingerprintChanges({ changes }: { changes: string[] }) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const count = changes?.length ?? 0
-  if (count === 0) return <div className="text-xs text-[var(--text-dim)]">No weight changes observed — fingerprint stable.</div>
+  if (count === 0) return <div className="text-xs text-[var(--text-dim)]">{t('aIAdapters.fingerprintStable')}</div>
   const latest = changes.reduce((a, b) => (a > b ? a : b))
   const latestDate = new Date(latest)
   return (
     <div className="flex items-baseline gap-2">
       <span className="font-mono text-lg font-bold tabular-nums text-[var(--text)]">{count}</span>
       <span className="font-mono text-xs text-[var(--text-dim)]">
-        change{count === 1 ? '' : 's'} · latest {Number.isNaN(latestDate.getTime()) ? latest : fmt.dateTime(latestDate)}
+        {t(count === 1 ? 'aIAdapters.fingerprintChanges.one' : 'aIAdapters.fingerprintChanges.other', {
+          when: Number.isNaN(latestDate.getTime()) ? latest : fmt.dateTime(latestDate),
+        })}
       </span>
     </div>
   )
@@ -383,7 +389,7 @@ function AdapterApprovalBadge({ name }: { name: string }) {
   if (query.isError) {
     return (
       <Badge variant="neutral">
-        <ShieldAlert size={12} /> approval status unavailable
+        <ShieldAlert size={12} /> {t('aIAdapters.approvalUnavailable')}
       </Badge>
     )
   }
@@ -397,7 +403,7 @@ function AdapterApprovalBadge({ name }: { name: string }) {
     return (
       <>
         <Badge variant="success">
-          <ShieldCheck size={12} /> approved
+          <ShieldCheck size={12} /> {t('aIAdapters.approved')}
         </Badge>
         {unsaved}
       </>
@@ -407,7 +413,7 @@ function AdapterApprovalBadge({ name }: { name: string }) {
     return (
       <>
         <Badge variant="warning">
-          <ShieldAlert size={12} /> approval required
+          <ShieldAlert size={12} /> {t('aIAdapters.approvalRequired')}
         </Badge>
         {unsaved}
       </>
@@ -433,27 +439,31 @@ function AdapterPermissionsSection({ name }: { name: string }) {
     mutationFn: (keys: string[]) => apiService.grantAdapterPermissions(name, keys),
     onSuccess: (_data, keys) => {
       invalidate()
-      showSuccess(`Granted ${keys.length === 1 ? keys[0] : `${keys.length} permissions`} to ${name}.`)
+      showSuccess(keys.length === 1
+        ? t('aIAdapters.grantedOne', { permission: keys[0], adapter: name })
+        : t('aIAdapters.grantedMany', { count: keys.length, adapter: name }))
     },
-    onError: (err) => showError(extractApiError(err, 'Could not grant permission.')),
+    onError: (err) => showError(extractApiError(err, t('aIAdapters.grantFailed'))),
   })
 
   const revoke = useMutation({
     mutationFn: (keys: string[]) => apiService.revokeAdapterPermissions(name, keys),
     onSuccess: (_data, keys) => {
       invalidate()
-      showSuccess(`Revoked ${keys.length === 1 ? keys[0] : `${keys.length} permissions`} from ${name}.`)
+      showSuccess(keys.length === 1
+        ? t('aIAdapters.revokedOne', { permission: keys[0], adapter: name })
+        : t('aIAdapters.revokedMany', { count: keys.length, adapter: name }))
     },
-    onError: (err) => showError(extractApiError(err, 'Could not revoke permission.')),
+    onError: (err) => showError(extractApiError(err, t('aIAdapters.revokeFailed'))),
   })
 
   const approveAll = useMutation({
     mutationFn: () => apiService.approveAllAdapterPermissions(name),
     onSuccess: () => {
       invalidate()
-      showSuccess(`Approved all permissions for ${name}.`)
+      showSuccess(t('aIAdapters.approvedAll', { adapter: name }))
     },
-    onError: (err) => showError(extractApiError(err, 'Could not approve permissions.')),
+    onError: (err) => showError(extractApiError(err, t('aIAdapters.approveFailed'))),
   })
 
   const busy = grant.isPending || revoke.isPending || approveAll.isPending
@@ -465,7 +475,7 @@ function AdapterPermissionsSection({ name }: { name: string }) {
   return (
     <div>
       <Button variant="ghost" className="text-xs px-2 py-1" onClick={() => setOpen(!open)}>
-        <ShieldCheck size={12} /> {open ? 'Hide permissions' : 'Permissions'}
+        <ShieldCheck size={12} /> {open ? t('aIAdapters.hidePermissions') : t('aIAdapters.permissions')}
       </Button>
       {open && (
         <div className="mt-2">
@@ -477,14 +487,14 @@ function AdapterPermissionsSection({ name }: { name: string }) {
             </div>
           ) : query.isError ? (
             <div className="text-sm text-[var(--danger)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] p-3">
-              {extractApiError(query.error, 'Could not load adapter permissions.')}
+              {extractApiError(query.error, t('aIAdapters.loadPermissionsFailed'))}
             </div>
           ) : p ? (
             <div className="space-y-2">
               {p.approval_status === 'pending' && (
                 <div className="flex items-start gap-2 text-xs text-[var(--warn)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] p-3">
                   <ShieldAlert size={14} className="flex-shrink-0 mt-0.5" />
-                  <span>This adapter cannot serve inference until its permissions are approved.</span>
+                  <span>{t('aIAdapters.cannotServeUntilApproved')}</span>
                 </div>
               )}
 
@@ -497,7 +507,7 @@ function AdapterPermissionsSection({ name }: { name: string }) {
 
               {p.declared.length === 0 ? (
                 <div className="text-xs text-[var(--text-dim)] border border-[var(--border)] bg-[var(--bg-2)] p-3">
-                  This adapter declares no host permissions — nothing to approve.
+                  {t('aIAdapters.noHostPermissions')}
                 </div>
               ) : (
                 <div className="space-y-1.5">
@@ -514,11 +524,11 @@ function AdapterPermissionsSection({ name }: { name: string }) {
                           <div className="text-sm truncate" title={perm.label}>{perm.label}</div>
                           {perm.sovereignty_conflict && (
                             <div className="flex items-center gap-1 text-[11px] text-[var(--danger)] mt-0.5">
-                              <ShieldAlert size={11} /> conflicts with local_only
+                              <ShieldAlert size={11} /> {t('aIAdapters.conflictsLocalOnly')}
                             </div>
                           )}
                         </div>
-                        <Badge variant={isGranted ? 'success' : 'warning'}>{isGranted ? 'granted' : 'pending'}</Badge>
+                        <Badge variant={isGranted ? 'success' : 'warning'}>{isGranted ? t('aIAdapters.granted') : t('aIAdapters.pending')}</Badge>
                         {isGranted ? (
                           <Button
                             variant="danger"
@@ -534,7 +544,7 @@ function AdapterPermissionsSection({ name }: { name: string }) {
                               if (ok) revoke.mutate([perm.key])
                             }}
                           >
-                            Revoke
+                            {t('adapters.revoke')}
                           </Button>
                         ) : (
                           <Button
@@ -543,7 +553,7 @@ function AdapterPermissionsSection({ name }: { name: string }) {
                             disabled={busy || !isPending}
                             onClick={() => grant.mutate([perm.key])}
                           >
-                            Grant
+                            {t('aIAdapters.grant')}
                           </Button>
                         )}
                       </div>
@@ -555,10 +565,10 @@ function AdapterPermissionsSection({ name }: { name: string }) {
               {anyPending && (
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <div className="flex items-center gap-1 text-[11px] text-[var(--text-dim)]">
-                    <Info size={11} /> {p.pending.length} permission{p.pending.length === 1 ? '' : 's'} awaiting approval
+                    <Info size={11} /> {t(p.pending.length === 1 ? 'aIAdapters.awaitingApproval.one' : 'aIAdapters.awaitingApproval.other', { count: p.pending.length })}
                   </div>
                   <Button variant="primary" className="text-xs px-2 py-1" disabled={busy} onClick={() => approveAll.mutate()}>
-                    <ShieldCheck size={12} /> Approve all
+                    <ShieldCheck size={12} /> {t('aIAdapters.approveAll')}
                   </Button>
                 </div>
               )}
@@ -571,6 +581,7 @@ function AdapterPermissionsSection({ name }: { name: string }) {
 }
 
 function AdapterMetricsSection({ name }: { name: string }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const query = useQuery({
     queryKey: ['adapter-metrics', name],
@@ -589,7 +600,7 @@ function AdapterMetricsSection({ name }: { name: string }) {
     <div>
       <div className="flex items-center gap-1">
         <Button variant="ghost" className="text-xs px-2 py-1" onClick={() => setOpen(!open)}>
-          <Activity size={12} /> {open ? 'Hide metrics' : 'Metrics'}
+          <Activity size={12} /> {open ? t('aIAdapters.hideMetrics') : t('aIAdapters.metrics')}
         </Button>
         {open && !query.isPending && (
           <Button variant="ghost" className="text-xs px-2 py-1" onClick={() => query.refetch()} disabled={query.isFetching}>
@@ -607,17 +618,19 @@ function AdapterMetricsSection({ name }: { name: string }) {
             </div>
           ) : query.isError ? (
             <div className="text-sm text-[var(--danger)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] p-3">
-              {extractApiError(query.error, 'Could not load adapter metrics.')}
+              {extractApiError(query.error, t('aIAdapters.loadMetricsFailed'))}
             </div>
           ) : noSamples ? (
             <div className="text-xs text-[var(--text-dim)] border border-[var(--border)] bg-[var(--bg-2)] p-3">
-              No samples yet — this adapter hasn't served governed inference in the {formatWindow(m?.window_s) || 'current'} window.
+              {formatWindow(m?.window_s, t)
+                ? t('aIAdapters.noSamplesWindow', { window: formatWindow(m?.window_s, t) })
+                : t('aIAdapters.noSamplesCurrent')}
             </div>
           ) : m ? (
             <div className="space-y-2">
               <div className="font-mono text-[11px] text-[var(--text-dim)]">
-                {formatWindow(m.window_s)}{m.samples != null ? ` · ${m.samples} scrapes` : ''}
-                {m.requests != null ? ` · ${m.requests} request${m.requests === 1 ? '' : 's'}` : ''}
+                {formatWindow(m.window_s, t)}{m.samples != null ? ` · ${t('aIAdapters.scrapes', { count: m.samples })}` : ''}
+                {m.requests != null ? ` · ${t(m.requests === 1 ? 'aIAdapters.requests.one' : 'aIAdapters.requests.other', { count: m.requests })}` : ''}
                 {m.model_info?.model ? (
                   <span>
                     {' · '}
@@ -633,16 +646,16 @@ function AdapterMetricsSection({ name }: { name: string }) {
                 ) : null}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <MetricPanel title="Inference latency" decision="which model per camera; is the SLA breached">
+                <MetricPanel title={t('aIAdapters.panelLatency')} decision={t('aIAdapters.panelLatencyDecision')}>
                   <LatencyBars latency={m.latency_ms} requests={m.requests} />
                 </MetricPanel>
-                <MetricPanel title="Outcomes" decision="rollback / retire / investigate the adapter">
+                <MetricPanel title={t('aIAdapters.panelOutcomes')} decision={t('aIAdapters.panelOutcomesDecision')}>
                   <OutcomesSplit outcomes={m.outcomes} />
                 </MetricPanel>
                 {m.domain && Object.keys(m.domain).length > 0 && (
-                  <MetricPanel title="Model output — this window" decision="what the model is actually producing; false-positive classes stand out">
+                  <MetricPanel title={t('aIAdapters.panelOutput')} decision={t('aIAdapters.panelOutputDecision')}>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-xs">
-                      {domainRows(m.domain).map(r => (
+                      {domainRows(m.domain, t).map(r => (
                         <Fragment key={r.label}>
                           <span className="text-[var(--text-dim)] truncate" title={r.label}>{r.label}</span>
                           <span className="tabular-nums">{r.value}</span>
@@ -651,34 +664,34 @@ function AdapterMetricsSection({ name }: { name: string }) {
                     </div>
                   </MetricPanel>
                 )}
-                <MetricPanel title="Saturation" decision="scale out a replica / rebalance cameras">
+                <MetricPanel title={t('aIAdapters.panelSaturation')} decision={t('aIAdapters.panelSaturationDecision')}>
                   <SaturationGauge inflight={m.inflight ?? 0} maxInflight={m.max_inflight ?? 0} />
                 </MetricPanel>
-                <MetricPanel title="Queue depth" decision="throttle fan-in / drop to keyframes">
+                <MetricPanel title={t('aIAdapters.panelQueue')} decision={t('aIAdapters.panelQueueDecision')}>
                   <div className="flex items-baseline gap-2">
                     <span className={`font-mono text-lg font-bold tabular-nums ${(m.queue_depth ?? 0) > 0 ? 'text-[var(--warn)]' : 'text-[var(--text)]'}`}>
                       {m.queue_depth ?? 0}
                     </span>
-                    <span className="font-mono text-xs text-[var(--text-dim)]">frames waiting on the model</span>
+                    <span className="font-mono text-xs text-[var(--text-dim)]">{t('aIAdapters.framesWaiting')}</span>
                   </div>
                 </MetricPanel>
-                <MetricPanel title="Fingerprint / drift" decision="re-validate accuracy; freeze for compliance">
+                <MetricPanel title={t('aIAdapters.panelFingerprint')} decision={t('aIAdapters.panelFingerprintDecision')}>
                   <FingerprintChanges changes={m.fingerprint_changes ?? []} />
                 </MetricPanel>
                 {(m.series?.length ?? 0) > 1 && (
-                  <MetricPanel title="Trends — last hour" decision="is it degrading or recovering; when did it change">
+                  <MetricPanel title={t('aIAdapters.panelTrends')} decision={t('aIAdapters.panelTrendsDecision')}>
                     <div className="space-y-1.5">
                       <SparkRow label="p95" points={(m.series ?? []).map(pt => pt.p95_ms)}
                         latest={formatMs(m.latency_ms?.p95)} />
-                      <SparkRow label="req/min" points={(m.series ?? []).map(pt => pt.rpm)}
+                      <SparkRow label={t('aIAdapters.reqPerMin')} points={(m.series ?? []).map(pt => pt.rpm)}
                         latest={String((m.series ?? []).filter(pt => pt.rpm != null).slice(-1)[0]?.rpm ?? '—')} />
-                      <SparkRow label="inflight" points={(m.series ?? []).map(pt => pt.inflight)}
+                      <SparkRow label={t('aIAdapters.inflight')} points={(m.series ?? []).map(pt => pt.inflight)}
                         latest={`${m.inflight ?? '—'}${m.max_inflight ? `/${m.max_inflight}` : ''}`} />
                     </div>
                   </MetricPanel>
                 )}
                 {(m.domain_trend_keys?.length ?? 0) > 0 && (m.series?.length ?? 0) > 1 && (
-                  <MetricPanel title="Output trends — last hour" decision="is the model's output drifting; when did a class start flooding">
+                  <MetricPanel title={t('aIAdapters.panelOutputTrends')} decision={t('aIAdapters.panelOutputTrendsDecision')}>
                     <div className="space-y-1.5">
                       {(m.domain_trend_keys ?? []).map(k => {
                         const pts = (m.series ?? []).map(pt => pt.domain?.[k] ?? null)
@@ -687,7 +700,7 @@ function AdapterMetricsSection({ name }: { name: string }) {
                           ? (last != null ? last.toFixed(2) : '—')
                           : String(m.domain?.[k] ?? last ?? '—')
                         return (
-                          <SparkRow key={k} label={niceDomainKey(k)} points={pts} latest={latest} labelClass="w-32" />
+                          <SparkRow key={k} label={niceDomainKey(k, t)} points={pts} latest={latest} labelClass="w-32" />
                         )
                       })}
                     </div>
@@ -695,29 +708,29 @@ function AdapterMetricsSection({ name }: { name: string }) {
                 )}
                 {m.hardware && (m.hardware.cpu_percent != null || m.hardware.memory_bytes != null
                   || m.hardware.gpu_utilization != null || m.hardware.gpu_memory_bytes != null) ? (
-                  <MetricPanel title="Hardware" decision="smaller model / bigger card / move the adapter">
+                  <MetricPanel title={t('aIAdapters.panelHardware')} decision={t('aIAdapters.panelHardwareDecision')}>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-xs">
+                      {/* i18n-ignore */}
                       <span className="text-[var(--text-dim)]">CPU</span>
                       <span className="tabular-nums">{m.hardware.cpu_percent != null ? `${Math.round(m.hardware.cpu_percent)}%` : '—'}</span>
-                      <span className="text-[var(--text-dim)]">Memory</span>
+                      <span className="text-[var(--text-dim)]">{t('aIAdapters.memory')}</span>
                       <span className="tabular-nums">{formatBytes(m.hardware.memory_bytes)}</span>
-                      <span className="text-[var(--text-dim)]">GPU util</span>
+                      <span className="text-[var(--text-dim)]">{t('aIAdapters.gpuUtil')}</span>
                       <span className="tabular-nums">{m.hardware.gpu_utilization != null ? `${Math.round(m.hardware.gpu_utilization)}%` : '—'}</span>
-                      <span className="text-[var(--text-dim)]">GPU mem</span>
+                      <span className="text-[var(--text-dim)]">{t('aIAdapters.gpuMem')}</span>
                       <span className="tabular-nums">{formatBytes(m.hardware.gpu_memory_bytes)}</span>
                     </div>
                     {(m.series?.length ?? 0) > 1 && (m.series ?? []).some(pt => pt.cpu_percent != null) && (
                       <div className="mt-1.5">
-                        <SparkRow label="cpu %" points={(m.series ?? []).map(pt => pt.cpu_percent)}
+                        <SparkRow label={t('aIAdapters.cpuPct')} points={(m.series ?? []).map(pt => pt.cpu_percent)}
                           latest={m.hardware.cpu_percent != null ? `${Math.round(m.hardware.cpu_percent)}%` : '—'} />
                       </div>
                     )}
                   </MetricPanel>
                 ) : (
-                  <MetricPanel title="Hardware" decision="smaller model / bigger card / move the adapter">
+                  <MetricPanel title={t('aIAdapters.panelHardware')} decision={t('aIAdapters.panelHardwareDecision')}>
                     <div className="text-[11px] text-[var(--text-dim)]">
-                      Not exported by this adapter — it MAY export adapter_process_cpu_percent /
-                      adapter_process_memory_bytes / adapter_gpu_* gauges (optional, spec §05).
+                      {t('aIAdapters.hardwareNotExported')}
                     </div>
                   </MetricPanel>
                 )}
@@ -745,6 +758,7 @@ function useFleetMetrics() {
 // The 5-second fleet answer before any scrolling: how many healthy, the
 // worst p95, total request rate, and whether any model drifted.
 function FleetStrip({ fleet }: { fleet: FleetMetricsResp | undefined }) {
+  const { t } = useTranslation()
   if (!fleet) return null
   const entries = Object.values(fleet.adapters ?? {})
   const withSamples = entries.filter((m) => (m.samples ?? 0) > 0)
@@ -765,19 +779,29 @@ function FleetStrip({ fleet }: { fleet: FleetMetricsResp | undefined }) {
   return (
     <Card>
       <CardContent className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3 font-mono text-xs">
-        <span><span className="text-[var(--ok)] font-bold tabular-nums">{ok}</span>
-          <span className="text-[var(--text-dim)]">/{entries.length} adapters ok</span></span>
-        <span><span className="text-[var(--text-dim)]">worst p95 </span>
-          <span className="font-bold tabular-nums">{worst ? `${formatMs(worst.p95)}` : '—'}</span>
+        <span>{rich(t('aIAdapters.fleetOk', { ok, total: entries.length }), {
+          n: c => <span className="text-[var(--ok)] font-bold tabular-nums">{c}</span>,
+          dim: c => <span className="text-[var(--text-dim)]">{c}</span>,
+        })}</span>
+        <span>{rich(t('aIAdapters.fleetWorstP95', { value: worst ? `${formatMs(worst.p95)}` : '—' }), {
+          n: c => <span className="font-bold tabular-nums">{c}</span>,
+          dim: c => <span className="text-[var(--text-dim)]">{c}</span>,
+        })}
           {worst && <span className="text-[var(--text-dim)]"> ({worst.name})</span>}</span>
-        <span><span className="font-bold tabular-nums">{Math.round(rpm)}</span>
-          <span className="text-[var(--text-dim)]"> req/min fleet-wide</span></span>
+        <span>{rich(t('aIAdapters.fleetRpm', { count: Math.round(rpm) }), {
+          n: c => <span className="font-bold tabular-nums">{c}</span>,
+          dim: c => <span className="text-[var(--text-dim)]">{c}</span>,
+        })}</span>
         <span className={nearCeiling ? 'text-[var(--warn)]' : ''}>
-          <span className="font-bold tabular-nums">{nearCeiling}</span>
-          <span className={nearCeiling ? '' : 'text-[var(--text-dim)]'}> near capacity</span></span>
+          {rich(t('aIAdapters.fleetNearCapacity', { count: nearCeiling }), {
+            n: c => <span className="font-bold tabular-nums">{c}</span>,
+            dim: c => <span className={nearCeiling ? '' : 'text-[var(--text-dim)]'}>{c}</span>,
+          })}</span>
         <span className={drifted ? 'text-[var(--warn)]' : ''}>
-          <span className="font-bold tabular-nums">{drifted}</span>
-          <span className={drifted ? '' : 'text-[var(--text-dim)]'}> with model drift (1h)</span></span>
+          {rich(t('aIAdapters.fleetDrift', { count: drifted }), {
+            n: c => <span className="font-bold tabular-nums">{c}</span>,
+            dim: c => <span className={drifted ? '' : 'text-[var(--text-dim)]'}>{c}</span>,
+          })}</span>
       </CardContent>
     </Card>
   )
@@ -886,11 +910,11 @@ function useTier0Metrics() {
   })
 }
 
-const TIER0_MODE_LABEL: Record<NonNullable<Tier0MetricsResp['mode']>, { text: string; variant: BadgeVariant }> = {
-  not_running: { text: 'not running', variant: 'neutral' },
-  off: { text: 'gate off', variant: 'neutral' },
-  shadow: { text: 'shadow (measuring)', variant: 'info' },
-  enforce: { text: 'enforce', variant: 'success' },
+const TIER0_MODE_LABEL: Record<NonNullable<Tier0MetricsResp['mode']>, { textKey: string; variant: BadgeVariant }> = {
+  not_running: { textKey: 'aIAdapters.modeNotRunning', variant: 'neutral' },
+  off: { textKey: 'aIAdapters.modeOff', variant: 'neutral' },
+  shadow: { textKey: 'aIAdapters.modeShadow', variant: 'info' },
+  enforce: { textKey: 'aIAdapters.modeEnforce', variant: 'success' },
 }
 
 function formatPct(v: number | null | undefined): string {
@@ -910,6 +934,7 @@ function formatPct(v: number | null | undefined): string {
  */
 function PromotionCard({ d }: { d: Tier0MetricsResp }) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const { showSuccess, showError } = useSnackbar()
   const queryClient = useQueryClient()
   const promo = d.promotion
@@ -922,12 +947,12 @@ function PromotionCard({ d }: { d: Tier0MetricsResp }) {
     onSuccess: (mode) => {
       showSuccess(
         mode === 'enforce'
-          ? 'Enforcement enabled — the pipeline applies it within ~30s'
-          : 'Reverted to shadow (measure-only)'
+          ? t('aIAdapters.enforcementEnabled')
+          : t('aIAdapters.revertedToShadow')
       )
       queryClient.invalidateQueries({ queryKey: ['tier0-metrics'] })
     },
-    onError: (e) => showError(extractApiError(e, 'Failed to change gate mode')),
+    onError: (e) => showError(extractApiError(e, t('aIAdapters.gateModeFailed'))),
   })
 
   if (!promo) return null
@@ -940,13 +965,12 @@ function PromotionCard({ d }: { d: Tier0MetricsResp }) {
         <div className="flex items-center justify-between gap-3">
           <span>
             <ShieldCheck size={14} className="inline mr-1.5 text-[var(--ok)]" />
-            Enforcement is on — {fmt.number(g?.suppressions ?? 0)} expensive
-            looks skipped so far.
+            {t('aIAdapters.enforcementOn', { count: fmt.number(g?.suppressions ?? 0) })}
           </span>
           <Button variant="ghost" className="text-xs shrink-0"
             disabled={!canSetGate || setGate.isPending}
             onClick={() => setGate.mutate('shadow')}>
-            Revert to shadow
+            {t('aIAdapters.revertToShadow')}
           </Button>
         </div>
       </div>
@@ -961,13 +985,13 @@ function PromotionCard({ d }: { d: Tier0MetricsResp }) {
       <div className="border border-[var(--accent,#5eb3f6)]/60 bg-[var(--accent,#5eb3f6)]/10 p-3 text-sm space-y-2">
         <div>
           <Info size={14} className="inline mr-1.5" />
-          Shadow data ({promo.shadow_days?.toFixed(0)} days): enforcement would
-          have skipped <strong>{formatPct(promo.would_save_ratio)}</strong> of
-          expensive model calls. Critical classes (e.g. person) always escalate.
+          {rich(t('aIAdapters.shadowReady', { days: promo.shadow_days?.toFixed(0) ?? '', pct: formatPct(promo.would_save_ratio) }), {
+            b: c => <strong>{c}</strong>,
+          })}
         </div>
         <Button variant="primary" disabled={!canSetGate || setGate.isPending}
           onClick={() => setGate.mutate('enforce')}>
-          {setGate.isPending ? 'Enabling…' : 'Enable enforcement'}
+          {setGate.isPending ? t('aIAdapters.enabling') : t('aIAdapters.enableEnforcement')}
         </Button>
       </div>
     )
@@ -977,13 +1001,11 @@ function PromotionCard({ d }: { d: Tier0MetricsResp }) {
   const days = promo.shadow_days ?? 0
   return (
     <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 text-xs text-[var(--text-dim)]">
-      Measuring in shadow — day {Math.max(1, Math.ceil(days))} of 7. The gate is
-      auditing every escalate/suppress decision without acting; once a week of
-      data shows meaningful savings, you can enable enforcement here with one
-      click.
+      {t('aIAdapters.shadowCollecting', { day: Math.max(1, Math.ceil(days)) })}
       {promo.would_save_ratio != null && (
-        <> So far it would skip <strong className="text-[var(--text)]">{formatPct(promo.would_save_ratio)}</strong> of
-        expensive calls.</>
+        <>{' '}{rich(t('aIAdapters.shadowSoFar', { pct: formatPct(promo.would_save_ratio) }), {
+          b: c => <strong className="text-[var(--text)]">{c}</strong>,
+        })}</>
       )}
     </div>
   )
@@ -1035,7 +1057,7 @@ function ComputeGatedPanel() {
         <CardTitle>{translate('adapters.computeGated')}</CardTitle>
         <div className="ml-auto flex items-center gap-2">
           {d.model && <Badge variant="info"><Cpu size={12} /> {d.model}</Badge>}
-          <Badge variant={mode.variant}>{mode.text}</Badge>
+          <Badge variant={mode.variant}>{translate(mode.textKey)}</Badge>
           {query.isFetching && <RefreshCw size={13} className="animate-spin text-[var(--text-dim)]" />}
         </div>
       </CardHeader>
@@ -1044,36 +1066,37 @@ function ComputeGatedPanel() {
         {/* Operator health — is it running, and is the box keeping up with the cameras? */}
         {d.health && (d.health.workers_total > 0 || d.health.restarts_total > 0) && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <StatTile label="Workers up" value={`${d.health.workers_up} / ${d.health.workers_total}`}
-              sub="analyze-enabled cameras" warn={d.health.workers_up < d.health.workers_total} />
-            <StatTile label="Keeping up"
+            <StatTile label={translate('aIAdapters.workersUp')} value={`${d.health.workers_up} / ${d.health.workers_total}`}
+              sub={translate('aIAdapters.workersUpSub')} warn={d.health.workers_up < d.health.workers_total} />
+            <StatTile label={translate('aIAdapters.keepingUp')}
               value={d.health.min_fps_ratio != null ? formatPct(d.health.min_fps_ratio) : '—'}
-              sub={d.health.worst_camera ? `worst: ${d.health.worst_camera}` : 'processed ÷ target fps'}
+              sub={d.health.worst_camera ? translate('aIAdapters.worstCamera', { camera: d.health.worst_camera }) : translate('aIAdapters.keepingUpSub')}
               warn={d.health.min_fps_ratio != null && d.health.min_fps_ratio < 0.9} />
-            <StatTile label="Restarts" value={fmt.number(d.health.restarts_total ?? 0)}
-              sub="camera feed restarts" warn={(d.health.restarts_total ?? 0) > 0} />
+            <StatTile label={translate('aIAdapters.restarts')} value={fmt.number(d.health.restarts_total ?? 0)}
+              sub={translate('aIAdapters.restartsSub')} warn={(d.health.restarts_total ?? 0) > 0} />
             {/* Decoded frames detection never reached (#507): the box cannot
                 serve that camera at its detector budget. Used to surface as
                 restarts, because the session died instead. */}
-            <StatTile label="Frames dropped" value={fmt.number(d.health.frames_dropped_total ?? 0)}
-              sub="decoded, never detected on" warn={(d.health.frames_dropped_total ?? 0) > 0} />
+            <StatTile label={translate('aIAdapters.framesDropped')} value={fmt.number(d.health.frames_dropped_total ?? 0)}
+              sub={translate('aIAdapters.framesDroppedSub')} warn={(d.health.frames_dropped_total ?? 0) > 0} />
           </div>
         )}
 
         {/* Process resource use — same signals the adapter cards show, side by side */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <StatTile label="CPU" value={p?.cpu_percent != null ? `${Math.round(p.cpu_percent)}%` : '—'} sub="detect-pipeline process" />
-          <StatTile label="Memory" value={formatBytes(p?.memory_bytes)} sub="resident" />
+          {/* i18n-ignore */}
+          <StatTile label="CPU" value={p?.cpu_percent != null ? `${Math.round(p.cpu_percent)}%` : '—'} sub={translate('aIAdapters.cpuSub')} />
+          <StatTile label={translate('aIAdapters.memory')} value={formatBytes(p?.memory_bytes)} sub={translate('aIAdapters.memorySub')} />
           {/* 0% here is honest but useless without the reason: a scene the gate
               could not model (dashcam, a road that never empties) is latched
               open and skips nothing by design. Say so instead of showing a
               zero the operator cannot act on. */}
-          <StatTile label="Motion-gate" value={formatPct(f?.motion_gate_ratio)}
+          <StatTile label={translate('aIAdapters.motionGate')} value={formatPct(f?.motion_gate_ratio)}
             sub={(f?.motion_latched_cameras?.length ?? 0) > 0
-              ? `gate latched open on ${f!.motion_latched_cameras!.join(', ')} — no static background`
-              : `${fmt.number(f?.skipped_no_motion ?? 0)} idle frames skipped`} />
-          <StatTile label="Frames" value={fmt.number(f?.total ?? 0)}
-            sub={`${fmt.number(f?.detector_runs ?? 0)} ran the detector`} />
+              ? translate('aIAdapters.gateLatchedOn', { cameras: f!.motion_latched_cameras!.join(', ') })
+              : translate('aIAdapters.idleFramesSkipped', { count: fmt.number(f?.skipped_no_motion ?? 0) })} />
+          <StatTile label={translate('aIAdapters.frames')} value={fmt.number(f?.total ?? 0)}
+            sub={translate('aIAdapters.ranDetector', { count: fmt.number(f?.detector_runs ?? 0) })} />
         </div>
 
         {/* Per-camera detail — the fleet aggregate hides exactly the camera
@@ -1083,18 +1106,18 @@ function ComputeGatedPanel() {
         {(d.cameras?.length ?? 0) > 0 && (
           <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 overflow-x-auto">
             <div className="text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-2 font-mono">
-              Cameras
+              {translate('common.cameras')}
             </div>
             <table className="w-full font-mono text-xs">
               <thead>
                 <tr className="text-[var(--text-dim)] text-left">
-                  <th className="pr-4 pb-1 font-normal">camera</th>
-                  <th className="pr-4 pb-1 font-normal">fps</th>
-                  <th className="pr-4 pb-1 font-normal">frame age</th>
-                  <th className="pr-4 pb-1 font-normal">regions</th>
-                  <th className="pr-4 pb-1 font-normal">tracks</th>
-                  <th className="pr-4 pb-1 font-normal">visits</th>
-                  <th className="pb-1 font-normal">flags</th>
+                  <th className="pr-4 pb-1 font-normal">{translate('aIAdapters.colCamera')}</th>
+                  <th className="pr-4 pb-1 font-normal">{translate('aIAdapters.colFps')}</th>
+                  <th className="pr-4 pb-1 font-normal">{translate('aIAdapters.colFrameAge')}</th>
+                  <th className="pr-4 pb-1 font-normal">{translate('aIAdapters.colRegions')}</th>
+                  <th className="pr-4 pb-1 font-normal">{translate('aIAdapters.colTracks')}</th>
+                  <th className="pr-4 pb-1 font-normal">{translate('aIAdapters.colVisits')}</th>
+                  <th className="pb-1 font-normal">{translate('aIAdapters.colFlags')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1103,7 +1126,7 @@ function ComputeGatedPanel() {
                   return (
                     <tr key={c.camera} className="border-t border-[var(--border)]">
                       <td className="pr-4 py-1">
-                        <span className={c.up ? '' : 'text-[var(--danger)]'}>{c.camera}{c.up ? '' : ' (down)'}</span>
+                        <span className={c.up ? '' : 'text-[var(--danger)]'}>{c.up ? c.camera : translate('aIAdapters.cameraDown', { camera: c.camera })}</span>
                       </td>
                       <td className={`pr-4 py-1 tabular-nums ${fpsLow ? 'text-[var(--warn)]' : ''}`}>
                         {c.fps ?? '—'}{c.target_fps != null ? ` / ${c.target_fps}` : ''}
@@ -1113,22 +1136,22 @@ function ComputeGatedPanel() {
                       </td>
                       <td className={`pr-4 py-1 tabular-nums ${c.shedding ? 'text-[var(--warn)]' : ''}`}>
                         {c.regions_budget ?? '—'}{c.regions_configured != null ? ` / ${c.regions_configured}` : ''}
-                        {c.shedding ? ' · shedding' : ''}
-                        {c.motion_latched_open ? ' · gate open (no static background)' : ''}
+                        {c.shedding ? ` · ${translate('aIAdapters.shedding')}` : ''}
+                        {c.motion_latched_open ? ` · ${translate('aIAdapters.gateOpen')}` : ''}
                       </td>
                       <td className="pr-4 py-1 tabular-nums">{c.tracks_active}</td>
                       <td className={`pr-4 py-1 tabular-nums ${c.visits_dropped > 0 ? 'text-[var(--warn)]' : ''}`}>
                         {fmt.number(c.visits_posted)}
-                        {c.visits_dropped > 0 ? ` (+${c.visits_dropped} dropped)` : ''}
+                        {c.visits_dropped > 0 ? ` ${translate('aIAdapters.visitsDroppedExtra', { count: c.visits_dropped })}` : ''}
                       </td>
                       <td className="py-1">
                         {c.detect_stream?.stream === 'main' ? (
                           <Badge variant="warning">
-                            {{ policy: 'detecting on main (chosen)', no_substream: 'detecting on main (no sub stream)',
-                               sub_unreachable: 'detecting on main (sub unreachable)',
-                               sub_too_small: 'detecting on main (sub too small)' }[c.detect_stream.reason] ?? 'detecting on main'}
+                            {translate({ policy: 'aIAdapters.detectMainChosen', no_substream: 'aIAdapters.detectMainNoSub',
+                               sub_unreachable: 'aIAdapters.detectMainSubUnreachable',
+                               sub_too_small: 'aIAdapters.detectMainSubTooSmall' }[c.detect_stream.reason] ?? 'aIAdapters.detectMain')}
                           </Badge>
-                        ) : c.mainstream_fallback && <Badge variant="warning">main stream</Badge>}
+                        ) : c.mainstream_fallback && <Badge variant="warning">{translate('aIAdapters.mainStream')}</Badge>}
                         {/* Substream detection with main-stream evidence: warn when a
                             meaningful share of the best crops fell back to the low-res
                             detect frame, and say why when the main frame was refused for
@@ -1138,8 +1161,8 @@ function ComputeGatedPanel() {
                           && c.evidence.main + c.evidence.detect + (c.evidence.playback ?? 0) >= 10
                           && c.evidence.low_res_ratio >= 0.25 && (
                           <Badge variant="warning">
-                            {`evidence ${Math.round(c.evidence.low_res_ratio * 100)}% low-res`}
-                            {c.evidence.mismatch > 0 ? ` (${c.evidence.mismatch} mismatched)` : ''}
+                            {translate('aIAdapters.evidenceLowRes', { pct: Math.round(c.evidence.low_res_ratio * 100) })}
+                            {c.evidence.mismatch > 0 ? ` ${translate('aIAdapters.evidenceMismatched', { count: c.evidence.mismatch })}` : ''}
                           </Badge>
                         )}
                       </td>
@@ -1156,14 +1179,14 @@ function ComputeGatedPanel() {
             Zero here while detections climb is "detected but nobody was told". */}
         {d.events_flow && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <StatTile label="Bus events" value={fmt.number(d.events_flow.bus_events_published)}
-              sub="published to NATS (alarms, apps)" />
-            <StatTile label="Visits posted" value={fmt.number(d.events_flow.visits_posted)}
-              sub="written to history" />
-            <StatTile label="Visits dropped" value={fmt.number(d.events_flow.visits_dropped)}
-              sub="lost before history" warn={d.events_flow.visits_dropped > 0} />
-            <StatTile label="Sink errors" value={fmt.number(d.events_flow.sink_errors)}
-              sub="event-store write failures" warn={d.events_flow.sink_errors > 0} />
+            <StatTile label={translate('aIAdapters.busEvents')} value={fmt.number(d.events_flow.bus_events_published)}
+              sub={translate('aIAdapters.busEventsSub')} />
+            <StatTile label={translate('aIAdapters.visitsPosted')} value={fmt.number(d.events_flow.visits_posted)}
+              sub={translate('aIAdapters.visitsPostedSub')} />
+            <StatTile label={translate('aIAdapters.visitsDropped')} value={fmt.number(d.events_flow.visits_dropped)}
+              sub={translate('aIAdapters.visitsDroppedSub')} warn={d.events_flow.visits_dropped > 0} />
+            <StatTile label={translate('aIAdapters.sinkErrors')} value={fmt.number(d.events_flow.sink_errors)}
+              sub={translate('aIAdapters.sinkErrorsSub')} warn={d.events_flow.sink_errors > 0} />
           </div>
         )}
 
@@ -1171,36 +1194,40 @@ function ComputeGatedPanel() {
         {d.detector && (
           <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3">
             <div className="text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-2 font-mono">
-              Detector model{d.model ? ` — ${d.model}` : ''}
+              {d.model ? translate('aIAdapters.detectorModelNamed', { model: d.model }) : translate('aIAdapters.detectorModel')}
             </div>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-xs">
               <span>
-                <span className="text-[var(--text-dim)]">inference </span>
-                <span className="font-bold tabular-nums">{formatMs(d.detector.latency_avg_ms)}</span>
+                {rich(translate('aIAdapters.detectorInference', { value: formatMs(d.detector.latency_avg_ms) }), {
+                  n: c => <span className="font-bold tabular-nums">{c}</span>,
+                  dim: c => <span className="text-[var(--text-dim)]">{c}</span>,
+                })}
                 {d.detector.latency_p95_ms != null && (
                   <span className="text-[var(--text-dim)]"> · p95 {formatMs(d.detector.latency_p95_ms)}</span>
                 )}
               </span>
               <span>
-                <span className="font-bold tabular-nums">{fmt.number(d.detector.detections_total ?? 0)}</span>
-                <span className="text-[var(--text-dim)]"> detections</span>
+                {rich(translate('aIAdapters.detectorDetections', { count: fmt.number(d.detector.detections_total ?? 0) }), {
+                  n: c => <span className="font-bold tabular-nums">{c}</span>,
+                  dim: c => <span className="text-[var(--text-dim)]">{c}</span>,
+                })}
               </span>
               {Object.entries(d.detector.detections_by_class ?? {})
                 .sort((a, b) => b[1] - a[1]).slice(0, 6)
                 .map(([label, n]) => (
                   <span key={label} className="inline-flex items-center gap-1.5 text-[var(--text-dim)]">
                     <i className="w-1.5 h-1.5 bg-[var(--accent,#5eb3f6)]" />
-                    {label} <span className="tabular-nums text-[var(--text)]">{fmt.number(n)}</span>
+                    {detectionLabel(translate, label)} <span className="tabular-nums text-[var(--text)]">{fmt.number(n)}</span>
                   </span>
                 ))}
             </div>
             {d.detector.stage_latency_ms && Object.keys(d.detector.stage_latency_ms).length > 0 && (
               <div className="mt-2 pt-2 border-t border-[var(--border)] flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--text-dim)]">
-                <span className="uppercase tracking-wider">per-stage avg:</span>
+                <span className="uppercase tracking-wider">{translate('aIAdapters.perStageAvg')}</span>
                 {['decode', 'motion', 'region', 'detect', 'track']
                   .filter((st) => d.detector!.stage_latency_ms[st] != null)
                   .map((st) => (
-                    <span key={st}>{st} <span className="tabular-nums text-[var(--text)]">{formatMs(d.detector!.stage_latency_ms[st])}</span></span>
+                    <span key={st}>{translate(`aIAdapters.stage.${st}`)} <span className="tabular-nums text-[var(--text)]">{formatMs(d.detector!.stage_latency_ms[st])}</span></span>
                   ))}
               </div>
             )}
@@ -1210,26 +1237,26 @@ function ComputeGatedPanel() {
         {/* Gate decisions: what got suppressed (the saving) vs escalated (the cost) */}
         <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3">
           <div className="text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-2 font-mono">
-            Gate decisions{shadow ? ' — shadow preview' : ''}
+            {shadow ? translate('aIAdapters.gateDecisionsShadow') : translate('aIAdapters.gateDecisions')}
           </div>
           {decisionTotal === 0 ? (
-            <div className="text-xs text-[var(--text-dim)]">No gate decisions recorded yet.</div>
+            <div className="text-xs text-[var(--text-dim)]">{translate('aIAdapters.noGateDecisions')}</div>
           ) : (
             <>
               <div className="flex h-2.5 overflow-hidden mb-2">
                 <div className="bg-[var(--ok)]" style={{ width: `${(suppressN / decisionTotal) * 100}%` }}
-                  title={`${shadow ? 'would suppress' : 'suppressed'}: ${suppressN}`} />
+                  title={translate(shadow ? 'aIAdapters.wouldSuppressN' : 'aIAdapters.suppressedN', { count: suppressN })} />
                 <div className="bg-[var(--warn)]" style={{ width: `${(escN / decisionTotal) * 100}%` }}
-                  title={`escalated: ${escN}`} />
+                  title={translate('aIAdapters.escalatedN', { count: escN })} />
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-[var(--text-dim)]">
                 <span className="inline-flex items-center gap-1.5">
                   <i className="w-2 h-2 bg-[var(--ok)]" />
-                  {shadow ? 'would suppress' : 'suppressed'} {fmt.number(suppressN)} ({formatPct(suppressN / decisionTotal)})
+                  {translate(shadow ? 'aIAdapters.wouldSuppressLegend' : 'aIAdapters.suppressedLegend', { count: fmt.number(suppressN), pct: formatPct(suppressN / decisionTotal) })}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <i className="w-2 h-2 bg-[var(--warn)]" />
-                  escalated {fmt.number(escN)} ({formatPct(escN / decisionTotal)})
+                  {translate('aIAdapters.escalatedLegend', { count: fmt.number(escN), pct: formatPct(escN / decisionTotal) })}
                 </span>
               </div>
             </>
@@ -1239,19 +1266,19 @@ function ComputeGatedPanel() {
         {/* Expensive-model (Tier-1) calls — how often the costly path runs + its cost */}
         <div>
           <div className="text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-2 font-mono">
-            Expensive-model calls (Tier-1)
+            {translate('aIAdapters.tier1Calls')}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <StatTile label="Dispatched" value={fmt.number(t?.dispatched ?? 0)} sub="governed via KAI-C" />
-            <StatTile label="Latency" value={formatMs(t?.latency_avg_ms)}
-              sub={t?.latency_p95_ms != null ? `p95 ${formatMs(t.latency_p95_ms)}` : 'avg per call'} />
-            <StatTile label="In flight" value={`${t?.inflight ?? 0}`} sub="concurrent now" />
-            <StatTile label="Errors / dropped" value={`${t?.errors ?? 0} / ${t?.dropped ?? 0}`}
-              sub="failed · shed under load" warn={(t?.errors ?? 0) > 0 || (t?.dropped ?? 0) > 0} />
+            <StatTile label={translate('aIAdapters.dispatched')} value={fmt.number(t?.dispatched ?? 0)} sub={translate('aIAdapters.dispatchedSub')} />
+            <StatTile label={translate('aIAdapters.latency')} value={formatMs(t?.latency_avg_ms)}
+              sub={t?.latency_p95_ms != null ? `p95 ${formatMs(t.latency_p95_ms)}` : translate('aIAdapters.latencySub')} />
+            <StatTile label={translate('aIAdapters.inFlight')} value={`${t?.inflight ?? 0}`} sub={translate('aIAdapters.inFlightSub')} />
+            <StatTile label={translate('aIAdapters.errorsDropped')} value={`${t?.errors ?? 0} / ${t?.dropped ?? 0}`}
+              sub={translate('aIAdapters.errorsDroppedSub')} warn={(t?.errors ?? 0) > 0 || (t?.dropped ?? 0) > 0} />
           </div>
           {shadow && (
             <div className="mt-2 text-[11px] text-[var(--text-dim)]">
-              In shadow mode the gate dispatches nothing — enable <span className="font-mono">enforce</span> + dispatch to run the routed model.
+              {rich(translate('aIAdapters.shadowDispatchesNothing'), { code: c => <span className="font-mono">{c}</span> })}
             </div>
           )}
         </div>
@@ -1276,7 +1303,7 @@ export function AIAdapters() {
   ])
   const adapters = Array.from(adapterNames)
     .sort()
-    .map((name) => summarizeAdapter(name, capsQuery.data?.adapters?.[name], healthQuery.data?.adapters?.[name]))
+    .map((name) => summarizeAdapter(name, capsQuery.data?.adapters?.[name], healthQuery.data?.adapters?.[name], t))
 
   const refresh = () => {
     healthQuery.refetch()
@@ -1311,7 +1338,7 @@ export function AIAdapters() {
               <Skeleton className="h-5 w-16" />
             ) : (
               <Badge variant={statusVariant(healthQuery.data?.kai_c_status ?? (healthQuery.isError ? 'error' : undefined))}>
-                {healthQuery.data?.kai_c_status ?? (healthQuery.isError ? 'unreachable' : 'unknown')}
+                {healthQuery.data?.kai_c_status ?? (healthQuery.isError ? t('aIAdapters.unreachable') : t('aIAdapters.unknown'))}
               </Badge>
             )}
           </div>
@@ -1342,7 +1369,7 @@ export function AIAdapters() {
         <EmptyState
           icon={<Layers size={28} />}
           title={t('adapters.noRegistered')}
-          description="Start an AI adapter (YOLOv8, BLIP, Whisper, …) and register it with KAI-C to see it here. See docs/AI_ADAPTER_CONTRACT.md for the contract."
+          description={t('aIAdapters.noRegisteredHint')}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -1359,17 +1386,17 @@ export function AIAdapters() {
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-                  <div className="text-[var(--text-dim)]">Model</div>
+                  <div className="text-[var(--text-dim)]">{t('common.model')}</div>
                   <div>{a.modelName ?? '—'}{a.modelVersion ? ` · v${a.modelVersion}` : ''}</div>
                   {a.framework && (
                     <>
-                      <div className="text-[var(--text-dim)]">Framework</div>
+                      <div className="text-[var(--text-dim)]">{t('aIAdapters.framework')}</div>
                       <div>{a.framework}</div>
                     </>
                   )}
                   {a.fingerprint && (
                     <>
-                      <div className="text-[var(--text-dim)]">Fingerprint</div>
+                      <div className="text-[var(--text-dim)]">{t('aIAdapters.fingerprint')}</div>
                       <div className="font-mono text-xs truncate" title={a.fingerprint}>{a.fingerprint}</div>
                     </>
                   )}
@@ -1377,7 +1404,7 @@ export function AIAdapters() {
 
                 {a.tasks.length > 0 && (
                   <div>
-                    <div className="text-[var(--text-dim)] mb-1">Tasks</div>
+                    <div className="text-[var(--text-dim)] mb-1">{t('aIAdapters.tasks')}</div>
                     <div className="flex flex-wrap gap-1">
                       {a.tasks.map((t) => (
                         <Badge key={t} variant="info">{t}</Badge>
@@ -1389,7 +1416,7 @@ export function AIAdapters() {
                 {a.requestedPerms.length > 0 && (
                   <div>
                     <div className="text-[var(--text-dim)] mb-1 flex items-center gap-1">
-                      <ShieldAlert size={12} /> Requested permissions
+                      <ShieldAlert size={12} /> {t('aIAdapters.requestedPermissions')}
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {a.requestedPerms.map((p) => (
@@ -1405,7 +1432,7 @@ export function AIAdapters() {
 
                 <div>
                   <Button variant="ghost" className="text-xs px-2 py-1" onClick={() => setExpanded(expanded === a.name ? null : a.name)}>
-                    {expanded === a.name ? 'Hide raw capabilities' : 'Show raw capabilities'}
+                    {expanded === a.name ? t('aIAdapters.hideRawCapabilities') : t('aIAdapters.showRawCapabilities')}
                   </Button>
                   {expanded === a.name && (
                     <pre className="mt-2 p-3 text-xs leading-snug overflow-auto max-h-64 border border-[var(--border)] bg-[var(--bg-2)]">

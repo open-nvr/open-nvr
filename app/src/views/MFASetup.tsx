@@ -21,7 +21,7 @@ import { useNavigate } from 'react-router-dom'
 import { toDataURL } from 'qrcode'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
 import { RecoveryCodesPanel } from '../components/RecoveryCodesPanel'
 
 export function MFASetup() {
@@ -36,6 +36,9 @@ export function MFASetup() {
   const [qrDataUrl, setQrDataUrl] = useState<string>('')
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
   const navigate = useNavigate()
+  // Read through a ref so a language change does not start enrolment again.
+  const tRef = useRef(t)
+  tRef.current = t
 
   useEffect(() => {
     let mounted = true
@@ -56,10 +59,10 @@ export function MFASetup() {
           if (!mounted) return
           setQrDataUrl(url)
         } else {
-          setError('Missing otpauth URL from server')
+          setError(tRef.current('mFASetup.missingUrl'))
         }
       } catch (e: any) {
-        setError(e?.data?.detail || e?.message || 'Failed to start MFA setup')
+        setError(e?.data?.detail || e?.message || tRef.current('mFASetup.startFailed'))
       } finally {
         setLoading(false)
       }
@@ -81,7 +84,7 @@ export function MFASetup() {
       await refreshUser()
       navigate('/')
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Invalid code')
+      setError(e?.data?.detail || e?.message || t('mFASetup.invalidCode'))
     }
   }
 
@@ -98,7 +101,7 @@ export function MFASetup() {
             </button>
           )}
         </div>
-        <p className="text-sm text-[var(--text-dim)] mb-3">Scan the QR code with your authenticator app (Google Authenticator, Authy, etc.), then enter the 6‑digit code to verify.</p>
+        <p className="text-sm text-[var(--text-dim)] mb-3">{t('mFASetup.intro')}</p>
         {recoveryCodes ? (
           <RecoveryCodesPanel
             codes={recoveryCodes}
@@ -107,27 +110,27 @@ export function MFASetup() {
             onDone={async () => { await refreshUser(); navigate('/') }}
           />
         ) : loading ? (
-          <div className="text-sm">Loading…</div>
+          <div className="text-sm">{t('common.loading')}</div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
             <div className="flex flex-col items-center gap-2">
               {qrDataUrl ? (
-                <img src={qrDataUrl} alt="MFA QR code" className="bg-white p-2" width={220} height={220} />
+                <img src={qrDataUrl} alt={t('mFASetup.qrAlt')} className="bg-white p-2" width={220} height={220} />
               ) : (
-                <div className="w-[220px] h-[220px] grid place-items-center bg-white text-black text-xs">Generating QR…</div>
+                <div className="w-[220px] h-[220px] grid place-items-center bg-white text-black text-xs">{t('mFASetup.generatingQr')}</div>
               )}
               <div className="text-xs text-[var(--text-dim)] break-all">
-                Secret: <span className="text-[var(--text)]">{secret}</span>
+                {rich(t('mFASetup.secret'), { secret: () => <span className="text-[var(--text)]">{secret}</span> })}
               </div>
             </div>
             <form onSubmit={onVerify} className="space-y-2">
               {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
               <label className="block text-sm">
-                <span className="block mb-1">Authenticator Code</span>
+                <span className="block mb-1">{t('mfa.code')}</span>
                 <input className="w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={code} onChange={(e) => setCode(e.target.value)} minLength={6} maxLength={8} required />
               </label>
-              <button className="px-3 py-2 bg-[var(--accent)]/90 text-white">Verify and continue</button>
-              <p className="text-[10px] text-[var(--text-dim)]">If you lose access to your MFA device, contact an administrator.</p>
+              <button className="px-3 py-2 bg-[var(--accent)]/90 text-white">{t('mfa.verifyContinue')}</button>
+              <p className="text-[10px] text-[var(--text-dim)]">{t('mFASetup.lostDevice')}</p>
             </form>
           </div>
         )}

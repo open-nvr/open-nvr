@@ -56,14 +56,15 @@ export function FirmwareView() {
         if (updateRes.status === 'fulfilled') setUpdateStatus(updateRes.value.data || {})
         if (autoRes.status === 'fulfilled') setAutoUpdate(autoRes.value.data || { enabled: true })
       } catch (e: any) {
-        setError(e?.data?.detail || e?.message || 'Failed to load firmware info')
+        setError(e?.data?.detail || e?.message || t('firmwareView.loadFailed'))
       } finally { setLoading(false) }
     })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return (
     <section className="space-y-4">
-      <PageHeader title="Firmware" />
+      <PageHeader title={t('nav.firmware')} />
 
       {error && <div className="p-2 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] text-sm">{error}</div>}
 
@@ -71,20 +72,24 @@ export function FirmwareView() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div className="border border-[var(--border)] bg-[var(--panel-2)] p-3 text-sm space-y-1 break-words">
-          <div className="text-[var(--text-dim)]">Operating System</div>
+          <div className="text-[var(--text-dim)]">{t('firmwareView.os')}</div>
           <div className="text-[var(--text)]">{osInfo.os || '—'}</div>
-          <div className="text-[var(--text-dim)]">Kernel</div>
+          <div className="text-[var(--text-dim)]">{t('firmwareView.kernel')}</div>
           <div className="text-[var(--text)]">{osInfo.kernel || '—'}</div>
-          <div className="text-[var(--text-dim)]">BIOS</div>
+          <div className="text-[var(--text-dim)]">{/* i18n-ignore */}BIOS</div>
           <div className="text-[var(--text)]">{osInfo.bios || '—'}</div>
-          <div className="text-[var(--text-dim)]">Distribution</div>
+          <div className="text-[var(--text-dim)]">{t('firmwareView.distribution')}</div>
           <div className="text-[var(--text)]">{osInfo.distro || osInfo.version || '—'}</div>
         </div>
 
         <div className="border border-[var(--border)] bg-[var(--panel-2)] p-3 text-sm space-y-2">
-          <div className="text-[var(--text-dim)]">Security Updates</div>
+          <div className="text-[var(--text-dim)]">{t('firmwareView.securityUpdates')}</div>
           <div className="text-[var(--text)]">
-            Status: {loading ? 'Checking…' : updateStatus.available ? `${updateStatus.count || 0} updates available` : 'Up to date'}
+            {loading
+              ? t('firmwareView.statusChecking')
+              : updateStatus.available
+                ? t(updateStatus.count === 1 ? 'firmwareView.statusAvailable.one' : 'firmwareView.statusAvailable.other', { count: updateStatus.count || 0 })
+                : t('firmwareView.statusUpToDate')}
           </div>
           <div className="flex items-center gap-2 mt-2">
             <input 
@@ -98,15 +103,15 @@ export function FirmwareView() {
                 setAutoUpdate(newSettings)
                 try {
                   await apiService.updateAutoUpdateSettings(newSettings)
-                  setNotice('Auto-update settings saved')
+                  setNotice(t('firmwareView.autoSaved'))
                 } catch (err: any) {
-                  setError(err?.data?.detail || 'Failed to save settings')
+                  setError(err?.data?.detail || t('firmwareView.saveFailed'))
                 }
               }} 
             />
-            <label htmlFor="auto-update">Enable auto updates (Linux & Windows)</label>
+            <label htmlFor="auto-update">{t('firmwareView.enableAuto')}</label>
           </div>
-          <div className="text-xs text-[var(--text-dim)]">Auto updates are enabled by default.</div>
+          <div className="text-xs text-[var(--text-dim)]">{t('firmwareView.autoDefault')}</div>
           <div className="flex flex-wrap gap-2">
             <button 
               className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)] disabled:opacity-50" 
@@ -116,13 +121,13 @@ export function FirmwareView() {
                   setLoading(true)
                   const { data } = await apiService.checkUpdatesManual()
                   setUpdateStatus(data || {})
-                  setNotice('Update check completed')
+                  setNotice(t('firmwareView.checkDone'))
                 } catch (err: any) {
-                  setError(err?.data?.detail || 'Failed to check updates')
+                  setError(err?.data?.detail || t('firmwareView.checkFailed'))
                 } finally { setLoading(false) }
               }}
             >
-              Check for updates
+              {t('firmwareView.check')}
             </button>
             <button 
               className="px-3 py-1 bg-[var(--accent)] text-white disabled:opacity-50" 
@@ -139,13 +144,13 @@ export function FirmwareView() {
                 try {
                   setLoading(true)
                   const { data } = await apiService.applyUpdates()
-                  setNotice(data?.status === 'success' ? 'Updates applied successfully' : 'Update failed')
+                  setNotice(data?.status === 'success' ? t('firmwareView.applied') : t('firmwareView.applyNotOk'))
                 } catch (err: any) {
-                  setError(err?.data?.detail || 'Failed to apply updates')
+                  setError(err?.data?.detail || t('firmwareView.applyFailed'))
                 } finally { setLoading(false) }
               }}
             >
-              Apply updates
+              {t('firmware.apply')}
             </button>
           </div>
         </div>

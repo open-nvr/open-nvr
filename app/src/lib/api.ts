@@ -238,6 +238,7 @@ async function request(method: string, url: string, data?: any, options: Request
     } else {
       // Refresh failed — redirect to login
       if (typeof window !== 'undefined') window.location.href = '/login'
+      // i18n-ignore: the page is already leaving for /login; no translator exists outside React
       const err: any = new Error('Session expired')
       err.status = 401
       err.data = payload

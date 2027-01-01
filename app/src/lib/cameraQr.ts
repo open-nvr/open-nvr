@@ -23,6 +23,8 @@
  * lands in the RTSP URL box for the operator to deal with, and nothing else
  * on the form is disturbed.
  */
+import type { Translate } from '../locales/types'
+
 export type ScannedCamera = {
   /** Always set — the URL with any credentials stripped, or the raw text. */
   rtsp_url: string
@@ -37,7 +39,7 @@ export type ScannedCamera = {
 /** RTSP's IANA-assigned default, used when the URL carries no explicit port. */
 const DEFAULT_RTSP_PORT = 554
 
-export function parseCameraQr(text: string): ScannedCamera {
+export function parseCameraQr(t: Translate, text: string): ScannedCamera {
   const raw = text.trim()
   if (!raw) return { rtsp_url: raw }
 
@@ -75,7 +77,7 @@ export function parseCameraQr(text: string): ScannedCamera {
     port: Number.isFinite(port) && port > 0 ? port : DEFAULT_RTSP_PORT,
     ...(username ? { username } : {}),
     ...(password ? { password } : {}),
-    name: `Camera ${host}`,
+    name: t('common.cameraN', { id: host }),
   }
 }
 

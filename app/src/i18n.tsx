@@ -1,10 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { translations as englishTranslations } from './locales/en'
 import { translations as frenchTranslations } from './locales/fr'
 import { translations as germanTranslations } from './locales/de'
-import type { Language, TranslationCatalog } from './locales/types'
+import type { Language, Translate, TranslationCatalog } from './locales/types'
 
-export type { Language, TranslationCatalog } from './locales/types'
+export type { Language, Translate, TranslationCatalog } from './locales/types'
 
 const STORAGE_KEY = 'opennvr.language'
 
@@ -31,7 +31,7 @@ function getInitialLanguage(): Language {
 type I18nContextValue = {
   language: Language
   setLanguage: (language: Language) => void
-  t: (key: string, values?: Record<string, string | number>) => string
+  t: Translate
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null)
@@ -65,6 +65,37 @@ export function useTranslation() {
   const context = useContext(I18nContext)
   if (!context) throw new Error('useTranslation must be used inside I18nProvider')
   return context
+}
+
+/**
+ * A translated sentence with elements inside it.
+ *
+ * `Press <b>Save</b> to keep it` cannot be three keys: the words around
+ * the bold one are in a different order in another language, and a
+ * translator given "Press", "Save" and "to keep it" cannot move them.
+ * So the sentence stays whole in the catalogue, with tags naming the
+ * parts, and the caller says what each tag becomes:
+ *
+ *   rich(t(key, { n }), { b: c => <b>{c}</b>, cam: () => <CameraChip /> })
+ *
+ * `<b>text</b>` passes its text to the handler; `<cam/>` inserts a node.
+ * Tags do not nest. A tag with no handler is shown as written, so a
+ * value that happens to contain `<` is never lost.
+ */
+export function rich(text: string, parts: Record<string, (children: string) => ReactNode>): ReactNode {
+  const out: ReactNode[] = []
+  const tag = /<(\w+)\s*\/>|<(\w+)>([\s\S]*?)<\/\2>/g
+  let last = 0
+  for (let m = tag.exec(text); m; m = tag.exec(text)) {
+    const name = m[1] ?? m[2]
+    const render = parts[name]
+    if (!render) continue
+    if (m.index > last) out.push(text.slice(last, m.index))
+    out.push(<Fragment key={out.length}>{render(m[3] ?? '')}</Fragment>)
+    last = m.index + m[0].length
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out.length === 1 && typeof out[0] === 'string' ? out[0] : <>{out}</>
 }
 
 export function getDateLocale(language: Language) {

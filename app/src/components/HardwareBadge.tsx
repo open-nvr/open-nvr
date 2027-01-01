@@ -1,4 +1,5 @@
 import { Badge, type BadgeVariant } from './ui'
+import { useTranslation, type Translate } from '../i18n'
 
 /** What an app or an adapter needs and whether this box meets it — derived
  *  on the server from the tasks involved (`services/hardware_profile`), never
@@ -13,37 +14,41 @@ export type HardwareBar = {
   reasons: string[]
 }
 
+// i18n-ignore
 const VARIANT: Record<HardwareBar['verdict'], BadgeVariant> = { ok: 'success', tight: 'warning', short: 'destructive' }
 const VERDICT_TEXT: Record<HardwareBar['verdict'], string> = {
-  ok: 'fits this box',
-  tight: 'fits this box, tightly',
-  short: 'this box is short',
+  ok: 'hardwareBadge.verdictOk',
+  tight: 'hardwareBadge.verdictTight',
+  short: 'hardwareBadge.verdictShort', // i18n-ignore
 }
 const GPU_TEXT: Record<HardwareBar['gpu'], string | null> = {
-  none: null, optional: 'GPU optional', recommended: 'GPU recommended', required: 'GPU required',
+  // i18n-ignore
+  none: null, optional: 'hardwareBadge.gpuOptional', recommended: 'hardwareBadge.gpuRecommended', required: 'hardwareBadge.gpuRequired',
 }
 
-export function describeBar(bar: HardwareBar): string {
+export function describeBar(bar: HardwareBar, t: Translate): string {
   const parts: string[] = []
-  if (bar.cores) parts.push(`${bar.cores} cores`)
-  if (bar.ram_gb) parts.push(`${bar.ram_gb} GB`)
+  if (bar.cores) parts.push(t('hardwareBadge.cores', { count: bar.cores }))
+  if (bar.ram_gb) parts.push(t('hardwareBadge.ramGb', { count: bar.ram_gb }))
   const gpu = GPU_TEXT[bar.gpu]
-  if (gpu) parts.push(gpu)
+  if (gpu) parts.push(t(gpu))
   return parts.join(' · ')
 }
 
 export function HardwareBadge({ hardware }: { hardware?: HardwareBar | null }) {
+  const { t } = useTranslation()
   if (!hardware) return null
-  const bar = describeBar(hardware)
+  const bar = describeBar(hardware, t)
   if (!bar) return null
+  const verdict = t(VERDICT_TEXT[hardware.verdict])
   const title = [
-    `Needs ${bar} — ${VERDICT_TEXT[hardware.verdict]}.`,
+    t('hardwareBadge.needs', { bar, verdict }),
     ...hardware.reasons,
-    'From the tasks it uses (tasks.yml); advisory, nothing is blocked.',
+    t('hardwareBadge.advisory'),
   ].join(' ')
   return (
     <Badge variant={VARIANT[hardware.verdict]} title={title}>
-      {bar} — {VERDICT_TEXT[hardware.verdict]}
+      {t('hardwareBadge.summary', { bar, verdict })}
     </Badge>
   )
 }

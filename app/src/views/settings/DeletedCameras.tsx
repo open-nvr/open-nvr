@@ -29,7 +29,7 @@ import { useSnackbar } from '../../components/Snackbar'
 import { Modal } from '../../components/Modal'
 import { StepUpCode, stepUpReady, useSsoStepUp } from '../../components/StepUpCode'
 import { PlaybackConsole } from '../../components/PlaybackConsole'
-import { useDateFormat, useTranslation, type DateFormatters } from '../../i18n'
+import { rich, useDateFormat, useTranslation, type DateFormatters } from '../../i18n'
 import { Pagination } from '../../components/ui/Pagination'
 import { useClientPager } from '../../hooks/useClientPager'
 import { usePermissions } from '../../hooks/usePermissions'
@@ -79,11 +79,11 @@ export function DeletedCameras() {
       const { data } = await apiService.getDeletedCameras()
       setCameras(data?.cameras || [])
     } catch (e: any) {
-      showError(e?.message || 'Failed to load deleted cameras')
+      showError(e?.message || t('deletedCameras.loadFailed'))
     } finally {
       setLoading(false)
     }
-  }, [showError])
+  }, [showError, t])
 
   useEffect(() => { refresh() }, [refresh])
 
@@ -104,7 +104,7 @@ export function DeletedCameras() {
       setDaysByCamera((m) => ({ ...m, [cam.id]: entry?.recordings || [] }))
     } catch (e: any) {
       setDaysByCamera((m) => ({ ...m, [cam.id]: [] }))
-      showError(e?.message || 'Failed to load recordings')
+      showError(e?.message || t('deletedCameras.recordingsLoadFailed'))
     }
   }
 
@@ -123,13 +123,12 @@ export function DeletedCameras() {
     try {
       const { data } = await apiService.hardDeleteCamera(purging.id, phrase, mfaCode.trim())
       showSuccess(
-        `Camera "${data?.camera_name ?? purging.name}" permanently deleted` +
-        (data?.files === 'deleted' ? ' (recordings purged)' : '')
+        t(data?.files === 'deleted' ? 'deletedCameras.purgedWithRecordings' : 'deletedCameras.purged', { name: data?.camera_name ?? purging.name })
       )
       closePurgeDialog()
       await refresh()
     } catch (e: any) {
-      showError(e?.message || 'Permanent delete failed')
+      showError(e?.message || t('deletedCameras.purgeFailed'))
     } finally {
       setPurgeBusy(false)
     }
@@ -144,17 +143,16 @@ export function DeletedCameras() {
   return (
     <div className="space-y-4 text-sm">
       <div>
-        <div className="font-medium text-[var(--text)] mb-1">Deleted Cameras</div>
+        <div className="font-medium text-[var(--text)] mb-1">{t('deletedCameras.title')}</div>
         <div className="text-[var(--text-dim)]">
-          Deleted cameras cannot be edited or reactivated. Their recordings stay
-          viewable here until retention removes them{isSuperuser ? ', or until the camera is permanently deleted' : ''}.
+          {isSuperuser ? t('deletedCameras.descriptionSuperuser') : t('deletedCameras.description')}
         </div>
       </div>
 
       {loading ? (
-        <div className="flex items-center gap-2 text-[var(--text-dim)]"><Loader2 size={16} className="animate-spin" /> Loading…</div>
+        <div className="flex items-center gap-2 text-[var(--text-dim)]"><Loader2 size={16} className="animate-spin" /> {t('common.loading')}</div>
       ) : cameras.length === 0 ? (
-        <div className="text-[var(--text-dim)]">The bin is empty.</div>
+        <div className="text-[var(--text-dim)]">{t('deletedCameras.empty')}</div>
       ) : (
         <div className="space-y-2">
         <div className="overflow-x-auto border border-[var(--border)]">
@@ -162,11 +160,11 @@ export function DeletedCameras() {
             <thead className="bg-[var(--panel-2)] text-left">
               <tr>
                 <th className="p-2 w-8"></th>
-                <th className="p-2">Name</th>
-                <th className="p-2">IP Address</th>
-                <th className="p-2">Location</th>
-                <th className="p-2">Deleted</th>
-                <th className="p-2 text-right">Actions</th>
+                <th className="p-2">{t('common.name')}</th>
+                <th className="p-2">{t('deletedCameras.ipAddress')}</th>
+                <th className="p-2">{t('common.location')}</th>
+                <th className="p-2">{t('deletedCameras.deletedAt')}</th>
+                <th className="p-2 text-right">{t('common.actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -176,7 +174,7 @@ export function DeletedCameras() {
                     <td className="p-2 align-top">
                       <button
                         className="text-[var(--text-dim)] hover:text-[var(--text)]"
-                        title="Show recordings"
+                        title={t('deletedCameras.showRecordings')}
                         onClick={() => toggleExpand(c)}
                       >
                         {expanded.has(c.id) ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
@@ -192,14 +190,14 @@ export function DeletedCameras() {
                           className="px-2 py-1 border border-[var(--border)] hover:bg-[var(--panel-2)] inline-flex items-center gap-1"
                           onClick={() => toggleExpand(c)}
                         >
-                          <Film size={14} /> Recordings
+                          <Film size={14} /> {t('deletedCameras.recordings')}
                         </button>
                         {isSuperuser && (
                           <button
                             className="px-2 py-1 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] inline-flex items-center gap-1"
                             onClick={() => setPurging(c)}
                           >
-                            <Trash2 size={14} /> Delete Permanently
+                            <Trash2 size={14} /> {t('deletedCameras.deletePermanently')}
                           </button>
                         )}
                       </div>
@@ -210,16 +208,16 @@ export function DeletedCameras() {
                       <td></td>
                       <td colSpan={5} className="p-2">
                         {daysByCamera[c.id] === 'loading' ? (
-                          <div className="flex items-center gap-2 text-[var(--text-dim)]"><Loader2 size={14} className="animate-spin" /> Loading recordings…</div>
+                          <div className="flex items-center gap-2 text-[var(--text-dim)]"><Loader2 size={14} className="animate-spin" /> {t('deletedCameras.loadingRecordings')}</div>
                         ) : !daysByCamera[c.id] || (daysByCamera[c.id] as DayEntry[]).length === 0 ? (
-                          <div className="text-[var(--text-dim)]">No recordings left for this camera.</div>
+                          <div className="text-[var(--text-dim)]">{t('deletedCameras.noRecordings')}</div>
                         ) : (
                           <div className="flex flex-wrap gap-2">
                             {(daysByCamera[c.id] as DayEntry[]).map((d) => (
                               <button
                                 key={d.date}
                                 className="px-2 py-1 border border-[var(--border)] hover:bg-[var(--panel)] inline-flex items-center gap-1"
-                                title={`Play recordings of ${d.date}`}
+                                title={t('deletedCameras.playRecordingsOf', { date: d.date })}
                                 onClick={() => setConsoleTarget({ cameraId: c.id, cameraName: c.name, date: d.date })}
                               >
                                 <Film size={13} /> {d.date}
@@ -253,19 +251,22 @@ export function DeletedCameras() {
       {/* Hard-delete confirmation */}
       <Modal
         open={!!purging}
-        title="Permanently delete camera"
+        title={t('deletedCameras.purgeTitle')}
         onClose={() => { if (!purgeBusy) closePurgeDialog() }}
       >
         {purging && (
           <div className="space-y-3 text-sm">
             <div>
-              This removes <span className="font-medium">{purging.name}</span> and{' '}
-              <span className="font-medium">all of its recordings</span> from the
-              database and from disk. This cannot be undone.
+              {rich(t('deletedCameras.purgeBody'), {
+                name: () => <span className="font-medium">{purging.name}</span>,
+                b: (c) => <span className="font-medium">{c}</span>,
+              })}
             </div>
             <div>
               <div className="mb-1 text-[var(--text-dim)]">
-                Type <span className="font-mono text-[var(--text)]">{expectedPhrase}</span> to confirm:
+                {rich(t('deletedCameras.typeToConfirm'), {
+                  phrase: () => <span className="font-mono text-[var(--text)]">{expectedPhrase}</span>,
+                })}
               </div>
               <input
                 className="w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1 font-mono"
@@ -276,7 +277,7 @@ export function DeletedCameras() {
               />
             </div>
             <div>
-              <div className="mb-1 text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you:' : 'Current MFA code:'}</div>
+              <div className="mb-1 text-[var(--text-dim)]">{ssoStepUp ? t('deletedCameras.confirmYou') : t('deletedCameras.mfaCode')}</div>
               <StepUpCode
                 className="w-40 max-w-full bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1"
                 value={mfaCode}
@@ -289,14 +290,14 @@ export function DeletedCameras() {
                 onClick={closePurgeDialog}
                 disabled={purgeBusy}
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 className="px-3 py-1 bg-[var(--critical)] text-white disabled:opacity-50"
                 onClick={onPurge}
                 disabled={purgeBusy || !phraseOk || !stepUpReady(mfaCode)}
               >
-                {purgeBusy ? 'Deleting…' : 'Delete Permanently'}
+                {purgeBusy ? t('common.deleting') : t('deletedCameras.deletePermanently')}
               </button>
             </div>
           </div>

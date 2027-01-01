@@ -196,7 +196,8 @@ export function AlertsIncidents() {
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-[var(--text-dim)]">
         <span>{t('alerts.showing', { count: items.length, suffix: items.length === 1 ? '' : 's' })}</span>
-        {(severity || category) && <span>Active filters: {severity ? `severity=${severity}` : ''} {category ? `category=${category}` : ''}</span>}
+        {/* i18n-ignore: the filters are shown as the query parameters they are */}
+        {(severity || category) && <span>{t('alertsIncidents.activeFilters', { filters: `${severity ? `severity=${severity}` : ''} ${category ? `category=${category}` : ''}` })}</span>}
       </div>
 
       {/* Keyed on the filters so a new filter starts back on page 1. */}
@@ -225,10 +226,10 @@ type SystemEventRow = {
   occurred_at: string | null
 }
 
-const SEVERITY_LABEL: Record<string, { text: string; className: string }> = {
-  critical: { text: 'Critical', className: 'text-[var(--danger)]' },
-  warning: { text: 'Warning', className: 'text-[var(--warn)]' },
-  info: { text: 'Info', className: 'text-[var(--text-dim)]' },
+const SEVERITY_LABEL: Record<string, { textKey: string; className: string }> = {
+  critical: { textKey: 'alertsIncidents.severity.critical', className: 'text-[var(--danger)]' },
+  warning: { textKey: 'alertsIncidents.severity.warning', className: 'text-[var(--warn)]' },
+  info: { textKey: 'alertsIncidents.severity.info', className: 'text-[var(--text-dim)]' },
 }
 
 function humanAlertType(t: string): string {
@@ -309,13 +310,13 @@ function SystemAlertsView() {
               return (
                 <tr key={r.id} className={i % 2 === 0 ? 'bg-[var(--bg-2)]' : 'bg-[var(--panel)]'}>
                   <td className="p-2 whitespace-nowrap">{r.occurred_at ? fmt.dateTime(r.occurred_at) : '—'}</td>
-                  <td className={`p-2 ${sev.className}`}>{sev.text}</td>
+                  <td className={`p-2 ${sev.className}`}>{t(sev.textKey)}</td>
                   <td className="p-2 whitespace-nowrap capitalize">
                     {humanAlertType(r.event_type)}
-                    {r.event_state ? <span className="text-[var(--text-dim)]"> · {r.event_state === 'active' ? 'raised' : 'resolved'}</span> : null}
+                    {r.event_state ? <span className="text-[var(--text-dim)]"> · {r.event_state === 'active' ? t('alertsIncidents.raised') : t('alertsIncidents.resolved')}</span> : null}
                   </td>
                   <td className="p-2">{r.description || '—'}</td>
-                  <td className="p-2 whitespace-nowrap">{r.camera_name || (r.camera_id != null ? `Camera ${r.camera_id}` : '—')}</td>
+                  <td className="p-2 whitespace-nowrap">{r.camera_name || (r.camera_id != null ? t('common.cameraN', { id: r.camera_id }) : '—')}</td>
                 </tr>
               )
             })}
@@ -360,7 +361,7 @@ function AlertTable({ items, loading, onCategoryClick }: { items: EveAlert[]; lo
                   <div className="p-2 whitespace-nowrap truncate">{e?.timestamp ? fmt.dateTime(String(e.timestamp).replace('+0000', '+00:00')) : '-'}</div>
                   <div className="p-2">
                     {typeof e?.alert?.severity !== 'undefined' ? (
-                      e.alert.severity === 1 ? 'High' : e.alert.severity === 2 ? 'Medium' : e.alert.severity === 3 ? 'Low' : String(e.alert.severity)
+                      e.alert.severity === 1 ? t('alerts.high') : e.alert.severity === 2 ? t('alerts.medium') : e.alert.severity === 3 ? t('alerts.low') : String(e.alert.severity)
                     ) : '-'}
                   </div>
                   <div className="p-2 truncate" title={e?.alert?.category || ''}>

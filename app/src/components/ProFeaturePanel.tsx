@@ -20,17 +20,20 @@ import { featureService, type FeatureView } from '../services/featureService'
 import { pluginNotRunning, trialRequestHref } from '../lib/featureLinks'
 import { ExtendedTrialLink, TrialOffer } from './TrialControls'
 import { ServerIdLine } from './ServerIdLine'
+import { useTranslation } from '../i18n'
 import { PluginInstall } from './PluginInstall'
 
+// Translation keys; rendered through t().
 const STATE_TEXT: Record<FeatureView['state'], string> = {
-  not_installed: 'Not installed on this server.',
-  disabled: 'Installed, but switched off.',
-  unlicensed: 'Needs a licence to run.',
-  expired: 'Its licence or trial has ended.',
-  ready: 'Ready.',
+  not_installed: 'proFeaturePanel.state.notInstalled',
+  disabled: 'proFeaturePanel.state.disabled',
+  unlicensed: 'proFeaturePanel.state.unlicensed',
+  expired: 'proFeaturePanel.state.expired',
+  ready: 'proFeaturePanel.state.ready',
 }
 
 export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
+  const { t } = useTranslation()
   const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [key, setKey] = useState('')
@@ -46,7 +49,7 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
       showSuccess(ok)
       onChanged?.()
     } catch (e) {
-      showError(extractApiError(e, 'That did not work'))
+      showError(extractApiError(e, t('proFeaturePanel.failed')))
     } finally {
       setBusy(false)
     }
@@ -57,46 +60,47 @@ export function ProFeaturePanel({ view, onChanged }: { view: FeatureView; onChan
       <div className="flex items-center gap-2">
         <Sparkles size={18} className="text-[var(--accent)]" />
         <h2 className="text-lg font-semibold">{view.title || view.feature}</h2>
+        {/* i18n-ignore: product tier name */}
         <Badge variant="neutral">Pro</Badge>
       </div>
       {view.summary && <p className="text-sm">{view.summary}</p>}
       <p className="text-sm text-[var(--text-dim)]">
         {notRunning
-          ? 'Installed, but not running on this server. Install it again to start it; its data is kept. A licence can be entered once it runs.'
-          : <>{STATE_TEXT[view.state]}{view.licence?.message ? ` ${view.licence.message}` : ''}</>}
+          ? t('proFeaturePanel.notRunning')
+          : <>{t(STATE_TEXT[view.state])}{view.licence?.message ? ` ${view.licence.message}` : ''}</>}
       </p>
 
       {!isAdmin ? (
-        <p className="text-sm text-[var(--text-dim)]">Ask an administrator of this server to set it up.</p>
+        <p className="text-sm text-[var(--text-dim)]">{t('proFeaturePanel.askAdmin')}</p>
       ) : view.state === 'not_installed' ? (
         <PluginInstall view={view} onChanged={onChanged} />
       ) : notRunning ? (
         <PluginInstall view={view} onChanged={onChanged} again />
       ) : view.state === 'disabled' && !view.licence_required ? (
         <Button variant="primary" disabled={busy}
-          onClick={() => run(() => featureService.enable(view.app_id), 'Switched on')}>
-          Switch it on
+          onClick={() => run(() => featureService.enable(view.app_id), t('proFeaturePanel.switchedOn'))}>
+          {t('proFeaturePanel.switchOn')}
         </Button>
       ) : (
         <div className="space-y-3">
           {offerTrial && (
             <TrialOffer view={view} busy={busy}
               onStart={(offer) => run(() => featureService.startTrial(view.app_id),
-                offer === 'resume' ? 'Trial resumed' : 'Trial started')} />
+                offer === 'resume' ? t('proFeaturePanel.trialResumed') : t('proFeaturePanel.trialStarted'))} />
           )}
-          <Field label="Licence key">
+          <Field label={t('proFeaturePanel.licenceKey')}>
             <div className="flex gap-2">
-              <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste the licence key"
+              <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('proFeaturePanel.licenceKeyPlaceholder')}
                 autoComplete="off" spellCheck={false} />
               <Button disabled={busy || !key.trim()}
-                onClick={() => run(() => featureService.enterLicence(view.app_id, key.trim()), 'Licence accepted')}>
-                <KeyRound size={14} /> Use key
+                onClick={() => run(() => featureService.enterLicence(view.app_id, key.trim()), t('proFeaturePanel.licenceAccepted'))}>
+                <KeyRound size={14} /> {t('proFeaturePanel.useKey')}
               </Button>
             </div>
           </Field>
           {requestHref && (
             <p className="text-sm">
-              <ExtendedTrialLink href={requestHref}>Need longer, or more cameras? Request an extended trial</ExtendedTrialLink>
+              <ExtendedTrialLink href={requestHref}>{t('proFeaturePanel.extendedTrial')}</ExtendedTrialLink>
             </p>
           )}
           {view.licence?.server_id && <ServerIdLine id={view.licence.server_id} />}

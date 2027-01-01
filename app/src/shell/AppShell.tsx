@@ -41,6 +41,7 @@ import { Logo } from '../components/Logo'
 
 type NavItem = {
   to: string
+  /** a translation key, or an app's own name (shown as written) */
   label: string
   icon: React.ReactNode
   /** key into NAV_PERMISSIONS; null-valued entries are always visible */
@@ -67,57 +68,57 @@ type NavGroup = {
 const NAV_GROUPS: NavGroup[] = [
   {
     key: 'nvr',
-    label: 'NVR',
+    label: 'NVR', // i18n-ignore (pinned group: no header is shown)
     pinned: true,
     items: [
-      { to: '/', label: 'Dashboard', icon: <Monitor size={16} />, perm: '/' },
-      { to: '/live', label: 'Live View', icon: <Camera size={16} />, perm: '/live' },
-      { to: '/playback/sync', label: 'Recordings', icon: <MonitorPlay size={16} />, perm: '/playback/sync' },
-      { to: '/search', label: 'Search', icon: <SearchIcon size={16} />, perm: '/search' },
-      { to: '/cameras', label: 'Cameras', icon: <Camera size={16} />, perm: '/cameras' },
+      { to: '/', label: 'nav.dashboard', icon: <Monitor size={16} />, perm: '/' },
+      { to: '/live', label: 'nav.liveView', icon: <Camera size={16} />, perm: '/live' },
+      { to: '/playback/sync', label: 'nav.recordings', icon: <MonitorPlay size={16} />, perm: '/playback/sync' },
+      { to: '/search', label: 'nav.search', icon: <SearchIcon size={16} />, perm: '/search' },
+      { to: '/cameras', label: 'nav.cameras', icon: <Camera size={16} />, perm: '/cameras' },
     ],
   },
   {
     key: 'ai',
-    label: 'AI & Detections',
+    label: 'nav.aiDetections',
     items: [
-      { to: '/byom', label: 'AI Models (BYOM)', icon: <Boxes size={16} />, perm: '/byom' },
-      { to: '/ai-detection-results', label: 'Detection Results', icon: <Database size={16} />, perm: '/byom' },
-      { to: '/ai-adapters', label: 'AI Adapters', icon: <Layers size={16} />, perm: '/ai-engine' },
+      { to: '/byom', label: 'nav.aiModels', icon: <Boxes size={16} />, perm: '/byom' },
+      { to: '/ai-detection-results', label: 'nav.detectionResults', icon: <Database size={16} />, perm: '/byom' },
+      { to: '/ai-adapters', label: 'nav.aiAdapters', icon: <Layers size={16} />, perm: '/ai-engine' },
     ],
   },
   {
     key: 'security',
-    label: 'Security & Network',
+    label: 'nav.securityNetwork',
     items: [
-      { to: '/network', label: 'Network', icon: <Network size={16} />, perm: '/network' },
+      { to: '/network', label: 'nav.network', icon: <Network size={16} />, perm: '/network' },
       // /logs ("Logs & Forensics") is still only a "coming soon" placeholder,
       // so it is left out of the menu; the route itself still resolves.
     ],
   },
   {
     key: 'governance',
-    label: 'Governance',
+    label: 'nav.governance',
     items: [
-      { to: '/audit-logs', label: 'Audit Logs', icon: <Bell size={16} />, perm: '/audit-logs' },
-      { to: '/compliance', label: 'Compliance & Reports', icon: <FileCheck size={16} />, perm: '/compliance' },
+      { to: '/audit-logs', label: 'nav.auditLogs', icon: <Bell size={16} />, perm: '/audit-logs' },
+      { to: '/compliance', label: 'nav.complianceReports', icon: <FileCheck size={16} />, perm: '/compliance' },
       // Footage approvals is hidden for now (lib/hiddenFeatures.ts).
-      { to: '/alerts-incidents', label: 'Alerts & Incidents', icon: <AlertTriangle size={16} />, perm: '/alerts-incidents' },
-      { to: '/rbac', label: 'Access Control (RBAC)', icon: <Shield size={16} />, perm: '/rbac' },
-      { to: '/byok', label: 'Customer Keys (BYOK)', icon: <KeyRound size={16} />, perm: '/byok' },
+      { to: '/alerts-incidents', label: 'nav.alertsIncidents', icon: <AlertTriangle size={16} />, perm: '/alerts-incidents' },
+      { to: '/rbac', label: 'nav.accessControl', icon: <Shield size={16} />, perm: '/rbac' },
+      { to: '/byok', label: 'nav.customerKeys', icon: <KeyRound size={16} />, perm: '/byok' },
     ],
   },
   {
     key: 'admin',
-    label: 'Administration',
+    label: 'nav.administration',
     items: [
-      { to: '/settings', label: 'Configuration', icon: <SettingsIcon size={16} />, perm: '/settings' },
-      { to: '/updates', label: 'Media Server Config', icon: <RefreshCcw size={16} />, perm: '/updates' },
-      { to: '/integrations', label: 'Integrations', icon: <Plug size={16} />, perm: '/integrations' },
-      { to: '/sites', label: 'Sites', icon: <Globe size={16} />, perm: '/sites' },
-      { to: '/cloud', label: 'Cloud', icon: <Cloud size={16} />, perm: '/cloud' },
-      { to: '/firmware', label: 'Firmware', icon: <Cpu size={16} />, perm: '/firmware' },
-      { to: '/support', label: 'Support', icon: <LifeBuoy size={16} />, perm: '/support' },
+      { to: '/settings', label: 'nav.configuration', icon: <SettingsIcon size={16} />, perm: '/settings' },
+      { to: '/updates', label: 'nav.mediaServerConfig', icon: <RefreshCcw size={16} />, perm: '/updates' },
+      { to: '/integrations', label: 'nav.integrations', icon: <Plug size={16} />, perm: '/integrations' },
+      { to: '/sites', label: 'nav.sites', icon: <Globe size={16} />, perm: '/sites' },
+      { to: '/cloud', label: 'nav.cloud', icon: <Cloud size={16} />, perm: '/cloud' },
+      { to: '/firmware', label: 'nav.firmware', icon: <Cpu size={16} />, perm: '/firmware' },
+      { to: '/support', label: 'nav.support', icon: <LifeBuoy size={16} />, perm: '/support' },
     ],
   },
 ]
@@ -268,7 +269,7 @@ export function AppShell() {
       const allAppItems = [...appItems, ...dashboardItems]
       let at = 1
       if (allAppItems.length > 0) {
-        groups.splice(at, 0, { key: 'applications', label: 'Applications', items: allAppItems })
+        groups.splice(at, 0, { key: 'applications', label: 'nav.applications', items: allAppItems })
         at += 1
       }
       // App Catalog sits with the apps, not under "AI & Detections" —
@@ -278,12 +279,12 @@ export function AppShell() {
       // no app is installed yet — which is exactly when someone needs to
       // find it.
       const catalog: NavItem = {
-        to: '/app-catalog', label: 'App Catalog',
+        to: '/app-catalog', label: 'nav.appCatalog',
         icon: <Boxes size={16} />, perm: '/app-catalog',
       }
       if (canView(catalog.perm)) {
         groups.splice(at, 0, {
-          key: 'app-catalog', label: 'App Catalog', flat: true, items: [catalog],
+          key: 'app-catalog', label: 'nav.appCatalog', flat: true, items: [catalog],
         })
       }
       return groups
@@ -376,7 +377,7 @@ export function AppShell() {
               <Menu size={17} />
             </button>
           )}
-          <Link to="/" className="flex min-w-0 items-center" aria-label="OpenNVR home">
+          <Link to="/" className="flex min-w-0 items-center" aria-label={t('appShell.home')}>
             <Logo tight className="h-6 w-[91px] min-w-0 max-w-full text-[var(--text)]" />
           </Link>
         </div>
@@ -418,8 +419,11 @@ export function AppShell() {
               aria-label={t('language.label')}
               className="h-8 max-w-[2.6rem] sm:max-w-none cursor-pointer bg-transparent text-xs font-medium uppercase text-inherit outline-none"
             >
+              {/* i18n-ignore (language codes) */}
               <option value="en">EN — {t('language.english')}</option>
+              {/* i18n-ignore */}
               <option value="fr">FR — {t('language.french')}</option>
+              {/* i18n-ignore */}
               <option value="de">DE — {t('language.german')}</option>
             </select>
           </label>

@@ -90,7 +90,7 @@ export function CameraStatusWidget({ editing, onRemove }: { editing?: boolean; o
                 return (
                   <tr key={c.id} className="hover:bg-[var(--panel)]">
                     <td className="px-2.5 py-1 max-w-0 w-[45%]">
-                      <div className="truncate text-[var(--text)]" title={`${c.name} · ${c.ip_address}`}>{c.name || `Camera ${c.id}`}</div>
+                      <div className="truncate text-[var(--text)]" title={`${c.name} · ${c.ip_address}`}>{c.name || t('common.cameraN', { id: c.id })}</div>
                     </td>
                     <td className="px-2 py-1 whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">

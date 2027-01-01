@@ -16,7 +16,7 @@ import { extractApiError } from '../lib/apiError'
 import { copyText } from '../lib/copyText'
 import { featureService, type FeatureView, type InstallStatus } from '../services/featureService'
 import { INSTALL_RETRY_NOTE, RETRY_WATCH_ENDED_NOTE, lastAttemptText, nextInstallPoll } from '../lib/installRetry'
-import { useDateFormat } from '../i18n'
+import { useDateFormat, useTranslation } from '../i18n'
 
 /** How long to wait for the plugin to register once its container runs.
  *  The installer's own budgets (pending, failed and retrying) are
@@ -29,6 +29,7 @@ function forbidden(e: unknown): boolean {
 
 export function HostCommand({ command, note }: { command: string; note: string }) {
   const { showSuccess } = useSnackbar()
+  const { t } = useTranslation()
   return (
     <div className="space-y-1">
       <p className="text-sm text-[var(--text-dim)]">{note}</p>
@@ -36,8 +37,8 @@ export function HostCommand({ command, note }: { command: string; note: string }
         <code className="flex-1 bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1 text-xs font-mono break-all">
           {command}
         </code>
-        <Button size="sm" variant="ghost" title="Copy"
-          onClick={async () => { await copyText(command); showSuccess('Copied') }}>
+        <Button size="sm" variant="ghost" title={t('common.copy')}
+          onClick={async () => { await copyText(command); showSuccess(t('common.copied')) }}>
           <Copy size={14} />
         </Button>
       </div>
@@ -56,6 +57,7 @@ export function PluginInstall({ view, onChanged, again = false }: {
 }) {
   const { showError } = useSnackbar()
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const info = view.install
   // installing: waiting for the installer. retrying: its last attempt
   // failed and it tries again by itself (#1102), so keep following it.
@@ -100,7 +102,7 @@ export function PluginInstall({ view, onChanged, again = false }: {
   }, [phase, view.app_id])
 
   if (!info) {
-    return <p className="text-sm text-[var(--danger)]">This server's catalog has no entry for it: update OpenNVR.</p>
+    return <p className="text-sm text-[var(--danger)]">{t('pluginInstall.noCatalogEntry')}</p>
   }
 
   const install = async () => {
@@ -111,8 +113,8 @@ export function PluginInstall({ view, onChanged, again = false }: {
       started.current = Date.now()
       setPhase('installing')
     } catch (e) {
-      if (forbidden(e)) setRefused(extractApiError(e, 'One-click install is off on this server.'))
-      else showError(extractApiError(e, 'Could not ask for the install'))
+      if (forbidden(e)) setRefused(extractApiError(e, t('pluginInstall.oneClickOff')))
+      else showError(extractApiError(e, t('pluginInstall.requestFailed')))
     }
   }
 
@@ -124,38 +126,38 @@ export function PluginInstall({ view, onChanged, again = false }: {
       {info.one_click && !refused && (
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="primary" disabled={busy} onClick={install}>
-            <Download size={14} /> {busy ? 'Installing…' : again ? `Install ${name} again` : `Install ${name}`}
+            <Download size={14} /> {busy ? t('pluginInstall.installing') : again ? t('pluginInstall.installAgain', { name }) : t('pluginInstall.install', { name })}
           </Button>
           <span className="text-xs text-[var(--text-dim)]">
-            Version {info.version}
-            {info.signed_by && info.pinned ? ', signature checked before it runs' : ''}
+            {info.signed_by && info.pinned
+              ? t('pluginInstall.versionSigned', { version: info.version })
+              : t('pluginInstall.version', { version: info.version })}
           </span>
         </div>
       )}
-      {phase === 'installing' && <p className="text-sm text-[var(--text-dim)]">Downloading and starting it…</p>}
-      {phase === 'starting' && <p className="text-sm text-[var(--text-dim)]">Started; waiting for it to connect to OpenNVR…</p>}
+      {phase === 'installing' && <p className="text-sm text-[var(--text-dim)]">{t('pluginInstall.downloading')}</p>}
+      {phase === 'starting' && <p className="text-sm text-[var(--text-dim)]">{t('pluginInstall.starting')}</p>}
       {failing && (
         <div className="space-y-1 text-sm" data-testid="plugin-install-retrying">
           <p className="text-[var(--danger)]">
-            The last attempt failed{status?.message ? `: ${status.message}` : '.'}
+            {status?.message ? t('pluginInstall.lastFailedWith', { message: status.message }) : t('pluginInstall.lastFailed')}
           </p>
           <p className="text-[var(--text-dim)]">
-            {phase === 'retrying' ? INSTALL_RETRY_NOTE : RETRY_WATCH_ENDED_NOTE}
-            {lastAttemptText(status?.updated_at, fmt) && ` ${lastAttemptText(status?.updated_at, fmt)}.`}
+            {t(phase === 'retrying' ? INSTALL_RETRY_NOTE : RETRY_WATCH_ENDED_NOTE)}
+            {lastAttemptText(status?.updated_at, fmt, t) && ` ${lastAttemptText(status?.updated_at, fmt, t)}.`}
           </p>
         </div>
       )}
       {phase === 'timeout' && (
         <p className="text-sm text-[var(--warn)]">
-          This is taking longer than expected. If it does not appear, check that the app-installer
-          service runs on the host (docs/APPS_INSTALL.md), or use the command below.
+          {t('pluginInstall.timeout')}
         </p>
       )}
       {(!info.one_click || refused || failing || phase === 'timeout') && (
         <HostCommand command={info.command}
           note={refused ?? (info.one_click
-            ? 'Or run this in the OpenNVR folder on the server:'
-            : 'One-click install is off on this server (docs/APPS_INSTALL.md). Run this in the OpenNVR folder on the server, then reload this page:')} />
+            ? t('pluginInstall.orRun')
+            : t('pluginInstall.oneClickOffRun'))} />
       )}
     </div>
   )

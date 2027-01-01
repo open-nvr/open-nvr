@@ -3,7 +3,7 @@
  * Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)
  */
 import { useEffect, useState } from 'react'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
 
 /**
  * Full-screen notice shown when the device firewall refuses this device.
@@ -17,11 +17,11 @@ export function DeviceBlockedOverlay() {
   useEffect(() => {
     const onBlocked = (e: Event) => {
       const detail = (e as CustomEvent).detail
-      setIp(detail?.ip ?? 'unknown')
+      setIp(detail?.ip ?? t('deviceBlockedOverlay.unknown'))
     }
     window.addEventListener('device-blocked', onBlocked)
     return () => window.removeEventListener('device-blocked', onBlocked)
-  }, [])
+  }, [t])
 
   if (!ip) return null
   return (
@@ -29,12 +29,10 @@ export function DeviceBlockedOverlay() {
       <div className="max-w-md text-center space-y-3">
         <h2 className="text-xl font-semibold">{t('shared.deviceNotApproved')}</h2>
         <p className="text-sm text-[var(--text-dim)]">
-          An administrator has restricted OpenNVR to approved devices. Ask an
-          administrator to approve this device, then reload.
+          {t('deviceBlockedOverlay.body')}
         </p>
         <p className="text-sm">
-          Your device address:{' '}
-          <span className="font-mono text-[var(--text)]">{ip}</span>
+          {rich(t('deviceBlockedOverlay.address'), { ip: () => <span className="font-mono text-[var(--text)]">{ip}</span> })}
         </p>
         <button
           className="px-4 py-2 bg-[var(--accent)] text-white"

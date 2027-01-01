@@ -260,7 +260,7 @@ export function VitalsWidget({ editing, onRemove }: { editing?: boolean; onRemov
 
         <Tile
           icon={<Cpu size={12} />}
-          label="CPU"
+          label="CPU" // i18n-ignore
           value={pct(cpu)}
           unit="%"
           detail={cores[0]}

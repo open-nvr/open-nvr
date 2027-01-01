@@ -7,6 +7,8 @@
  * cameras (server/services/host_agent.py, host-agent/).
  */
 
+import type { Translate } from '../locales/types'
+
 export type HostAgentWebcam = {
   id: string
   name: string
@@ -51,14 +53,14 @@ export function ffmpegInstallCommand(os: string | null | undefined): string {
 }
 
 /** A stream state in a few words, for a camera row or a tooltip. */
-export function describeStream(s: HostAgentStream | undefined): string {
-  if (!s) return 'Waiting for the host agent'
+export function describeStream(s: HostAgentStream | undefined, t: Translate): string {
+  if (!s) return t('hostAgent.waitingForAgent')
   switch (s.state) {
-    case 'live': return 'Streaming'
-    case 'starting': return 'Starting…'
-    case 'device_missing': return 'Webcam not connected'
-    case 'error': return s.detail ? `Error: ${s.detail}` : 'Error'
-    default: return 'Waiting'
+    case 'live': return t('hostAgent.streaming')
+    case 'starting': return t('hostAgent.starting')
+    case 'device_missing': return t('hostAgent.webcamNotConnected')
+    case 'error': return s.detail ? t('hostAgent.errorDetail', { detail: s.detail }) : t('common.error')
+    default: return t('hostAgent.waiting')
   }
 }
 
@@ -67,7 +69,7 @@ export function describeStream(s: HostAgentStream | undefined): string {
  * no picture until something publishes into it, which is a normal state, not
  * a fault. undefined for every other camera (keeps "No signal").
  */
-export function webcamOfflineLabel(cam: { source_type?: string | null; source_device?: string | null } | null | undefined): string | undefined {
+export function webcamOfflineLabel(cam: { source_type?: string | null; source_device?: string | null } | null | undefined, t: Translate): string | undefined {
   if (!cam || cam.source_type !== 'publisher') return undefined
-  return cam.source_device ? 'Webcam starting…' : 'Waiting for the browser to publish'
+  return cam.source_device ? t('hostAgent.webcamStarting') : t('hostAgent.waitingForBrowser')
 }

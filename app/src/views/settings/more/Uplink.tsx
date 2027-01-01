@@ -16,12 +16,14 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { apiService } from '../../../lib/apiService'
 import { usePermissions } from '../../../hooks/usePermissions'
 import { Link } from 'react-router-dom'
+import { rich, useTranslation } from '../../../i18n'
 
 export function MoreUplink() {
+  const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cfg, setCfg] = useState<any>({})
@@ -31,6 +33,10 @@ export function MoreUplink() {
   const canAdmin = hasPermission('settings.view')
   const canSave = hasPermission('settings.manage')
 
+  // Read through a ref: a language change must not reload the form and
+  // discard what was typed.
+  const tRef = useRef(t)
+  tRef.current = t
   useEffect(() => {
     if (!canAdmin) return
     (async () => {
@@ -40,7 +46,7 @@ export function MoreUplink() {
         const { data } = await apiService.getMediaSourceSettings()
         setCfg(data)
       } catch (e: any) {
-        setError(e?.data?.detail || e?.message || 'Failed to load settings')
+        setError(e?.data?.detail || e?.message || tRef.current('uplink.loadFailed'))
       } finally {
         setLoading(false)
       }
@@ -59,45 +65,44 @@ export function MoreUplink() {
       const { data } = await apiService.getMediaSourceSettings()
       setCfg(data)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to save')
+      setError(e?.data?.detail || e?.message || t('uplink.saveFailed'))
     } finally {
       setLoading(false)
     }
   }
 
-  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">Needs the settings.view permission.</div>
+  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">{t('uplink.needsPermission')}</div>
 
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <h2 className="text-base font-semibold">Uplink Servers</h2>
-        <button className="ml-auto px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading || !canSave}>Save</button>
+        <h2 className="text-base font-semibold">{t('uplink.title')}</h2>
+        <button className="ml-auto px-2 py-1 bg-[var(--accent)] text-white" onClick={save} disabled={loading || !canSave}>{t('common.save')}</button>
       </div>
       <p className="text-xs text-[var(--text-dim)]">
-        Where the media server pushes and pulls streams. The NVR host's own network
-        uplink (interface, gateway, DNS) is under <Link to="/network/uplink" className="text-[var(--accent)] hover:underline">Network &rsaquo; Uplink</Link>.
+        {rich(t('uplink.description'), { link: c => <Link to="/network/uplink" className="text-[var(--accent)] hover:underline">{c}</Link> })}
       </p>
       {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
 
       <div className="grid grid-cols-2 gap-3 text-sm">
         <div className="border border-[var(--border)] bg-[var(--panel-2)] p-2 space-y-2">
-          <div className="text-[var(--text-dim)]">Cloud Recording Server</div>
+          <div className="text-[var(--text-dim)]">{t('uplink.cloudRecordingServer')}</div>
           <label className="flex items-center justify-between gap-2">
-            <span>IP or Hostname</span>
+            <span>{t('uplink.ipOrHostname')}</span>
             <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.cloud_recording_server_ip||''}
-              onChange={(e)=>setCfg({...cfg, cloud_recording_server_ip:e.target.value})} placeholder="e.g., 203.0.113.5 or recordings.example.com" />
+              onChange={(e)=>setCfg({...cfg, cloud_recording_server_ip:e.target.value})} placeholder={t('uplink.cloudPlaceholder')} />
           </label>
-          <div className="text-[var(--text-dim)] text-xs">Used for offsite/cloud storage endpoints.</div>
+          <div className="text-[var(--text-dim)] text-xs">{t('uplink.cloudHint')}</div>
         </div>
 
         <div className="border border-[var(--border)] bg-[var(--panel-2)] p-2 space-y-2">
-          <div className="text-[var(--text-dim)]">Streaming Server (uplink)</div>
+          <div className="text-[var(--text-dim)]">{t('uplink.streamingServer')}</div>
           <label className="flex items-center justify-between gap-2">
-            <span>IP or Hostname</span>
+            <span>{t('uplink.ipOrHostname')}</span>
             <input className="w-80 bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.uplink_streaming_server_ip||''}
-              onChange={(e)=>setCfg({...cfg, uplink_streaming_server_ip:e.target.value})} placeholder="e.g., 198.51.100.10 or stream.example.com" />
+              onChange={(e)=>setCfg({...cfg, uplink_streaming_server_ip:e.target.value})} placeholder={t('uplink.streamingPlaceholder')} />
           </label>
-          <div className="text-[var(--text-dim)] text-xs">Used by Media Source to publish upstream.</div>
+          <div className="text-[var(--text-dim)] text-xs">{t('uplink.streamingHint')}</div>
         </div>
       </div>
     </div>

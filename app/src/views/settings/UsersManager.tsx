@@ -23,7 +23,7 @@ import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useAuth } from '../../auth/AuthContext'
 import { usePermissions } from '../../hooks/usePermissions'
-import { useTranslation } from '../../i18n'
+import { rich, useTranslation } from '../../i18n'
 import { Modal } from '../../components/Modal'
 import { Switch } from '../../components/ui/Switch'
 import { InfoTip } from '../../components/ui/InfoTip'
@@ -179,12 +179,12 @@ export function UsersManager() {
   setRoles(loadedRoles)
   setForm((f) => (f.role_id ? f : { ...f, role_id: blankForm(loadedRoles).role_id }))
       } catch (e: any) {
-        setError(extractApiError(e, 'Failed to load users'))
+        setError(extractApiError(e, t('usersManager.loadFailed')))
       } finally {
         setLoading(false)
       }
     })()
-  }, [canAdmin, skip, limit, isActiveView, q])
+  }, [canAdmin, skip, limit, isActiveView, q, t])
 
   const resetForm = () => { setForm(blankForm(roles)); setFormMfaCode('') }
 
@@ -213,7 +213,7 @@ export function UsersManager() {
   setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to create user'))
+      setError(extractApiError(e, t('usersManager.createFailed')))
     } finally {
       setLoading(false)
     }
@@ -252,7 +252,7 @@ export function UsersManager() {
   setUsers(data.users); setSsoRoleMap(!!data.sso_role_map)
   setTotal(data.total ?? 0)
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to update user'))
+      setError(extractApiError(e, t('usersManager.updateFailed')))
     } finally {
       setLoading(false)
     }
@@ -280,12 +280,12 @@ export function UsersManager() {
       setTotal(data.total ?? 0)
     } catch (e: any) {
       const fallback = confirmAction.kind === 'delete'
-        ? 'Failed to delete user'
+        ? t('usersManager.deleteFailed')
         : confirmAction.kind === 'permanent-delete'
-          ? 'Failed to permanently delete user'
+          ? t('usersManager.permanentDeleteFailed')
           : confirmAction.kind === 'reset-mfa'
-            ? 'Failed to reset two-factor sign-in'
-            : 'Failed to activate user'
+            ? t('usersManager.resetMfaFailed')
+            : t('usersManager.activateFailed')
       setError(extractApiError(e, fallback))
     } finally {
       setLoading(false)
@@ -303,7 +303,7 @@ export function UsersManager() {
       setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, ...data } : x)))
     } catch (e: unknown) {
       setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, alarm_sound_enabled: u.alarm_sound_enabled } : x)))
-      setError(extractApiError(e, 'Failed to change the alarm sound'))
+      setError(extractApiError(e, t('usersManager.alarmSoundFailed')))
     }
   }
 
@@ -327,6 +327,12 @@ export function UsersManager() {
   if (!canAdmin) {
     return <div className="text-sm text-[var(--warn)]">{isAdmin ? t('admin.only') : t('admin.needsPermission', { perm: 'users.view' })}</div>
   }
+
+  // The sentence of a confirmation dialog, with the user's name in bold.
+  const confirmBody = (key: string) => confirmAction && rich(
+    t(key, { email: confirmAction.user.email }),
+    { user: () => <span className="font-semibold">{confirmAction.user.username}</span> },
+  )
 
   // One action in the users table: an icon button with its name as tooltip
   // and accessible name, or an empty slot of the same size when it does not apply.
@@ -355,7 +361,7 @@ export function UsersManager() {
     <div className="flex h-full min-h-0 flex-col gap-2">
       {/* One toolbar: which users, the delegation switch, paging, add. */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--border)]">
-        <div className="flex gap-1" role="tablist" aria-label="User status">
+        <div className="flex gap-1" role="tablist" aria-label={t('usersManager.userStatus')}>
           {(['active', 'deactivated'] as const).map((view) => (
             <button
               key={view}
@@ -365,7 +371,7 @@ export function UsersManager() {
               className={`px-3 py-2 text-sm border-b-2 -mb-px ${userView === view ? 'border-[var(--accent)] text-[var(--accent)] font-semibold' : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'}`}
               onClick={() => { setPage(1); setUserView(view); setError(null) }}
             >
-              {view === 'active' ? 'Active users' : 'Deactivated users'}
+              {view === 'active' ? t('usersManager.activeUsers') : t('usersManager.deactivatedUsers')}
             </button>
           ))}
         </div>
@@ -396,26 +402,26 @@ export function UsersManager() {
             )}
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Username *</span>
-                <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder="e.g., jsmith" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required minLength={3} />
-                <span className="text-[10px] text-[var(--text-dim)]">At least 3 characters.</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.username')} *</span>
+                <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder={t('usersManager.usernamePlaceholder')} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required minLength={3} />
+                <span className="text-[10px] text-[var(--text-dim)]">{t('usersManager.usernameHint')}</span>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Email *</span>
-                <input type="email" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder="user@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.email')} *</span>
+                <input type="email" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder="user@example.com" /* i18n-ignore */ value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">First Name</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.firstName')}</span>
                 <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.first_name || ''} onChange={(e) => setForm({ ...form, first_name: e.target.value })} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Last Name</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.lastName')}</span>
                 <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.last_name || ''} onChange={(e) => setForm({ ...form, last_name: e.target.value })} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Password *</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.password')} *</span>
                 <input type="password" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={8} />
-                <span className="text-[10px] text-[var(--text-dim)]">At least 8 characters, with an uppercase letter, a lowercase letter, and a number.</span>
+                <span className="text-[10px] text-[var(--text-dim)]">{t('usersManager.passwordHint')}</span>
               </label>
               <UserRolesField roles={roles} value={formRoleIds(form)} onChange={(ids) => setForm(withRoleIds(form, ids))} checkOverlap />
             </div>
@@ -445,19 +451,19 @@ export function UsersManager() {
             )}
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Username</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.username')}</span>
                 <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm opacity-50" value={form.username} disabled />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Email *</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.email')} *</span>
                 <input type="email" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">First Name</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.firstName')}</span>
                 <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.first_name || ''} onChange={(e) => setForm({ ...form, first_name: e.target.value })} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">Last Name</span>
+                <span className="text-xs text-[var(--text-dim)]">{t('admin.lastName')}</span>
                 <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" value={form.last_name || ''} onChange={(e) => setForm({ ...form, last_name: e.target.value })} />
               </label>
               <UserRolesField
@@ -468,8 +474,8 @@ export function UsersManager() {
                 ssoRoleIds={roleFromSso(editing, ssoRoleMap) ? (editing.sso_role_ids ?? []) : []}
                 checkOverlap
               />
-              <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? 'You cannot deactivate your own account' : !editing.is_active ? 'Use the Activate button to reactivate (requires MFA code)' : undefined}>
-                <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} disabled={me?.id === editing.id || !editing.is_active} /> Active
+              <label className="flex items-center gap-2 mt-5 text-sm" title={me?.id === editing.id ? t('usersManager.cannotDeactivateSelf') : !editing.is_active ? t('usersManager.useActivateButton') : undefined}>
+                <input type="checkbox" className="accent-[var(--accent)]" checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} disabled={me?.id === editing.id || !editing.is_active} /> {t('admin.active')}
               </label>
               <label className="flex flex-col gap-1 col-span-2">
                 <span className="text-xs text-[var(--text-dim)]">{t('admin.newPassword')}</span>
@@ -477,7 +483,7 @@ export function UsersManager() {
               </label>
               {!!form.password && (
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you' : 'Your MFA code'} * (required to reset the password)</span>
+                  <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? t('usersManager.confirmYouReset') : t('usersManager.mfaCodeReset')}</span>
                   <StepUpCode className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm font-mono" value={formMfaCode} onChange={setFormMfaCode} required />
                 </label>
               )}
@@ -495,7 +501,7 @@ export function UsersManager() {
       {confirmAction && (
         <Modal
           open
-          title={<span className={`font-semibold flex items-center gap-2 ${confirmAction.kind === 'activate' ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}`}>{confirmAction.kind === 'activate' ? <UserCheck size={18} /> : confirmAction.kind === 'reset-mfa' ? <KeyRound size={18} /> : <Trash2 size={18} />} {confirmAction.kind === 'activate' ? 'Reactivate user?' : confirmAction.kind === 'reset-mfa' ? 'Reset two-factor sign-in?' : confirmAction.kind === 'delete' ? 'Delete user?' : 'Delete permanently?'}</span>}
+          title={<span className={`font-semibold flex items-center gap-2 ${confirmAction.kind === 'activate' ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}`}>{confirmAction.kind === 'activate' ? <UserCheck size={18} /> : confirmAction.kind === 'reset-mfa' ? <KeyRound size={18} /> : <Trash2 size={18} />} {confirmAction.kind === 'activate' ? t('usersManager.reactivateTitle') : confirmAction.kind === 'reset-mfa' ? t('usersManager.resetMfaTitle') : confirmAction.kind === 'delete' ? t('usersManager.deleteTitle') : t('usersManager.permanentDeleteTitle')}</span>}
           onClose={() => { setConfirmAction(null); setMfaCode(''); setError(null) }}
           widthClassName="w-[calc(100vw-2rem)] max-w-md"
           bodyClassName="p-0 flex flex-col"
@@ -508,20 +514,18 @@ export function UsersManager() {
             )}
             <div className="p-3 bg-[var(--bg-2)] border border-[var(--border)] text-sm">
               {confirmAction.kind === 'delete' ? (
-                <>Delete <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email})? This will deactivate their account, so they can no longer sign in. You can reactivate them later or permanently delete them from Deactivated users.</>
+                confirmBody('usersManager.deleteBody')
               ) : confirmAction.kind === 'permanent-delete' ? (
-                <>Permanently delete <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email})? This cannot be undone. Required records must be resolved first, and historical audit records will be retained.</>
+                confirmBody('usersManager.permanentDeleteBody')
               ) : confirmAction.kind === 'reset-mfa' ? (
-                <>Reset two-factor sign-in for <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email})? They are signed out everywhere. {confirmAction.user.mfa_required === false
-                  ? 'This site does not require two-step sign-in for them, so from now on they sign in with their password alone (they can add an authenticator app again in their settings).'
-                  : 'At their next sign-in they set up a new authenticator app. Until they do, their password alone gets them to that setup screen, so do this when they are ready to sign in.'} API tokens they created keep working; revoke those under API Tokens if needed.</>
+                confirmBody(confirmAction.user.mfa_required === false ? 'usersManager.resetMfaBodyOptional' : 'usersManager.resetMfaBodyRequired')
               ) : (
-                <>You are about to reactivate <span className="font-semibold">{confirmAction.user.username}</span> ({confirmAction.user.email}). They will be able to log in again.</>
+                confirmBody('usersManager.reactivateBody')
               )}
             </div>
             {confirmAction.kind !== 'delete' && (
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? 'Confirm it is you *' : 'Your MFA code *'}</span>
+                <span className="text-xs text-[var(--text-dim)]">{ssoStepUp ? t('usersManager.confirmYou') : t('usersManager.mfaCode')}</span>
                 <StepUpCode
                   className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm tracking-widest"
                   value={mfaCode}
@@ -529,20 +533,20 @@ export function UsersManager() {
                   autoFocus
                   required
                 />
-                {!ssoStepUp && <span className="text-[10px] text-[var(--text-dim)]">Enter the 6-digit code from your authenticator app to confirm this action.</span>}
+                {!ssoStepUp && <span className="text-[10px] text-[var(--text-dim)]">{t('usersManager.mfaCodeHint')}</span>}
               </label>
             )}
           </div>
           <div className="flex items-center justify-end gap-2 p-4 border-t border-[var(--border)]">
-            <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setConfirmAction(null); setMfaCode(''); setError(null) }}>Cancel</button>
+            <button type="button" className="px-4 py-2 text-sm border border-[var(--border)] hover:bg-[var(--panel-2)]" onClick={() => { setConfirmAction(null); setMfaCode(''); setError(null) }}>{t('admin.cancel')}</button>
             <button type="submit" className={`px-4 py-2 text-sm text-white disabled:opacity-50 ${confirmAction.kind === 'activate' ? 'bg-[var(--ok)] hover:bg-[color-mix(in_oklab,var(--ok)_14%,transparent)]' : 'bg-[var(--critical)] hover:bg-[var(--critical)]'}`} disabled={loading || (confirmAction.kind !== 'delete' && !stepUpReady(mfaCode))}>
               {confirmAction.kind === 'activate'
-                ? (loading ? 'Reactivating...' : 'Reactivate user')
+                ? (loading ? t('usersManager.reactivating') : t('usersManager.reactivateUser'))
                 : confirmAction.kind === 'delete'
-                  ? (loading ? 'Deleting...' : 'Delete user')
+                  ? (loading ? t('usersManager.deleting') : t('usersManager.deleteUser'))
                   : confirmAction.kind === 'reset-mfa'
-                    ? (loading ? 'Resetting...' : 'Reset 2FA')
-                    : (loading ? 'Deleting...' : 'Permanently Delete User')}
+                    ? (loading ? t('usersManager.resetting') : t('usersManager.reset2fa'))
+                    : (loading ? t('usersManager.deleting') : t('usersManager.permanentlyDeleteUser'))}
             </button>
           </div>
         </form>
@@ -584,7 +588,7 @@ export function UsersManager() {
               <th className="p-2">{t('admin.email')}</th>
               <th className="p-2">{t('admin.role')}</th>
               <th className="p-2">{t('admin.active')}</th>
-              <th className="p-2">2FA</th>
+              <th className="p-2">{t('usersManager.twoFa')}</th>
               <th className="p-2">
                 <span className="inline-flex items-center gap-1">
                   {t('admin.alarmSound')}
@@ -669,7 +673,7 @@ export function UsersManager() {
                     {u.is_active ? t('admin.active') : t('admin.inactive')}
                   </span>
                 </td>
-                <td className="p-2 text-xs whitespace-nowrap">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">SSO</span> : u.mfa_enabled ? `Enrolled${(u.mfa_factor_count ?? 0) > 1 ? ` · ${u.mfa_factor_count} apps` : ''}` : <span className="text-[var(--text-dim)]">Not set up</span>}</td>
+                <td className="p-2 text-xs whitespace-nowrap">{isSsoOnly(u) ? <span className="text-[var(--text-dim)]">{t('userRoles.ssoTag')}</span> : u.mfa_enabled ? ((u.mfa_factor_count ?? 0) > 1 ? t('usersManager.enrolledApps', { count: u.mfa_factor_count ?? 0 }) : t('usersManager.enrolled')) : <span className="text-[var(--text-dim)]">{t('usersManager.notSetUp')}</span>}</td>
                 <td className="p-2">
                   {u.is_superuser ? (
                     <span className="inline-flex items-center gap-1 text-xs text-[var(--text-dim)] whitespace-nowrap" title={t('admin.alarmSoundSuperuser')}>

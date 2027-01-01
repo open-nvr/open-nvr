@@ -22,7 +22,7 @@ import { BellRing, PhoneCall, Shield, Volume2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { playTestSound } from '../lib/alarmSound'
 import { usePermissions } from '../hooks/usePermissions'
-import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
+import { rich, useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { api } from '../lib/api'
 import { extractApiError } from '../lib/apiError'
 import { apiService } from '../lib/apiService'
@@ -214,12 +214,12 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
                   key={sev}
                   className="flex items-center justify-between gap-2"
                 >
-                  <span className="capitalize">{sev}</span>
+                  <span className="capitalize">{t(`alarms.severity.${sev}`)}</span>
                   <select
                     className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5 disabled:opacity-60"
                     value={ring[sev]}
                     disabled={!canManageAlarms}
-                    title={canManageAlarms ? undefined : 'Changing the site alarm policy needs the alerts.manage permission'}
+                    title={canManageAlarms ? undefined : t('alarms.needsManage')}
                     onChange={(e) =>
                       saveRing.mutate({
                         ...ring,
@@ -241,11 +241,9 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
 
         {canManageAlarms && (
         <div className="border border-[var(--border)] p-3 space-y-2">
-          <div className="font-medium">Verify the alarm chain</div>
+          <div className="font-medium">{t('alarms.verifyTitle')}</div>
           <div className="text-[12px] text-[var(--text-dim)]">
-            Fires a clearly-labelled test alarm through the real pipeline —
-            it lands in the list below and rings the bell exactly like a
-            live one. Acknowledge it to silence.
+            {t('alarms.verifyHelp')}
           </div>
           <div className="flex flex-wrap gap-2">
             {SEVERITIES.map((sev) => (
@@ -255,13 +253,13 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
                 disabled={testAlarm.isPending}
                 onClick={() => testAlarm.mutate(sev)}
               >
-                Test <SeverityBadge severity={sev} />
+                {rich(t('alarms.testSeverity'), { sev: () => <SeverityBadge severity={sev} /> })}
               </Button>
             ))}
           </div>
           {testAlarm.isError && (
             <div className="text-[12px] text-[var(--danger)]">
-              Test alarm failed — is the backend up to date?
+              {t('alarms.testAlarmFailed')}
             </div>
           )}
         </div>
@@ -269,23 +267,20 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
 
         {isAdmin && (
         <div className="border border-[var(--border)] p-3 space-y-2 md:col-span-2">
-          <div className="font-medium">Arm vehicle alarms (LPR)</div>
+          <div className="font-medium">{t('alarms.lprTitle')}</div>
           <div className="text-[12px] text-[var(--text-dim)]">
-            Vehicle alarm policy lives in the ANPR — License Plate Recognition
-            app:{' '}
-            <Link
-              to="/app-catalog/license-plate-recognition"
-              className="underline hover:text-[var(--text)]"
-            >
-              open the app
-            </Link>{' '}
-            → Configure. <span className="text-[var(--text)]">Unknown
-            vehicles</span>: enable <code>alarm_on_unknown</code> and add
-            your known plates to <code>registry</code> (type a plate,
-            press Enter). <span className="text-[var(--text)]">Monitored
-            vehicles</span>: add plates to <code>denylist</code> or{' '}
-            <code>monitors</code>. Both fire high severity — with the
-            sound policy above, they ring until acknowledged.
+            {rich(t('alarms.lprHelp'), {
+              link: (c) => (
+                <Link
+                  to="/app-catalog/license-plate-recognition"
+                  className="underline hover:text-[var(--text)]"
+                >
+                  {c}
+                </Link>
+              ),
+              b: (c) => <span className="text-[var(--text)]">{c}</span>,
+              code: (c) => <code>{c}</code>,
+            })}
           </div>
         </div>
         )}
@@ -310,9 +305,9 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
         error={list.error}
         onRetry={() => list.refetch()}
         emptyTitle={anyFilter
-          ? 'No alarms match these filters'
-          : 'No alarms yet'}
-        emptyDescription="Arm a watchlist plate in the LPR app, or fire a test above."
+          ? t('alarms.emptyFiltered')
+          : t('alarms.empty')}
+        emptyDescription={t('alarms.emptyHelp')}
         emptyAction={anyFilter ? (
           <Button variant="outline" onClick={() => {
             setSeverityFilter(null); setOnlyUnacked(false)
@@ -357,7 +352,7 @@ export function Alarms({ embedded = false }: { embedded?: boolean } = {}) {
                   rowCount={rows.length}
                   hasNext={rows.length === pager.pageSize}
                   isFetching={list.isFetching}
-                  label="alarms"
+                  label={t('alarms.pagerNoun')}
                   onPageChange={pager.setPage}
                   onPageSizeChange={pager.setPageSize}
                 />
@@ -456,6 +451,7 @@ type ActionsShape = {
 }
 
 function AlarmActionsCard() {
+  const { t } = useTranslation()
   const qc = useQueryClient()
   const [draft, setDraft] = useState<ActionsShape | null>(null)
   const [token, setToken] = useState('')
@@ -504,7 +500,7 @@ function AlarmActionsCard() {
       }
     },
     onSuccess: (d) => setTestOut(d.results.length ? d.results : d.note ?? ''),
-    onError: () => setTestOut('test request failed — backend up to date?'),
+    onError: () => setTestOut(t('alarms.testRequestFailed')),
   })
 
   const patch = (p: Partial<ActionsShape>) =>
@@ -518,24 +514,21 @@ function AlarmActionsCard() {
   return (
     <div className="border border-[var(--border)] p-3 space-y-3 md:col-span-2">
       <div className="flex items-center gap-2 font-medium">
-        <PhoneCall size={14} /> Call &amp; external alarm (beyond the browser)
+        <PhoneCall size={14} /> {t('alarms.actionsTitle')}
       </div>
       <div className="text-[12px] text-[var(--text-dim)]">
-        At or above the severity below, OpenNVR can phone/SMS the guard
-        (Twilio) and trigger an external hooter or speaker behind an HTTP
-        relay — even when no browser is open. SIP trunk calling is
-        planned; Twilio Voice covers calls today.
+        {t('alarms.actionsHelp')}
       </div>
 
       <label className="flex items-center gap-2 text-sm">
-        Act at or above
+        {t('alarms.actAtOrAbove')}
         <select
           className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5"
           value={current.min_severity}
           onChange={(e) => patch({ min_severity: e.target.value })}
         >
           {['medium', 'high', 'critical'].map((s) => (
-            <option key={s} value={s}>{s}</option>
+            <option key={s} value={s}>{t(`alarms.severity.${s}`)}</option>
           ))}
         </select>
       </label>
@@ -548,11 +541,11 @@ function AlarmActionsCard() {
               checked={current.twilio.enabled}
               onChange={(e) => patchTw({ enabled: e.target.checked })}
             />
-            Phone call / SMS (Twilio)
+            {t('alarms.twilioTitle')}
           </label>
           <input
             className="w-full px-2 py-1 border border-[var(--border)] bg-[var(--bg-2)]"
-            placeholder="Account SID (ACxxxxxxxx…)"
+            placeholder={t('alarms.accountSid')}
             value={current.twilio.account_sid}
             onChange={(e) => patchTw({ account_sid: e.target.value })}
           />
@@ -561,21 +554,21 @@ function AlarmActionsCard() {
             type="password"
             placeholder={
               current.twilio.auth_token_set
-                ? 'Auth token ✓ saved — enter to replace'
-                : 'Auth token'
+                ? t('alarms.authTokenSaved')
+                : t('alarms.authToken')
             }
             value={token}
             onChange={(e) => setToken(e.target.value)}
           />
           <input
             className="w-full px-2 py-1 border border-[var(--border)] bg-[var(--bg-2)]"
-            placeholder="From number (+1…)"
+            placeholder={t('alarms.fromNumber')}
             value={current.twilio.from_number}
             onChange={(e) => patchTw({ from_number: e.target.value })}
           />
           <input
             className="w-full px-2 py-1 border border-[var(--border)] bg-[var(--bg-2)]"
-            placeholder="To numbers, comma-separated (+91…, +91…)"
+            placeholder={t('alarms.toNumbers')}
             value={current.twilio.to_numbers.join(', ')}
             onChange={(e) =>
               patchTw({
@@ -585,7 +578,7 @@ function AlarmActionsCard() {
             }
           />
           <label className="flex items-center gap-2">
-            Mode
+            {t('alarms.mode')}
             <select
               className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5"
               value={current.twilio.mode}
@@ -593,9 +586,9 @@ function AlarmActionsCard() {
                 patchTw({ mode: e.target.value as 'call' | 'sms' | 'both' })
               }
             >
-              <option value="call">call</option>
-              <option value="sms">sms</option>
-              <option value="both">call + sms</option>
+              <option value="call">{t('alarms.modeCall')}</option>
+              <option value="sms">{t('alarms.modeSms')}</option>
+              <option value="both">{t('alarms.modeBoth')}</option>
             </select>
           </label>
         </div>
@@ -607,22 +600,22 @@ function AlarmActionsCard() {
               checked={current.webhook.enabled}
               onChange={(e) => patchWh({ enabled: e.target.checked })}
             />
-            External hooter / speaker (HTTP relay)
+            {t('alarms.relayTitle')}
           </label>
           <input
             className="w-full px-2 py-1 border border-[var(--border)] bg-[var(--bg-2)]"
-            placeholder="Relay URL (http://192.168.1.50/relay/0?turn=on)"
+            placeholder={t('alarms.relayUrl')}
             value={current.webhook.url}
             onChange={(e) => patchWh({ url: e.target.value })}
           />
           {stored?.webhook.refused &&
             current.webhook.url === stored.webhook.url && (
               <div className="text-[12px] text-[var(--danger)]">
-                This relay will not fire: {stored.webhook.refused}
+                {t('alarms.relayRefused', { reason: stored.webhook.refused })}
               </div>
             )}
           <label className="flex items-center gap-2">
-            Method
+            {t('alarms.method')}
             <select
               className="bg-[var(--panel)] border border-[var(--border)] px-1 py-0.5"
               value={current.webhook.method}
@@ -630,13 +623,12 @@ function AlarmActionsCard() {
                 patchWh({ method: e.target.value as 'POST' | 'GET' })
               }
             >
-              <option value="POST">POST (JSON alarm payload)</option>
-              <option value="GET">GET (dumb relay trigger)</option>
+              <option value="POST">{t('alarms.methodPost')}</option>
+              <option value="GET">{t('alarms.methodGet')}</option>
             </select>
           </label>
           <div className="text-[11px] text-[var(--text-dim)]">
-            Works with Shelly, Tasmota, Node-RED, or any siren relay that
-            accepts an HTTP request.
+            {t('alarms.relayHelp')}
           </div>
         </div>
       </div>
@@ -647,27 +639,27 @@ function AlarmActionsCard() {
           disabled={save.isPending || (!draft && !token.trim())}
           onClick={() => save.mutate()}
         >
-          {save.isPending ? 'Saving…' : 'Save actions'}
+          {save.isPending ? t('common.saving') : t('alarms.saveActions')}
         </button>
         <button
           className="px-3 py-1 border border-[var(--border)] hover:bg-[var(--panel-2)] text-sm disabled:opacity-50"
           disabled={test.isPending}
           onClick={() => test.mutate()}
-          title="Runs every ENABLED action once with a synthetic alarm"
+          title={t('alarms.sendTestHint')}
         >
-          {test.isPending ? 'Testing…' : 'Send test action'}
+          {test.isPending ? t('alarms.testing') : t('alarms.sendTest')}
         </button>
         {save.isError && (
           <span className="text-[12px] text-[var(--danger)]">
             {/* The server says why it refused a relay URL (422). */}
-            {extractApiError(save.error, 'save failed')}
+            {extractApiError(save.error, t('alarms.saveFailed'))}
           </span>
         )}
       </div>
       {testOut !== null && (
         <div className="text-[12px] space-y-0.5">
           {typeof testOut === 'string' ? (
-            <div className="text-[var(--text-dim)]">{testOut || 'no actions enabled'}</div>
+            <div className="text-[var(--text-dim)]">{testOut || t('alarms.noActionsEnabled')}</div>
           ) : (
             testOut.map((r, i) => (
               <div key={i} className={r.ok ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}>

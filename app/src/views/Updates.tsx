@@ -16,9 +16,9 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { apiService } from '../lib/apiService'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
 import { durationFieldError } from '../utils/mediamtxDuration'
 import { Link } from 'react-router-dom'
 import { Check, X, RotateCcw, AlertTriangle, FileText, Settings } from 'lucide-react'
@@ -101,51 +101,52 @@ function Select({ label, value, onChange, options, disabled }: { label: string; 
 }
 
 function PathDefaultsForm({ config, onChange, disabled, durationErrors }: { config: any; onChange: (newConfig: any) => void; disabled?: boolean; durationErrors: Record<string, string | undefined> }) {
+  const { t } = useTranslation()
   const handleChange = (key: string, value: any) => {
     onChange({ ...config, [key]: value })
   }
 
   const transportOptions = [
-    { value: 'tcp', label: 'TCP (More Reliable)' },
-    { value: 'udp', label: 'UDP (Faster)' },
-    { value: 'udpMulticast', label: 'UDP Multicast' },
-    { value: 'http', label: 'HTTP Tunneling' },
+    { value: 'tcp', label: t('updates.transportTcp') },
+    { value: 'udp', label: t('updates.transportUdp') },
+    { value: 'udpMulticast', label: t('updates.transportUdpMulticast') },
+    { value: 'http', label: t('updates.transportHttp') },
   ]
 
   const formatOptions = [
-    { value: 'fmp4', label: 'fMP4 (Fragmented MP4)' },
-    { value: 'mpegts', label: 'MPEG-TS' },
-    { value: 'mkv', label: 'Matroska (MKV)' },
+    { value: 'fmp4', label: t('updates.formatFmp4') },
+    { value: 'mpegts', label: 'MPEG-TS' }, // i18n-ignore
+    { value: 'mkv', label: 'Matroska (MKV)' }, // i18n-ignore
   ]
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2">
       <div className="col-span-1 md:col-span-2 pb-2 mb-2 border-b border-[var(--border)] text-xs text-[var(--text-dim)] uppercase tracking-wider font-semibold">
-        Recording Settings
+        {t('updates.recordingSettings')}
       </div>
 
       <Switch 
-        label="Enable Recording" 
+        label={t('updates.enableRecording')} 
         checked={config.record ?? false} 
         onChange={(v) => handleChange('record', v)} 
         disabled={disabled} 
       />
       <Select 
-        label="Container Format" 
+        label={t('updates.containerFormat')} 
         value={config.recordFormat ?? ''} 
         onChange={(v) => handleChange('recordFormat', v)} 
         options={formatOptions} 
         disabled={disabled} 
       />
       <Input 
-        label="Storage Path Pattern" 
+        label={t('updates.storagePathPattern')} 
         value={config.recordPath ?? ''} 
         onChange={(v) => handleChange('recordPath', v)} 
         disabled={disabled} 
         placeholder="/data/recordings/%path/%Y/%m/%d/..."
       />
       <Input 
-        label="Segment Duration" 
+        label={t('updates.segmentDuration')} 
         value={config.recordSegmentDuration ?? ''} 
         onChange={(v) => handleChange('recordSegmentDuration', v)} 
         disabled={disabled} 
@@ -153,7 +154,7 @@ function PathDefaultsForm({ config, onChange, disabled, durationErrors }: { conf
         error={durationErrors.recordSegmentDuration}
       />
       <Input 
-        label="Part Duration" 
+        label={t('updates.partDuration')} 
         value={config.recordPartDuration ?? ''} 
         onChange={(v) => handleChange('recordPartDuration', v)} 
         disabled={disabled} 
@@ -161,46 +162,46 @@ function PathDefaultsForm({ config, onChange, disabled, durationErrors }: { conf
         error={durationErrors.recordPartDuration}
       />
       <Input 
-        label="Retention (Delete After)" 
+        label={t('updates.retention')} 
         value={config.recordDeleteAfter ?? ''} 
         onChange={(v) => handleChange('recordDeleteAfter', v)} 
         disabled={disabled} 
-        placeholder="7d (Leave empty to disable auto-delete)"
+        placeholder={t('updates.retentionPlaceholder')}
       />
 
       <div className="col-span-1 md:col-span-2 pt-4 pb-2 mb-2 border-b border-[var(--border)] text-xs text-[var(--text-dim)] uppercase tracking-wider font-semibold">
-        Stream Settings
+        {t('updates.streamSettings')}
       </div>
 
       <Select 
-        label="RTSP Transport Protocol" 
+        label={t('updates.rtspTransport')} 
         value={config.rtspTransport ?? 'tcp'} 
         onChange={(v) => handleChange('rtspTransport', v)} 
         options={transportOptions} 
         disabled={disabled} 
       />
       <Switch 
-        label="Source On Demand" 
+        label={t('updates.sourceOnDemand')} 
         checked={config.sourceOnDemand ?? false} 
         onChange={(v) => handleChange('sourceOnDemand', v)} 
         disabled={disabled} 
       />
        <Input 
-        label="Source On Demand Start Timeout" 
+        label={t('updates.sourceOnDemandStartTimeout')} 
         value={config.sourceOnDemandStartTimeout ?? '10s'} 
         onChange={(v) => handleChange('sourceOnDemandStartTimeout', v)} 
         disabled={disabled} 
         error={durationErrors.sourceOnDemandStartTimeout}
       />
        <Input 
-        label="Source On Demand Close After" 
+        label={t('updates.sourceOnDemandCloseAfter')} 
         value={config.sourceOnDemandCloseAfter ?? '10s'} 
         onChange={(v) => handleChange('sourceOnDemandCloseAfter', v)} 
         disabled={disabled} 
         error={durationErrors.sourceOnDemandCloseAfter}
       />
       <Input 
-        label="Max Viewers (0 = unlimited)" 
+        label={t('updates.maxViewers')} 
         value={String(config.maxReaders ?? 0)} 
         onChange={(v) => handleChange('maxReaders', Number(v) || 0)} 
         disabled={disabled} 
@@ -210,40 +211,44 @@ function PathDefaultsForm({ config, onChange, disabled, durationErrors }: { conf
 }
 
 function GlobalForm({ config, onChange, disabled }: { config: any; onChange: (newConfig: any) => void; disabled?: boolean }) {
+  const { t } = useTranslation()
   const handleChange = (key: string, value: any) => {
     onChange({ ...config, [key]: value })
   }
 
   const logLevelOptions = [
-    { value: 'error', label: 'Error (Least Verbose)' },
-    { value: 'warn', label: 'Warning' },
-    { value: 'info', label: 'Info (Standard)' },
-    { value: 'debug', label: 'Debug (Most Verbose)' },
+    { value: 'error', label: t('updates.logError') },
+    { value: 'warn', label: t('updates.logWarning') },
+    { value: 'info', label: t('updates.logInfo') },
+    { value: 'debug', label: t('updates.logDebug') },
   ]
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2">
        <div className="col-span-1 md:col-span-2 pb-2 mb-2 border-b border-[var(--border)] text-xs text-[var(--text-dim)] uppercase tracking-wider font-semibold">
-        Protocols
+        {t('updates.protocols')}
       </div>
-      <Switch label="Enable RTSP" checked={config.rtsp ?? false} onChange={(v) => handleChange('rtsp', v)} disabled={disabled} />
-      <Switch label="Enable HLS" checked={config.hls ?? false} onChange={(v) => handleChange('hls', v)} disabled={disabled} />
-      <Switch label="Enable WebRTC" checked={config.webrtc ?? false} onChange={(v) => handleChange('webrtc', v)} disabled={disabled} />
-      <Switch label="Enable RTMP" checked={config.rtmp ?? false} onChange={(v) => handleChange('rtmp', v)} disabled={disabled} />
+      <Switch label={t('updates.enableProtocol', { protocol: 'RTSP' })} checked={config.rtsp ?? false} onChange={(v) => handleChange('rtsp', v)} disabled={disabled} />
+      <Switch label={t('updates.enableProtocol', { protocol: 'HLS' })} checked={config.hls ?? false} onChange={(v) => handleChange('hls', v)} disabled={disabled} />
+      <Switch label={t('updates.enableProtocol', { protocol: 'WebRTC' })} checked={config.webrtc ?? false} onChange={(v) => handleChange('webrtc', v)} disabled={disabled} />
+      <Switch label={t('updates.enableProtocol', { protocol: 'RTMP' })} checked={config.rtmp ?? false} onChange={(v) => handleChange('rtmp', v)} disabled={disabled} />
 
       <div className="col-span-1 md:col-span-2 pt-4 pb-2 mb-2 border-b border-[var(--border)] text-xs text-[var(--text-dim)] uppercase tracking-wider font-semibold">
-        System & Logging
+        {t('updates.systemLogging')}
       </div>
 
-      <Select label="Log Level" value={config.logLevel ?? 'info'} onChange={(v) => handleChange('logLevel', v)} options={logLevelOptions} disabled={disabled} />
-      <Input label="Read Timeout" value={config.readTimeout ?? ''} onChange={(v) => handleChange('readTimeout', v)} disabled={disabled} placeholder="10s" />
-      <Input label="Write Timeout" value={config.writeTimeout ?? ''} onChange={(v) => handleChange('writeTimeout', v)} disabled={disabled} placeholder="10s" />
+      <Select label={t('updates.logLevel')} value={config.logLevel ?? 'info'} onChange={(v) => handleChange('logLevel', v)} options={logLevelOptions} disabled={disabled} />
+      <Input label={t('updates.readTimeout')} value={config.readTimeout ?? ''} onChange={(v) => handleChange('readTimeout', v)} disabled={disabled} placeholder="10s" />
+      <Input label={t('updates.writeTimeout')} value={config.writeTimeout ?? ''} onChange={(v) => handleChange('writeTimeout', v)} disabled={disabled} placeholder="10s" />
     </div>
   )
 }
 
 export function Updates() {
   const { t } = useTranslation()
+  // Read by the load effect: a change of language must not reload the page's drafts.
+  const tRef = useRef(t)
+  tRef.current = t
   const { isAdmin } = usePermissions()
   const canAdmin = isAdmin
   const [loading, setLoading] = useState(true)
@@ -298,7 +303,7 @@ export function Updates() {
           setPaths(items)
         }
       } catch (e: any) {
-        setError(e?.data?.detail || e?.message || 'Failed to load configuration data')
+        setError(e?.data?.detail || e?.message || tRef.current('updates.failedLoad'))
       } finally {
         setLoading(false)
       }
@@ -325,11 +330,11 @@ export function Updates() {
   }, [pdDraft, pdCfg])
 
   const pathDefaultsDurationErrors = useMemo(() => ({
-    recordSegmentDuration: durationFieldError('recordSegmentDuration', currentPdObj.recordSegmentDuration),
-    recordPartDuration: durationFieldError('recordPartDuration', currentPdObj.recordPartDuration),
-    sourceOnDemandStartTimeout: durationFieldError('sourceOnDemandStartTimeout', currentPdObj.sourceOnDemandStartTimeout),
-    sourceOnDemandCloseAfter: durationFieldError('sourceOnDemandCloseAfter', currentPdObj.sourceOnDemandCloseAfter),
-  }), [currentPdObj])
+    recordSegmentDuration: durationFieldError('recordSegmentDuration', currentPdObj.recordSegmentDuration, t),
+    recordPartDuration: durationFieldError('recordPartDuration', currentPdObj.recordPartDuration, t),
+    sourceOnDemandStartTimeout: durationFieldError('sourceOnDemandStartTimeout', currentPdObj.sourceOnDemandStartTimeout, t),
+    sourceOnDemandCloseAfter: durationFieldError('sourceOnDemandCloseAfter', currentPdObj.sourceOnDemandCloseAfter, t),
+  }), [currentPdObj, t])
   const pathDefaultsDurationsValid = Object.values(pathDefaultsDurationErrors).every((error) => !error)
 
 
@@ -340,10 +345,10 @@ export function Updates() {
       const res = await apiService.mtxGlobalPatch(payload)
       const details = res.data?.details ?? res.data
       setGlobalCfg(details)
-      setNotice('Global configuration updated successfully')
+      setNotice(t('updates.globalSaved'))
       setTimeout(() => setNotice(null), 3000)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to update global configuration')
+      setError(e?.data?.detail || e?.message || t('updates.failedSaveGlobal'))
     } finally { setGlobalSaving(false) }
   }
 
@@ -354,10 +359,10 @@ export function Updates() {
       const res = await apiService.mtxPathdefaultsPatch(payload)
       const details = res.data?.details ?? res.data
       setPdCfg(details)
-      setNotice('Path defaults updated successfully')
+      setNotice(t('updates.pathDefaultsSaved'))
       setTimeout(() => setNotice(null), 3000)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to update path defaults')
+      setError(e?.data?.detail || e?.message || t('updates.failedSavePathDefaults'))
     } finally { setPdSaving(false) }
   }
 
@@ -377,7 +382,7 @@ export function Updates() {
       const items = Array.isArray(details?.items) ? details.items : []
       setPaths(items)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to load active paths')
+      setError(e?.data?.detail || e?.message || t('updates.failedLoadPaths'))
     } finally { setPathsLoading(false) }
   }
 
@@ -386,10 +391,10 @@ export function Updates() {
       if (enabled) await apiService.mtxEnableRecording(cameraId)
       else await apiService.mtxDisableRecording(cameraId)
       await refreshPaths()
-      setNotice(`Recording ${enabled ? 'enabled' : 'disabled'} for camera ${cameraId}`)
+      setNotice(t(enabled ? 'updates.recordingEnabledFor' : 'updates.recordingDisabledFor', { id: cameraId }))
       setTimeout(() => setNotice(null), 3000)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to toggle recording')
+      setError(e?.data?.detail || e?.message || t('updates.failedToggleRecording'))
     }
   }
 
@@ -403,14 +408,14 @@ export function Updates() {
           <>
             {t('updates.description')}
             <span className="block text-xs mt-1">
-              Setup, active streams and recordings are under <Link to="/settings/media-source/media-server-manager" className="text-[var(--accent)] hover:underline">Settings &rsaquo; Media-Source &rsaquo; Media Server Manager</Link>.
+              {rich(t('updates.movedHint'), { link: c => <Link to="/settings/media-source/media-server-manager" className="text-[var(--accent)] hover:underline">{c}</Link> })}
             </span>
           </>
         }
         actions={
           <div className="text-xs text-[var(--text-dim)] bg-white/5 px-3 py-1.5 rounded-full border border-white/10 flex items-center gap-2">
             <span className={`w-2 h-2 rounded-full ${health ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`}></span>
-            {health?.version ? <>Server v{health.version}</> : t('updates.connecting')}
+            {health?.version ? t('updates.serverVersion', { version: health.version }) : t('updates.connecting')}
           </div>
         }
       />
@@ -419,7 +424,7 @@ export function Updates() {
       {!canAdmin && (
         <div className="p-3 bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] text-[var(--warn)] text-sm flex items-center gap-2">
            <AlertTriangle size={16} />
-          Restricted Access: Read-only mode enabled.
+          {t('updates.readOnly')}
         </div>
       )}
 
@@ -481,7 +486,7 @@ export function Updates() {
             <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-[var(--border)]">
               <div>
                 <h2 className="text-lg font-medium">{t('updates.globalTitle')}</h2>
-                <p className="text-xs text-[var(--text-dim)]">Configure protocols, logging, and system timeouts.</p>
+                <p className="text-xs text-[var(--text-dim)]">{t('updates.globalHint')}</p>
               </div>
               <div className="flex items-center gap-3">
                 <button
@@ -493,7 +498,7 @@ export function Updates() {
                   className="btn btn-primary min-w-[100px]"
                   disabled={!canAdmin || !globalValid || globalSaving}
                   onClick={saveGlobal}
-                >{globalSaving ? 'Saving…' : t('updates.save')}</button>
+                >{globalSaving ? t('common.saving') : t('updates.save')}</button>
               </div>
             </div>
             
@@ -502,13 +507,13 @@ export function Updates() {
             ) : (
                 <>
                     <TextAreaJson value={globalDraft} onChange={setGlobalDraft} disabled={loading || !canAdmin} />
-                    {!globalValid && <div className="mt-2 text-xs text-[var(--danger)] font-medium">⚠ Invalid JSON: Please fix syntax errors before saving.</div>}
+                    {!globalValid && <div className="mt-2 text-xs text-[var(--danger)] font-medium">{t('updates.invalidJson')}</div>}
                 </>
             )}
             
             <div className="mt-6 text-xs text-[var(--text-dim)] bg-[var(--bg)] p-3 border border-[var(--border)]">
-              <span className="font-semibold text-[var(--warn)] mr-1">Note:</span> 
-              Modifying protocol ports or addresses may require a full server restart to take effect.
+              <span className="font-semibold text-[var(--warn)] mr-1">{t('updates.noteLabel')}</span> 
+              {t('updates.restartNote')}
             </div>
           </div>
         )}
@@ -519,7 +524,7 @@ export function Updates() {
              <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-[var(--border)]">
               <div>
                 <h2 className="text-lg font-medium">{t('updates.pathTitle')}</h2>
-                <p className="text-xs text-[var(--text-dim)]">These settings apply to all cameras unless specifically overridden in the camera configuration.</p>
+                <p className="text-xs text-[var(--text-dim)]">{t('updates.pathHint')}</p>
               </div>
               <div className="flex items-center gap-3">
                 <button
@@ -531,7 +536,7 @@ export function Updates() {
                   className="btn btn-primary min-w-[100px]"
                   disabled={!canAdmin || !pdValid || !pathDefaultsDurationsValid || pdSaving}
                   onClick={savePathDefaults}
-                >{pdSaving ? 'Saving…' : t('updates.save')}</button>
+                >{pdSaving ? t('common.saving') : t('updates.save')}</button>
               </div>
             </div>
 
@@ -540,15 +545,15 @@ export function Updates() {
             ) : (
                 <>
                     <TextAreaJson value={pdDraft} onChange={setPdDraft} disabled={loading || !canAdmin} />
-                    {!pdValid && <div className="mt-2 text-xs text-[var(--danger)] font-medium">⚠ Invalid JSON: Please fix syntax errors before saving.</div>}
+                    {!pdValid && <div className="mt-2 text-xs text-[var(--danger)] font-medium">{t('updates.invalidJson')}</div>}
                     {Object.values(pathDefaultsDurationErrors).filter(Boolean).map((message) => (
                       <div key={message} role="alert" className="mt-2 text-xs text-[var(--danger)] font-medium">{message}</div>
                     ))}
                 </>
             )}
              <div className="mt-6 text-xs text-[var(--text-dim)] bg-[var(--bg)] p-3 border border-[var(--border)]">
-              <span className="font-semibold text-[var(--accent)] mr-1">Info:</span> 
-              Changes to recording settings usually take effect immediately for new segments.
+              <span className="font-semibold text-[var(--accent)] mr-1">{t('updates.infoLabel')}</span> 
+              {t('updates.recordingInfo')}
             </div>
           </div>
         )}
@@ -559,7 +564,7 @@ export function Updates() {
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-[var(--border)] bg-[var(--bg-sub)]">
               <div>
                 <h2 className="text-lg font-medium">{t('updates.activeTitle')}</h2>
-                <p className="text-xs text-[var(--text-dim)]">Real-time status of all active media paths.</p>
+                <p className="text-xs text-[var(--text-dim)]">{t('updates.activeHint')}</p>
               </div>
               <button 
                 className="btn bg-white/5 hover:bg-white/10 border border-white/10" 
@@ -567,7 +572,7 @@ export function Updates() {
                 disabled={pathsLoading}
               >
                 <RotateCcw className={`w-3.5 h-3.5 mr-2 ${pathsLoading ? 'animate-spin' : ''}`} />
-                {pathsLoading ? 'Refreshing…' : t('updates.refresh')}
+                {pathsLoading ? t('updates.refreshing') : t('updates.refresh')}
               </button>
             </div>
             <div className="overflow-x-auto">
@@ -598,12 +603,12 @@ export function Updates() {
                         <td className="py-3 pl-4 pr-2 font-mono text-xs text-[var(--accent)]">{name}</td>
                         <td className="py-3 px-2">
                           <span className="inline-flex items-center px-2 py-0.5 text-xs font-medium bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] border border-[color-mix(in_oklab,var(--accent)_45%,var(--border))]">
-                            {readers} Clients
+                            {t('updates.clients', { count: readers })}
                           </span>
                         </td>
                         <td className="py-3 px-2">
                            <span className={`inline-flex items-center px-2 py-0.5  text-xs font-medium border ${rec ? 'bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] border-[color-mix(in_oklab,var(--ok)_45%,var(--border))]' : 'bg-[var(--badge-neutral-bg)] text-[var(--text-dim)] border-[var(--border)]'}`}>
-                            {rec ? '● Recording' : '○ Idle'}
+                            {rec ? `● ${t('updates.recording')}` : `○ ${t('updates.idle')}`}
                           </span>
                         </td>
                         <td className="py-3 px-2 text-right pr-4">
@@ -613,10 +618,10 @@ export function Updates() {
                               disabled={!canAdmin} 
                               onClick={() => toggleRecording(camId!, !rec)}
                             >
-                              {rec ? 'Stop Recording' : 'Start Recording'}
+                              {rec ? t('updates.stopRecording') : t('updates.startRecording')}
                             </button>
                           ) : (
-                            <span className="text-[var(--text-dim)] text-xs italic">System Path</span>
+                            <span className="text-[var(--text-dim)] text-xs italic">{t('updates.systemPath')}</span>
                           )}
                         </td>
                       </tr>

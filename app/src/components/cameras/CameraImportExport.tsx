@@ -49,6 +49,7 @@ export type JobResult = { row: number; channel: number | null; name: string | nu
 export type Job = { id: string; state: 'running' | 'done'; total: number; done: number; counts: Partial<Record<Outcome, number>>; results: JobResult[] }
 
 const STATUS_VARIANT: Record<RowStatus, BadgeVariant> = {
+  // i18n-ignore
   new: 'success', update: 'info', unchanged: 'neutral', duplicate: 'warning', error: 'destructive',
 }
 const OUTCOME_VARIANT: Record<Outcome, BadgeVariant> = {
@@ -400,6 +401,7 @@ export function CameraExportDialog({ filters, onClose }: {
         <p className="text-[var(--text-dim)]">{filtered ? t('cameraIo.exportFiltered') : t('cameraIo.exportAll')}</p>
         <fieldset className="space-y-2">
           <legend className="mb-1 text-xs font-medium text-[var(--text-dim)]">{t('cameraIo.format')}</legend>
+          {/* i18n-ignore */}
           {([['xlsx', 'Excel (.xlsx)', t('cameraIo.formatExcelHint')], ['csv', 'CSV (.csv)', t('cameraIo.formatCsvHint')]] as const).map(([value, label, hint]) => (
             <label key={value} className={clsx('flex cursor-pointer items-start gap-2 border p-2',
               format === value ? 'border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]' : 'border-[var(--border)] hover:border-[var(--accent)]')}>

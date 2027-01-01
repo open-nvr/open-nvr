@@ -35,7 +35,8 @@ import {
 import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { apiService } from '../lib/apiService'
-import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
+import { rich, useTranslation, useDateFormat, type DateFormatters, type Translate } from '../i18n'
+import { detectionLabel } from '../lib/detectionLabels'
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, PageHeader, Skeleton,
@@ -102,13 +103,13 @@ function idFromHandle(handle: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-function ago(ts: number | null | undefined): string {
+function ago(ts: number | null | undefined, t: Translate): string {
   if (!ts) return '—'
   const age = Math.max(0, Date.now() / 1000 - ts)
-  if (age < 60) return 'just now'
-  if (age < 3600) return `${Math.floor(age / 60)}m ago`
-  if (age < 86400) return `${Math.floor(age / 3600)}h ago`
-  return `${Math.floor(age / 86400)}d ago`
+  if (age < 60) return t('tripwires.justNow')
+  if (age < 3600) return t('tripwires.minutesAgo', { count: Math.floor(age / 60) })
+  if (age < 86400) return t('tripwires.hoursAgo', { count: Math.floor(age / 3600) })
+  return t('tripwires.daysAgo', { count: Math.floor(age / 86400) })
 }
 
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
@@ -169,7 +170,7 @@ export function Tripwires() {
     refetchInterval: 60_000,
   })
 
-  const labels = state.labels ?? { a_to_b: 'in', b_to_a: 'out' }
+  const labels = state.labels ?? { a_to_b: t('tripwires.in'), b_to_a: t('tripwires.out') }
   const rows = state.per_camera ?? []
   const recent = [...(state.recent ?? [])].reverse().slice(0, 20)
   const needsLine = state.needs_line ?? []
@@ -202,7 +203,8 @@ export function Tripwires() {
   }, [historyQuery.data])
 
   const exportCsv = () => {
-    const lines = [['camera', 'hour', labels.a_to_b, labels.b_to_a].map(csvCell).join(',')]
+    // The file's header stays as it was: a program may read it. i18n-ignore
+    const lines = [['camera', 'hour', state.labels?.a_to_b ?? 'in', state.labels?.b_to_a ?? 'out'].map(csvCell).join(',')]
     for (const cam of historyQuery.data?.cameras ?? []) {
       const handle = `cam${cam.camera_id}`
       for (const h of cam.hours) {
@@ -241,7 +243,7 @@ export function Tripwires() {
         <EmptyState
           icon={<GitCommitHorizontal size={28} />}
           title={t('tripwires.noApp')}
-          description="Install and enable Line Crossing from the App Catalog. It rides the detection stream the platform already produces — no extra model, no GPU — and counts every tracked person or vehicle that crosses a line you draw."
+          description={t('tripwires.noAppHelp')}
         />
       <AppCamerasCard app={app} />
       </section>
@@ -250,9 +252,9 @@ export function Tripwires() {
 
   const today = state.today ?? { a_to_b: 0, b_to_a: 0, net: 0 }
   const policy =
-    state.alert_mode === 'off' ? 'counting only'
-    : state.alert_mode === 'threshold' ? 'alerts at a count threshold'
-    : 'alerts on every crossing'
+    state.alert_mode === 'off' ? t('tripwires.alertsToday.countingOnly')
+    : state.alert_mode === 'threshold' ? t('tripwires.alertsToday.threshold')
+    : t('tripwires.alertsToday.every')
 
   return (
     <section className="space-y-4">
@@ -270,18 +272,18 @@ export function Tripwires() {
                   className={`px-2.5 py-1.5 ${windowDays === d ? 'bg-[var(--accent)] text-white' : 'bg-[var(--bg-2)] text-[var(--text-dim)] hover:text-[var(--text)]'}`}
                   onClick={() => setWindowDays(d)}
                 >
-                  {d === 1 ? 'Today, by hour' : '7 days'}
+                  {d === 1 ? t('tripwires.todayByHour') : t('tripwires.sevenDays')}
                 </button>
               ))}
             </div>
             <Button size="sm" variant="outline" onClick={exportCsv} disabled={!historyQuery.data}>
-              <Download size={14} /> CSV
+              <Download size={14} /> {/* i18n-ignore */}CSV
             </Button>
             <Button size="sm" variant="outline" onClick={() => { statusQuery.refetch(); historyQuery.refetch() }}>
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} /> {t('common.refresh')}
             </Button>
             {app && (
-              <AppConfigureButton app={app} size="sm" variant="primary" label="Configure" />
+              <AppConfigureButton app={app} size="sm" variant="primary" label={t('common.configure')} />
             )}
           </>
         }
@@ -289,13 +291,13 @@ export function Tripwires() {
 
       {/* ── Headline ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Stat icon={<ArrowUpRight size={16} />} value={today.a_to_b} label={`${labels.a_to_b} today`} />
-        <Stat icon={<ArrowDownLeft size={16} />} value={today.b_to_a} label={`${labels.b_to_a} today`} />
-        <Stat icon={<GitCommitHorizontal size={16} />} value={`${today.net >= 0 ? '+' : ''}${today.net}`} label="net today" />
+        <Stat icon={<ArrowUpRight size={16} />} value={today.a_to_b} label={t('tripwires.labelToday', { label: labels.a_to_b })} />
+        <Stat icon={<ArrowDownLeft size={16} />} value={today.b_to_a} label={t('tripwires.labelToday', { label: labels.b_to_a })} />
+        <Stat icon={<GitCommitHorizontal size={16} />} value={`${today.net >= 0 ? '+' : ''}${today.net}`} label={t('tripwires.netToday')} />
         <Stat
           icon={state.alerts_active_now === false && state.alert_mode !== 'off' ? <Moon size={16} /> : <AlertTriangle size={16} />}
           value={state.alerts_today ?? 0}
-          label={state.alerts_active_now === false && state.alert_mode !== 'off' ? 'alerts today · outside alert hours' : `alerts today · ${policy}`}
+          label={state.alerts_active_now === false && state.alert_mode !== 'off' ? t('tripwires.alertsToday.outsideHours') : policy}
           tone={(state.alerts_today ?? 0) > 0 ? 'warn' : undefined}
         />
       </div>
@@ -304,10 +306,9 @@ export function Tripwires() {
         <div className="border border-[var(--warn)]/40 bg-[var(--warn)]/5 px-3 py-2 text-sm flex flex-wrap items-center gap-2">
           <PenLine size={14} className="text-[var(--warn)]" />
           <span>
-            {needsLine.length === 1 ? 'One camera is selected but has no line yet:' : `${needsLine.length} cameras are selected but have no line yet:`}{' '}
-            <b>{needsLine.map(cameraName).join(', ')}</b>. Nothing is counted there until one is drawn.
+            {rich(t(needsLine.length === 1 ? 'tripwires.needsLine.one' : 'tripwires.needsLine.other', { count: needsLine.length }), { cameras: () => <b>{needsLine.map(cameraName).join(', ')}</b> })}
           </span>
-          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label="Draw it" />
+          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label={t('tripwires.drawIt')} />
         </div>
       )}
 
@@ -319,9 +320,9 @@ export function Tripwires() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<GitCommitHorizontal size={24} />}
-          title="No cameras selected"
-          description="Select cameras for Line Crossing and draw each one's line (Configure, top right). The app starts counting within a few seconds."
-          action={app ? <AppConfigureButton app={app} variant="primary" label="Configure" /> : undefined}
+          title={t('common.noCamerasSelected')}
+          description={t('tripwires.noCamerasHelp')}
+          action={app ? <AppConfigureButton app={app} variant="primary" label={t('common.configure')} /> : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -332,20 +333,20 @@ export function Tripwires() {
                 <CardTitle>{cameraName(r.camera)}</CardTitle>
                 <span className="text-xs text-[var(--text-dim)]">{r.line}</span>
                 {r.count_direction && r.count_direction !== 'both' && (
-                  <Badge variant="neutral">{r.count_direction === 'a_to_b' ? `${labels.a_to_b} only` : `${labels.b_to_a} only`}</Badge>
+                  <Badge variant="neutral">{t('tripwires.labelOnly', { label: r.count_direction === 'a_to_b' ? labels.a_to_b : labels.b_to_a })}</Badge>
                 )}
-                <span className="ml-auto text-xs text-[var(--text-dim)]">last {ago(r.last)}</span>
+                <span className="ml-auto text-xs text-[var(--text-dim)]">{t('tripwires.last', { ago: ago(r.last, t) })}</span>
               </CardHeader>
               <CardContent>
                 {r.line.startsWith('—') ? (
-                  <div className="text-sm text-[var(--text-dim)] py-4 text-center">No line drawn — nothing is counted on this camera yet.</div>
+                  <div className="text-sm text-[var(--text-dim)] py-4 text-center">{t('tripwires.noLine')}</div>
                 ) : (
                   <>
                     <div className="flex gap-5 mb-2">
                       <Mini value={r.today_in} label={labels.a_to_b} tone="in" />
                       <Mini value={r.today_out} label={labels.b_to_a} tone="out" />
-                      <Mini value={`${r.net >= 0 ? '+' : ''}${r.net}`} label="net" />
-                      <Mini value={r.total} label="since start" dim />
+                      <Mini value={`${r.net >= 0 ? '+' : ''}${r.net}`} label={t('tripwires.net')} />
+                      <Mini value={r.total} label={t('tripwires.sinceStart')} dim />
                     </div>
                     <FlowBars series={seriesFor(r.camera)} daily={windowDays === 7} labels={labels} />
                   </>
@@ -360,12 +361,12 @@ export function Tripwires() {
         {/* ── Recent crossings ── */}
         <Card className="xl:col-span-2">
           <CardHeader>
-            <CardTitle>Recent crossings</CardTitle>
-            {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">updating…</span>}
+            <CardTitle>{t('tripwires.recent')}</CardTitle>
+            {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">{t('common.updating')}</span>}
           </CardHeader>
           <CardContent>
             {recent.length === 0 ? (
-              <div className="text-sm text-[var(--text-dim)] py-4 text-center">Nothing has crossed yet.</div>
+              <div className="text-sm text-[var(--text-dim)] py-4 text-center">{t('tripwires.nothingCrossed')}</div>
             ) : (
               <ul className="divide-y divide-[var(--border)] text-sm">
                 {recent.map((c, i) => (
@@ -373,10 +374,10 @@ export function Tripwires() {
                     {c.direction === 'a_to_b'
                       ? <ArrowUpRight size={14} className="text-[var(--ok)] shrink-0" />
                       : <ArrowDownLeft size={14} className="text-[var(--text-dim)] shrink-0" />}
-                    <span className="font-medium">{c.label ?? 'object'} {c.word ?? c.direction}</span>
+                    <span className="font-medium">{c.label != null ? detectionLabel(t, c.label) : t('tripwires.object')} {c.word ?? c.direction}</span>
                     <span className="text-[var(--text-dim)] truncate">{c.camera ? cameraName(c.camera) : ''}</span>
-                    {c.alerted && <Badge variant="destructive">alert</Badge>}
-                    <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(c.time)}</span>
+                    {c.alerted && <Badge variant="destructive">{t('tripwires.alertBadge')}</Badge>}
+                    <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(c.time, t)}</span>
                   </li>
                 ))}
               </ul>
@@ -387,7 +388,7 @@ export function Tripwires() {
         {/* ── Alarms with evidence ── */}
         <div className="xl:col-span-3">
           <AlarmsTable
-            caption="Tripwire alarms"
+            caption={t('tripwires.alarms')}
             rows={alarmRows}
             cameraLabel={(handle) => (handle ? cameraName(handle) : '—')}
             onAck={(ids) => ack.mutate(ids)}
@@ -396,15 +397,15 @@ export function Tripwires() {
             isFetching={alarms.isFetching}
             isError={alarms.isError}
             error={alarms.error}
-            emptyTitle="No tripwire alarms"
+            emptyTitle={t('tripwires.noAlarms')}
             emptyDescription={state.alert_mode === 'off'
-              ? 'The app is counting only. Switch alert_mode to every or threshold in its config to raise alarms.'
-              : 'Alarms appear here with a snapshot from the camera as they fire.'}
+              ? t('tripwires.noAlarmsCountingOnly')
+              : t('tripwires.noAlarmsHelp')}
             fillHeight={false}
             footer={
               <div className="text-xs text-[var(--text-dim)] px-1 py-1">
-                Last 7 days across all lines: {weekTotals.in} {labels.a_to_b} · {weekTotals.out} {labels.b_to_a}.
-                {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">All alarms</Link>
+                {t('tripwires.weekTotals', { in: weekTotals.in, inLabel: labels.a_to_b, out: weekTotals.out, outLabel: labels.b_to_a })}
+                {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">{t('tripwires.allAlarms')}</Link>
               </div>
             }
           />
@@ -449,21 +450,22 @@ function FlowBars({ series, daily, labels }: {
   labels: { a_to_b: string; b_to_a: string }
 }) {
   const dfmt = useDateFormat()
+  const { t } = useTranslation()
   if (series.length === 0) {
-    return <div className="text-xs text-[var(--text-dim)] py-3 text-center">No history yet for this window.</div>
+    return <div className="text-xs text-[var(--text-dim)] py-3 text-center">{t('tripwires.noHistory')}</div>
   }
   const top = Math.max(1, ...series.map((s) => Math.max(s.in, s.out)))
   const W = 480, H = 96, PAD = 4, LABEL_H = 14, MID = (H - LABEL_H) / 2
   const bw = (W - 2 * PAD) / series.length
   const scale = (v: number) => (v / top) * (MID - PAD)
-  const fmt = (t: number) => {
-    const d = new Date(t * 1000)
+  const fmt = (ts: number) => {
+    const d = new Date(ts * 1000)
     return daily ? dfmt.date(d, { weekday: 'short' }) : dfmt.time(d, { hour: '2-digit' })
   }
   const every = Math.max(1, Math.ceil(series.length / 8))
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H }} role="img"
-         aria-label={`${labels.a_to_b} above the line and ${labels.b_to_a} below it, per ${daily ? 'day' : 'hour'}`}>
+         aria-label={t(daily ? 'tripwires.chartPerDay' : 'tripwires.chartPerHour', { in: labels.a_to_b, out: labels.b_to_a })}>
       <line x1={PAD} x2={W - PAD} y1={MID} y2={MID} stroke="var(--border,#333)" strokeWidth="1" />
       {series.map((s, i) => {
         const x = PAD + i * bw + 1

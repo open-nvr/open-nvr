@@ -242,8 +242,8 @@ export function LiveCameraPanel({
         <div
           key={corner}
           role="separator"
-          aria-label="Resize the floating camera"
-          title="Drag to resize"
+          aria-label={t('liveCameraPanel.resize')}
+          title={t('liveCameraPanel.dragToResize')}
           onPointerDown={startResize(corner)}
           className={`absolute z-10 h-3 w-3 touch-none ${place} ${cursor}`}
         >
@@ -268,8 +268,8 @@ export function LiveCameraPanel({
             <select
               value={cameraId}
               onChange={(e) => onSelectCamera(Number(e.target.value))}
-              aria-label="Camera to watch live"
-              title="Switch between the cameras selected for this app"
+              aria-label={t('liveCameraPanel.cameraToWatch')}
+              title={t('liveCameraPanel.switchCameras')}
               className="min-w-0 max-w-full truncate rounded border border-[var(--border)]
                          bg-[var(--bg-2)] px-1.5 py-0.5 text-xs font-semibold"
             >
@@ -279,7 +279,7 @@ export function LiveCameraPanel({
             </select>
           ) : (
             <h3 className="min-w-0 truncate text-xs font-semibold" title={cameraName}>
-              {cameraName || 'Live'}
+              {cameraName || t('liveCameraPanel.live')}
             </h3>
           )}
           <div className="ml-auto flex items-center gap-0.5">
@@ -290,10 +290,10 @@ export function LiveCameraPanel({
             <button
               type="button"
               onClick={onTogglePop}
-              aria-label={popped ? 'Put the camera back in the page' : 'Float the camera'}
+              aria-label={popped ? t('liveCameraPanel.dock') : t('liveCameraPanel.float')}
               title={popped
-                ? 'Dock it back beside the list'
-                : 'Float it — drag by this bar to put it where you want'}
+                ? t('liveCameraPanel.dockTitle')
+                : t('liveCameraPanel.floatTitle')}
               className="rounded p-1 text-[var(--text-dim)]
                          hover:bg-[var(--panel)] hover:text-[var(--text)]"
             >
@@ -310,7 +310,7 @@ export function LiveCameraPanel({
           {cameraId == null ? (
             <Empty>
               {emptyMessage ? <CameraOff size={20} className="mb-1" /> : null}
-              {emptyMessage ?? 'Select a camera to watch it live.'}
+              {emptyMessage ?? t('liveCameraPanel.selectCamera')}
               {onPickCameras && (
                 <button
                   type="button"
@@ -318,14 +318,14 @@ export function LiveCameraPanel({
                   className="mt-2 inline-flex items-center gap-1 rounded border border-[var(--accent)]
                              px-2 py-1 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/10"
                 >
-                  <Settings2 size={12} /> Select cameras
+                  <Settings2 size={12} /> {t('liveCameraPanel.selectCameras')}
                 </button>
               )}
             </Empty>
           ) : liveDenied ? (
             <Empty><CameraOff size={20} className="mb-1" />{t('live.noAccess')}</Empty>
           ) : offline ? (
-            <Empty><VideoOff size={20} className="mb-1" />This camera is offline.</Empty>
+            <Empty><VideoOff size={20} className="mb-1" />{t('liveCameraPanel.offline')}</Empty>
           ) : hasLink ? (
             <VideoPlayer
               noAudio={!canHear(cameraId)}
@@ -343,14 +343,13 @@ export function LiveCameraPanel({
               className="h-full w-full"
             />
           ) : (
-            <Empty>No stream from this camera.</Empty>
+            <Empty>{t('liveCameraPanel.noStream')}</Empty>
           )}
         </div>
 
         {overlayEnabled === false && (
           <p className="text-[10px] leading-tight text-[var(--text-dim)]">
-            Boxes are off: an administrator has not allowed this app to draw on live
-            video, in the App Catalog.
+            {t('liveCameraPanel.boxesOff')}
           </p>
         )}
       </CardContent>

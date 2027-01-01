@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react'
 import { Activity, Save } from 'lucide-react'
 import { apiService } from '../../lib/apiService'
 import { useSnackbar } from '../../components/Snackbar'
+import { useTranslation } from '../../i18n'
 
 type MonitoringSettings = {
   enabled: boolean
@@ -39,6 +40,7 @@ type MonitoringSettings = {
  * toasts, and — optionally — enabled integrations.
  */
 export function SystemHealthSettings() {
+  const { t } = useTranslation()
   const { showError, showSuccess } = useSnackbar()
   const [loading, setLoading] = useState(false)
   const [settings, setSettings] = useState<MonitoringSettings | null>(null)
@@ -47,7 +49,7 @@ export function SystemHealthSettings() {
     let cancelled = false
     apiService.getMonitoringSettings()
       .then(({ data }) => { if (!cancelled) setSettings(data as MonitoringSettings) })
-      .catch((e: any) => showError(e?.message || 'Failed to load monitoring settings'))
+      .catch((e: any) => showError(e?.message || t('systemHealthSettings.loadFailed')))
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -63,15 +65,15 @@ export function SystemHealthSettings() {
     try {
       setLoading(true)
       await apiService.updateMonitoringSettings(settings)
-      showSuccess('Monitoring settings saved')
+      showSuccess(t('systemHealthSettings.saved'))
     } catch (err: any) {
-      showError(err?.response?.data?.detail?.[0]?.msg || err?.message || 'Failed to save monitoring settings')
+      showError(err?.response?.data?.detail?.[0]?.msg || err?.message || t('systemHealthSettings.saveFailed'))
     } finally {
       setLoading(false)
     }
   }
 
-  if (!settings) return <div className="p-6 text-sm text-[var(--text-dim)]">Loading…</div>
+  if (!settings) return <div className="p-6 text-sm text-[var(--text-dim)]">{t('common.loading')}</div>
 
   const inputClass = 'w-full px-3 py-2 bg-[var(--bg-2)] border border-[var(--border)]  focus:border-[var(--accent)] focus:outline-none'
 
@@ -79,7 +81,7 @@ export function SystemHealthSettings() {
     <div className="p-6 max-w-3xl">
       <h2 className="text-xl font-semibold mb-6 flex items-center gap-2">
         <Activity className="text-[var(--accent)]" />
-        System Health Monitoring
+        {t('systemHealthSettings.title')}
       </h2>
 
       <form onSubmit={handleSave} className="space-y-6">
@@ -93,58 +95,57 @@ export function SystemHealthSettings() {
               className="w-4 h-4 text-[var(--accent)] bg-[var(--bg-2)] border-[var(--border)]"
             />
             <label htmlFor="mon-enabled" className="text-sm font-medium">
-              Monitor host resources and raise alerts
+              {t('systemHealthSettings.enable')}
             </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium mb-1">CPU alert threshold (%)</label>
+              <label className="block text-sm font-medium mb-1">{t('systemHealthSettings.cpuThreshold')}</label>
               <input
                 type="number" min={1} max={100}
                 value={settings.cpu_percent_threshold ?? ''}
                 onChange={(e) => set('cpu_percent_threshold', numOrNull(e.target.value))}
                 className={inputClass}
-                placeholder="90 — empty disables"
+                placeholder={t('systemHealthSettings.emptyDisables90')}
               />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Memory alert threshold (%)</label>
+              <label className="block text-sm font-medium mb-1">{t('systemHealthSettings.memoryThreshold')}</label>
               <input
                 type="number" min={1} max={100}
                 value={settings.memory_percent_threshold ?? ''}
                 onChange={(e) => set('memory_percent_threshold', numOrNull(e.target.value))}
                 className={inputClass}
-                placeholder="90 — empty disables"
+                placeholder={t('systemHealthSettings.emptyDisables90')}
               />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Disk used alert threshold (%)</label>
+              <label className="block text-sm font-medium mb-1">{t('systemHealthSettings.diskThreshold')}</label>
               <input
                 type="number" min={1} max={100}
                 value={settings.disk_used_percent_threshold ?? ''}
                 onChange={(e) => set('disk_used_percent_threshold', numOrNull(e.target.value))}
                 className={inputClass}
-                placeholder="Empty disables"
+                placeholder={t('systemHealthSettings.emptyDisables')}
               />
-              <p className="text-xs text-[var(--text-dim)] mt-1">Recordings volume. Off by default: a recorder's disk is meant to be full, rotation keeps the floor.</p>
+              <p className="text-xs text-[var(--text-dim)] mt-1">{t('systemHealthSettings.diskThresholdHelp')}</p>
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Warn when free space below (GB)</label>
+              <label className="block text-sm font-medium mb-1">{t('systemHealthSettings.minFree')}</label>
               <input
                 type="number" min={1}
                 value={settings.disk_min_free_gb ?? ''}
                 onChange={(e) => set('disk_min_free_gb', numOrNull(e.target.value))}
                 className={inputClass}
-                placeholder="Automatic: a margin under the rotation floor"
+                placeholder={t('systemHealthSettings.minFreePlaceholder')}
               />
               <p className="text-xs text-[var(--text-dim)] mt-1">
-                Alert only. Empty watches the rotation floor from Recording settings: the alert fires when free space
-                falls a margin below it, which means rotation is not keeping up. A value here replaces that line.
+                {t('systemHealthSettings.minFreeHelp')}
               </p>
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Sustained breach window (seconds)</label>
+              <label className="block text-sm font-medium mb-1">{t('systemHealthSettings.sustained')}</label>
               <input
                 type="number" min={15} max={3600}
                 value={settings.sustained_seconds}
@@ -152,10 +153,10 @@ export function SystemHealthSettings() {
                 className={inputClass}
                 placeholder="120"
               />
-              <p className="text-xs text-[var(--text-dim)] mt-1">CPU/RAM must stay above threshold this long before alerting (ignores spikes).</p>
+              <p className="text-xs text-[var(--text-dim)] mt-1">{t('systemHealthSettings.sustainedHelp')}</p>
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Re-notify cooldown (minutes)</label>
+              <label className="block text-sm font-medium mb-1">{t('systemHealthSettings.cooldown')}</label>
               <input
                 type="number" min={0}
                 value={settings.renotify_cooldown_minutes}
@@ -175,7 +176,7 @@ export function SystemHealthSettings() {
               className="w-4 h-4 text-[var(--accent)] bg-[var(--bg-2)] border-[var(--border)]"
             />
             <label htmlFor="mon-notify" className="text-sm font-medium">
-              Send alerts to enabled integrations (email / webhook / Slack / Teams)
+              {t('systemHealthSettings.notifyIntegrations')}
             </label>
           </div>
         </div>
@@ -187,7 +188,7 @@ export function SystemHealthSettings() {
             className="px-4 py-2 bg-[var(--accent)] text-white hover:bg-[var(--accent)]/90 disabled:opacity-50 flex items-center gap-2"
           >
             <Save size={16} />
-            {loading ? 'Saving...' : 'Save Monitoring Settings'}
+            {loading ? t('systemHealthSettings.saving') : t('systemHealthSettings.save')}
           </button>
         </div>
       </form>

@@ -9,6 +9,7 @@
  * the config-modal submit path (JSON.parse) is unchanged.
  */
 import { useMemo, useState } from 'react'
+import { useTranslation } from '../../i18n'
 
 // Parse the stored value (JSON array string, or already an array) into a
 // string[]; tolerate junk rather than throwing.
@@ -44,6 +45,7 @@ export function ChipListEditor({
   suggestions?: string[]
   suggestionsLabel?: string
 }) {
+  const { t } = useTranslation()
   const chips = useMemo(() => parseChips(value), [value])
   const [draft, setDraft] = useState('')
 
@@ -82,7 +84,7 @@ export function ChipListEditor({
               type="button"
               className="text-[var(--text-dim)] hover:text-[var(--danger)] leading-none"
               onClick={() => removeAt(i)}
-              aria-label={`remove ${c}`}
+              aria-label={t('chipListEditor.remove', { value: c })}
             >
               ×
             </button>
@@ -91,7 +93,7 @@ export function ChipListEditor({
         <input
           className="flex-1 min-w-[8rem] bg-transparent text-sm outline-none"
           value={draft}
-          placeholder={chips.length === 0 ? (placeholder || 'type a value, Enter to add') : ''}
+          placeholder={chips.length === 0 ? (placeholder || t('chipListEditor.placeholder')) : ''}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ',') {
@@ -106,14 +108,14 @@ export function ChipListEditor({
       </div>
       {offered.length > 0 && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-[var(--text-dim)]">
-          <span>{suggestionsLabel ?? 'Suggestions:'}</span>
+          <span>{suggestionsLabel ?? t('chipListEditor.suggestions')}</span>
           {offered.slice(0, 12).map((s) => (
             <button
               key={s}
               type="button"
               onClick={() => addOne(s)}
               className="font-mono border border-dashed border-[var(--border)] px-1.5 py-0.5 hover:border-[var(--accent)] hover:text-[var(--text)]"
-              title={`add ${s}`}
+              title={t('chipListEditor.add', { value: s })}
             >
               + {s}
             </button>

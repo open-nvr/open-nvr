@@ -355,7 +355,7 @@ export function VideoControls({
             <button
               onClick={() => onStreamTypeChange(nextStreamType)}
               className="text-[10px] font-semibold uppercase tracking-wider text-white bg-white/25 hover:bg-white/35 px-1.5 py-0.5 rounded transition-colors @max-[220px]:hidden"
-              title={`Streaming over ${streamType.toUpperCase()} — switch to ${nextStreamType.toUpperCase()}`}
+              title={t('videoControls.switchTransport', { current: streamType.toUpperCase(), next: nextStreamType.toUpperCase() })}
             >
               {streamType}
             </button>

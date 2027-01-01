@@ -23,7 +23,7 @@ import { toDataURL } from 'qrcode'
 // Where a phone that scans the panel's QR lands. `ref` tags the lead source.
 const ASSESSMENT_URL = 'https://opennvr.org/contact?ref=nvr-889'
 import { apiService } from '../lib/apiService'
-import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
+import { rich, useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { extractApiError } from '../lib/apiError'
 import { usePermissions } from '../hooks/usePermissions'
 import { Card, CardHeader, CardTitle, CardContent, PageHeader, Skeleton } from '../components/ui'
@@ -94,7 +94,7 @@ interface SecurityCheck {
 function Badge({ children, variant = 'neutral' }: { children: React.ReactNode; variant?: 'success' | 'warning' | 'destructive' | 'neutral' | 'info' }) {
   const styles = {
     success: 'bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)]',
-    warning: 'bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)]',
+    warning: 'bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)]', // i18n-ignore
     destructive: 'bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]',
     neutral: 'bg-[var(--bg-2)] text-[var(--text-dim)]',
     info: 'bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]',
@@ -118,7 +118,7 @@ function KpiCard({ icon, label, value, tone = 'neutral' }: { icon: React.ReactNo
   const toneCls = {
     neutral: 'text-[var(--text)]',
     success: 'text-[var(--ok)]',
-    warning: 'text-[var(--warn)]',
+    warning: 'text-[var(--warn)]', // i18n-ignore
     destructive: 'text-[var(--danger)]',
   } as const
   
@@ -138,6 +138,7 @@ function KpiCard({ icon, label, value, tone = 'neutral' }: { icon: React.ReactNo
 function SecuritySection({ data }: { data: SecurityCheck | null }) {
   // QR is rendered locally (no network) — encodes the assessment URL so an
   // operator on an offline box can scan it with their (connected) phone.
+  const { t } = useTranslation()
   const [qrUrl, setQrUrl] = useState<string>('')
   useEffect(() => {
     let alive = true
@@ -153,10 +154,10 @@ function SecuritySection({ data }: { data: SecurityCheck | null }) {
   const sevVariant = (sev: string) =>
     sev === 'high' ? 'destructive' : sev === 'medium' ? 'warning' : 'neutral'
   const stats: [string, number, string][] = [
-    ['Covered-vendor', s.covered_vendor, s.covered_vendor ? 'text-[var(--danger)]' : 'text-[var(--text)]'],
-    ['Internet-exposed', s.internet_exposed, s.internet_exposed ? 'text-[var(--danger)]' : 'text-[var(--text)]'],
-    ['Plaintext stream', s.plaintext_stream, s.plaintext_stream ? 'text-[var(--warn)]' : 'text-[var(--text)]'],
-    ['Default username', s.weak_credentials, s.weak_credentials ? 'text-[var(--warn)]' : 'text-[var(--text)]'],
+    [t('compliance.statCoveredVendor'), s.covered_vendor, s.covered_vendor ? 'text-[var(--danger)]' : 'text-[var(--text)]'],
+    [t('compliance.statInternetExposed'), s.internet_exposed, s.internet_exposed ? 'text-[var(--danger)]' : 'text-[var(--text)]'],
+    [t('compliance.statPlaintext'), s.plaintext_stream, s.plaintext_stream ? 'text-[var(--warn)]' : 'text-[var(--text)]'],
+    [t('compliance.statDefaultUsername'), s.weak_credentials, s.weak_credentials ? 'text-[var(--warn)]' : 'text-[var(--text)]'],
   ]
   return (
     <Card>
@@ -171,46 +172,43 @@ function SecuritySection({ data }: { data: SecurityCheck | null }) {
               <ShieldCheck size={18} className="text-[var(--ok)]" />
             )}
             <div>
-              <CardTitle>Security &amp; §889 Compliance</CardTitle>
+              <CardTitle>{t('compliance.securityTitle')}</CardTitle>
               <div className="text-[11px] text-[var(--text-dim)] mt-0.5">
-                Instant self-check · not an official §889 attestation
+                {t('compliance.selfCheck')}
               </div>
             </div>
           </div>
           <Badge variant={covered ? 'destructive' : data.posture === 'attention' ? 'warning' : 'success'}>
-            {covered ? 'Covered vendor found' : data.posture === 'attention' ? 'Needs attention' : 'No issues found'}
+            {covered ? t('compliance.postureCovered') : data.posture === 'attention' ? t('compliance.postureAttention') : t('compliance.postureOk')}
           </Badge>
         </div>
       </CardHeader>
       <CardContent>
         <div className="mb-4 text-[11px] leading-relaxed text-[var(--text-dim)]">
-          A fast, automated snapshot from the cameras OpenNVR already manages — private (nothing leaves this box).
-          It surfaces the <span className="text-[var(--text)]">obvious</span> covered-vendor and configuration risks.
-          It is <span className="text-[var(--text)]">not</span> an official §889 attestation — the full OpenNVR assessment below is.
+          {rich(t('compliance.snapshot'), { hl: (c) => <span className="text-[var(--text)]">{c}</span> })}
         </div>
         {covered && (
           <div className="mb-4 border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] p-4">
             <div className="text-sm font-medium text-[var(--danger)] mb-1">
-              NDAA §889 covered-vendor cameras detected ({s.covered_vendor}).
+              {t('compliance.coveredDetected', { count: s.covered_vendor })}
             </div>
             <p className="text-xs text-[var(--text-dim)] mb-3">
-              Running federal or state contracts? Covered equipment (Hikvision/Dahua and their
-              affiliate brands) may require rip-and-replace and a signed §889 attestation.
+              {t('compliance.coveredExplain')}
             </p>
             <div className="text-xs text-[var(--text-dim)] mb-2">
-              Get your official §889 assessment &amp; signed attestation — OpenNVR is offline-first, so reach us directly:
+              {t('compliance.getAssessment')}
             </div>
             <div className="flex flex-wrap items-center gap-4">
               {qrUrl && (
                 <div className="shrink-0 text-center">
                   <img
                     src={qrUrl}
-                    alt="Scan to reach OpenNVR about a §889 assessment"
+                    alt={t('compliance.qrAlt')}
                     width={92}
                     height={92}
                     className="bg-white p-1"
                   />
-                  <div className="mt-1 text-[10px] text-[var(--text-dim)]">Scan from your phone</div>
+                  <div className="mt-1 text-[10px] text-[var(--text-dim)]">{t('compliance.scanFromPhone')}</div>
                 </div>
               )}
               <div className="flex flex-col gap-1.5">
@@ -218,11 +216,11 @@ function SecuritySection({ data }: { data: SecurityCheck | null }) {
                   href="mailto:contact@opennvr.org?subject=OpenNVR%20%C2%A7889%20assessment%20request"
                   className="inline-flex w-fit items-center gap-1.5 bg-[var(--critical)] px-3 py-1.5 text-sm font-medium text-white hover:bg-[var(--critical)]"
                 >
+                  {/* i18n-ignore */}
                   <Mail size={14} /> contact@opennvr.org
                 </a>
                 <span className="text-xs text-[var(--text-dim)]">
-                  or, from a connected device, visit{' '}
-                  <span className="text-[var(--text)]">opennvr.org/contact</span>
+                  {rich(t('compliance.orVisit'), { site: () => <span className="text-[var(--text)]">opennvr.org/contact</span> })}
                 </span>
               </div>
             </div>
@@ -250,7 +248,7 @@ function SecuritySection({ data }: { data: SecurityCheck | null }) {
                     {c.name} <span className="text-[var(--text-dim)]">· {c.ip}</span>
                   </div>
                   <div className="text-xs text-[var(--text-dim)]">
-                    {[c.manufacturer, c.model].filter(Boolean).join(' ') || 'unidentified'}
+                    {[c.manufacturer, c.model].filter(Boolean).join(' ') || t('compliance.unidentified')}
                   </div>
                 </div>
                 <div className="flex flex-wrap justify-end gap-1">
@@ -263,36 +261,35 @@ function SecuritySection({ data }: { data: SecurityCheck | null }) {
           </div>
         ) : (
           <div className="text-sm text-[var(--ok)]">
-            No covered-vendor or high-risk cameras found in your inventory.
+            {t('compliance.noneFound')}
           </div>
         )}
 
         <div className="mt-4 border border-[color-mix(in_oklab,var(--accent)_45%,var(--border))] bg-[var(--panel-2)] p-3.5">
-          <div className="text-sm font-semibold text-[var(--text)]">The full OpenNVR §889 Security Assessment</div>
+          <div className="text-sm font-semibold text-[var(--text)]">{t('compliance.fullTitle')}</div>
           <div className="mt-0.5 mb-2.5 text-xs text-[var(--text-dim)]">
-            A hands-on engagement led by our security team — not a self-serve scan. We assess every camera on
-            your network, meet with your people, and deliver a signed report your contracting officer accepts.
+            {t('compliance.fullBody')}
           </div>
           <ul className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 text-xs text-[var(--text-dim)]">
             {[
-              'A dedicated OpenNVR security SPOC — your single point of contact from kickoff to attestation',
-              'Live working sessions with our expert team — findings walkthrough, remediation planning & Q&A',
-              'Our deep automated Scout scan — 40+ checks across 12 categories, on every device',
-              'Forensic OEM-rebrand detection — unmasks Hikvision/Dahua hidden behind other brands',
-              'Live CVE & CISA-KEV threat intelligence on each device',
-              'Active security testing — encryption, stream auth, network exposure & more',
-              'A signed, audit-ready §889 attestation (PDF) auditors accept',
-              'Continuous monitoring, drift alerts & re-attestation each cycle',
-              'An expert remediation roadmap to a compliant, sovereign estate',
-            ].map((t) => (
-              <li key={t} className="flex gap-1.5">
+              t('compliance.full.spoc'),
+              t('compliance.full.sessions'),
+              t('compliance.full.scout'),
+              t('compliance.full.rebrand'),
+              t('compliance.full.cve'),
+              t('compliance.full.testing'),
+              t('compliance.full.attestation'),
+              t('compliance.full.monitoring'),
+              t('compliance.full.roadmap'),
+            ].map((line) => (
+              <li key={line} className="flex gap-1.5">
                 <span className="text-[var(--accent)]">+</span>
-                <span>{t}</span>
+                <span>{line}</span>
               </li>
             ))}
           </ul>
           <div className="mt-2.5 text-xs text-[var(--accent)]">
-            …and much more — a defensible compliance package, not just a scan.
+            {t('compliance.andMore')}
           </div>
         </div>
       </CardContent>
@@ -405,7 +402,7 @@ export function Compliance() {
             </Button>
             <Button onClick={handleExport} disabled={exportLoading}>
               <Download size={16} />
-              {exportLoading ? 'Exporting...' : t('compliance.export')}
+              {exportLoading ? t('compliance.exporting') : t('compliance.export')}
             </Button>
           </>
         }
@@ -426,52 +423,52 @@ export function Compliance() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <KpiCard
             icon={<Camera size={20} />}
-            label="Total Cameras"
+            label={t('compliance.kpiTotalCameras')}
             value={summary.total_cameras}
           />
           <KpiCard
             icon={<Activity size={20} />}
-            label="Online Cameras"
+            label={t('compliance.kpiOnline')}
             value={summary.online_cameras}
             tone="success"
           />
           <KpiCard
             icon={<AlertTriangle size={20} />}
-            label="Degraded"
+            label={t('common.degraded')}
             value={summary.degraded_cameras}
             tone={summary.degraded_cameras > 0 ? 'warning' : 'neutral'}
           />
           <KpiCard
             icon={<Camera size={20} />}
-            label="Offline"
+            label={t('common.offline')}
             value={summary.offline_cameras}
             tone={summary.offline_cameras > 0 ? 'destructive' : 'neutral'}
           />
           <KpiCard
             icon={<FileText size={20} />}
-            label="Recording Enabled"
+            label={t('compliance.kpiRecordingEnabled')}
             value={summary.recording_enabled}
             tone={summary.recording_enabled > 0 ? 'success' : 'neutral'}
           />
           <KpiCard
             icon={<Database size={20} />}
-            label="Retention Days"
+            label={t('compliance.kpiRetentionDays')}
             value={summary.retention_days}
           />
           <KpiCard
             icon={<HardDrive size={20} />}
-            label="Storage (GB)"
+            label={t('compliance.kpiStorageGb')}
             value={(summary.total_storage_mb / 1024).toFixed(2)}
           />
           <KpiCard
             icon={<FileText size={20} />}
-            label="Total Recordings"
+            label={t('compliance.kpiTotalRecordings')}
             value={summary.total_recordings}
           />
         </div>
       ) : !loading && !error ? (
         <div className="bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] p-4 text-[var(--warn)] text-sm">
-          No summary data available. This could mean the backend is not responding or no cameras are configured.
+          {t('compliance.noSummary')}
         </div>
       ) : null}
 
@@ -513,7 +510,7 @@ export function Compliance() {
                       <tr key={`${item.camera_id}-${item.date}`} className="hover:bg-[var(--bg-2)]">
                         <td className="py-2">
                           <div className="font-medium">{item.camera_name}</div>
-                          <div className="text-xs text-[var(--text-dim)]">ID: {item.camera_id}</div>
+                          <div className="text-xs text-[var(--text-dim)]">{t('compliance.idLabel', { id: item.camera_id })}</div>
                         </td>
                         <td className="py-2">{item.date}</td>
                         <td className="py-2 text-right">{item.recording_count}</td>
@@ -579,7 +576,7 @@ export function Compliance() {
                         </td>
                         <td className="py-2">
                           <Badge variant="info">
-                            {log.username || `User ${log.user_id || 'N/A'}`}
+                            {log.username || t('compliance.userN', { id: log.user_id || t('compliance.na') })}
                           </Badge>
                         </td>
                         <td className="py-2">

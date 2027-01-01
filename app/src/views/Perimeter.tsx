@@ -36,7 +36,9 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { apiService } from '../lib/apiService'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
+import type { Translate } from '../locales/types'
+import { detectionLabel } from '../lib/detectionLabels'
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, PageHeader, Skeleton,
@@ -107,63 +109,63 @@ function idFromHandle(handle: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-function ago(ts: number | null | undefined): string {
+function ago(t: Translate, ts: number | null | undefined): string {
   if (!ts) return '—'
   const age = Math.max(0, Date.now() / 1000 - ts)
-  if (age < 60) return 'just now'
-  if (age < 3600) return `${Math.floor(age / 60)}m ago`
-  if (age < 86400) return `${Math.floor(age / 3600)}h ago`
-  return `${Math.floor(age / 86400)}d ago`
+  if (age < 60) return t('perimeter.justNow')
+  if (age < 3600) return t('perimeter.minutesAgo', { n: Math.floor(age / 60) })
+  if (age < 86400) return t('perimeter.hoursAgo', { n: Math.floor(age / 3600) })
+  return t('perimeter.daysAgo', { n: Math.floor(age / 86400) })
 }
 
 /** 75 → "1:15", 12 → "12s". */
-function mmss(s: number | null | undefined): string {
+function mmss(t: Translate, s: number | null | undefined): string {
   const v = Math.max(0, Math.floor(s ?? 0))
-  if (v < 60) return `${v}s`
+  if (v < 60) return t('perimeter.secondsShort', { n: v })
   return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`
 }
 
 // One table for every state the page renders, so the tile, the banner and
 // the badge can never disagree about what "breach" looks like.
 const STATE_UI: Record<string, {
-  label: string
+  labelKey: string
   variant: 'destructive' | 'critical' | 'warning' | 'neutral' | 'success'
   color: string
   icon: React.ReactNode
-  hint: string
+  hintKey: string
 }> = {
   armed: {
-    label: 'Armed', variant: 'success', color: 'var(--ok)', icon: <ShieldCheck size={16} />,
-    hint: 'Watching the zone. A watched class inside it raises an alarm.',
+    labelKey: 'perimeter.state.armed', variant: 'success', color: 'var(--ok)', icon: <ShieldCheck size={16} />,
+    hintKey: 'perimeter.stateHint.armed',
   },
   arming: {
-    label: 'Arming', variant: 'warning', color: 'var(--warn)', icon: <Timer size={16} />,
-    hint: 'Exit delay running — the zone goes live when it reaches zero.',
+    labelKey: 'perimeter.state.arming', variant: 'warning', color: 'var(--warn)', icon: <Timer size={16} />,
+    hintKey: 'perimeter.stateHint.arming',
   },
   breach: {
-    label: 'Breach', variant: 'warning', color: 'var(--warn)', icon: <ShieldAlert size={16} />,
-    hint: 'Someone is in the zone. Entry delay running — disarm now to stop the alarm.',
+    labelKey: 'perimeter.state.breach', variant: 'warning', color: 'var(--warn)', icon: <ShieldAlert size={16} />,
+    hintKey: 'perimeter.stateHint.breach',
   },
   alarm: {
-    label: 'Alarm', variant: 'critical', color: 'var(--danger)', icon: <BellRing size={16} />,
-    hint: 'Alarm raised, with a snapshot. Acknowledge to re-arm without waiting for the reset.',
+    labelKey: 'perimeter.state.alarm', variant: 'critical', color: 'var(--danger)', icon: <BellRing size={16} />,
+    hintKey: 'perimeter.stateHint.alarm',
   },
   disarmed: {
-    label: 'Disarmed', variant: 'neutral', color: 'var(--text-dim)', icon: <ShieldOff size={16} />,
-    hint: 'Not watching. Objects in the zone raise nothing.',
+    labelKey: 'perimeter.state.disarmed', variant: 'neutral', color: 'var(--text-dim)', icon: <ShieldOff size={16} />,
+    hintKey: 'perimeter.stateHint.disarmed',
   },
   bypassed: {
-    label: 'Bypassed', variant: 'neutral', color: 'var(--text-dim)', icon: <EyeOff size={16} />,
-    hint: 'Deliberately excluded for a while — it comes back on its own.',
+    labelKey: 'perimeter.state.bypassed', variant: 'neutral', color: 'var(--text-dim)', icon: <EyeOff size={16} />,
+    hintKey: 'perimeter.stateHint.bypassed',
   },
 }
 const stateUi = (s: CamState) => STATE_UI[s] ?? STATE_UI.disarmed
 
-const STAGE_TONE: Record<string, { variant: 'destructive' | 'critical' | 'warning' | 'neutral'; text: string }> = {
-  watching: { variant: 'neutral', text: 'watching' },
-  counted: { variant: 'warning', text: 'breach' },
-  breach: { variant: 'warning', text: 'breach' },
-  alarm: { variant: 'critical', text: 'alarm' },
+const STAGE_TONE: Record<string, { variant: 'destructive' | 'critical' | 'warning' | 'neutral'; textKey: string }> = {
+  watching: { variant: 'neutral', textKey: 'perimeter.stage.watching' },
+  counted: { variant: 'warning', textKey: 'perimeter.stage.breach' },
+  breach: { variant: 'warning', textKey: 'perimeter.stage.breach' },
+  alarm: { variant: 'critical', textKey: 'perimeter.stage.alarm' },
 }
 
 const BYPASS_CHOICES = [15, 30, 60, 240] as const
@@ -251,7 +253,7 @@ export function Perimeter() {
         <EmptyState
           icon={<Shield size={28} />}
           title={t('perimeter.noApp')}
-          description="Install and enable Intrusion Detection from the App Catalog. It rides the detection stream the platform already produces — no extra model, no GPU — arms the zones you draw on a schedule or on command, and raises one alarm per intruder with a snapshot."
+          description={t('perimeter.noAppDescription')}
         />
       <AppCamerasCard app={app} />
       </section>
@@ -275,10 +277,10 @@ export function Perimeter() {
   const hours = state.armed_hours
   const policy =
     state.arm_mode === 'schedule'
-      ? hours ? `armed ${hours.start}–${hours.end}` : 'armed around the clock'
-      : state.arm_mode === 'always' ? 'armed around the clock'
-        : state.arm_mode === 'manual' ? 'manual arming only'
-          : 'watching only — never alarms'
+      ? hours ? t('perimeter.policy.hours', { start: hours.start, end: hours.end }) : t('perimeter.policy.always')
+      : state.arm_mode === 'always' ? t('perimeter.policy.always')
+        : state.arm_mode === 'manual' ? t('perimeter.policy.manual')
+          : t('perimeter.policy.off')
 
   return (
     <section className="space-y-4">
@@ -289,10 +291,10 @@ export function Perimeter() {
         actions={
           <>
             <Button size="sm" variant="outline" onClick={() => statusQuery.refetch()}>
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} /> {t('common.refresh')}
             </Button>
             {app && (
-              <AppConfigureButton app={app} size="sm" variant="outline" label="Configure" />
+              <AppConfigureButton app={app} size="sm" variant="outline" label={t('common.configure')} />
             )}
           </>
         }
@@ -312,40 +314,40 @@ export function Perimeter() {
                   : <ShieldOff size={30} />}
             </span>
             <div>
-              <div className="text-2xl font-semibold leading-none" style={{ color: ui.color }}>{ui.label}</div>
+              <div className="text-2xl font-semibold leading-none" style={{ color: ui.color }}>{t(ui.labelKey)}</div>
               <div className="text-xs text-[var(--text-dim)] mt-1">
-                {armed} of {total} cameras armed · {policy}
+                {t('perimeter.armedSummary', { armed, total, policy })}
               </div>
             </div>
           </div>
 
           {countdown != null && countdown > 0 && (
-            <div className="flex items-center gap-2" title={ui.hint}>
+            <div className="flex items-center gap-2" title={t(ui.hintKey)}>
               <Clock size={16} className="text-[var(--warn)]" />
               <div>
-                <div className="text-xl font-semibold tabular-nums leading-none text-[var(--warn)]">{mmss(countdown)}</div>
+                <div className="text-xl font-semibold tabular-nums leading-none text-[var(--warn)]">{mmss(t, countdown)}</div>
                 <div className="text-[11px] text-[var(--text-dim)] mt-1">
                   {countdownRow?.state === 'breach'
-                    ? `until the alarm · ${cameraName(countdownRow.camera)}`
-                    : `until ${cameraName(countdownRow!.camera)} goes live`}
+                    ? t('perimeter.untilAlarm', { camera: cameraName(countdownRow.camera) })
+                    : t('perimeter.untilLive', { camera: cameraName(countdownRow!.camera) })}
                 </div>
               </div>
             </div>
           )}
 
-          <div className="text-sm text-[var(--text-dim)] max-w-sm hidden lg:block">{ui.hint}</div>
+          <div className="text-sm text-[var(--text-dim)] max-w-sm hidden lg:block">{t(ui.hintKey)}</div>
 
           <div className="flex flex-wrap items-center gap-2 ml-auto">
             {inAlarm > 0 && (
               <Button variant="danger" disabled={act.isPending} onClick={() => run('acknowledge')}>
-                <CheckCircle2 size={14} /> Acknowledge
+                <CheckCircle2 size={14} /> {t('common.acknowledge')}
               </Button>
             )}
             <Button variant={armed > 0 ? 'outline' : 'primary'} disabled={act.isPending} onClick={() => run('arm')}>
-              <Lock size={14} /> Arm all
+              <Lock size={14} /> {t('perimeter.armAll')}
             </Button>
             <Button variant="outline" disabled={act.isPending} onClick={() => run('disarm')}>
-              <Unlock size={14} /> Disarm all
+              <Unlock size={14} /> {t('perimeter.disarmAll')}
             </Button>
           </div>
         </CardContent>
@@ -355,30 +357,32 @@ export function Perimeter() {
         <div className="border border-[var(--warn)]/40 bg-[var(--warn)]/5 px-3 py-2 text-sm flex flex-wrap items-center gap-2">
           <AlertTriangle size={14} className="text-[var(--warn)]" />
           <span>
-            A manual arm or disarm is in force and is overriding {policy}. It expires on its own, so the site cannot be left open by accident.
+            {t('perimeter.overrideNotice', { policy })}
           </span>
           <Button size="sm" variant="outline" className="ml-auto" disabled={act.isPending} onClick={() => run('clear_override')}>
-            Back to schedule
+            {t('perimeter.backToSchedule')}
           </Button>
         </div>
       )}
 
       {/* ── Headline ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Stat icon={<ShieldCheck size={16} />} value={`${armed}/${total}`} label="cameras armed" />
-        <Stat icon={<BellRing size={16} />} value={inAlarm} label="in breach or alarm" tone={inAlarm > 0 ? 'danger' : undefined} />
-        <Stat icon={<ShieldAlert size={16} />} value={today.breaches} label="breaches today" />
-        <Stat icon={<AlertTriangle size={16} />} value={today.alarms} label="alarms today" tone={today.alarms > 0 ? 'warn' : undefined} />
+        <Stat icon={<ShieldCheck size={16} />} value={`${armed}/${total}`} label={t('perimeter.camerasArmed')} />
+        <Stat icon={<BellRing size={16} />} value={inAlarm} label={t('perimeter.inBreachOrAlarm')} tone={inAlarm > 0 ? 'danger' : undefined} />
+        <Stat icon={<ShieldAlert size={16} />} value={today.breaches} label={t('perimeter.breachesToday')} />
+        <Stat icon={<AlertTriangle size={16} />} value={today.alarms} label={t('perimeter.alarmsToday')} tone={today.alarms > 0 ? 'warn' : undefined} />
       </div>
 
       {needsZone.length > 0 && app && (
         <div className="border border-[var(--warn)]/40 bg-[var(--warn)]/5 px-3 py-2 text-sm flex flex-wrap items-center gap-2">
           <PenLine size={14} className="text-[var(--warn)]" />
           <span>
-            {needsZone.length === 1 ? 'One camera has no zone drawn:' : `${needsZone.length} cameras have no zone drawn:`}{' '}
-            <b>{needsZone.map(cameraName).join(', ')}</b>. The whole frame is armed there — on a perimeter camera that usually alarms on the road behind the fence too.
+            {rich(
+              t(needsZone.length === 1 ? 'perimeter.needsZone.one' : 'perimeter.needsZone.other', { count: needsZone.length }),
+              { names: () => <b>{needsZone.map(cameraName).join(', ')}</b> },
+            )}
           </span>
-          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label="Draw it" />
+          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label={t('perimeter.drawIt')} />
         </div>
       )}
 
@@ -392,9 +396,9 @@ export function Perimeter() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Shield size={24} />}
-          title="No cameras selected"
-          description="Select cameras for Intrusion Detection and draw each one's zone (Configure, top right). Arming applies within a few seconds."
-          action={app ? <AppConfigureButton app={app} variant="primary" label="Configure" /> : undefined}
+          title={t('common.noCamerasSelected')}
+          description={t('perimeter.noCamerasDescription')}
+          action={app ? <AppConfigureButton app={app} variant="primary" label={t('common.configure')} /> : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -406,41 +410,41 @@ export function Perimeter() {
                 <CardHeader>
                   <span style={{ color: s.color }}>{s.icon}</span>
                   <CardTitle>{cameraName(r.camera)}</CardTitle>
-                  <Badge variant={s.variant} title={s.hint}>
-                    {s.label}{r.countdown_s ? ` · ${mmss(r.countdown_s)}` : ''}
+                  <Badge variant={s.variant} title={t(s.hintKey)}>
+                    {t(s.labelKey)}{r.countdown_s ? ` · ${mmss(t, r.countdown_s)}` : ''}
                   </Badge>
                   {r.override != null && (
-                    <Badge variant="info" title="A manual arm or disarm is holding this camera; it expires on its own.">
-                      manual
+                    <Badge variant="info" title={t('perimeter.manualTitle')}>
+                      {t('perimeter.manual')}
                     </Badge>
                   )}
-                  <span className="ml-auto text-xs text-[var(--text-dim)]">{ago(r.last)}</span>
+                  <span className="ml-auto text-xs text-[var(--text-dim)]">{ago(t, r.last)}</span>
                 </CardHeader>
                 <CardContent>
                   <div className="text-xs text-[var(--text-dim)] mb-2 truncate" title={r.zone}>
-                    {r.drawn ? r.zone : 'no zone drawn — whole frame'}
+                    {r.drawn ? r.zone : t('perimeter.noZone')}
                   </div>
                   <div className="flex flex-wrap gap-5 mb-3">
-                    <Mini value={r.intruders} label="inside now" tone={r.intruders > 0 ? 'warn' : undefined} />
-                    <Mini value={r.breaches_today} label="breaches today" />
-                    <Mini value={r.alarms_today} label="alarms today" tone={r.alarms_today > 0 ? 'warn' : undefined} />
+                    <Mini value={r.intruders} label={t('perimeter.insideNowStat')} tone={r.intruders > 0 ? 'warn' : undefined} />
+                    <Mini value={r.breaches_today} label={t('perimeter.breachesToday')} />
+                    <Mini value={r.alarms_today} label={t('perimeter.alarmsToday')} tone={r.alarms_today > 0 ? 'warn' : undefined} />
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {r.state === 'alarm' ? (
                       <Button size="sm" variant="danger" disabled={act.isPending}
                               onClick={() => run('acknowledge', { camera: r.camera })}>
-                        <CheckCircle2 size={14} /> Acknowledge
+                        <CheckCircle2 size={14} /> {t('common.acknowledge')}
                       </Button>
                     ) : r.state === 'disarmed' || r.state === 'bypassed' ? (
                       <Button size="sm" variant="primary" disabled={act.isPending}
                               onClick={() => run(r.state === 'bypassed' ? 'bypass' : 'arm',
                                                  r.state === 'bypassed' ? { camera: r.camera, minutes: 0 } : { camera: r.camera })}>
-                        <Lock size={14} /> {r.state === 'bypassed' ? 'End bypass' : 'Arm'}
+                        <Lock size={14} /> {r.state === 'bypassed' ? t('perimeter.endBypass') : t('perimeter.arm')}
                       </Button>
                     ) : (
                       <Button size="sm" variant="outline" disabled={act.isPending}
                               onClick={() => run('disarm', { camera: r.camera })}>
-                        <Unlock size={14} /> Disarm
+                        <Unlock size={14} /> {t('perimeter.disarm')}
                       </Button>
                     )}
 
@@ -450,15 +454,15 @@ export function Perimeter() {
                           {BYPASS_CHOICES.map((m) => (
                             <Button key={m} size="sm" variant="outline" disabled={act.isPending}
                                     onClick={() => run('bypass', { camera: r.camera, minutes: m })}>
-                              {m < 60 ? `${m}m` : `${m / 60}h`}
+                              {m < 60 ? t('perimeter.minutesShort', { n: m }) : t('perimeter.hoursShort', { n: m / 60 })}
                             </Button>
                           ))}
-                          <Button size="sm" variant="ghost" onClick={() => setBypassFor(null)}>Cancel</Button>
+                          <Button size="sm" variant="ghost" onClick={() => setBypassFor(null)}>{t('common.cancel')}</Button>
                         </span>
                       ) : (
                         <Button size="sm" variant="ghost" onClick={() => setBypassFor(r.camera)}
-                                title="Exclude this camera for a while — contractors in the yard, a bay open for the afternoon.">
-                          <BellOff size={14} /> Bypass
+                                title={t('perimeter.bypassTitle')}>
+                          <BellOff size={14} /> {t('perimeter.bypass')}
                         </Button>
                       )
                     )}
@@ -476,12 +480,12 @@ export function Perimeter() {
           <Card>
             <CardHeader>
               <Users size={16} className="text-[var(--text-dim)]" />
-              <CardTitle>Inside now</CardTitle>
-              {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">updating…</span>}
+              <CardTitle>{t('perimeter.insideNow')}</CardTitle>
+              {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">{t('common.updating')}</span>}
             </CardHeader>
             <CardContent>
               {intruders.length === 0 ? (
-                <div className="text-sm text-[var(--text-dim)] py-3 text-center">Nothing inside a zone.</div>
+                <div className="text-sm text-[var(--text-dim)] py-3 text-center">{t('perimeter.nothingInside')}</div>
               ) : (
                 <ul className="divide-y divide-[var(--border)] text-sm">
                   {intruders.map((i) => {
@@ -489,9 +493,9 @@ export function Perimeter() {
                     return (
                       <li key={`${i.camera}/${i.track}`} className="flex items-center gap-2 py-2">
                         <span className="font-medium truncate max-w-[9rem]">{cameraName(i.camera)}</span>
-                        <span className="text-[var(--text-dim)]">{i.label}</span>
-                        <Badge variant={tone.variant}>{tone.text}</Badge>
-                        <span className="ml-auto tabular-nums font-semibold">{mmss(i.inside_s)}</span>
+                        <span className="text-[var(--text-dim)]">{detectionLabel(t, i.label)}</span>
+                        <Badge variant={tone.variant}>{t(tone.textKey)}</Badge>
+                        <span className="ml-auto tabular-nums font-semibold">{mmss(t, i.inside_s)}</span>
                       </li>
                     )
                   })}
@@ -501,10 +505,10 @@ export function Perimeter() {
           </Card>
 
           <Card>
-            <CardHeader><CardTitle>Recent</CardTitle></CardHeader>
+            <CardHeader><CardTitle>{t('perimeter.recent')}</CardTitle></CardHeader>
             <CardContent>
               {recent.length === 0 ? (
-                <div className="text-sm text-[var(--text-dim)] py-3 text-center">Nothing yet.</div>
+                <div className="text-sm text-[var(--text-dim)] py-3 text-center">{t('perimeter.nothingYet')}</div>
               ) : (
                 <ul className="divide-y divide-[var(--border)] text-sm">
                   {recent.map((c, i) => (
@@ -515,7 +519,7 @@ export function Perimeter() {
                       <span className="truncate">
                         {c.message && c.camera ? c.message.replace(c.camera, cameraName(c.camera)) : (c.message ?? '')}
                       </span>
-                      <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(c.time)}</span>
+                      <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(t, c.time)}</span>
                     </li>
                   ))}
                 </ul>
@@ -527,7 +531,7 @@ export function Perimeter() {
         {/* ── Alarms with evidence ── */}
         <div className="xl:col-span-3">
           <AlarmsTable
-            caption="Intrusion alarms"
+            caption={t('perimeter.alarmsCaption')}
             rows={alarmRows}
             cameraLabel={(handle) => (handle ? cameraName(handle) : '—')}
             onAck={(ids) => ack.mutate(ids)}
@@ -536,15 +540,20 @@ export function Perimeter() {
             isFetching={alarms.isFetching}
             isError={alarms.isError}
             error={alarms.error}
-            emptyTitle="No intrusion alarms"
-            emptyDescription="Alarms appear here with a snapshot from the camera as they fire. If nothing ever fires, check that the cameras are armed and that a zone is drawn where people actually walk."
+            emptyTitle={t('perimeter.alarmsEmptyTitle')}
+            emptyDescription={t('perimeter.alarmsEmptyDescription')}
             fillHeight={false}
             footer={
               <div className="text-xs text-[var(--text-dim)] px-1 py-1">
-                Entry delay {mmss(state.entry_delay_seconds)} · exit delay {mmss(state.exit_delay_seconds)} ·
-                {' '}presence {mmss(state.min_presence_seconds)}
-                {state.escalate_after_seconds ? ` · escalates after ${mmss(state.escalate_after_seconds)}` : ''}.
-                {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">All alarms</Link>
+                {rich(
+                  t(state.escalate_after_seconds ? 'perimeter.footerEscalates' : 'perimeter.footer', {
+                    entry: mmss(t, state.entry_delay_seconds),
+                    exit: mmss(t, state.exit_delay_seconds),
+                    presence: mmss(t, state.min_presence_seconds),
+                    escalate: mmss(t, state.escalate_after_seconds),
+                  }),
+                  { link: c => <Link to="/alerts-incidents" className="text-[var(--accent)] underline">{c}</Link> },
+                )}
               </div>
             }
           />

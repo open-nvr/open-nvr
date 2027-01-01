@@ -132,7 +132,7 @@ export function WebRTCSettings() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <h2 className="text-base font-semibold">WebRTC</h2>
+        <h2 className="text-base font-semibold">WebRTC</h2>{/* i18n-ignore */}
         <button
           className="ml-auto px-4 py-2 bg-[var(--accent)] text-white disabled:opacity-60"
           onClick={save}
@@ -156,7 +156,7 @@ export function WebRTCSettings() {
           <input
             className={`${inputCls} block w-full mt-1`}
             value={cfg.public_address}
-            placeholder="203.0.113.10 or nvr.example.org"
+            placeholder={t('webRTCSettings.publicAddressPlaceholder')}
             onChange={(e) => setCfg({ ...cfg, public_address: e.target.value })}
           />
           <span className="block text-xs text-[var(--text-dim)] mt-1">{t('settings.publicAddressHint')}</span>
@@ -201,6 +201,7 @@ export function WebRTCSettings() {
             <input
               className={inputCls}
               value={s}
+              // i18n-ignore
               placeholder="stun:stun.example.org:3478"
               onChange={(e) => {
                 const n = [...cfg.stun_servers]
@@ -238,6 +239,7 @@ export function WebRTCSettings() {
           <div key={i} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
             <input
               className={inputCls}
+              // i18n-ignore
               placeholder="turn:example:3478"
               value={turn.url}
               onChange={(e) => {
@@ -248,7 +250,7 @@ export function WebRTCSettings() {
             />
             <input
               className={inputCls}
-              placeholder="username"
+              placeholder={t('webRTCSettings.usernamePlaceholder')}
               value={turn.username || ''}
               onChange={(e) => {
                 const n = [...cfg.turn_servers]
@@ -258,7 +260,7 @@ export function WebRTCSettings() {
             />
             <input
               className={inputCls}
-              placeholder="credential"
+              placeholder={t('webRTCSettings.credentialPlaceholder')}
               value={turn.credential || ''}
               onChange={(e) => {
                 const n = [...cfg.turn_servers]
@@ -310,8 +312,8 @@ export function WebRTCSettings() {
               setCfg({ ...cfg, transport_policy: e.target.value as 'all' | 'relay' })
             }
           >
-            <option value="all">all</option>
-            <option value="relay">relay</option>
+            <option value="all">all</option>{/* i18n-ignore */}
+            <option value="relay">relay</option>{/* i18n-ignore */}
           </select>
         </label>
       </div>
