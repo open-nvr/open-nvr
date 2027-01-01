@@ -2130,6 +2130,78 @@ services:
     networks:
       - opennvr_internal
 
+  # Camera push (docs/PLUGIN_FEATURES.md): a plugin that provides the
+  # "camera-push" feature. Cameras at other places send their own video to
+  # it over RTMP; it hands each one on to core's media server as a
+  # publisher camera. Core's gateway forwards /api/v1/camera-push to it, at
+  # the address core's feature table names (http://camera-push:9410).
+  # Least privilege: no site key (it registers with its bootstrap token,
+  # then its own key), its own volume.
+  #
+  # On opennvr_apps only, like every app: core and the media server are
+  # both there, and it needs nothing else. So the one listener the
+  # internet reaches (RTMP, through camera-push-edge) has no route out and
+  # none to the platform network.
+  camera-push:
+    profiles: [apps, camera-push]
+    image: ${CAMERA_PUSH_IMAGE:-ghcr.io/open-nvr/camera-push:0.1.1}
+    pull_policy: missing
+    container_name: opennvr_camera_push
+    hostname: camera-push
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      opennvr-core:
+        condition: service_healthy
+    # No ports: here. Cameras reach container :1935 through
+    # camera-push-edge; :9410 is for core's gateway, inside the Docker
+    # network only.
+    environment:
+      - TZ=${TZ:-UTC}
+      - OPENNVR_CORE_URL=http://opennvr-core:8000
+      - CAMERA_PUSH_SELF_URL=http://camera-push:9410
+      # The name or address cameras are told to send to. Blank: the name
+      # the administrator's browser reached OpenNVR by.
+      - CAMERA_PUSH_PUBLIC_HOST=${CAMERA_PUSH_PUBLIC_HOST:-${PUBLIC_HOSTNAME:-}}
+      - CAMERA_PUSH_PUBLIC_RTMP_PORT=${CAMERA_PUSH_RTMP_PORT:-1935}
+      # Where it hands each camera's video on: core's media server.
+      - CAMERA_PUSH_CORE_RTSP=rtsp://mediamtx:8554
+    volumes:
+      - opennvr_camera_push_data:/data
+      - ./data/plugin-keys/camera-push:/run/opennvr-plugin:ro
+    networks:
+      - opennvr_apps
+
+  # Where cameras connect (nginx/app-edge): a TCP forward from host :1935
+  # to camera-push:1935. The plugin cannot publish the port itself:
+  # opennvr_apps has no route out, and Docker publishes nothing from such
+  # a network. RTMP is not encrypted; the plugin checks every connection's
+  # stream key. Open this port to the internet on the server's firewall.
+  # The installer starts it with the plugin (`edge: true` in
+  # apps_index.yml).
+  camera-push-edge:
+    profiles: [apps, camera-push]
+    image: nginx:1.27-alpine
+    container_name: opennvr_camera_push_edge
+    logging: *svc-logs
+    restart: unless-stopped
+    depends_on:
+      camera-push:
+        condition: service_started
+    ports:
+      # Cameras, from the internet. CAMERA_PUSH_RTMP_BIND narrows it to
+      # one address of this server.
+      - "${CAMERA_PUSH_RTMP_BIND:-0.0.0.0}:${CAMERA_PUSH_RTMP_PORT:-1935}:1935"
+    environment:
+      - NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx
+      - APP_EDGE_LISTEN=1935
+      - APP_EDGE_UPSTREAM=camera-push:1935
+    volumes:
+      - ./nginx/app-edge:/etc/nginx/templates:ro
+    networks:
+      - opennvr_apps_edge
+      - opennvr_apps
+
   # ──────────────────────────────────────────────────────────────
   # Smart doorbell — face recognition at the door via InsightFace
   # through KAI-C (FrameApp); known visitors low-severity, strangers
@@ -3375,6 +3447,7 @@ networks:
 volumes:
   # Runtime cache for the selected caption/VQA adapter (caption-adapter).
   opennvr_sites_data:
+  opennvr_camera_push_data:
   opennvr_caption_cache:
   # Faster-whisper model cache for the speech adapter (whisper-adapter).
   opennvr_whisper_models:

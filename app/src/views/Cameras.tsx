@@ -196,7 +196,7 @@ type CameraForm = {
 
 /** Where a camera an installed plugin provides is managed (server:
  *  services/pro_features.py), opened at that camera. */
-const FEATURE_CAMERA_PAGES: Record<string, string> = { sites: '/sites' }
+const FEATURE_CAMERA_PAGES: Record<string, string> = { sites: '/sites', 'camera-push': '/camera-push' }
 
 /** Why a plugin's camera is not being carried right now, or null when it
  *  is: the plugin is stopped, turned off, unlicensed or gone. */

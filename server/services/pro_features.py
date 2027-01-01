@@ -100,6 +100,18 @@ FEATURES: dict[str, Feature] = {
         trial_request_url="https://opennvr.org/trial",
         page="/sites",
     ),
+    "camera-push": Feature(
+        id="camera-push", app_id="camera-push", base_url="http://camera-push:9410",
+        prefixes=(
+            GatewayPrefix("/api/v1/camera-push", permission="cameras.manage"),
+        ),
+        title="Camera push",
+        summary="Cameras at other places that send their own video here over RTMP: nothing to "
+                "install there and no fixed address needed. The camera is given this server's "
+                "address and a key.",
+        trial_request_url="https://opennvr.org/trial",
+        page="/camera-push",
+    ),
 }
 
 

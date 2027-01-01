@@ -331,6 +331,8 @@ export const NAV_PERMISSIONS = {
   '/integrations': 'integrations.view',
   // Remote sites (cloud ingest): cameras are what they relay.
   '/sites': 'cameras.manage',
+  // Camera push: cameras that send their own video here.
+  '/camera-push': 'cameras.manage',
   '/cloud': 'cloud.view',
   '/support': null, // Always visible
   '/settings': 'settings.view',

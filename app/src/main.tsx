@@ -79,6 +79,7 @@ const Logs = lazy(reloadOnStale(() => import('./views/Logs').then((m) => ({ defa
 const Compliance = lazy(reloadOnStale(() => import('./views/Compliance').then((m) => ({ default: m.Compliance }))))
 const AlertsIncidents = lazy(reloadOnStale(() => import('./views/AlertsIncidents').then((m) => ({ default: m.AlertsIncidents }))))
 const Sites = lazy(reloadOnStale(() => import('./views/Sites').then((m) => ({ default: m.Sites }))))
+const CameraPush = lazy(reloadOnStale(() => import('./views/CameraPush').then((m) => ({ default: m.CameraPush }))))
 const Integrations = lazy(reloadOnStale(() => import('./views/Integrations').then((m) => ({ default: m.Integrations }))))
 const Support = lazy(reloadOnStale(() => import('./views/Support').then((m) => ({ default: m.Support }))))
 const AccessControl = lazy(reloadOnStale(() => import('./views/AccessControl').then((m) => ({ default: m.AccessControl }))))
@@ -209,6 +210,7 @@ const router = createBrowserRouter([
           { path: 'alarms', element: <Navigate to="/alerts-incidents" replace /> },
           { path: 'integrations', element: gated('/integrations', <Integrations />) },
           { path: 'sites', element: gated('/sites', <Sites />) },
+          { path: 'camera-push', element: gated('/camera-push', <CameraPush />) },
           { path: 'cloud', element: gated('/cloud', <Cloud />) },
           { path: 'support', element: <Support /> },
           { path: 'settings/*', element: <Settings /> },
