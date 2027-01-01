@@ -120,6 +120,13 @@ tables here remain normative; the classes follow them.
 Subject: `opennvr.events.detection.observed.v1.<camera_id>`
 Producer: Tier-0 (`detect-pipeline`).
 
+**Not yet published. Consumers must subscribe to the plumbing tree**,
+`opennvr.inference.tier0.<camera_id>.completed`, which every app may read
+(`opennvr_app_sdk.tier0.TIER0_FRAMES_SUBJECT`). A subscriber on
+`opennvr.events.detection.observed.v1.>` receives nothing today.
+`examples/ros2-bridge/` reads the plumbing tree and renders this shape on
+ROS 2.
+
 One event per published Tier-0 frame result that contains at least one
 track. This is the domain rendering of the existing
 `opennvr.inference.tier0.<camera_id>.completed` / `opennvr.tier0.v1`

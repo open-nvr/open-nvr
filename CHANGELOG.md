@@ -61,6 +61,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The ROS 2 bridge publishes detections.** Its detections topic stayed
+  silent: it listened for `detection.observed.v1`, which nothing
+  publishes. It now reads the detector's own messages and sends the same
+  shape on the same topic, and `stamp` is when the frame was decoded, not
+  when the result was published. The event contracts say the event is not
+  published yet.
+
 - **The updater reads a comment after a pin in `.env` as a comment.** A
   line such as `CORE_TAG=0.1.14   # ours` was read with the comment as part
   of the tag, so the updater took the pin for one set by hand, left it out
