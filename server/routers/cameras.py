@@ -1241,6 +1241,8 @@ class BulkCameraRow(BaseModel):
     firmware_version: str | None = Field(None, max_length=100)
     serial_number: str | None = Field(None, max_length=100)
     hardware_id: str | None = Field(None, max_length=100)
+    # Object detection on this channel (issue #1437); on unless asked.
+    detection_enabled: bool = True
 
 
 class BulkCameraCreate(BaseModel):

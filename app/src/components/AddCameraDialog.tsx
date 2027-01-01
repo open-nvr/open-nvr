@@ -26,7 +26,7 @@ import { syncCameraIdentity } from '../lib/cameraIdentity'
 import type { IdentityField } from '../lib/cameraIdentity'
 import { Modal } from './Modal'
 import { Badge, Button, EmptyState } from './ui'
-import { Field, Input } from './ui/form'
+import { Checkbox, Field, Input } from './ui/form'
 import { Tabs } from './ui/Tabs'
 import { Camera, ChevronDown, CheckCircle, Loader2, Monitor, Plus, RefreshCw, Search, SearchX, Server, Video, X } from 'lucide-react'
 import { WebcamAddPanel } from './WebcamAddPanel'
@@ -274,6 +274,19 @@ export function AddCameraDialog({
     hardwareid?: string
   } | null>(null)
   const [cameraName, setCameraName] = useState('')
+  // Object detection on the camera(s) this dialog adds (issue #1437). On by
+  // default, as before; one box for every path below, so a recorder's
+  // channels can all come in without it on a small server.
+  const [detectionEnabled, setDetectionEnabled] = useState(true)
+  const detectionBox = (
+    <Checkbox
+      label={t('cameras.detectionEnabled')}
+      hint={t('cameraDialog.detectionHint')}
+      checked={detectionEnabled}
+      onChange={(e) => setDetectionEnabled(e.target.checked)}
+      data-testid="add-camera-detection"
+    />
+  )
 
   // Manual entry form
   const [form, setForm] = useState({
@@ -747,6 +760,7 @@ export function AddCameraDialog({
       firmware_version: deviceInfo?.firmwareversion || undefined,
       serial_number: deviceInfo?.serialnumber || undefined,
       hardware_id: deviceInfo?.hardwareid || undefined,
+      detection_enabled: detectionEnabled,
     })
   }
 
@@ -767,7 +781,7 @@ export function AddCameraDialog({
         source: `onvif:${selectedCamera.ip}`,
         onvif_port: controlEndpoint.port,
         control_scheme: controlEndpoint.scheme,
-        cameras: rows,
+        cameras: rows.map(r => ({ ...r, detection_enabled: detectionEnabled })),
       })
       setBulkJob(data as Job)
     } catch (e) {
@@ -835,6 +849,7 @@ export function AddCameraDialog({
       password: form.password || undefined,
       rtsp_url: form.rtsp_url || undefined,
       substream_url: form.substream_url || undefined,
+      detection_enabled: detectionEnabled,
     })
   }
 
@@ -1501,6 +1516,8 @@ export function AddCameraDialog({
                     )
                   })}
                 </ul>
+
+                {detectionBox}
               </>
             )}
 
@@ -1552,6 +1569,8 @@ export function AddCameraDialog({
                     ))}
                   </select>
                 </label>
+
+                {detectionBox}
 
                 {deviceInfo && (
                   <details className="p-3 bg-[var(--bg-2)] border border-[var(--border)] text-xs">
@@ -1694,6 +1713,7 @@ export function AddCameraDialog({
                     />
                   )}
                 </Field>
+                <div className="col-span-6">{detectionBox}</div>
               </div>
             )}
           </div>

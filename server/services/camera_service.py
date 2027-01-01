@@ -124,6 +124,7 @@ class CameraService:
                     hardware_id=camera_create.hardware_id,
                     source_type=camera_create.source_type,
                     source_device=camera_create.source_device or None,
+                    detection_enabled=camera_create.detection_enabled,
                 )
 
                 db.add(db_camera)

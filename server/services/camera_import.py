@@ -148,6 +148,8 @@ async def _apply(p: PlannedCamera, owner_id: int, mode: str, probe: bool) -> dic
                 port=f.get("port", 554), username=f.get("username"), password=f.get("password"),
                 rtsp_url=f.get("rtsp_url"), substream_url=f.get("substream_url"),
                 location=f.get("location"), vlan=f.get("vlan"),
+                # Blank detection cell / a bulk row that did not say: on.
+                detection_enabled=f.get("detection_enabled", True) is not False,
                 # Identity the caller already read from the device (the ONVIF
                 # bulk add); a spreadsheet row never carries these.
                 **{k: f[k] for k in IDENTITY_FIELDS if f.get(k)},

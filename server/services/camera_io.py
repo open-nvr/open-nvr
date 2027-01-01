@@ -46,7 +46,7 @@ from core.camera_source import is_publisher
 #: and the template read the same way.
 COLUMNS = [
     "name", "location", "ip_address", "port", "username", "password",
-    "rtsp_url", "substream_url", "description", "vlan", "active",
+    "rtsp_url", "substream_url", "description", "vlan", "active", "detection",
     "channels", "vendor", "source", "site",
 ]
 
@@ -69,6 +69,8 @@ COLUMN_HELP = {
     "description": "Free text.",
     "vlan": "Optional VLAN label.",
     "active": "yes or no (paused). Blank: yes for a new camera, unchanged for an existing one.",
+    "detection": "Object detection on this camera: yes or no. Each camera with detection uses CPU and memory; "
+                 "no keeps it recording without it. Blank: yes for a new camera, unchanged for an existing one.",
     "channels": "NVR/DVR only: the channels to add, e.g. 1-16 or 1,3,5-8.",
     "vendor": "NVR/DVR only, with channels: hikvision, uniview, dahua or cpplus. Not needed when rtsp_url holds {ch}.",
     "source": "Leave blank (or 'ip camera') when adding cameras. An export also lists cameras that come from a remote site, with the app that brings them in (e.g. sites). Those rows are for reference; import cannot add or change them.",
@@ -108,6 +110,8 @@ _HEADER_ALIASES = {
     "description": "description", "notes": "description",
     "vlan": "vlan",
     "active": "active", "enabled": "active",
+    "detection": "detection", "object detection": "detection", "detection enabled": "detection",
+    "detection_enabled": "detection",
     "channels": "channels", "channel": "channels",
     "vendor": "vendor", "brand": "vendor", "make": "vendor",
     "source": "source", "camera source": "source",
@@ -337,6 +341,14 @@ def _plan_row(row_no: int, raw: dict[str, str]) -> list[PlannedCamera]:
     elif active_text:
         errors.append(f"active '{raw.get('active')}' should be yes or no")
 
+    detection_text = raw.get("detection", "").strip().lower()
+    if detection_text in _YES:
+        fields["detection_enabled"] = True
+    elif detection_text in _NO:
+        fields["detection_enabled"] = False
+    elif detection_text:
+        errors.append(f"detection '{raw.get('detection')}' should be yes or no")
+
     rtsp = raw.get("rtsp_url", "").strip()
     sub = raw.get("substream_url", "").strip()
     for label, url in (("rtsp_url", rtsp), ("substream_url", sub)):
@@ -471,7 +483,7 @@ def stream_key(url: str) -> str:
 
 #: Fields a matched row can change, and how they compare with the camera.
 _UPDATABLE = ("name", "location", "description", "vlan", "username", "password",
-              "rtsp_url", "substream_url", "ip_address", "port", "is_active")
+              "rtsp_url", "substream_url", "ip_address", "port", "is_active", "detection_enabled")
 
 
 def match_existing(planned: list[PlannedCamera], cameras: list[Any], manageable: set[int] | None) -> None:
@@ -561,6 +573,10 @@ def _changes(fields: dict[str, Any], cam: Any) -> list[str]:
         elif name == "ip_address":
             if str(want).lower() != str(have or "").lower():
                 changed.append(name)
+        elif name == "detection_enabled":
+            # NULL in the database is on (cameras from before the column).
+            if want != (have is not False):
+                changed.append(name)
         elif want != have:
             changed.append(name)
     return changed
@@ -609,12 +625,13 @@ def export_rows(cameras: list[Any], include_passwords: bool) -> list[list[Any]]:
     out = []
     for c in cameras:
         active = "yes" if c.is_active is not False else "no"
+        detection = "yes" if getattr(c, "detection_enabled", None) is not False else "no"
         if is_publisher(c):
             if not getattr(c, "managed_by", None):
                 continue  # a webcam
             out.append([
                 c.name, c.location or "", "", "", "", "", "", "",
-                c.description or "", c.vlan or "", active, "", "",
+                c.description or "", c.vlan or "", active, detection, "", "",
                 _source_of(c), getattr(c, "external_label", None) or "",
             ])
             continue
@@ -624,15 +641,15 @@ def export_rows(cameras: list[Any], include_passwords: bool) -> list[list[Any]]:
             c.name, c.location or "", c.ip_address or "", c.port or "",
             c.username or "", (c.password or "") if include_passwords else "",
             rtsp or "", sub or "", c.description or "", c.vlan or "",
-            active, "", "", SOURCE_IP, "",
+            active, detection, "", "", SOURCE_IP, "",
         ])
     return out
 
 
 TEMPLATE_EXAMPLES = [
-    ["Gate camera", "North Zone", "192.168.1.64", "554", "admin", "", "", "", "Main gate, facing the road", "", "yes", "", "", "", ""],
-    ["Front desk", "North Zone", "", "", "admin", "", "rtsp://192.168.1.65:554/Streaming/Channels/101", "", "", "", "yes", "", "", "", ""],
-    ["NVR South 1", "South Zone", "10.1.2.20", "554", "admin", "", "", "", "16-channel recorder: one camera per channel", "", "yes", "1-16", "hikvision", "", ""],
+    ["Gate camera", "North Zone", "192.168.1.64", "554", "admin", "", "", "", "Main gate, facing the road", "", "yes", "yes", "", "", "", ""],
+    ["Front desk", "North Zone", "", "", "admin", "", "rtsp://192.168.1.65:554/Streaming/Channels/101", "", "", "", "yes", "no", "", "", "", ""],
+    ["NVR South 1", "South Zone", "10.1.2.20", "554", "admin", "", "", "", "16-channel recorder: one camera per channel", "", "yes", "yes", "1-16", "hikvision", "", ""],
 ]
 
 
@@ -668,12 +685,12 @@ COLUMN_LABELS = {
     "name": "Name", "location": "Location", "ip_address": "IP address", "port": "Port",
     "username": "Username", "password": "Password", "rtsp_url": "RTSP URL",
     "substream_url": "Substream URL", "description": "Description", "vlan": "VLAN",
-    "active": "Active", "channels": "Channels", "vendor": "Vendor", "source": "Source", "site": "Site",
+    "active": "Active", "detection": "Detection", "channels": "Channels", "vendor": "Vendor", "source": "Source", "site": "Site",
 }
 
 #: Column widths in the Excel file, wide enough for the header and a typical value.
 _WIDTHS = {"name": 30, "location": 18, "ip_address": 16, "port": 9, "username": 14, "password": 14,
-           "rtsp_url": 50, "substream_url": 50, "description": 36, "vlan": 9, "active": 10,
+           "rtsp_url": 50, "substream_url": 50, "description": 36, "vlan": 9, "active": 10, "detection": 11,
            "channels": 12, "vendor": 14, "source": 13, "site": 34}
 
 #: Empty, bordered rows the template's Cameras sheet offers to fill.
@@ -685,7 +702,7 @@ def to_xlsx(rows: list[list[Any]], *, with_help: bool = False) -> bytes:
     ``with_help`` (the import template) ``rows`` are examples: they go on an
     Examples sheet; the Cameras sheet holds one highlighted example row
     (``TEMPLATE_SAMPLE``, skipped on import) and empty rows to fill (with
-    dropdowns for active and vendor); a How to fill sheet explains each
+    dropdowns for active, detection and vendor); a How to fill sheet explains each
     column."""
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
@@ -747,7 +764,7 @@ def to_xlsx(rows: list[list[Any]], *, with_help: bool = False) -> bytes:
         table(ws, rows)
     else:
         last = _TEMPLATE_BLANK_ROWS + 2
-        for col, options in (("active", "yes,no"), ("vendor", ",".join(sorted(_VENDOR_PATHS)))):
+        for col, options in (("active", "yes,no"), ("detection", "yes,no"), ("vendor", ",".join(sorted(_VENDOR_PATHS)))):
             letter = _col_letter(COLUMNS.index(col) + 1)
             dv = DataValidation(type="list", formula1=f'"{options}"', allow_blank=True)
             dv.add(f"{letter}3:{letter}{last}")
