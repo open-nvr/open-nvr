@@ -28,9 +28,13 @@ import { isChunkLoadError } from '../lib/staleChunk'
 type Props = { children: ReactNode; title?: string }
 type State = { error: Error | null }
 
-function TryAgainLabel() {
+// The boundary is a class and cannot call the hook itself.
+function BoundaryText({ id }: { id: 'tryAgain' | 'title' | 'stale' | 'crashed' }) {
   const { t } = useTranslation()
-  return <>{t('shared.tryAgain')}</>
+  if (id === 'tryAgain') return <>{t('shared.tryAgain')}</>
+  if (id === 'title') return <>{t('shared.somethingWentWrong')}</>
+  if (id === 'stale') return <>{t('errorBoundary.stale')}</>
+  return <>{t('errorBoundary.crashed')}</>
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -59,13 +63,13 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="max-w-lg mx-auto border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] bg-[var(--panel-2)]">
           <div className="px-4 py-3 border-b border-[var(--border)] flex items-center gap-2">
             <CircleAlert size={16} className="text-[var(--danger)]" />
-            <h3 className="text-sm font-semibold text-[var(--text)]">{this.props.title ?? 'Something went wrong'}</h3>
+            <h3 className="text-sm font-semibold text-[var(--text)]">{this.props.title ?? <BoundaryText id="title" />}</h3>
           </div>
           <div className="p-4 space-y-3">
             <p className="text-sm text-[var(--text-dim)]">
               {stale
-                ? 'OpenNVR was updated while this page was open. Reload to load the new version.'
-                : 'This view crashed, but the rest of the app is still running. You can retry, or use the sidebar to go somewhere else.'}
+                ? <BoundaryText id="stale" />
+                : <BoundaryText id="crashed" />}
             </p>
             <pre className="text-xs text-[var(--danger)] bg-[var(--bg-2)] border border-[var(--border)] p-2 overflow-auto max-h-32">
               {this.state.error.message}
@@ -74,7 +78,7 @@ export class ErrorBoundary extends Component<Props, State> {
               className="inline-flex items-center gap-2 px-3 py-1.5 text-sm border border-[var(--border)] bg-[var(--panel)] hover:bg-[var(--panel-2)] text-[var(--text)]"
               onClick={this.retry}
             >
-              <RefreshCw size={14} /> <TryAgainLabel />
+              <RefreshCw size={14} /> <BoundaryText id="tryAgain" />
             </button>
           </div>
         </div>

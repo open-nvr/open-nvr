@@ -34,7 +34,8 @@ export type VerticalManifest = {
 export type AppVertical = {
   /** manifest.provides entry that lights this page up. */
   capability: string
-  /** Route, and the label shown under Applications. */
+  /** Route, and the label shown under Applications: a translation key
+   *  (the page's own title), so pass it to t() where it is shown. */
   to: string
   label: string
   /** Manifests that predate `provides` — matched on what they require
@@ -54,17 +55,17 @@ export const APP_VERTICALS: AppVertical[] = [
     // this page up. "Vehicles" stays the head noun because the page is
     // wider than the OCR: plate reads, the vehicle register, monitoring
     // and alarms.
-    label: 'Vehicles (ANPR)',
+    label: 'vehicles.title',
     legacy: (m) => (m.requires_tasks ?? []).includes('license_plate_recognition'),
   },
-  { capability: 'occupancy', to: '/occupancy', label: 'Occupancy' },
+  { capability: 'occupancy', to: '/occupancy', label: 'occupancy.title' },
   {
     capability: 'crossings',
     to: '/tripwires',
     // Counts and alarms per drawn line. "Tripwire" is the word the
     // security trade uses for this; the head noun stays generic because
     // the page is as much a footfall counter as a perimeter alarm.
-    label: 'Tripwires',
+    label: 'tripwires.title',
   },
   {
     capability: 'loitering',
@@ -73,7 +74,7 @@ export const APP_VERTICALS: AppVertical[] = [
     // stays and alarms per camera, and the dwell history. "Loitering"
     // is the trade's word; the page is as much a dwell-time report as an
     // alarm.
-    label: 'Loitering',
+    label: 'loitering.title',
   },
   {
     capability: 'intrusion',
@@ -82,7 +83,7 @@ export const APP_VERTICALS: AppVertical[] = [
     // the arm / disarm / bypass controls next to each. "Perimeter" is
     // the trade's word for the protected line and is wider than any one
     // app — the page is a panel, not a report.
-    label: 'Perimeter',
+    label: 'perimeter.title',
     legacy: (m) => (m.requires_tasks ?? []).includes('intrusion_detection'),
   },
   {
@@ -92,7 +93,7 @@ export const APP_VERTICALS: AppVertical[] = [
     // alone, and whether anyone came back. Named for the thing an
     // operator manages — "abandoned object" is the analytic, "left
     // items" is the queue they work through.
-    label: 'Left Items',
+    label: 'leftItems.title',
     legacy: (m) => (m.requires_tasks ?? []).includes('abandoned_object'),
   },
   {
@@ -102,7 +103,7 @@ export const APP_VERTICALS: AppVertical[] = [
     // today's drop-offs. Named for the thing an operator manages —
     // "package detection" is the analytic, "deliveries" is what a
     // homeowner or a front desk actually keeps track of.
-    label: 'Deliveries',
+    label: 'deliveries.title',
     legacy: (m) => (m.requires_tasks ?? []).includes('package_delivery'),
   },
   {
@@ -112,7 +113,7 @@ export const APP_VERTICALS: AppVertical[] = [
     // hold one. Named for the thing an operator manages — "barrier
     // control" is the mechanism, "gates" is what a guard at the kerb
     // actually talks about. A control surface, not a report.
-    label: 'Gates',
+    label: 'gates.title',
     legacy: (m) => (m.requires_tasks ?? []).includes('gate_control'),
   },
   {
@@ -123,7 +124,7 @@ export const APP_VERTICALS: AppVertical[] = [
     // and the reason any alert was held back. Named for the thing an
     // operator manages — "alert delivery" is the mechanism,
     // "notifications" is what they call the message on their phone.
-    label: 'Notifications',
+    label: 'notifications.title',
   },
   {
     capability: 'people',
@@ -139,7 +140,7 @@ export const APP_VERTICALS: AppVertical[] = [
     //
     // If a second app ever provides `people`, this label stops being
     // true and should go back to the generic noun.
-    label: 'Smart Doorbell',
+    label: 'people.title',
     legacy: (m) => (m.requires_tasks ?? []).includes('face_recognition'),
   },
   {
@@ -150,7 +151,7 @@ export const APP_VERTICALS: AppVertical[] = [
     // bring it back. Lit by the MAVLink bridge, which reports positions.
     // "Missions" is what a pilot calls a flight with a purpose; the plate
     // register already has "Vehicles".
-    label: 'Missions',
+    label: 'missions.title',
   },
 ]
 

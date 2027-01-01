@@ -26,7 +26,7 @@ import {
   type RingMode,
 } from '../services/alertsInboxService'
 import { useClickOutside } from '../hooks/useClickOutside'
-import { useDateFormat, useTranslation } from '../i18n'
+import { useDateFormat, useTranslation, type Translate } from '../i18n'
 import { useConfirm } from './ui/ConfirmDialog'
 import { useUnackedAlerts } from '../lib/queries'
 import { AlarmReviewer } from './alarms/AlertReview'
@@ -245,13 +245,20 @@ function useAudioBlocked(active: boolean): boolean {
 // car was there three minutes ago rather than "we finished deciding three
 // minutes ago". Under OCR backlog those differ, and a bell disagreeing
 // with the row it links to is the same bug in miniature (#451).
-function timeAgo(iso: string | null): string {
+function timeAgo(iso: string | null, t: Translate): string {
   if (!iso) return ''
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000)
-  if (s < 60) return `${Math.floor(s)}s ago`
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
-  return `${Math.floor(s / 86400)}d ago`
+  if (s < 60) return t('alertBell.secondsAgo', { n: Math.floor(s) })
+  if (s < 3600) return t('alertBell.minutesAgo', { n: Math.floor(s / 60) })
+  if (s < 86400) return t('alertBell.hoursAgo', { n: Math.floor(s / 3600) })
+  return t('alertBell.daysAgo', { n: Math.floor(s / 86400) })
+}
+
+/** The severity word in the operator's language; an unknown one as it came. */
+function severityLabel(severity: string, t: Translate): string {
+  const key = `notifications.severity.${severity}`
+  const text = t(key)
+  return text === key ? severity : text
 }
 
 export function AlertBell() {
@@ -360,7 +367,7 @@ export function AlertBell() {
             : 'text-[var(--text-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--text)]'
         }`}
         onClick={() => setOpen((s) => !s)}
-        title={audioBlocked ? `${t('alerts.alarms')} — sound blocked` : t('alerts.alarms')}
+        title={audioBlocked ? t('alertBell.alarmsSoundBlocked') : t('alerts.alarms')}
       >
         {audioBlocked ? <BellOff size={17} /> : <Bell size={17} />}
         {unackedCount > 0 && (
@@ -377,8 +384,7 @@ export function AlertBell() {
               className="w-full text-left px-3 py-2 bg-[var(--warn)] text-black text-[12px] font-medium"
               onClick={enableSound}
             >
-              🔇 Alarm sound is blocked by the browser — click here to
-              enable it
+              {t('alertBell.soundBlockedEnable')}
             </button>
           )}
           <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border)]">
@@ -399,7 +405,7 @@ export function AlertBell() {
                     })
                     if (ok) ack.mutate(undefined)
                   }}
-                  title="Acknowledge all"
+                  title={t('alerts.ackAll')}
                 >
                   <CheckCheck size={13} /> {t('alerts.ackAll')}
                 </button>
@@ -425,27 +431,27 @@ export function AlertBell() {
                       SEVERITY_STYLE[a.severity] ?? SEVERITY_STYLE.low
                     }`}
                   >
-                    {a.severity}
+                    {severityLabel(a.severity, t)}
                   </span>
                   {/* The alarm itself opens its review — photo, footage —
                       so the bell is a way in, not only a counter. */}
                   <button
                     type="button"
                     className="flex-1 min-w-0 text-left hover:underline"
-                    title="Review: photo and footage"
+                    title={t('alertBell.reviewHint')}
                     onClick={() => { setReviewing(a); setOpen(false) }}
                   >
                     <div className="truncate font-medium">{a.title}</div>
                     <div className="text-[11px] text-[var(--text-dim)] truncate">
                       {[a.source_name, a.camera_id,
-                        timeAgo(a.observed_at ?? a.fired_at)]
+                        timeAgo(a.observed_at ?? a.fired_at, t)]
                         .filter(Boolean)
                         .join(' · ')}
                     </div>
                   </button>
                   <button
                     className="p-1 hover:bg-[var(--panel-2)]"
-                    title="Acknowledge"
+                    title={t('common.acknowledge')}
                     onClick={() => ack.mutate([a.id])}
                   >
                     <Check size={14} />

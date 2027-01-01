@@ -46,8 +46,8 @@ export function RecoveryCodesPanel({ codes, username, onDone, doneLabel }: Props
   }
 
   const download = () => {
-    const header = `OpenNVR recovery codes${username ? ` for ${username}` : ''}\n` +
-      `Generated ${new Date().toISOString().slice(0, 10)}. Each code signs you in once.\n\n`
+    const header = `${username ? t('recoveryCodesPanel.fileTitleFor', { username }) : t('recoveryCodesPanel.fileTitle')}\n` +
+      `${t('recoveryCodesPanel.fileGenerated', { date: new Date().toISOString().slice(0, 10) })}\n\n`
     const url = URL.createObjectURL(new Blob([header + text + '\n'], { type: 'text/plain' }))
     const a = document.createElement('a')
     a.href = url

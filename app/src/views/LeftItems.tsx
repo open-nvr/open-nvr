@@ -35,7 +35,9 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { apiService } from '../lib/apiService'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
+import type { Translate } from '../locales/types'
+import { detectionLabel } from '../lib/detectionLabels'
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, PageHeader, Skeleton,
@@ -112,13 +114,13 @@ function idFromHandle(handle: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-function ago(ts: number | null | undefined): string {
+function ago(t: Translate, ts: number | null | undefined): string {
   if (!ts) return '—'
   const age = Math.max(0, Date.now() / 1000 - ts)
-  if (age < 60) return 'just now'
-  if (age < 3600) return `${Math.floor(age / 60)}m ago`
-  if (age < 86400) return `${Math.floor(age / 3600)}h ago`
-  return `${Math.floor(age / 86400)}d ago`
+  if (age < 60) return t('leftItems.ago.justNow')
+  if (age < 3600) return t('leftItems.ago.minutes', { n: Math.floor(age / 60) })
+  if (age < 86400) return t('leftItems.ago.hours', { n: Math.floor(age / 3600) })
+  return t('leftItems.ago.days', { n: Math.floor(age / 86400) })
 }
 
 /** 75 → "1:15", 12 → "12s". */
@@ -131,30 +133,30 @@ function mmss(s: number | null | undefined): string {
 // One table for every state the page renders, so the row, the badge and
 // the bar can never disagree about what "unattended" looks like.
 const STATE_UI: Record<string, {
-  label: string
+  labelKey: string
   variant: 'destructive' | 'critical' | 'warning' | 'neutral' | 'success'
   color: string
-  hint: string
+  hintKey: string
 }> = {
   'with-owner': {
-    label: 'With owner', variant: 'success', color: 'var(--ok)',
-    hint: 'Somebody is standing with it. Normal, and not counting down.',
+    labelKey: 'leftItems.state.withOwner', variant: 'success', color: 'var(--ok)',
+    hintKey: 'leftItems.state.withOwnerHint',
   },
   moving: {
-    label: 'Moving', variant: 'neutral', color: 'var(--text-dim)',
-    hint: 'Still being carried — it has not settled anywhere yet.',
+    labelKey: 'leftItems.state.moving', variant: 'neutral', color: 'var(--text-dim)',
+    hintKey: 'leftItems.state.movingHint',
   },
   unattended: {
-    label: 'Unattended', variant: 'warning', color: 'var(--warn)',
-    hint: 'Alone. The bar shows how close it is to the threshold.',
+    labelKey: 'leftItems.state.unattended', variant: 'warning', color: 'var(--warn)',
+    hintKey: 'leftItems.state.unattendedHint',
   },
   abandoned: {
-    label: 'Abandoned', variant: 'destructive', color: 'var(--danger)',
-    hint: 'Past the threshold and alerted, with a snapshot.',
+    labelKey: 'leftItems.state.abandoned', variant: 'destructive', color: 'var(--danger)',
+    hintKey: 'leftItems.state.abandonedHint',
   },
   escalated: {
-    label: 'Escalated', variant: 'critical', color: 'var(--danger)',
-    hint: 'Still there and unacknowledged after the escalation delay.',
+    labelKey: 'leftItems.state.escalated', variant: 'critical', color: 'var(--danger)',
+    hintKey: 'leftItems.state.escalatedHint',
   },
 }
 const stateUi = (s: ItemState) => STATE_UI[s] ?? STATE_UI.moving
@@ -246,7 +248,7 @@ export function LeftItems() {
         <EmptyState
           icon={<Briefcase size={28} />}
           title={t('leftItems.noApp')}
-          description="Install and enable Abandoned Object from the App Catalog. It rides the detection stream the platform already produces — no extra model, no GPU — and follows every item left in a zone you draw: who was with it, how long it has been alone, and whether anyone came back for it."
+          description={t('leftItems.noAppHelp')}
         />
       <AppCamerasCard app={app} />
       </section>
@@ -257,8 +259,10 @@ export function LeftItems() {
   const quiet = state.alerts_active_now === false
   const hours = state.active_hours
   const policy = quiet
-    ? `outside alert hours — quiet until ${hours?.start ?? '—'}`
-    : `threshold ${mmss(threshold)} alone${state.escalate_after_seconds ? ` · escalate +${mmss(state.escalate_after_seconds)}` : ''}`
+    ? t('leftItems.policyQuiet', { time: hours?.start ?? '—' })
+    : state.escalate_after_seconds
+    ? t('leftItems.policyThresholdEscalate', { time: mmss(threshold), delay: mmss(state.escalate_after_seconds) })
+    : t('leftItems.policyThreshold', { time: mmss(threshold) })
 
   return (
     <section className="space-y-4">
@@ -271,14 +275,14 @@ export function LeftItems() {
             {(state.abandoned_now ?? 0) > 0 && (
               <Button size="sm" variant="danger" disabled={act.isPending}
                       onClick={() => run('acknowledge', {})}>
-                <CheckCircle2 size={14} /> Acknowledge all
+                <CheckCircle2 size={14} /> {t('leftItems.ackAll')}
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={() => statusQuery.refetch()}>
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} /> {t('common.refresh')}
             </Button>
             {app && (
-              <AppConfigureButton app={app} size="sm" variant="outline" label="Configure" />
+              <AppConfigureButton app={app} size="sm" variant="outline" label={t('common.configure')} />
             )}
           </>
         }
@@ -286,25 +290,27 @@ export function LeftItems() {
 
       {/* ── Headline ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Stat icon={<UserX size={16} />} value={state.unattended_now ?? 0} label="unattended now"
+        <Stat icon={<UserX size={16} />} value={state.unattended_now ?? 0} label={t('leftItems.statUnattendedNow')}
               tone={(state.unattended_now ?? 0) > 0 ? 'warn' : undefined} />
         <Stat icon={<AlertTriangle size={16} />} value={state.abandoned_now ?? 0}
-              label={`past ${mmss(threshold)} alone`}
+              label={t('leftItems.statPastThreshold', { time: mmss(threshold) })}
               tone={(state.abandoned_now ?? 0) > 0 ? 'danger' : undefined} />
         <Stat icon={quiet ? <Moon size={16} /> : <PackageX size={16} />} value={today.alerts}
-              label="alerts today" tone={today.alerts > 0 ? 'warn' : undefined} />
+              label={t('leftItems.statAlertsToday')} tone={today.alerts > 0 ? 'warn' : undefined} />
         <Stat icon={<UserCheck size={16} />} value={today.reclaimed}
-              label={`reclaimed today · ${today.items} items seen`} />
+              label={t('leftItems.statReclaimedToday', { count: today.items })} />
       </div>
 
       {needsZone.length > 0 && app && (
         <div className="border border-[var(--warn)]/40 bg-[var(--warn)]/5 px-3 py-2 text-sm flex flex-wrap items-center gap-2">
           <PenLine size={14} className="text-[var(--warn)]" />
           <span>
-            {needsZone.length === 1 ? 'One camera has no zone drawn:' : `${needsZone.length} cameras have no zone drawn:`}{' '}
-            <b>{needsZone.map(cameraName).join(', ')}</b>. The whole frame is watched there, so every bin and planter in shot becomes a candidate.
+            {rich(
+              t(needsZone.length === 1 ? 'leftItems.needsZone.one' : 'leftItems.needsZone.other', { count: needsZone.length }),
+              { cams: () => <b>{needsZone.map(cameraName).join(', ')}</b> },
+            )}
           </span>
-          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label="Draw it" />
+          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label={t('leftItems.drawIt')} />
         </div>
       )}
 
@@ -312,9 +318,9 @@ export function LeftItems() {
       <Card className={live.some((i) => i.state !== 'unattended') ? 'border-[var(--danger)]/50' : undefined}>
         <CardHeader>
           <UserX size={16} className="text-[var(--text-dim)]" />
-          <CardTitle>Alone now</CardTitle>
+          <CardTitle>{t('leftItems.aloneNow')}</CardTitle>
           <span className="text-xs text-[var(--text-dim)]">{policy}</span>
-          {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">updating…</span>}
+          {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">{t('common.updating')}</span>}
         </CardHeader>
         <CardContent>
           {statusQuery.isError ? (
@@ -323,7 +329,7 @@ export function LeftItems() {
             <Skeleton className="h-20" />
           ) : live.length === 0 ? (
             <div className="text-sm text-[var(--text-dim)] py-3 text-center">
-              Nothing is sitting on its own. Items with somebody beside them are below.
+              {t('leftItems.nothingAlone')}
             </div>
           ) : (
             <ul className="divide-y divide-[var(--border)]">
@@ -336,52 +342,54 @@ export function LeftItems() {
                 return (
                   <li key={key} className="py-2.5 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2 text-sm">
-                      <Badge variant={ui.variant} title={ui.hint}>{ui.label}</Badge>
+                      <Badge variant={ui.variant} title={t(ui.hintKey)}>{t(ui.labelKey)}</Badge>
                       <span className="font-medium truncate max-w-[12rem]">{cameraName(i.camera)}</span>
-                      <span className="text-[var(--text-dim)]">{i.label}</span>
+                      <span className="text-[var(--text-dim)]">{detectionLabel(t, i.label)}</span>
                       <span className="text-xs text-[var(--text-dim)]">
                         {i.owner
-                          ? `left by track ${i.owner}${i.owner_left_s ? `, ${mmss(i.owner_left_s)} ago` : ''}`
-                          : 'nobody was near it when it appeared'}
+                          ? (i.owner_left_s
+                              ? t('leftItems.leftByAgo', { owner: i.owner, time: mmss(i.owner_left_s) })
+                              : t('leftItems.leftBy', { owner: i.owner }))
+                          : t('leftItems.nobodyNear')}
                       </span>
-                      {i.acked && <Badge variant="info" title="An operator has this one.">acknowledged</Badge>}
-                      <span className="ml-auto tabular-nums font-semibold" title="How long it has been alone">
+                      {i.acked && <Badge variant="info" title={t('leftItems.ackedHint')}>{t('leftItems.acked')}</Badge>}
+                      <span className="ml-auto tabular-nums font-semibold" title={t('leftItems.aloneForHint')}>
                         {mmss(i.alone_s)}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="flex-1 min-w-[10rem]">
                         <div className="h-2 bg-[var(--bg-2)] overflow-hidden"
-                             title={`${Math.round(Math.min(1, i.progress) * 100)}% of the threshold`}>
+                             title={t('leftItems.progressHint', { percent: Math.round(Math.min(1, i.progress) * 100) })}>
                           <div className="h-full transition-[width]"
                                style={{ width: `${Math.round(Math.min(1, i.progress) * 100)}%`, background: bar }} />
                         </div>
                       </div>
                       {!i.acked && (
                         <Button size="sm" variant="outline" disabled={act.isPending}
-                                title="Somebody is dealing with it — stops the escalation, keeps it on the page."
+                                title={t('leftItems.ackHint')}
                                 onClick={() => run('acknowledge', { camera: i.camera, track: i.track })}>
-                          <Eye size={14} /> Acknowledge
+                          <Eye size={14} /> {t('common.acknowledge')}
                         </Button>
                       )}
                       <Button size="sm" variant="outline" disabled={act.isPending}
-                              title="Collected, removed, or checked and harmless."
+                              title={t('leftItems.resolveHint')}
                               onClick={() => run('resolve', { camera: i.camera, track: i.track })}>
-                        <CheckCircle2 size={14} /> Resolve
+                        <CheckCircle2 size={14} /> {t('leftItems.resolve')}
                       </Button>
                       {confirmFixture === key ? (
                         <span className="flex items-center gap-1 text-xs">
-                          <span className="text-[var(--text-dim)]">Never alert on this spot?</span>
+                          <span className="text-[var(--text-dim)]">{t('leftItems.fixtureConfirm')}</span>
                           <Button size="sm" variant="danger" disabled={act.isPending}
                                   onClick={() => run('mark_fixture', { camera: i.camera, track: i.track })}>
-                            Yes, it is a fixture
+                            {t('leftItems.fixtureYes')}
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setConfirmFixture(null)}>Cancel</Button>
+                          <Button size="sm" variant="ghost" onClick={() => setConfirmFixture(null)}>{t('common.cancel')}</Button>
                         </span>
                       ) : (
                         <Button size="sm" variant="ghost" onClick={() => setConfirmFixture(key)}
-                                title="A bin, a planter, a pallet that lives here — remember the spot and stop alerting on it.">
-                          <Armchair size={14} /> Fixture
+                                title={t('leftItems.fixtureHint')}>
+                          <Armchair size={14} /> {t('leftItems.fixture')}
                         </Button>
                       )}
                     </div>
@@ -398,10 +406,9 @@ export function LeftItems() {
         <Card>
           <CardHeader>
             <UserCheck size={16} className="text-[var(--text-dim)]" />
-            <CardTitle>Also being followed</CardTitle>
+            <CardTitle>{t('leftItems.alsoFollowed')}</CardTitle>
             <span className="text-xs text-[var(--text-dim)]">
-              with somebody, or still moving — not counting down. The clock starts{' '}
-              {mmss(state.owner_grace_seconds)} after the last person leaves.
+              {t('leftItems.alsoFollowedHelp', { time: mmss(state.owner_grace_seconds) })}
             </span>
           </CardHeader>
           <CardContent>
@@ -410,12 +417,12 @@ export function LeftItems() {
                 const ui = stateUi(i.state)
                 return (
                   <li key={`${i.camera}/${i.track}`} className="flex flex-wrap items-center gap-2 py-1.5">
-                    <Badge variant={ui.variant} title={ui.hint}>{ui.label}</Badge>
+                    <Badge variant={ui.variant} title={t(ui.hintKey)}>{t(ui.labelKey)}</Badge>
                     <span className="truncate max-w-[12rem]">{cameraName(i.camera)}</span>
-                    <span className="text-[var(--text-dim)]">{i.label}</span>
-                    {i.owner && <span className="text-xs text-[var(--text-dim)]">with track {i.owner}</span>}
+                    <span className="text-[var(--text-dim)]">{detectionLabel(t, i.label)}</span>
+                    {i.owner && <span className="text-xs text-[var(--text-dim)]">{t('leftItems.withTrack', { owner: i.owner })}</span>}
                     <span className="ml-auto text-xs text-[var(--text-dim)] tabular-nums">
-                      there {mmss(i.settled_s)}
+                      {t('leftItems.thereFor', { time: mmss(i.settled_s) })}
                     </span>
                   </li>
                 )
@@ -433,9 +440,9 @@ export function LeftItems() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Briefcase size={24} />}
-          title="No cameras selected"
-          description="Select cameras for Abandoned Object and draw each one's zone (Configure, top right). Items are followed within a few seconds."
-          action={app ? <AppConfigureButton app={app} variant="primary" label="Configure" /> : undefined}
+          title={t('common.noCamerasSelected')}
+          description={t('leftItems.noCamerasHelp')}
+          action={app ? <AppConfigureButton app={app} variant="primary" label={t('common.configure')} /> : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
@@ -444,26 +451,26 @@ export function LeftItems() {
               <CardHeader>
                 <Briefcase size={16} className="text-[var(--text-dim)]" />
                 <CardTitle>{cameraName(r.camera)}</CardTitle>
-                {r.unattended > 0 && <Badge variant="warning">{r.unattended} alone</Badge>}
-                <span className="ml-auto text-xs text-[var(--text-dim)]">{ago(r.last)}</span>
+                {r.unattended > 0 && <Badge variant="warning">{t('leftItems.countAlone', { count: r.unattended })}</Badge>}
+                <span className="ml-auto text-xs text-[var(--text-dim)]">{ago(t, r.last)}</span>
               </CardHeader>
               <CardContent>
                 <div className="text-xs text-[var(--text-dim)] mb-2 truncate" title={r.zone}>
-                  {r.drawn ? r.zone : 'no zone drawn — whole frame'}
+                  {r.drawn ? r.zone : t('leftItems.noZone')}
                 </div>
                 <div className="flex flex-wrap gap-5 mb-2">
-                  <Mini value={r.items} label="items now" />
-                  <Mini value={r.items_today} label="seen today" />
-                  <Mini value={r.alerts_today} label="alerts" tone={r.alerts_today > 0 ? 'warn' : undefined} />
-                  <Mini value={r.reclaimed_today} label="reclaimed" />
+                  <Mini value={r.items} label={t('leftItems.miniItemsNow')} />
+                  <Mini value={r.items_today} label={t('leftItems.miniSeenToday')} />
+                  <Mini value={r.alerts_today} label={t('leftItems.miniAlerts')} tone={r.alerts_today > 0 ? 'warn' : undefined} />
+                  <Mini value={r.reclaimed_today} label={t('leftItems.miniReclaimed')} />
                 </div>
                 {r.fixtures > 0 && (
                   <div className="flex items-center gap-2 text-xs text-[var(--text-dim)]">
                     <Armchair size={13} />
-                    {r.fixtures} {r.fixtures === 1 ? 'spot' : 'spots'} marked as fixtures
+                    {t(r.fixtures === 1 ? 'leftItems.fixtureSpots.one' : 'leftItems.fixtureSpots.other', { count: r.fixtures })}
                     <Button size="sm" variant="ghost" className="ml-auto" disabled={act.isPending}
                             onClick={() => run('clear_fixtures', { camera: r.camera })}>
-                      Clear
+                      {t('common.clear')}
                     </Button>
                   </div>
                 )}
@@ -476,10 +483,10 @@ export function LeftItems() {
       <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
         {/* ── Recent ── */}
         <Card className="xl:col-span-2">
-          <CardHeader><CardTitle>Recent</CardTitle></CardHeader>
+          <CardHeader><CardTitle>{t('leftItems.recent')}</CardTitle></CardHeader>
           <CardContent>
             {recent.length === 0 ? (
-              <div className="text-sm text-[var(--text-dim)] py-4 text-center">Nothing yet.</div>
+              <div className="text-sm text-[var(--text-dim)] py-4 text-center">{t('leftItems.nothingYet')}</div>
             ) : (
               <ul className="divide-y divide-[var(--border)] text-sm">
                 {recent.map((c, i) => (
@@ -492,7 +499,7 @@ export function LeftItems() {
                         ? c.message.split(c.camera).join(cameraName(c.camera))
                         : (c.message ?? '')}
                     </span>
-                    <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(c.time)}</span>
+                    <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(t, c.time)}</span>
                   </li>
                 ))}
               </ul>
@@ -503,7 +510,7 @@ export function LeftItems() {
         {/* ── Alarms with evidence ── */}
         <div className="xl:col-span-3">
           <AlarmsTable
-            caption="Unattended-item alarms"
+            caption={t('leftItems.alarmsCaption')}
             rows={alarmRows}
             cameraLabel={(handle) => (handle ? cameraName(handle) : '—')}
             onAck={(ids) => ack.mutate(ids)}
@@ -512,14 +519,15 @@ export function LeftItems() {
             isFetching={alarms.isFetching}
             isError={alarms.isError}
             error={alarms.error}
-            emptyTitle="No unattended-item alarms"
-            emptyDescription="Alarms appear here with a snapshot from the camera as they fire. If nothing ever fires, widen the zone or check that the item classes match what your detector emits."
+            emptyTitle={t('leftItems.alarmsEmptyTitle')}
+            emptyDescription={t('leftItems.alarmsEmptyDescription')}
             fillHeight={false}
             footer={
               <div className="text-xs text-[var(--text-dim)] px-1 py-1">
-                Longest alone today {mmss(state.longest_alone_s)} · settles after {mmss(state.settle_seconds)} ·
-                {' '}{state.fixtures ?? 0} fixture {state.fixtures === 1 ? 'spot' : 'spots'} marked.
-                {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">All alarms</Link>
+                {t(state.fixtures === 1 ? 'leftItems.footer.one' : 'leftItems.footer.other', {
+                  longest: mmss(state.longest_alone_s), settle: mmss(state.settle_seconds), count: state.fixtures ?? 0,
+                })}
+                {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">{t('leftItems.allAlarms')}</Link>
               </div>
             }
           />

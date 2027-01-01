@@ -90,17 +90,17 @@ export function Events() {
   const friendlyAction = (raw?: string) => {
     if (!raw) return '-'
     const map: Record<string, string> = {
-      'camera_config.update': 'Camera settings updated',
-      'camera.create': 'Camera created',
-      'camera.update': 'Camera updated',
-      'camera.delete': 'Camera deleted',
-      'login': 'Login',
-      'logout': 'Logout',
-      'user.create': 'User created',
-      'user.update': 'User updated',
-      'user.delete': 'User deleted',
-      'camera_config.create': 'Camera settings created',
-      'camera_config.delete': 'Camera settings deleted',
+      'camera_config.update': t('events.action.cameraConfigUpdate'),
+      'camera.create': t('events.action.cameraCreate'),
+      'camera.update': t('events.action.cameraUpdate'),
+      'camera.delete': t('events.action.cameraDelete'),
+      'login': t('events.action.login'),
+      'logout': t('events.action.logout'),
+      'user.create': t('events.action.userCreate'),
+      'user.update': t('events.action.userUpdate'),
+      'user.delete': t('events.action.userDelete'),
+      'camera_config.create': t('events.action.cameraConfigCreate'),
+      'camera_config.delete': t('events.action.cameraConfigDelete'),
     }
     if (map[raw]) return map[raw]
     // Fallback: make it a bit nicer without relying on replaceAll
@@ -191,26 +191,26 @@ export function Events() {
       {error && <div className="text-[var(--danger)] text-sm">{error}</div>}
 
       {/* Details modal */}
-  <Modal open={!!selected} onClose={() => setSelected(null)} title="Audit log details" widthClassName="w-[800px] max-w-full">
+  <Modal open={!!selected} onClose={() => setSelected(null)} title={t('events.detailsTitle')} widthClassName="w-[800px] max-w-full">
         {selected && (
           <div className="space-y-2 text-sm">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div><span className="text-[var(--text-dim)]">Time: </span>{fmt.dateTime(selected.timestamp)}</div>
-              <div><span className="text-[var(--text-dim)]">User: </span>{selected.username || selected.user_id || '-'}</div>
-              <div><span className="text-[var(--text-dim)]">Action: </span>{friendlyAction(selected.action)}</div>
-              <div><span className="text-[var(--text-dim)]">IP: </span>{selected.ip || '-'}</div>
-              <div className="sm:col-span-2"><span className="text-[var(--text-dim)]">Entity: </span>{selected.entity_type || '-'}{selected.entity_id ? `:${selected.entity_id}` : ''}</div>
+              <div><span className="text-[var(--text-dim)]">{t('events.timeLabel')} </span>{fmt.dateTime(selected.timestamp)}</div>
+              <div><span className="text-[var(--text-dim)]">{t('events.userLabel')} </span>{selected.username || selected.user_id || '-'}</div>
+              <div><span className="text-[var(--text-dim)]">{t('events.actionLabel')} </span>{friendlyAction(selected.action)}</div>
+              <div><span className="text-[var(--text-dim)]">{t('events.ipLabel')} </span>{selected.ip || '-'}</div>
+              <div className="sm:col-span-2"><span className="text-[var(--text-dim)]">{t('events.entityLabel')} </span>{selected.entity_type || '-'}{selected.entity_id ? `:${selected.entity_id}` : ''}</div>
             </div>
             <div className="border border-[var(--border)] overflow-hidden">
               <div className="flex items-center justify-between bg-[var(--panel-2)] px-3 py-2 text-[var(--text-dim)]">
-                <span>Raw JSON</span>
+                <span>{t('events.rawJson')}</span>
                 <button
                   className="px-2 py-0.5 border border-[var(--border)] hover:bg-[var(--panel-2)] text-xs"
                   onClick={() => {
                     const text = typeof selected.details === 'string' ? selected.details : JSON.stringify(selected.details, null, 2)
                     navigator.clipboard?.writeText(text)
                   }}
-                >Copy</button>
+                >{t('common.copy')}</button>
               </div>
               <pre className="p-3 text-xs leading-snug overflow-auto">
                 {typeof selected.details === 'string' ? selected.details : JSON.stringify(selected.details, null, 2)}

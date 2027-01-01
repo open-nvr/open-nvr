@@ -29,7 +29,7 @@ function HardwareStrip({ res }: { res: SystemResourcesResp }) {
   const cpu = coresText(hw, t).join(' / ')
 
   const items: { label: string; value: string; title?: string }[] = []
-  if (cpu) items.push({ label: 'CPU', value: cpu, title: hw?.cpu_model ?? undefined })
+  if (cpu) items.push({ label: 'CPU', value: cpu, title: hw?.cpu_model ?? undefined }) // i18n-ignore
   if (memory) items.push({ label: t('dashboard.memory'), value: free(memory.total - memory.used, memory.total) })
   if (disk) items.push({ label: t('dashboard.disk'), value: free(disk.free, disk.total), title: disk.path })
   if (hw) {
@@ -96,11 +96,11 @@ export function ResourceTrendWidget({ editing, onRemove }: { editing?: boolean; 
   const hasNpu = (hist.data ?? []).some((p) => p.npu_percent != null)
   const hasGpu = (hist.data ?? []).some((p) => p.gpu_percent != null)
   const series: { key: 'cpu' | 'mem' | 'disk' | 'npu' | 'gpu'; label: string; ink: string }[] = [
-    { key: 'cpu', label: 'CPU', ink: 'var(--series-1)' },
+    { key: 'cpu', label: 'CPU', ink: 'var(--series-1)' }, // i18n-ignore
     { key: 'mem', label: t('dashboard.memory'), ink: 'var(--series-2)' },
     { key: 'disk', label: t('dashboard.disk'), ink: 'var(--series-3)' },
-    ...(hasNpu ? [{ key: 'npu' as const, label: 'NPU', ink: 'var(--series-4)' }] : []),
-    ...(hasGpu ? [{ key: 'gpu' as const, label: 'GPU', ink: 'var(--series-5)' }] : []),
+    ...(hasNpu ? [{ key: 'npu' as const, label: 'NPU', ink: 'var(--series-4)' }] : []), // i18n-ignore
+    ...(hasGpu ? [{ key: 'gpu' as const, label: 'GPU', ink: 'var(--series-5)' }] : []), // i18n-ignore
   ] as const
 
   const tick = (v: number) =>
@@ -152,11 +152,11 @@ export function ResourceTrendWidget({ editing, onRemove }: { editing?: boolean; 
           <span
             className="ml-auto inline-flex items-center gap-1.5 text-[var(--text-dim)]"
             title={res.data.measured_by === 'host-agent'
-              ? 'Measured on the OpenNVR machine by the host agent'
-              : 'Measured inside OpenNVR’s container. On Windows and macOS this is Docker’s VM, not the whole machine; install the host agent for the machine’s own numbers.'}
+              ? t('resourceTrendWidget.measuredByHostHint')
+              : t('resourceTrendWidget.measuredByContainerHint')}
           >
             {hottest != null && <span className="font-mono tabular-nums text-[var(--text)]">{Math.round(hottest)}°C</span>}
-            {res.data.measured_by === 'host-agent' ? 'host' : 'container'}
+            {res.data.measured_by === 'host-agent' ? t('resourceTrendWidget.host') : t('resourceTrendWidget.container')}
           </span>
         )}
       </div>

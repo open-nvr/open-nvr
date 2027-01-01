@@ -68,7 +68,7 @@ import { DetectionOverlay } from './DetectionOverlay'
 import { useDigitalZoom } from '../../hooks/useDigitalZoom'
 import { ZoomBadge } from '../ZoomBadge'
 import { AlertCircle } from 'lucide-react'
-import { useTranslation } from '../../i18n'
+import { useTranslation, type Translate } from '../../i18n'
 import { LAST_FRAME_EVERY_MS, keepFrame, lastFrameOf } from '../../lib/lastFrame'
 import { adopt as adoptParked, canAdopt, park, parkKey } from '../../lib/liveStreams'
 import { takeTurn } from '../../lib/switchSlots'
@@ -217,6 +217,37 @@ const SWITCH_QUIET_MS = 1_500
 /** An on-screen live tile in a hidden tab stops streaming after this long
  *  and starts again when the tab is shown. */
 export const HIDDEN_CLOSE_MS = 2 * 60 * 1000
+
+// The player's failure messages are also codes: they reach `onError`, and
+// callers compare them ('Camera offline'). So they stay as written where
+// they are raised, and are translated here, where one is shown.
+const ERROR_TEXT_KEYS: Record<string, string> = {
+  "This browser can't play this camera's video in real time (codec not supported)": 'videoPlayer.codecNotSupported',
+  'WebRTC connection failed': 'videoPlayer.webrtcFailed',
+  'WebRTC connection timed out': 'videoPlayer.webrtcTimedOut',
+  'No video frames': 'videoPlayer.noVideoFrames',
+  'WebRTC connection lost': 'videoPlayer.webrtcLost',
+  'Camera offline': 'videoPlayer.cameraOffline',
+  'WebRTC setup failed': 'videoPlayer.webrtcSetupFailed',
+  'HLS not supported': 'videoPlayer.hlsNotSupported',
+  'Video error': 'videoPlayer.videoError',
+}
+const ERROR_TEXT_PATTERNS: Array<[RegExp, string]> = [
+  [/^WHEP connection failed: (.*)$/, 'videoPlayer.whepFailed'],
+  [/^HLS Error: (.*)$/, 'videoPlayer.hlsError'],
+  [/^HLS Playback Error: (.*)$/, 'videoPlayer.hlsPlaybackError'],
+]
+
+/** A failure message in the user's language; one the browser wrote is shown as it is. */
+function errorText(message: string, t: Translate): string {
+  const key = ERROR_TEXT_KEYS[message]
+  if (key) return t(key)
+  for (const [pattern, patternKey] of ERROR_TEXT_PATTERNS) {
+    const m = pattern.exec(message)
+    if (m) return t(patternKey, { detail: m[1] })
+  }
+  return message
+}
 
 export interface VideoPlayerHandle {
   play: () => Promise<void>
@@ -632,15 +663,15 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         cleanup()
         setIsReconnecting(false)
         setIsLoading(false)
-        setError("This browser can't play this camera's video in real time (codec not supported)")
+        setError("This browser can't play this camera's video in real time (codec not supported)") // i18n-ignore: code, translated by errorText
         onError?.('codec not supported by this browser')
         return
       }
       scheduleAutoRetry(
-        reason === 'ice-failed' ? 'WebRTC connection failed'
-          : reason === 'ice-timeout' ? 'WebRTC connection timed out'
-            : reason === 'no-frames' ? 'No video frames'
-              : 'WebRTC connection lost',
+        reason === 'ice-failed' ? 'WebRTC connection failed' // i18n-ignore: code, translated by errorText
+          : reason === 'ice-timeout' ? 'WebRTC connection timed out' // i18n-ignore
+            : reason === 'no-frames' ? 'No video frames' // i18n-ignore
+              : 'WebRTC connection lost', // i18n-ignore
       )
     }, [mode, hlsUrl, memoryKey, cleanup, scheduleAutoRetry, onError])
     giveUpRef.current = giveUpWebRTC
@@ -705,7 +736,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         if (!(resp.status === 200 || resp.status === 201)) {
           // 404 means the stream/path doesn't exist or camera is not streaming
           if (resp.status === 404) {
-            throw new Error('Camera offline')
+            throw new Error('Camera offline') // i18n-ignore: code, compared by callers
           }
           // This browser can't receive the camera's codec over WebRTC: no
           // token or retry changes that, so say so and let the tile take
@@ -722,7 +753,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
             onAuthExpiredRef.current?.()
           }
-          throw new Error(`WHEP connection failed: ${resp.status}`)
+          throw new Error(`WHEP connection failed: ${resp.status}`) // i18n-ignore: code, translated by errorText
         }
 
         const resource = resolveWhepSessionUrl(resp.headers.get('Location'), url)
@@ -915,7 +946,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           }
         }, ICE_GIVE_UP_MS)
       } catch (e: any) {
-        const msg = e?.message || 'WebRTC setup failed'
+        const msg = e?.message || 'WebRTC setup failed' // i18n-ignore: code, translated by errorText
         if (msg === CODEC_REFUSED) {
           // The HLS rung, remembered like an ICE failure; without an HLS
           // URL, a message that says why instead of an endless reconnect.
@@ -1029,7 +1060,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         hls.on(Hls.Events.ERROR, (_event, data) => {
           console.warn('[HLS] Error:', data.type, data.details, data.fatal)
           if (data.fatal) {
-            const msg = `HLS Error: ${data.details}`
+            const msg = `HLS Error: ${data.details}` // i18n-ignore: code, translated by errorText
             setIsLoading(false)
             onError?.(msg)
 
@@ -1060,7 +1091,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         el.play().catch(() => {})
         setIsLoading(false)
       } else {
-        setError('HLS not supported')
+        setError('HLS not supported') // i18n-ignore: code, translated by errorText
         setIsLoading(false)
       }
     }, [hlsUrl, mediamtxToken, isMuted, autoPlay, onError, scheduleAutoRetry])
@@ -1185,7 +1216,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         hls.on(Hls.Events.ERROR, (_event, data) => {
           console.warn('[HLS Playback] Error:', data.type, data.details, data.fatal)
           if (data.fatal) {
-            const msg = `HLS Playback Error: ${data.details}`
+            const msg = `HLS Playback Error: ${data.details}` // i18n-ignore: code, translated by errorText
             setIsLoading(false)
             onError?.(msg)
             
@@ -1211,7 +1242,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         setIsLoading(false)
       } else {
         console.warn('[HLS Playback] Neither hls.js nor native HLS available, falling back to MP4')
-        setError('HLS not supported')
+        setError('HLS not supported') // i18n-ignore: code, translated by errorText
         setIsLoading(false)
         onHlsPlaybackError?.()
       }
@@ -1398,7 +1429,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         // scheduler still lands on the error overlay once the backoff budget
         // is spent, so a genuinely broken stream is not hidden — and for
         // playback it sets the error immediately, as before.
-        scheduleAutoRetryRef.current(errorMsg || 'Video error')
+        scheduleAutoRetryRef.current(errorMsg || 'Video error') // i18n-ignore: code, translated by errorText
       }
 
       el.addEventListener('play', onPlay)
@@ -1747,7 +1778,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
               window.clearTimeout(timer)
               awaitPicture(Date.now())
             } else if (mine.connectionState === 'failed' || mine.connectionState === 'closed') {
-              fail('WebRTC connection failed')
+              fail('WebRTC connection failed') // i18n-ignore: code passed to onError
             }
           }
           const done = await negotiateWhep(mine, () => !over && pc === mine, wantedWhepUrl)
@@ -1759,10 +1790,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           }
           resource = done.resource
           if (mine.connectionState !== 'connected') {
-            timer = window.setTimeout(() => fail('WebRTC connection timed out'), ICE_GIVE_UP_MS)
+            timer = window.setTimeout(() => fail('WebRTC connection timed out'), ICE_GIVE_UP_MS) // i18n-ignore: code passed to onError
           }
         } catch (e: unknown) {
-          fail(e instanceof Error ? e.message : 'WebRTC setup failed')
+          fail(e instanceof Error ? e.message : 'WebRTC setup failed') // i18n-ignore: code passed to onError
         }
       }
       const begin = () => { giveBack = takeTurn(() => void connect()) }
@@ -2060,6 +2091,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
               }}
             />
             <style>
+              {/* i18n-ignore: CSS */}
               {`
                 @keyframes tvStatic {
                   0% { opacity: 0.1; }
@@ -2076,7 +2108,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
             <div className="relative z-10 flex flex-col items-center">
               <AlertCircle size={48} className="text-blue-200 mb-3" />
               <div className="text-lg font-medium text-white mb-1">
-                {error === 'Camera offline' && offlineLabel ? offlineLabel : error}
+                {error === 'Camera offline' && offlineLabel ? offlineLabel : errorText(error, t)}
               </div>
               <div className="text-xs text-blue-200 mb-4">{t('video.noSignal')}</div>
               <button
@@ -2098,6 +2130,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
             className="absolute bottom-1.5 left-1.5 z-10 px-1 py-px text-[9px] font-mono uppercase tracking-wider text-white/70 bg-black/40 border border-white/15 cursor-help"
             title={t('video.hlsFallback')}
           >
+            {/* i18n-ignore: protocol name */}
             HLS
           </div>
         )}
@@ -2135,7 +2168,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         {!compact && isLive && !error && (
           <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-red-400 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
             <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse [box-shadow:0_0_5px_rgba(239,68,68,0.9)]" />
-            LIVE
+            {t('live.live')}
           </div>
         )}
 

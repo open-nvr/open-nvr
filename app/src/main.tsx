@@ -36,7 +36,7 @@ import { MFASetup } from './views/MFASetup'
 import { MFAVerify } from './views/MFAVerify'
 import { ResetPassword } from './views/ResetPassword'
 import { SiteSetup } from './views/SiteSetup'
-import { I18nProvider } from './i18n'
+import { I18nProvider, useTranslation } from './i18n'
 
 // Views are lazy-loaded so each route becomes its own chunk instead of one
 // monolithic bundle. Auth/MFA stay eager: they gate first paint.
@@ -115,7 +115,8 @@ try {
 }
 
 function RouteFallback() {
-  return <div className="p-4 text-sm text-[var(--text-dim)]">Loading…</div>
+  const { t } = useTranslation()
+  return <div className="p-4 text-sm text-[var(--text-dim)]">{t('common.loading')}</div>
 }
 
 // For lazy routes outside the protected tree (which get SuspenseOutlet).
@@ -127,9 +128,10 @@ function lazyRoute(element: React.ReactNode) {
 // for the app shell (the bare display route below).
 function ProtectedShell({ children }: { children?: React.ReactNode }) {
   const { user, checking } = useAuth()
+  const { t } = useTranslation()
   // Only the start-up check: a sign-in also sets loading, and unmounting the
   // form below would lose what it shows next (a session conflict, a lockout).
-  if (checking) return <div className="p-4 text-sm">Loading…</div>
+  if (checking) return <div className="p-4 text-sm">{t('common.loading')}</div>
   if (!user) return <Login />
   // The enrolment screen, for an account the site requires MFA of (an older
   // server sends no mfa_required: required). The provider owns MFA for SSO.
@@ -238,6 +240,7 @@ const router = createBrowserRouter([
 ])
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
+  // i18n-ignore: this boundary sits above I18nProvider, so no translation is available here
   <ErrorBoundary title="OpenNVR hit an unexpected error">
     <I18nProvider>
       <QueryClientProvider client={queryClient}>

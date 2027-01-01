@@ -20,6 +20,7 @@
 
 import { useState } from 'react'
 import { Button } from '../../components/ui'
+import { useTranslation } from '../../i18n'
 import { ColorRangeEditor } from './ColorRangeEditor'
 import { GeometryEditor, type GeometryReference } from './GeometryEditor'
 import { StackedDialog } from './StackedDialog'
@@ -83,6 +84,8 @@ export function CameraSetupDialog({
   /** The edited values of `params`, to merge into the form. */
   onDone: (edited: Record<string, string>) => void
 }) {
+  // `t` below is the field's type, so the translator keeps its long name.
+  const { t: translate } = useTranslation()
   const [local, setLocal] = useState<Record<string, string>>(() =>
     Object.fromEntries(params.map((p) => [p.name, String(values[p.name] ?? '')])))
   const [active, setActive] = useState(params[0]?.name ?? '')
@@ -118,7 +121,7 @@ export function CameraSetupDialog({
 
   return (
     <StackedDialog
-      title={`Set up ${cameraName}`}
+      title={translate('cameraSetupDialog.title', { name: cameraName })}
       subtitle={[appName, location].filter(Boolean).join(' · ')}
       widthClassName="w-[1100px]"
       fullHeight
@@ -127,15 +130,15 @@ export function CameraSetupDialog({
         <>
           <span className="text-xs text-[var(--text-dim)]">
             {canEdit
-              ? 'Done keeps these in the form — Save there applies them.'
-              : "You can't manage this camera."}
+              ? translate('cameraSetupDialog.doneHint')
+              : translate('cameraSetupDialog.cannotManage')}
           </span>
           <Button variant="ghost" size="sm" className="ml-auto" onClick={onCancel}>
-            {canEdit ? 'Cancel' : 'Close'}
+            {canEdit ? translate('common.cancel') : translate('common.close')}
           </Button>
           {canEdit && (
             <Button variant="primary" size="sm" onClick={() => onDone(local)} disabled={!changed}>
-              Done
+              {translate('common.done')}
             </Button>
           )}
         </>
@@ -177,10 +180,10 @@ export function CameraSetupDialog({
         </div>
         {copySources.length > 0 && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-[var(--text-dim)]">
-            <span>Start from another camera:</span>
+            <span>{translate('cameraSetupDialog.startFromAnother')}</span>
             {copySources.map((c) => (
               <Button key={c.id} variant="outline" size="sm" onClick={() => copyFrom(c.id)}>
-                Copy from {c.name}
+                {translate('cameraSetupDialog.copyFrom', { name: c.name })}
               </Button>
             ))}
           </div>

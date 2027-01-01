@@ -26,10 +26,12 @@ import {
 } from 'lucide-react'
 import { AuthAlert, AuthLayout, authButton, authFieldIcon, authInput, authLabel } from '../components/AuthLayout'
 import { RecoveryCodesPanel } from '../components/RecoveryCodesPanel'
+import { useTranslation } from '../i18n'
 
 type SignIn = { access_token: string; refresh_token: string; device_token?: string | null }
 
 export function FirstTimeSetup() {
+  const { t } = useTranslation()
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   // V-001 / M0 C-1: the setup token is printed once on server startup
@@ -72,20 +74,20 @@ export function FirstTimeSetup() {
     // Validation
     if (!setupToken.trim()) {
       setError(
-        'Setup token is required. Find it in the server terminal output.'
+        t('firstTimeSetup.tokenRequired')
       )
       return
     }
     if (!username) {
-      setError('Could not load the admin username from the server. Reload the page.')
+      setError(t('firstTimeSetup.usernameNotLoaded'))
       return
     }
     if (password.length < 8) {
-      setError('Password must be at least 8 characters long')
+      setError(t('firstTimeSetup.passwordTooShort'))
       return
     }
     if (password !== confirmPassword) {
-      setError('Passwords do not match')
+      setError(t('firstTimeSetup.passwordsDoNotMatch'))
       return
     }
 
@@ -107,7 +109,7 @@ export function FirstTimeSetup() {
         setQrDataUrl(qrUrl)
       }
     } catch (e: any) {
-      const message = e?.data?.detail || e?.message || 'Setup failed'
+      const message = e?.data?.detail || e?.message || t('firstTimeSetup.setupFailed')
       setError(message)
     } finally {
       setLoading(false)
@@ -118,7 +120,7 @@ export function FirstTimeSetup() {
     e.preventDefault()
     setVerifyError(null)
     if (!setupSession) {
-      setVerifyError('This setup session has ended. Sign in with your password to finish.')
+      setVerifyError(t('firstTimeSetup.sessionEnded'))
       setSessionEnded(true)
       return
     }
@@ -132,7 +134,7 @@ export function FirstTimeSetup() {
       })
       setRecoveryCodes(data.recovery_codes ?? [])
     } catch (e: any) {
-      setVerifyError(e?.data?.detail || e?.message || 'Could not verify the code')
+      setVerifyError(e?.data?.detail || e?.message || t('firstTimeSetup.verifyFailed'))
       if (e?.status === 403 || e?.status === 409) setSessionEnded(true)
     } finally {
       setVerifying(false)
@@ -173,7 +175,7 @@ export function FirstTimeSetup() {
 
   const step = (n: number, title: string, hint: string) => (
     <div className="space-y-1">
-      <div className="text-xs font-medium uppercase tracking-wider text-[#5eb3f6]">Step {n} of 3</div>
+      <div className="text-xs font-medium uppercase tracking-wider text-[#5eb3f6]">{t('firstTimeSetup.stepOf', { n })}</div>
       <h1 className="text-lg font-semibold text-[var(--text)]">{title}</h1>
       <p className="text-sm text-[var(--text-dim)]">{hint}</p>
     </div>
@@ -184,11 +186,11 @@ export function FirstTimeSetup() {
   if (recoveryCodes) {
     return (
       <AuthLayout wide>
-        {step(3, 'Save your recovery codes', 'Two-step verification is on. If you lose your phone, one of these codes signs you in instead.')}
+        {step(3, t('firstTimeSetup.step3Title'), t('firstTimeSetup.step3Hint'))}
         <RecoveryCodesPanel
           codes={recoveryCodes}
           username={username || undefined}
-          doneLabel="Continue to OpenNVR"
+          doneLabel={t('firstTimeSetup.continueToApp')}
           onDone={onComplete}
         />
       </AuthLayout>
@@ -199,13 +201,13 @@ export function FirstTimeSetup() {
   if (mfaSecret && qrDataUrl) {
     return (
       <AuthLayout wide>
-        {step(2, 'Turn on two-step verification', 'Your admin account is created. Link an authenticator app and confirm it with a code to finish.')}
+        {step(2, t('firstTimeSetup.step2Title'), t('firstTimeSetup.step2Hint'))}
 
         <ol className="space-y-2 text-sm text-[var(--text)]">
           {[
-            'Install an authenticator app (Google Authenticator, Microsoft Authenticator, Authy…).',
-            'Scan the QR code below with it.',
-            'Enter the 6-digit code it shows to confirm.',
+            t('firstTimeSetup.installApp'),
+            t('firstTimeSetup.scanQr'),
+            t('firstTimeSetup.enterCode'),
           ].map((text, i) => (
             <li key={i} className="flex gap-3">
               <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#5eb3f6]/15 text-[11px] font-semibold text-[#5eb3f6]">
@@ -219,11 +221,11 @@ export function FirstTimeSetup() {
         {/* White behind the code is for the camera, not decoration:
             scanners need the contrast. */}
         <div className="mx-auto w-fit bg-white p-3">
-          <img src={qrDataUrl} alt="QR code for your authenticator app" className="h-48 w-48" />
+          <img src={qrDataUrl} alt={t('firstTimeSetup.qrAlt')} className="h-48 w-48" />
         </div>
 
         <div className="space-y-1.5">
-          <div className={authLabel}>Can’t scan? Enter this code instead</div>
+          <div className={authLabel}>{t('firstTimeSetup.cantScan')}</div>
           <div className="flex items-center gap-2 border border-[#2a3a4f] bg-[#0f1720] py-1.5 pl-3 pr-1.5">
             <code className="min-w-0 flex-1 break-all font-mono text-sm text-[var(--text)]">{mfaSecret}</code>
             <button
@@ -232,7 +234,7 @@ export function FirstTimeSetup() {
               className="inline-flex shrink-0 items-center gap-1 px-2 py-1 text-xs text-[var(--text-dim)] hover:bg-white/5 hover:text-[var(--text)]"
             >
               {copied ? <Check size={14} className="text-[var(--ok)]" /> : <Copy size={14} />}
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? t('common.copied') : t('common.copy')}
             </button>
           </div>
         </div>
@@ -241,7 +243,7 @@ export function FirstTimeSetup() {
           <div className="space-y-3">
             <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{verifyError}</AuthAlert>
             <button type="button" onClick={goToSignIn} className={authButton}>
-              Continue to sign in <ArrowRight size={16} />
+              {t('firstTimeSetup.continueToSignIn')} <ArrowRight size={16} />
             </button>
           </div>
         ) : (
@@ -249,7 +251,7 @@ export function FirstTimeSetup() {
             {verifyError && <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{verifyError}</AuthAlert>}
 
             <div className="space-y-1.5">
-              <label htmlFor="setup-code" className={authLabel}>Code from the app</label>
+              <label htmlFor="setup-code" className={authLabel}>{t('firstTimeSetup.codeFromApp')}</label>
               <div className="relative">
                 <ShieldCheck size={16} className={authFieldIcon} />
                 <input
@@ -268,13 +270,13 @@ export function FirstTimeSetup() {
                 />
               </div>
               <p className="text-xs text-[var(--text-dim)]">
-                If you close this page first, sign in with your password; you will be asked to finish there.
+                {t('firstTimeSetup.closeFirstHint')}
               </p>
             </div>
 
             <button type="submit" disabled={verifying || code.replace(/\s+/g, '').length < 6} className={authButton}>
               {verifying && <Loader2 size={16} className="animate-spin" />}
-              {verifying ? 'Checking…' : 'Verify and finish'}
+              {verifying ? t('common.checking') : t('firstTimeSetup.verifyAndFinish')}
             </button>
           </form>
         )}
@@ -286,23 +288,23 @@ export function FirstTimeSetup() {
   return (
     <AuthLayout wide>
       <form onSubmit={onSubmit} className="space-y-5">
-        {step(1, 'Create the admin account', 'Welcome to OpenNVR. Secure this system before anyone else can claim it.')}
+        {step(1, t('firstTimeSetup.step1Title'), t('firstTimeSetup.step1Hint'))}
 
         {error && <AuthAlert tone="error" icon={<AlertCircle size={16} />}>{error}</AuthAlert>}
 
         <div className="space-y-1.5">
-          <label htmlFor="setup-username" className={authLabel}>Username</label>
+          <label htmlFor="setup-username" className={authLabel}>{t('common.username')}</label>
           <div className="relative">
             <UserRound size={16} className={authFieldIcon} />
-            <input id="setup-username" className={authInput} value={username} placeholder="Loading…" disabled readOnly />
+            <input id="setup-username" className={authInput} value={username} placeholder={t('common.loading')} disabled readOnly />
           </div>
           <p className="text-xs text-[var(--text-dim)]">
-            Set by DEFAULT_ADMIN_USERNAME in your .env file.
+            {t('firstTimeSetup.usernameHint')}
           </p>
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="setup-token" className={authLabel}>Setup token</label>
+          <label htmlFor="setup-token" className={authLabel}>{t('firstTimeSetup.setupToken')}</label>
           <div className="relative">
             <KeyRound size={16} className={authFieldIcon} />
             <input
@@ -311,7 +313,7 @@ export function FirstTimeSetup() {
               className={`${authInput} font-mono`}
               value={setupToken}
               onChange={(e) => setSetupToken(e.target.value)}
-              placeholder="Paste the one-time token"
+              placeholder={t('firstTimeSetup.tokenPlaceholder')}
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
@@ -320,12 +322,12 @@ export function FirstTimeSetup() {
             />
           </div>
           <p className="text-xs text-[var(--text-dim)]">
-            Shown once in the terminal where you ran the start script.
+            {t('firstTimeSetup.tokenHint')}
           </p>
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="setup-password" className={authLabel}>Password</label>
+          <label htmlFor="setup-password" className={authLabel}>{t('common.password')}</label>
           <div className="relative">
             <Lock size={16} className={authFieldIcon} />
             <input
@@ -334,7 +336,7 @@ export function FirstTimeSetup() {
               className={`${authInput} pr-11`}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 8 characters"
+              placeholder={t('firstTimeSetup.passwordPlaceholder')}
               autoComplete="new-password"
               required
               minLength={8}
@@ -343,8 +345,8 @@ export function FirstTimeSetup() {
               type="button"
               onClick={() => setShowPassword((v) => !v)}
               className="absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center text-[var(--text-dim)] hover:bg-white/5 hover:text-[var(--text)]"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              title={showPassword ? 'Hide password' : 'Show password'}
+              aria-label={showPassword ? t('firstTimeSetup.hidePassword') : t('firstTimeSetup.showPassword')}
+              title={showPassword ? t('firstTimeSetup.hidePassword') : t('firstTimeSetup.showPassword')}
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
@@ -352,7 +354,7 @@ export function FirstTimeSetup() {
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="setup-confirm" className={authLabel}>Confirm password</label>
+          <label htmlFor="setup-confirm" className={authLabel}>{t('firstTimeSetup.confirmPassword')}</label>
           <div className="relative">
             <Lock size={16} className={authFieldIcon} />
             <input
@@ -361,7 +363,7 @@ export function FirstTimeSetup() {
               className={authInput}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter the password"
+              placeholder={t('firstTimeSetup.confirmPlaceholder')}
               autoComplete="new-password"
               required
               minLength={8}
@@ -371,7 +373,7 @@ export function FirstTimeSetup() {
 
         <button type="submit" disabled={loading} className={authButton}>
           {loading && <Loader2 size={16} className="animate-spin" />}
-          {loading ? 'Setting up…' : 'Create account'}
+          {loading ? t('firstTimeSetup.settingUp') : t('firstTimeSetup.createAccount')}
         </button>
       </form>
     </AuthLayout>

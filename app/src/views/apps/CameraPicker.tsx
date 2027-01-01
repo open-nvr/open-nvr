@@ -48,6 +48,8 @@ import { extractApiError } from '../../lib/apiError'
 import { Button } from '../../components/ui'
 import { StackedDialog } from './StackedDialog'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
+import { rich, useTranslation } from '../../i18n'
+import type { Translate } from '../../locales/types'
 
 export type PickerCamera = {
   id: number
@@ -126,8 +128,9 @@ export function usePickedCameraIds(): Set<number> | null {
 export function cameraLabel(
   cam: { id: number | string; name?: string | null },
   all: { id: number | string; name?: string | null }[],
+  t: Translate,
 ): string {
-  if (!cam.name) return `Camera #${cam.id}`
+  if (!cam.name) return t('cameraPicker.cameraNumber', { id: cam.id })
   const clash = all.some((o) => o.id !== cam.id && o.name === cam.name)
   return clash ? `${cam.name} #${cam.id}` : cam.name
 }
@@ -146,6 +149,7 @@ function useDisplayNames(cameras: PickerCamera[]) {
 }
 
 async function rolesConfirmed(
+  t: Translate,
   confirm: ReturnType<typeof useConfirm>,
   removing: PickerCamera[],
   names: Map<number, string>,
@@ -157,9 +161,8 @@ async function rolesConfirmed(
     .map((c) => `${names.get(c.id)} ("${cameraRoles![String(c.id)]}")`)
     .join(', ')
   return confirm({
-    title: `${list} ${withRole.length === 1 ? 'has a role' : 'have roles'}. Removing ${
-      withRole.length === 1 ? 'it' : 'them'} stops that role from doing anything. Remove anyway?`,
-    confirmLabel: 'Remove',
+    title: t(withRole.length === 1 ? 'cameraPicker.roleConfirm.one' : 'cameraPicker.roleConfirm.other', { list }),
+    confirmLabel: t('common.remove'),
     danger: true,
   })
 }
@@ -186,18 +189,19 @@ export function CameraPicker({
   /** Open this camera's setup (its per-camera shapes). */
   onSetUp?: (cameraId: number) => void
 }) {
+  const { t } = useTranslation()
   const [choosing, setChoosing] = useState(false)
   const confirm = useConfirm()
   const cameras = query.data?.cameras ?? []
   const names = useDisplayNames(cameras)
 
   if (query.isLoading || (query.data && !draft)) {
-    return <p className="text-xs text-[var(--text-dim)]">Loading cameras…</p>
+    return <p className="text-xs text-[var(--text-dim)]">{t('cameraPicker.loading')}</p>
   }
   if (query.isError || !query.data || !draft) {
     return (
       <p className="text-xs text-[var(--danger)]">
-        {extractApiError(query.error, 'Could not load cameras.')}
+        {extractApiError(query.error, t('cameraPicker.loadFailed'))}
       </p>
     )
   }
@@ -206,7 +210,7 @@ export function CameraPicker({
   const unsaved = cameras.some((c) => draft.has(c.id) !== c.picked)
 
   const remove = async (cam: PickerCamera) => {
-    if (!(await rolesConfirmed(confirm, [cam], names, cameraRoles))) return
+    if (!(await rolesConfirmed(t, confirm, [cam], names, cameraRoles))) return
     const next = new Set(draft)
     next.delete(cam.id)
     onChange(next)
@@ -221,7 +225,7 @@ export function CameraPicker({
       onClose={() => setChoosing(false)}
       onDone={async (next) => {
         const removing = cameras.filter((c) => draft.has(c.id) && !next.has(c.id))
-        if (!(await rolesConfirmed(confirm, removing, names, cameraRoles))) return
+        if (!(await rolesConfirmed(t, confirm, removing, names, cameraRoles))) return
         onChange(next)
         setChoosing(false)
       }}
@@ -237,17 +241,17 @@ export function CameraPicker({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border border-dashed border-[var(--border)] px-3 py-2">
           <CameraOff size={16} className="shrink-0 text-[var(--text-dim)]" />
           <div className="min-w-0 flex-1 text-sm">
-            <span className="font-medium">No cameras selected</span>
-            <span className="text-xs text-[var(--text-dim)]">
-              {' — '}
-              {cameras.length === 0
-                ? 'add one on the Cameras page first.'
-                : `${appName} stays off until you pick one.`}
-            </span>
+            {rich(
+              cameras.length === 0 ? t('cameraPicker.emptyNoCameras') : t('cameraPicker.emptyPickOne', { app: appName }),
+              {
+                b: c => <span className="font-medium">{c}</span>,
+                dim: c => <span className="text-xs text-[var(--text-dim)]">{c}</span>,
+              },
+            )}
           </div>
           {cameras.length > 0 && (
             <Button variant="primary" size="sm" onClick={() => setChoosing(true)}>
-              Select cameras
+              {t('cameraPicker.selectCameras')}
             </Button>
           )}
           {unsaved && <div className="w-full"><UnsavedNote /></div>}
@@ -261,10 +265,10 @@ export function CameraPicker({
     <div className="space-y-2">
       <div className="flex items-center gap-2">
         <span className="text-xs text-[var(--text-dim)]">
-          {selected.length} {selected.length === 1 ? 'camera' : 'cameras'}
+          {t(selected.length === 1 ? 'cameraPicker.count.one' : 'cameraPicker.count.other', { count: selected.length })}
         </span>
         <Button variant="outline" size="sm" className="ml-auto" onClick={() => setChoosing(true)}>
-          Select cameras
+          {t('cameraPicker.selectCameras')}
         </Button>
       </div>
       <ul className="divide-y divide-[var(--border)] border border-[var(--border)]">
@@ -281,14 +285,14 @@ export function CameraPicker({
                   </span>
                   <LiveBadge cam={cam} />
                   {!cam.picked && (
-                    <span className="shrink-0 text-[10px] text-[var(--accent)]">Not saved</span>
+                    <span className="shrink-0 text-[10px] text-[var(--accent)]">{t('cameraPicker.notSaved')}</span>
                   )}
                 </div>
                 {(cam.location || role) && (
                   <div className="truncate text-[11px] text-[var(--text-dim)]">
                     {cam.location}
                     {cam.location && role ? ' · ' : ''}
-                    {role && <span title="Set on the Vehicles page">Role: {role}</span>}
+                    {role && <span title={t('cameraPicker.roleTitle')}>{t('cameraPicker.role', { role })}</span>}
                   </div>
                 )}
                 {items.length > 0 && (
@@ -298,7 +302,7 @@ export function CameraPicker({
                         key={it.label}
                         className={it.done ? 'text-[var(--ok)]' : 'text-[var(--text-dim)]'}
                       >
-                        {it.done ? `✓ ${it.label}` : `${it.label}: not set`}
+                        {it.done ? `✓ ${it.label}` : t('cameraPicker.notSet', { label: it.label })}
                       </span>
                     ))}
                   </div>
@@ -310,17 +314,17 @@ export function CameraPicker({
                   size="sm"
                   className="self-center"
                   onClick={() => onSetUp(cam.id)}
-                  title={cam.can_manage ? undefined : "You can't manage this camera — view only"}
+                  title={cam.can_manage ? undefined : t('cameraPicker.viewOnly')}
                 >
-                  {!cam.can_manage ? 'View' : items.some((it) => it.done) ? 'Edit' : 'Set up'}
+                  {!cam.can_manage ? t('common.view') : items.some((it) => it.done) ? t('common.edit') : t('cameraPicker.setUp')}
                 </Button>
               )}
               <button
                 type="button"
                 onClick={() => remove(cam)}
                 disabled={!cam.can_manage}
-                title={cam.can_manage ? `Stop using ${names.get(cam.id)}` : "You can't manage this camera"}
-                aria-label={`Remove ${names.get(cam.id)}`}
+                title={cam.can_manage ? t('cameraPicker.stopUsing', { name: names.get(cam.id) ?? '' }) : t('cameraPicker.cannotManage')}
+                aria-label={t('cameraPicker.removeNamed', { name: names.get(cam.id) ?? '' })}
                 className="self-center rounded p-1.5 text-[var(--text-dim)] hover:bg-[var(--panel)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <X size={14} />
@@ -333,7 +337,7 @@ export function CameraPicker({
         ? <UnsavedNote />
         : (
           <p className="text-[11px] text-[var(--text-dim)]">
-            Save applies changes; the running app picks them up within a few seconds.
+            {t('cameraPicker.saveApplies')}
           </p>
         )}
       {dialog}
@@ -342,22 +346,24 @@ export function CameraPicker({
 }
 
 function UnsavedNote() {
+  const { t } = useTranslation()
   return (
     <p className="text-[11px] text-[var(--accent)]">
-      Not saved yet — Save applies it; the running app picks it up within a few seconds.
+      {t('cameraPicker.unsavedNote')}
     </p>
   )
 }
 
 function LiveBadge({ cam }: { cam: PickerCamera }) {
+  const { t } = useTranslation()
   if (!cam.is_active) {
-    return <span className="shrink-0 text-[10px] text-[var(--text-dim)]">Paused</span>
+    return <span className="shrink-0 text-[10px] text-[var(--text-dim)]">{t('cameraPicker.paused')}</span>
   }
   if (cam.live_online === true) {
-    return <span className="shrink-0 text-[10px] text-[var(--ok)]">● Online</span>
+    return <span className="shrink-0 text-[10px] text-[var(--ok)]">● {t('common.online')}</span>
   }
   if (cam.live_online === false) {
-    return <span className="shrink-0 text-[10px] text-[var(--warn)]">● Offline</span>
+    return <span className="shrink-0 text-[10px] text-[var(--warn)]">● {t('common.offline')}</span>
   }
   return null
 }
@@ -410,7 +416,8 @@ function CameraThumb({ cameraId, className = '' }: { cameraId: number; className
 
 // ── The selection dialog ────────────────────────────────────────────
 
-const NO_LOCATION = 'No location'
+// The group key for cameras without a location; shown through t().
+const NO_LOCATION = 'No location' // i18n-ignore
 
 function SelectCamerasDialog({
   appName, cameras, names, initial, onClose, onDone,
@@ -422,6 +429,7 @@ function SelectCamerasDialog({
   onClose: () => void
   onDone: (next: Set<number>) => void
 }) {
+  const { t } = useTranslation()
   const [chosen, setChosen] = useState<Set<number>>(() => new Set(initial))
   const [search, setSearch] = useState('')
   const [location, setLocation] = useState('')
@@ -478,15 +486,15 @@ function SelectCamerasDialog({
 
   return (
     <StackedDialog
-      title={`Select cameras for ${appName}`}
+      title={t('cameraPicker.dialogTitle', { app: appName })}
       onClose={onClose}
       footer={(
         <>
           <span className="text-xs text-[var(--text-dim)]">
-            {count === 0 ? 'No cameras selected' : `${count} selected`}
+            {count === 0 ? t('common.noCamerasSelected') : t('cameraPicker.nSelected', { count })}
           </span>
-          <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" size="sm" onClick={() => onDone(chosen)}>Done</Button>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" size="sm" onClick={() => onDone(chosen)}>{t('common.done')}</Button>
         </>
       )}
     >
@@ -498,7 +506,7 @@ function SelectCamerasDialog({
               autoFocus
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name or location"
+              placeholder={t('cameraPicker.searchPlaceholder')}
               className="w-full bg-transparent text-xs outline-none"
             />
           </label>
@@ -506,22 +514,22 @@ function SelectCamerasDialog({
             <select
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              aria-label="Location"
+              aria-label={t('common.location')}
               className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs"
             >
-              <option value="">All locations</option>
-              {locations.map((l) => <option key={l} value={l}>{l}</option>)}
+              <option value="">{t('cameraPicker.allLocations')}</option>
+              {locations.map((l) => <option key={l} value={l}>{l === NO_LOCATION ? t('cameraPicker.noLocation') : l}</option>)}
             </select>
           )}
           <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
             <input type="checkbox" checked={onlineOnly} onChange={(e) => setOnlineOnly(e.target.checked)} />
-            Online only
+            {t('cameraPicker.onlineOnly')}
           </label>
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">
           {groups.length === 0 && (
-            <p className="py-8 text-center text-xs text-[var(--text-dim)]">No cameras match.</p>
+            <p className="py-8 text-center text-xs text-[var(--text-dim)]">{t('cameraPicker.noMatch')}</p>
           )}
           {groups.map((g) => {
             const manageable = g.cameras.filter((c) => c.can_manage)
@@ -530,12 +538,12 @@ function SelectCamerasDialog({
               <section key={g.location}>
                 <div className="mb-2 flex items-center gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-dim)]">
-                    {g.location}
+                    {g.location === NO_LOCATION ? t('cameraPicker.noLocation') : g.location}
                   </h3>
                   {manageable.length > 1 && (
                     <button type="button" onClick={() => toggleGroup(g.cameras)}
                             className="text-[11px] text-[var(--accent)] hover:underline">
-                      {allOn ? 'Clear all' : `Select all (${manageable.length})`}
+                      {allOn ? t('cameraPicker.clearAll') : t('cameraPicker.selectAll', { count: manageable.length })}
                     </button>
                   )}
                 </div>
@@ -549,7 +557,7 @@ function SelectCamerasDialog({
                         onClick={() => toggle(cam)}
                         disabled={!cam.can_manage}
                         aria-pressed={on}
-                        title={cam.can_manage ? undefined : "You can't manage this camera"}
+                        title={cam.can_manage ? undefined : t('cameraPicker.cannotManage')}
                         className={`group relative flex flex-col overflow-hidden border text-left transition-colors
                           focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent)] ${
                           on ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
@@ -569,12 +577,12 @@ function SelectCamerasDialog({
                           </span>
                           {cam.used_by && cam.used_by.length > 0 && (
                             <span className="block truncate text-[10px] text-[var(--text-dim)]"
-                                  title={`Also used by ${cam.used_by.join(', ')} — that's fine, apps share cameras.`}>
-                              Also used by {cam.used_by.join(', ')}
+                                  title={t('cameraPicker.alsoUsedByTitle', { apps: cam.used_by.join(', ') })}>
+                              {t('cameraPicker.alsoUsedBy', { apps: cam.used_by.join(', ') })}
                             </span>
                           )}
                           {!cam.can_manage && (
-                            <span className="block text-[10px] text-[var(--text-dim)]">You can&apos;t manage this camera</span>
+                            <span className="block text-[10px] text-[var(--text-dim)]">{t('cameraPicker.cannotManage')}</span>
                           )}
                         </span>
                       </button>

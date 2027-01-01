@@ -15,6 +15,7 @@
 
 import type { ReactNode } from 'react'
 import { clsx } from 'clsx'
+import { useTranslation } from '../i18n'
 
 /** "HP HD Camera (30c9:0011)" → "HP HD Camera": the USB vendor:product
  *  ids a browser appends mean nothing to a person. */
@@ -23,10 +24,11 @@ export function webcamLabel(label: string): string {
 }
 
 export function WebcamList({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
   return (
     <div
       role="radiogroup"
-      aria-label="Webcam"
+      aria-label={t('webcamOption.webcam')}
       className="overflow-hidden rounded-[var(--radius)] border border-[var(--border)] divide-y divide-[var(--border)]"
     >
       {children}
@@ -46,6 +48,7 @@ export function WebcamOption({
   takenBy?: string | null
   onSelect: () => void
 }) {
+  const { t } = useTranslation()
   return (
     <button
       type="button"
@@ -70,7 +73,7 @@ export function WebcamOption({
       <span className={clsx('flex-1 min-w-0', takenBy && 'opacity-60')}>
         <span className="block truncate text-[13px] font-medium leading-tight">{name}</span>
         <span className="block truncate text-[11px] leading-tight mt-0.5 text-[var(--text-dim)]">
-          {takenBy ? `In use by “${takenBy}”` : subtitle}
+          {takenBy ? t('webcamOption.inUseBy', { name: takenBy }) : subtitle}
         </span>
       </span>
       <span

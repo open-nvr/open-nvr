@@ -606,14 +606,14 @@ function SyncPlaybackPage() {
           return next
         }
         if (prev.length >= MAX_TILES) {
-          showError(`Up to ${MAX_TILES} cameras can play together`)
+          showError(t('syncPlayback.maxTiles', { count: MAX_TILES }))
           return prev
         }
         setActiveId((a) => (a == null ? id : a))
         return [...prev, id]
       })
     },
-    [showError]
+    [showError, t]
   )
 
   const uploadDay = useCallback(
@@ -621,7 +621,7 @@ function SyncPlaybackPage() {
       // A whole day of footage leaves the box: say so first.
       const ok = await confirm({
         title: t('playback.confirmUploadTitle'),
-        message: t('playback.confirmUploadMessage', { camera: cam.camera_name || `Camera ${cam.camera_id}`, date }),
+        message: t('playback.confirmUploadMessage', { camera: cam.camera_name || t('common.cameraN', { id: cam.camera_id }), date }),
         confirmLabel: t('playback.upload'),
       })
       if (!ok) return
@@ -631,14 +631,16 @@ function SyncPlaybackPage() {
         const { data } = await apiService.queueCloudUploadForDay(cam.camera_id, date)
         const queued = data?.queued ?? 0
         const skipped = data?.skipped_missing ?? 0
-        showSuccess(`Queued ${queued} file(s) for cloud upload${skipped ? ` (${skipped} missing skipped)` : ''}`)
+        showSuccess(skipped
+          ? t('syncPlayback.cloudQueuedSkipped', { count: queued, skipped })
+          : t('syncPlayback.cloudQueued', { count: queued }))
         setCloudWatch(true)
       } catch (err: any) {
         const detail = err?.data?.detail || err?.message || ''
         showError(
           /deployment_mode=offline|not configured|no cloud|refused/i.test(detail)
-            ? 'Cloud server not configured — cloud upload is unavailable.'
-            : detail || 'Failed to queue cloud upload'
+            ? t('syncPlayback.cloudNotConfigured')
+            : detail || t('syncPlayback.cloudQueueFailed')
         )
       } finally {
         setUploadingKey((k) => (k === key ? null : k))
@@ -761,7 +763,7 @@ function SyncPlaybackPage() {
         filename: job.filename,
       })
       const url = res.data?.download_url
-      if (!url) throw new Error('No download URL returned')
+      if (!url) throw new Error(t('syncPlayback.noDownloadUrl'))
       if (open === 'unsupported' && job.durationSec > MAX_BUFFERED_CLIP_SECONDS) {
         nativeDownload(url)
         patchJob(job.id, { phase: 'browser' })
@@ -799,7 +801,7 @@ function SyncPlaybackPage() {
     // gesture (the pickers refuse otherwise). Closing the dialog cancels.
     let open: ((name: string) => Promise<ClipSink>) | 'unsupported' = 'unsupported'
     if (canPickFiles()) {
-      const picked = await pickDestination(filenames)
+      const picked = await pickDestination(filenames, t)
       if (picked === null) return
       open = picked
     }
@@ -925,13 +927,13 @@ function SyncPlaybackPage() {
             {selectedDate && `${formatDateLong(selectedDate, fmt)} · `}
             {selectedCams.length} {t('playback.cameraCount')}
             {selectedDate && dayTotal.cams > 0 && (
-              <span title={`Recorded on this day across ${dayTotal.cams} camera${dayTotal.cams !== 1 ? 's' : ''}`}>
+              <span title={t(dayTotal.cams !== 1 ? 'syncPlayback.dayTotal.other' : 'syncPlayback.dayTotal.one', { count: dayTotal.cams })}>
                 {` · ${formatDuration(dayTotal.seconds)} ${t('playback.recorded')}`}
               </span>
             )}
           </span>
           {!mediamtxAvailable && (
-            <span className="text-[11px] text-[var(--warn)] truncate">Playback server offline — playback unavailable</span>
+            <span className="text-[11px] text-[var(--warn)] truncate">{t('syncPlayback.serverOffline')}</span>
           )}
           {deepLinkMiss && (
             <span className="text-[11px] text-[var(--warn)] truncate" role="status">
@@ -958,8 +960,8 @@ function SyncPlaybackPage() {
           {!isFullscreen && (
             <button
               onClick={togglePanel}
-              title={panelOpen ? 'Hide calendar & camera panel' : 'Show calendar & camera panel'}
-              aria-label={panelOpen ? 'Hide calendar & camera panel' : 'Show calendar & camera panel'}
+              title={panelOpen ? t('syncPlayback.hidePanel') : t('syncPlayback.showPanel')}
+              aria-label={panelOpen ? t('syncPlayback.hidePanel') : t('syncPlayback.showPanel')}
               className="ml-auto p-0.5 text-[var(--text-dim)] hover:text-[var(--text)]"
             >
               {panelOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
@@ -1008,19 +1010,19 @@ function SyncPlaybackPage() {
 
         {/* Transport controls */}
         <div className="shrink-0 flex items-center gap-0.5 px-1.5 py-0.5 border-t border-[var(--border)] flex-wrap">
-          <IconBtn title={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+          <IconBtn title={playing ? t('video.pause') : t('video.play')} onClick={togglePlay}>
             {playing ? <Pause size={16} /> : <Play size={16} />}
           </IconBtn>
-          <IconBtn title="Stop (back to first footage)" onClick={stop}>
+          <IconBtn title={t('syncPlayback.stop')} onClick={stop}>
             <Square size={13} />
           </IconBtn>
 
           <div className="mx-1 flex items-center gap-0.5">
-            <IconBtn title="Slower" onClick={() => changeSpeed(-1)}>
+            <IconBtn title={t('syncPlayback.slower')} onClick={() => changeSpeed(-1)}>
               <Rewind size={14} />
             </IconBtn>
             <span className="text-[11px] font-mono w-7 text-center tabular-nums">{SPEEDS[rateIdx]}x</span>
-            <IconBtn title="Faster" onClick={() => changeSpeed(1)}>
+            <IconBtn title={t('syncPlayback.faster')} onClick={() => changeSpeed(1)}>
               <FastForward size={14} />
             </IconBtn>
           </div>
@@ -1028,11 +1030,11 @@ function SyncPlaybackPage() {
           {/* No sound controls for a camera this viewer may not hear. */}
           {canHear(activeId) && (
             <>
-              <IconBtn title={muted ? 'Unmute selected camera' : 'Mute'} onClick={() => setMuted((m) => !m)}>
+              <IconBtn title={muted ? t('syncPlayback.unmuteSelected') : t('video.mute')} onClick={() => setMuted((m) => !m)}>
                 {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
               </IconBtn>
               {activeCam && (
-                <span className="text-[11px] text-[var(--text-dim)] truncate max-w-32" title={`Audio: ${activeCam.camera_name}`}>
+                <span className="text-[11px] text-[var(--text-dim)] truncate max-w-32" title={t('syncPlayback.audioOf', { camera: activeCam.camera_name })}>
                   {activeCam.camera_name}
                 </span>
               )}
@@ -1117,7 +1119,7 @@ function SyncPlaybackPage() {
             {t('playback.export')}
           </button>}
 
-          <IconBtn title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFullscreen}>
+          <IconBtn title={isFullscreen ? t('video.exitFullscreen') : t('video.fullscreen')} onClick={toggleFullscreen}>
             {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </IconBtn>
         </div>
@@ -1239,7 +1241,7 @@ function SyncPlaybackPage() {
           <div className="shrink-0 px-2 pt-0.5 pb-1 border-t border-[var(--border)]">
             {segsLoading ? (
               <div className="h-16 flex items-center justify-center text-sm text-[var(--text-dim)]">
-                <Loader2 size={16} className="animate-spin mr-2 text-[var(--accent)]" /> Loading timeline…
+                <Loader2 size={16} className="animate-spin mr-2 text-[var(--accent)]" /> {t('syncPlayback.loadingTimeline')}
               </div>
             ) : (
               <MultiCamTimeline
@@ -1385,7 +1387,7 @@ const CameraChecklist = memo(function CameraChecklist({
           <button
             onClick={() => !disabled && onToggle(cam.camera_id)}
             disabled={disabled}
-            title={rec ? `${formatDuration(rec.total_duration)} recorded` : 'No recordings on this date'}
+            title={rec ? t('syncPlayback.durationRecorded', { duration: formatDuration(rec.total_duration) }) : t('syncPlayback.noRecordingsOnDate')}
             className={`flex-1 min-w-0 flex items-center gap-2 pl-2.5 pr-1 py-1.5 text-xs text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent)] ${
               cam.camera_id === activeId ? 'text-[var(--accent)]' : ''
             } ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}

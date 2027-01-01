@@ -505,7 +505,7 @@ export function initialTransport(
     if (m.failAt === null || now - m.failAt >= PROBE_INTERVAL_MS || webRtcMostlyWorks(m, now)) {
       return { start: 'webrtc', probing: false, fallenBack: false }
     }
-    m.paths[path] = { reason: 'site-hint', at: now, probedAt: now }
+    m.paths[path] = { reason: 'site-hint', at: now, probedAt: now } // i18n-ignore: a stored code, never shown
     writeMemory(storage, m)
     return { start: 'hls', probing: true, fallenBack: true }
   }

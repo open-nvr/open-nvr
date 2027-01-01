@@ -55,7 +55,7 @@ export function SystemAlertBanner() {
   if (!show) return null
 
   const detail = disk
-    ? `${formatGb(disk.free)} free of ${formatGb(disk.total)} (${Math.round(disk.percent)}% used).`
+    ? t('systemAlertBanner.detail', { free: formatGb(disk.free), total: formatGb(disk.total), percent: Math.round(disk.percent) })
     : ''
 
   return (
@@ -64,13 +64,13 @@ export function SystemAlertBanner() {
       <div className="flex-1 min-w-0">
         <span className="font-semibold text-[var(--danger)]">{t('dashboard.recordingsDisk')} — {t('dashboard.activeAlerts')}.</span>{' '}
         <span className="text-[var(--text)]">
-          {detail} Oldest footage may be purged, and recording stops if the disk fills.
+          {detail} {t('systemAlertBanner.purgeWarning')}
         </span>{' '}
         <Link to="/settings/recording" className="underline text-[var(--accent)]">{t('shared.reviewRetention')}</Link>
       </div>
       <button
         type="button"
-        aria-label="Dismiss for this session"
+        aria-label={t('systemAlertBanner.dismiss')}
         className="shrink-0 text-[var(--text-dim)] hover:text-[var(--text)]"
         onClick={() => { sessionStorage.setItem(DISMISS_KEY, '1'); setDismissed(true) }}
       >

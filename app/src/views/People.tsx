@@ -39,7 +39,7 @@ import {
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import { useSnackbar } from '../components/Snackbar'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation, type Translate } from '../i18n'
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, ErrorCard, PageHeader, Skeleton,
@@ -118,23 +118,32 @@ const CATEGORY_VARIANT: Record<string, BadgeVariant> = {
   watchlist: 'destructive',
 }
 
-function ago(ts: number | null | undefined): string {
-  if (!ts) return '—'
-  const age = Math.max(0, Date.now() / 1000 - ts)
-  if (age < 60) return 'just now'
-  if (age < 3600) return `${Math.floor(age / 60)}m ago`
-  if (age < 86400) return `${Math.floor(age / 3600)}h ago`
-  return `${Math.floor(age / 86400)}d ago`
+/** A category as the operator reads it. The word itself is the app's
+ *  and is what is stored and sent; one the catalogue does not know (an
+ *  app's own category) is shown as the app wrote it. */
+function categoryLabel(t: Translate, category: string): string {
+  const key = `people.category.${category}`
+  const text = t(key)
+  return text === key ? category : text
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
+function ago(t: Translate, ts: number | null | undefined): string {
+  if (!ts) return '—'
+  const age = Math.max(0, Date.now() / 1000 - ts)
+  if (age < 60) return t('people.ago.justNow')
+  if (age < 3600) return t('people.ago.minutes', { count: Math.floor(age / 60) })
+  if (age < 86400) return t('people.ago.hours', { count: Math.floor(age / 3600) })
+  return t('people.ago.days', { count: Math.floor(age / 86400) })
+}
+
+function blobToBase64(blob: Blob, t: Translate): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => {
       const dataUrl = String(reader.result || '')
       resolve(dataUrl.includes(',') ? dataUrl.split(',', 2)[1] : dataUrl)
     }
-    reader.onerror = () => reject(new Error('Could not read the image.'))
+    reader.onerror = () => reject(new Error(t('people.couldNotReadImage')))
     reader.readAsDataURL(blob)
   })
 }
@@ -158,16 +167,16 @@ function blobToBase64(blob: Blob): Promise<string> {
 // desk. That is what the strangers wall and "Add a photo" are for: the
 // samples that matter most are the ones the door camera takes itself.
 const CAPTURE_POSES = [
-  { key: 'front', label: 'Look straight at the camera', hint: 'Whole face in frame, eyes level.' },
-  { key: 'left', label: 'Turn your head slightly left', hint: 'About a quarter turn — both eyes still visible.' },
-  { key: 'right', label: 'Turn your head slightly right', hint: 'The same again, the other way.' },
-  { key: 'up', label: 'Lift your chin a little', hint: 'The angle a camera above the door sees.' },
+  { key: 'front', labelKey: 'people.pose.front', hintKey: 'people.pose.frontHint' },
+  { key: 'left', labelKey: 'people.pose.left', hintKey: 'people.pose.leftHint' },
+  { key: 'right', labelKey: 'people.pose.right', hintKey: 'people.pose.rightHint' },
+  { key: 'up', labelKey: 'people.pose.up', hintKey: 'people.pose.upHint' },
 ] as const
 
-type Shot = { key: string; label: string; b64: string | null; skipped: boolean }
+type Shot = { key: string; labelKey: string; b64: string | null; skipped: boolean }
 
 const freshShots = (): Shot[] =>
-  CAPTURE_POSES.map((p) => ({ key: p.key, label: p.label, b64: null, skipped: false }))
+  CAPTURE_POSES.map((p) => ({ key: p.key, labelKey: p.labelKey, b64: null, skipped: false }))
 
 /** The current video frame as base64 JPEG, downscaled. */
 function grabFrame(video: HTMLVideoElement, maxEdge = 1280): string | null {
@@ -198,6 +207,7 @@ function grabFrame(video: HTMLVideoElement, maxEdge = 1280): string | null {
 
 /** getUserMedia, with its failures told apart. */
 function useDeviceCamera() {
+  const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const [live, setLive] = useState(false)
@@ -226,8 +236,8 @@ function useDeviceCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
       setProblem(
         window.isSecureContext === false
-          ? 'Your browser only allows camera access on a secure page. This tab is on plain http — reach OpenNVR over https (its own nginx serves TLS) and this will work.'
-          : 'This browser does not expose a camera to web pages.')
+          ? t('people.camera.insecure')
+          : t('people.camera.unsupported'))
       return
     }
     setStarting(true)
@@ -251,7 +261,7 @@ function useDeviceCamera() {
         const all = await navigator.mediaDevices.enumerateDevices()
         const cams = all
           .filter((d) => d.kind === 'videoinput')
-          .map((d, i) => ({ id: d.deviceId, label: d.label || `Camera ${i + 1}` }))
+          .map((d, i) => ({ id: d.deviceId, label: d.label || t('common.cameraN', { id: i + 1 }) }))
         setDevices(cams)
         const active = stream.getVideoTracks()[0]?.getSettings().deviceId
         if (active) setDeviceId(active)
@@ -262,17 +272,17 @@ function useDeviceCamera() {
       const name = (e as { name?: string } | null)?.name ?? ''
       setProblem(
         name === 'NotAllowedError' || name === 'SecurityError'
-          ? 'Camera access was blocked. Allow it for this site in your browser, then try again.'
+          ? t('people.camera.blocked')
           : name === 'NotFoundError' || name === 'OverconstrainedError'
-            ? 'No camera on this device. Upload a photo, or take one from a door camera instead.'
+            ? t('people.camera.none')
             : name === 'NotReadableError'
-              ? 'The camera is busy — another app (a video call?) has it open.'
-              : 'Could not start the camera on this device.')
+              ? t('people.camera.busy')
+              : t('people.camera.failed'))
       stop()
     } finally {
       setStarting(false)
     }
-  }, [stop])
+  }, [stop, t])
 
   // Releasing the camera when the dialog closes is not optional.
   useEffect(() => stop, [stop])
@@ -379,11 +389,11 @@ export function People() {
   const removeMutation = useMutation({
     mutationFn: async (p: Person) => apiService.invokeAppAction(app!.id, 'delete_face', { person_id: p.person_id }),
     onSuccess: (_d, p) => {
-      showSuccess(`Removed ${p.name}`)
+      showSuccess(t('people.removed', { name: p.name }))
       setRemoving(null)
       refreshDirectory()
     },
-    onError: (e) => showError(extractApiError(e, 'Could not remove that person.')),
+    onError: (e) => showError(extractApiError(e, t('people.couldNotRemove'))),
   })
 
   if (!appsQuery.isPending && !app) {
@@ -393,7 +403,7 @@ export function People() {
         <EmptyState
           icon={<UserRound size={28} />}
           title={t('people.noApp')}
-          description="Install and enable Smart Doorbell from the App Catalog. It recognises faces at your door cameras and this page is where you tell it who is who."
+          description={t('people.noAppDescription')}
         />
       <AppCamerasCard app={app} />
       </section>
@@ -414,11 +424,11 @@ export function People() {
         actions={
           <>
             <Button size="sm" variant="outline" onClick={() => { refreshDirectory(); statusQuery.refetch() }}>
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} /> {t('common.refresh')}
             </Button>
             <AppConfigureButton app={app} size="sm" />
             <Button size="sm" variant="primary" onClick={() => setEditor({ mode: 'add' })}>
-              <UserPlus size={14} /> Add person
+              <UserPlus size={14} /> {t('people.addPerson')}
             </Button>
           </>
         }
@@ -426,13 +436,13 @@ export function People() {
 
       {/* ── Headline numbers ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Stat icon={<Users size={16} />} value={state.enrolled_faces ?? people.length} label="enrolled" />
-        <Stat icon={<UserRound size={16} />} value={state.visits?.known ?? 0} label="known visits" />
-        <Stat icon={<ShieldAlert size={16} />} value={state.visits?.unknown ?? 0} label="strangers" tone={(state.visits?.unknown ?? 0) > 0 ? 'warn' : undefined} />
+        <Stat icon={<Users size={16} />} value={state.enrolled_faces ?? people.length} label={t('people.stat.enrolled')} />
+        <Stat icon={<UserRound size={16} />} value={state.visits?.known ?? 0} label={t('people.stat.knownVisits')} />
+        <Stat icon={<ShieldAlert size={16} />} value={state.visits?.unknown ?? 0} label={t('people.stat.strangers')} tone={(state.visits?.unknown ?? 0) > 0 ? 'warn' : undefined} />
         <Stat
           icon={<Camera size={16} />}
           value={cams.length ? `${camsOk}/${cams.length}` : '—'}
-          label="cameras answering"
+          label={t('people.stat.camerasAnswering')}
           tone={cams.length && camsOk < cams.length ? 'bad' : undefined}
         />
       </div>
@@ -442,8 +452,8 @@ export function People() {
         <Card className="xl:col-span-3">
           <CardHeader>
             <Users size={16} className="text-[var(--text-dim)]" />
-            <CardTitle>Directory</CardTitle>
-            <span className="ml-auto text-xs text-[var(--text-dim)]">{people.length} people</span>
+            <CardTitle>{t('people.directory')}</CardTitle>
+            <span className="ml-auto text-xs text-[var(--text-dim)]">{t('people.count', { count: people.length })}</span>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -451,16 +461,16 @@ export function People() {
                 <Search size={14} className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-dim)]" />
                 <input
                   className="w-full pl-7 pr-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
-                  placeholder="Search by name, id or notes"
+                  placeholder={t('people.searchPlaceholder')}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </label>
               <div className="flex flex-wrap gap-1">
-                <Chip active={category === 'all'} onClick={() => setCategory('all')}>All</Chip>
+                <Chip active={category === 'all'} onClick={() => setCategory('all')}>{t('common.all')}</Chip>
                 {categories.map((c) => (
                   <Chip key={c} active={category === c} onClick={() => setCategory(c)}>
-                    {c}{counts[c] ? ` · ${counts[c]}` : ''}
+                    {categoryLabel(t, c)}{counts[c] ? ` · ${counts[c]}` : ''}
                   </Chip>
                 ))}
               </div>
@@ -472,22 +482,22 @@ export function People() {
               </div>
             ) : peopleQuery.isError ? (
               <ErrorCard
-                title="Directory unavailable"
-                message={extractApiError(peopleQuery.error, 'The face adapter did not answer. Is insightface-adapter running?')}
+                title={t('people.directoryUnavailable')}
+                message={extractApiError(peopleQuery.error, t('people.adapterSilent'))}
                 onRetry={() => peopleQuery.refetch()}
               />
             ) : filtered.length === 0 ? (
               <EmptyState
                 icon={<UserPlus size={24} />}
-                title={people.length === 0 ? 'Nobody enrolled yet' : 'No one matches'}
+                title={people.length === 0 ? t('people.nobodyEnrolled') : t('people.noOneMatches')}
                 description={
                   people.length === 0
-                    ? 'Add the people who should be greeted rather than flagged. A clear, front-facing photo in good light is all it takes — or wait for the door to see them and enrol from the strangers wall.'
-                    : 'Try another name or clear the category filter.'
+                    ? t('people.nobodyEnrolledHint')
+                    : t('people.noOneMatchesHint')
                 }
                 action={people.length === 0 ? (
                   <Button size="sm" variant="primary" onClick={() => setEditor({ mode: 'add' })}>
-                    <UserPlus size={14} /> Add person
+                    <UserPlus size={14} /> {t('people.addPerson')}
                   </Button>
                 ) : undefined}
               />
@@ -499,28 +509,28 @@ export function People() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium truncate">{p.name}</span>
-                        <Badge variant={CATEGORY_VARIANT[p.category] ?? 'neutral'}>{p.category}</Badge>
-                        {p.expired && <Badge variant="critical">pass expired</Badge>}
+                        <Badge variant={CATEGORY_VARIANT[p.category] ?? 'neutral'}>{categoryLabel(t, p.category)}</Badge>
+                        {p.expired && <Badge variant="critical">{t('people.passExpired')}</Badge>}
                         {!p.expired && p.valid_until && (
                           <span className="text-xs text-[var(--text-dim)] inline-flex items-center gap-1">
-                            <Clock size={12} /> until {p.valid_until}
+                            <Clock size={12} /> {t('people.until', { date: p.valid_until })}
                           </span>
                         )}
                       </div>
                       <div className="text-xs text-[var(--text-dim)] truncate">
                         {p.notes ? <span>{p.notes} · </span> : null}
-                        <span title={p.person_id}>last seen {ago(p.last_seen)}</span>
-                        <span title="Face samples on file. Five or more, from the door camera itself, is where recognition gets reliable."> · {p.samples ?? 1} {(p.samples ?? 1) === 1 ? 'photo' : 'photos'}</span>
+                        <span title={p.person_id}>{t('people.lastSeen', { when: ago(t, p.last_seen) })}</span>
+                        <span title={t('people.samplesTitle')}> · {t((p.samples ?? 1) === 1 ? 'people.photos.one' : 'people.photos.other', { count: p.samples ?? 1 })}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <Button size="sm" variant="ghost" title="Add a photo" onClick={() => setEditor({ mode: 'add-photo', person: p })}>
+                      <Button size="sm" variant="ghost" title={t('people.addAPhoto')} onClick={() => setEditor({ mode: 'add-photo', person: p })}>
                         <ImagePlus size={14} />
                       </Button>
-                      <Button size="sm" variant="ghost" title="Edit" onClick={() => setEditor({ mode: 'edit', person: p })}>
+                      <Button size="sm" variant="ghost" title={t('common.edit')} onClick={() => setEditor({ mode: 'edit', person: p })}>
                         <Pencil size={14} />
                       </Button>
-                      <Button size="sm" variant="ghost" title="Remove" onClick={() => setRemoving(p)}>
+                      <Button size="sm" variant="ghost" title={t('common.remove')} onClick={() => setRemoving(p)}>
                         <Trash2 size={14} />
                       </Button>
                     </div>
@@ -536,13 +546,13 @@ export function People() {
           <Card>
             <CardHeader>
               <ShieldAlert size={16} className="text-[var(--text-dim)]" />
-              <CardTitle>Strangers at the door</CardTitle>
-              {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">updating…</span>}
+              <CardTitle>{t('people.strangersAtDoor')}</CardTitle>
+              {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">{t('common.updating')}</span>}
             </CardHeader>
             <CardContent>
               {strangers.length === 0 ? (
                 <div className="text-sm text-[var(--text-dim)] py-4 text-center">
-                  No unrecognised faces yet. When the door sees someone it does not know, they appear here — click one to enrol them.
+                  {t('people.noStrangers')}
                 </div>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -555,17 +565,17 @@ export function People() {
                       // cannot serve the crop behind it.
                       disabled={!s.id}
                       onClick={() => s.id && setViewing(s)}
-                      title={s.id ? 'Review or enrol' : 'Update the app to enrol from here'}
+                      title={s.id ? t('people.reviewOrEnrol') : t('people.updateAppToEnrol')}
                     >
-                      <img src={s.image} alt="unrecognised face" className="w-full h-20 object-cover" loading="lazy" />
+                      <img src={s.image} alt={t('people.unrecognisedFace')} className="w-full h-20 object-cover" loading="lazy" />
                       <div className="px-1.5 py-1 text-[11px] leading-tight">
                         <div className="truncate">{s.label}</div>
                         <div className="flex items-center gap-1 text-[var(--text-dim)]">
-                          <span>{ago(s.time)}</span>
+                          <span>{ago(t, s.time)}</span>
                           {s.uncertain && (
                             // A near miss: the door held its verdict and did not alert.
                             // Enrolling from this tile is what fixes the next one.
-                            <span className="ml-auto text-[var(--warning)]" title="Looked like someone enrolled but did not match. Enrol this angle.">unclear</span>
+                            <span className="ml-auto text-[var(--warning)]" title={t('people.unclearTitle')}>{t('people.unclear')}</span>
                           )}
                         </div>
                       </div>
@@ -579,25 +589,25 @@ export function People() {
           <Card>
             <CardHeader>
               <Clock size={16} className="text-[var(--text-dim)]" />
-              <CardTitle>Recent visitors</CardTitle>
+              <CardTitle>{t('people.recentVisitors')}</CardTitle>
             </CardHeader>
             <CardContent>
               {visits.length === 0 ? (
-                <div className="text-sm text-[var(--text-dim)] py-4 text-center">Nobody yet.</div>
+                <div className="text-sm text-[var(--text-dim)] py-4 text-center">{t('people.nobodyYet')}</div>
               ) : (
                 <ul className="divide-y divide-[var(--border)] text-sm">
                   {visits.map((v, i) => (
                     <li key={i} className="flex items-center gap-2 py-1.5">
                       <span className={`font-medium ${v.level === 'high' ? 'text-[var(--danger)]' : v.uncertain ? 'text-[var(--warning)]' : 'text-[var(--ok)]'}`}>
-                        {v.name ?? (v.uncertain ? 'Unclear face' : 'Unknown visitor')}
+                        {v.name ?? (v.uncertain ? t('people.unclearFace') : t('people.unknownVisitor'))}
                       </span>
-                      {v.category && <Badge variant={CATEGORY_VARIANT[v.category] ?? 'neutral'}>{v.category}</Badge>}
-                      {v.corrected && <Badge variant="neutral" title="Flagged as a stranger first, then recognised">corrected</Badge>}
+                      {v.category && <Badge variant={CATEGORY_VARIANT[v.category] ?? 'neutral'}>{categoryLabel(t, v.category)}</Badge>}
+                      {v.corrected && <Badge variant="neutral" title={t('people.correctedTitle')}>{t('people.corrected')}</Badge>}
                       <span className="text-[var(--text-dim)] truncate">{v.camera}</span>
                       {typeof v.similarity === 'number' && (
                         <span className="text-xs text-[var(--text-dim)]">{v.similarity.toFixed(2)}</span>
                       )}
-                      <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(v.time)}</span>
+                      <span className="ml-auto text-xs text-[var(--text-dim)] shrink-0">{ago(t, v.time)}</span>
                     </li>
                   ))}
                 </ul>
@@ -609,7 +619,7 @@ export function People() {
             <Card>
               <CardHeader>
                 <Camera size={16} className="text-[var(--text-dim)]" />
-                <CardTitle>Cameras</CardTitle>
+                <CardTitle>{t('common.cameras')}</CardTitle>
               </CardHeader>
               <CardContent>
                 <ul className="text-sm divide-y divide-[var(--border)]">
@@ -619,7 +629,7 @@ export function People() {
                       <Badge variant={c.status === 'ok' ? 'success' : c.status === 'waiting' ? 'neutral' : c.status === 'stalled' ? 'warning' : 'destructive'}>
                         {c.status}
                       </Badge>
-                      <span className="text-xs text-[var(--text-dim)] truncate">{c.error ?? (c.last_frame_age_s != null ? `${c.last_frame_age_s}s ago` : '')}</span>
+                      <span className="text-xs text-[var(--text-dim)] truncate">{c.error ?? (c.last_frame_age_s != null ? t('people.ago.seconds', { count: c.last_frame_age_s }) : '')}</span>
                     </li>
                   ))}
                 </ul>
@@ -653,14 +663,14 @@ export function People() {
 
       <Modal
         open={Boolean(removing)}
-        title="Remove this person?"
+        title={t('people.removeTitle')}
         onClose={() => setRemoving(null)}
         widthClassName="max-w-md"
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setRemoving(null)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setRemoving(null)}>{t('common.cancel')}</Button>
             <Button variant="danger" disabled={removeMutation.isPending} onClick={() => removing && removeMutation.mutate(removing)}>
-              <Trash2 size={14} /> Remove
+              <Trash2 size={14} /> {t('common.remove')}
             </Button>
           </div>
         }
@@ -669,7 +679,7 @@ export function People() {
           <div className="flex items-center gap-3">
             <Avatar src={removing.thumbnail} name={removing.name} size="lg" />
             <p className="text-sm">
-              <b>{removing.name}</b> will be treated as a stranger from the next visit. The face data is deleted from the adapter; this cannot be undone.
+              {rich(t('people.removeBody'), { name: () => <b>{removing.name}</b> })}
             </p>
           </div>
         )}
@@ -708,6 +718,7 @@ function DeviceCapture({
   onSkip: () => void
   onPick: (idx: number) => void
 }) {
+  const { t } = useTranslation()
   const pose = CAPTURE_POSES[poseIdx]
   const done = shots.filter((s) => s.b64).length
   const current = shots[poseIdx]
@@ -717,7 +728,7 @@ function DeviceCapture({
       <div className="space-y-2">
         <p className="text-[11px] text-[var(--danger)]">{cam.problem}</p>
         <Button size="sm" variant="outline" className="w-full" onClick={() => void cam.start()}>
-          <RotateCcw size={14} /> Try again
+          <RotateCcw size={14} /> {t('people.tryAgain')}
         </Button>
       </div>
     )
@@ -730,11 +741,11 @@ function DeviceCapture({
       <div className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1.5">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-xs font-medium flex items-center gap-1">
-            <ScanFace size={13} /> {pose.label}
+            <ScanFace size={13} /> {t(pose.labelKey)}
           </span>
           <span className="text-[10px] text-[var(--text-dim)]">{done}/{CAPTURE_POSES.length}</span>
         </div>
-        <p className="text-[11px] text-[var(--text-dim)]">{pose.hint}</p>
+        <p className="text-[11px] text-[var(--text-dim)]">{t(pose.hintKey)}</p>
       </div>
 
       {/* Every pose, so a bad one can be redone without starting over. */}
@@ -743,7 +754,7 @@ function DeviceCapture({
           <button
             key={s.key}
             type="button"
-            title={s.b64 ? `${s.label} — click to retake` : s.skipped ? `${s.label} — skipped` : s.label}
+            title={s.b64 ? t('people.pose.retakeTitle', { pose: t(s.labelKey) }) : s.skipped ? t('people.pose.skippedTitle', { pose: t(s.labelKey) }) : t(s.labelKey)}
             onClick={() => (s.b64 ? onRetake(i) : onPick(i))}
             className={`relative flex-1 aspect-square rounded border overflow-hidden ${
               i === poseIdx ? 'border-[var(--accent)]' : 'border-[var(--border)]'
@@ -751,7 +762,7 @@ function DeviceCapture({
           >
             {s.b64 ? (
               <>
-                <img src={`data:image/jpeg;base64,${s.b64}`} alt={s.label} className="w-full h-full object-cover" />
+                <img src={`data:image/jpeg;base64,${s.b64}`} alt={t(s.labelKey)} className="w-full h-full object-cover" />
                 <Check size={10} className="absolute bottom-0.5 right-0.5 text-[var(--success,#3fb950)]" />
               </>
             ) : (
@@ -775,12 +786,12 @@ function DeviceCapture({
 
       <div className="flex gap-1">
         <Button size="sm" variant="primary" className="flex-1" disabled={!cam.live} onClick={onCapture}>
-          <Camera size={14} /> {current?.b64 ? 'Retake' : 'Capture'}
+          <Camera size={14} /> {current?.b64 ? t('people.retake') : t('people.capture')}
         </Button>
         <Button
           size="sm"
           variant="outline"
-          title="Skip this pose — the rest are still worth having"
+          title={t('people.skipPose')}
           disabled={poseIdx >= CAPTURE_POSES.length - 1}
           onClick={onSkip}
         >
@@ -789,9 +800,7 @@ function DeviceCapture({
       </div>
 
       <p className="text-[11px] text-[var(--text-dim)]">
-        Four angles, because a door camera rarely gets a front-on face. Any
-        one of them is enough to enrol with — the rest make a match at the
-        door more likely. Nothing is sent anywhere until you press Enrol.
+        {t('people.fourAngles')}
       </p>
     </div>
   )
@@ -832,15 +841,16 @@ function StrangerDialog({ appId, stranger, people, onClose, onEnrol, onAssigned 
   appId: string; stranger: Stranger; people: Person[]
   onClose: () => void; onEnrol: () => void; onAssigned: (message: string) => void
 }) {
+  const { t } = useTranslation()
   // "This is Alice": the capture joins Alice's samples — the door learns
   // its own angle and light — and the tile leaves the wall.
   const [assignTo, setAssignTo] = useState<string>('')
   const assign = useMutation({
     mutationFn: async () => {
-      if (!assignTo) throw new Error('Pick who this is.')
+      if (!assignTo) throw new Error(t('people.pickWho'))
       await apiService.invokeAppAction(appId, 'enroll_stranger', { stranger_id: stranger.id, person_id: assignTo })
       const who = people.find((p) => p.person_id === assignTo)?.name ?? assignTo
-      return `Added this capture to ${who}`
+      return t('people.captureAdded', { who })
     },
     onSuccess: (msg) => onAssigned(msg),
   })
@@ -859,15 +869,15 @@ function StrangerDialog({ appId, stranger, people, onClose, onEnrol, onAssigned 
   return (
     <Modal
       open
-      title={`Unrecognised face · ${stranger.label}`}
+      title={t('people.strangerTitle', { label: stranger.label })}
       onClose={onClose}
       widthClassName="max-w-md"
       footer={
         <div className="flex justify-between gap-2">
-          <span className="text-xs text-[var(--text-dim)] self-center">{ago(stranger.time)}</span>
+          <span className="text-xs text-[var(--text-dim)] self-center">{ago(t, stranger.time)}</span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>Close</Button>
-            <Button variant="primary" onClick={onEnrol}><UserPlus size={14} /> New person</Button>
+            <Button variant="outline" onClick={onClose}>{t('common.close')}</Button>
+            <Button variant="primary" onClick={onEnrol}><UserPlus size={14} /> {t('people.newPerson')}</Button>
           </div>
         </div>
       }
@@ -875,35 +885,35 @@ function StrangerDialog({ appId, stranger, people, onClose, onEnrol, onAssigned 
       <div className="space-y-3">
         <img
           src={crop.data ?? stranger.image}
-          alt="unrecognised face"
+          alt={t('people.unrecognisedFace')}
           className="w-full max-h-72 object-contain border border-[var(--border)] bg-black"
         />
         {sorted.length > 0 && (
           <div className="border border-[var(--border)] bg-[var(--bg-2)] p-2 space-y-1.5">
-            <div className="text-xs font-medium">Someone already enrolled?</div>
+            <div className="text-xs font-medium">{t('people.alreadyEnrolled')}</div>
             <div className="flex gap-1">
               <select
                 className="flex-1 min-w-0 px-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg)] text-[var(--text)]"
                 value={assignTo}
                 onChange={(e) => setAssignTo(e.target.value)}
               >
-                <option value="">This is…</option>
+                <option value="">{t('people.thisIs')}</option>
                 {sorted.map((p) => (
-                  <option key={p.person_id} value={p.person_id}>{p.name} · {p.category} · {p.samples ?? 1} {(p.samples ?? 1) === 1 ? 'photo' : 'photos'}</option>
+                  <option key={p.person_id} value={p.person_id}>{p.name} · {categoryLabel(t, p.category)} · {t((p.samples ?? 1) === 1 ? 'people.photos.one' : 'people.photos.other', { count: p.samples ?? 1 })}</option>
                 ))}
               </select>
               <Button size="sm" variant="primary" disabled={!assignTo || assign.isPending} onClick={() => assign.mutate()}>
-                <ImagePlus size={14} /> {assign.isPending ? 'Adding…' : 'Add to them'}
+                <ImagePlus size={14} /> {assign.isPending ? t('people.adding') : t('people.addToThem')}
               </Button>
             </div>
             <p className="text-[11px] text-[var(--text-dim)]">
-              The door missed them — so this capture is exactly the angle and light it needs. Adding it makes the next visit a match.
-              {assign.isError && <span className="text-[var(--danger)]"> {extractApiError(assign.error, 'Could not add.')}</span>}
+              {t('people.missedHint')}
+              {assign.isError && <span className="text-[var(--danger)]"> {extractApiError(assign.error, t('people.couldNotAdd'))}</span>}
             </p>
           </div>
         )}
         <p className="text-xs text-[var(--text-dim)]">
-          Not enrolled yet? <b>New person</b> starts them from this photo. If they are a genuine stranger, nothing to do: the snapshot is only kept until it scrolls off the wall.
+          {rich(t('people.notEnrolledYet'), { b: (c) => <b>{c}</b> })}
         </p>
       </div>
     </Modal>
@@ -926,6 +936,7 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
   onClose: () => void
   onSaved: (message: string) => void
 }) {
+  const { t } = useTranslation()
   const editing = initial.mode === 'edit' || initial.mode === 'add-photo' ? initial.person : null
   const photoOnly = initial.mode === 'add-photo'
   // A new photo on an existing person ADDS a sample by default; "start
@@ -959,14 +970,14 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
   const onFile = async (file: File | undefined) => {
     setErr(null)
     if (!file) return
-    if (!file.type.startsWith('image/')) return setErr('Please choose an image file.')
-    if (file.size > 6 * 1024 * 1024) return setErr('Image is too large (max ~6 MB).')
+    if (!file.type.startsWith('image/')) return setErr(t('people.chooseImageFile'))
+    if (file.size > 6 * 1024 * 1024) return setErr(t('people.imageTooLarge'))
     try {
-      const b64 = await blobToBase64(file)
+      const b64 = await blobToBase64(file, t)
       setPhotoB64(b64)
       setPreview(`data:${file.type};base64,${b64}`)
     } catch (e) {
-      setErr(extractApiError(e, 'Could not read the file.'))
+      setErr(extractApiError(e, t('people.couldNotReadFile')))
     }
   }
 
@@ -984,7 +995,7 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
     const video = cam.videoRef.current
     if (!video) return
     const b64 = grabFrame(video)
-    if (!b64) return setErr('The camera has not sent a frame yet — give it a second.')
+    if (!b64) return setErr(t('people.noFrameYet'))
     setErr(null)
     setShots((prev) => prev.map((s, i) => (i === poseIdx ? { ...s, b64, skipped: false } : s)))
     // The preview follows the last capture, so the operator sees what
@@ -1009,11 +1020,11 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
     setSnapping(true); setErr(null)
     try {
       const { data } = await apiService.getCameraSnapshot(Number(cameraId))
-      const b64 = await blobToBase64(data as Blob)
+      const b64 = await blobToBase64(data as Blob, t)
       setPhotoB64(b64)
       setPreview(`data:image/jpeg;base64,${b64}`)
     } catch (e) {
-      setErr(extractApiError(e, 'Could not take a snapshot from that camera.'))
+      setErr(extractApiError(e, t('people.couldNotSnapshot')))
     } finally {
       setSnapping(false)
     }
@@ -1077,25 +1088,25 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
       }
     }
 
-    const who = trimmed || existing?.name || 'them'
+    const who = trimmed || existing?.name || t('people.them')
     if (landed === images.length) {
       return existing && !replace
-        ? `Added ${landed} photos to ${who}`
-        : `Enrolled ${who} from ${landed} angles`
+        ? t('people.saved.addedPhotos', { count: landed, who })
+        : t('people.saved.enrolledAngles', { who, count: landed })
     }
-    return `${existing && !replace ? 'Added' : 'Enrolled'} ${who} — ${landed} of ${images.length} poses were accepted. Top them up from “Add a photo”.`
+    return t(existing && !replace ? 'people.saved.addedPartial' : 'people.saved.enrolledPartial', { who, landed, total: images.length })
   }
 
   const save = useMutation({
     mutationFn: async () => {
       const trimmed = name.trim()
-      if (!trimmed && initial.mode !== 'add-photo') throw new Error('A name is required.')
-      if (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) throw new Error('Valid until must be a date.')
+      if (!trimmed && initial.mode !== 'add-photo') throw new Error(t('people.nameRequired'))
+      if (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) throw new Error(t('people.validUntilDate'))
       if (initial.mode === 'stranger') {
         await apiService.invokeAppAction(appId, 'enroll_stranger', {
           stranger_id: initial.stranger.id, name: trimmed, category, notes, valid_until: validUntil,
         })
-        return `Enrolled ${trimmed} from the door snapshot`
+        return t('people.saved.enrolledSnapshot', { name: trimmed })
       }
       // A guided sequence goes in as a set. One lone capture falls
       // through to the single-photo paths below, which already do the
@@ -1104,20 +1115,20 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
         return await enrolSet(captured.map((s) => s.b64 as string), trimmed)
       }
       if (initial.mode === 'add-photo') {
-        if (!photoB64) throw new Error('Add a photo — upload one, take one on this device, or snap it from a door camera.')
+        if (!photoB64) throw new Error(t('people.photoNeeded'))
         await apiService.invokeAppAction(appId, 'enroll_face', {
           person_id: initial.person.person_id, image: photoB64, append: !replace,
           name: replace ? trimmed : '', category: replace ? category : '',
         })
-        return replace ? `Replaced ${initial.person.name}'s photos` : `Added a photo to ${initial.person.name}`
+        return replace ? t('people.saved.replacedPhotos', { name: initial.person.name }) : t('people.saved.addedPhoto', { name: initial.person.name })
       }
       if (initial.mode === 'edit' && photoB64 === null) {
         await apiService.invokeAppAction(appId, 'update_face', {
           person_id: initial.person.person_id, name: trimmed, category, notes, valid_until: validUntil,
         })
-        return `Updated ${trimmed}`
+        return t('people.saved.updated', { name: trimmed })
       }
-      if (!photoB64) throw new Error('Add a photo — upload one, take one on this device, or snap it from a door camera.')
+      if (!photoB64) throw new Error(t('people.photoNeeded'))
       if (initial.mode === 'edit') {
         await apiService.invokeAppAction(appId, 'update_face', {
           person_id: initial.person.person_id, name: trimmed, category, notes, valid_until: validUntil,
@@ -1126,21 +1137,21 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
           person_id: initial.person.person_id, image: photoB64, append: !replace,
           name: trimmed, category, notes, valid_until: validUntil,
         })
-        return replace ? `Re-enrolled ${trimmed} from a fresh photo` : `Updated ${trimmed} and added a photo`
+        return replace ? t('people.saved.reEnrolled', { name: trimmed }) : t('people.saved.updatedAndPhoto', { name: trimmed })
       }
       await apiService.invokeAppAction(appId, 'enroll_face', {
         name: trimmed, image: photoB64, category, notes, valid_until: validUntil, person_id: '',
       })
-      return `Enrolled ${trimmed}`
+      return t('people.saved.enrolled', { name: trimmed })
     },
     onSuccess: (msg) => onSaved(msg),
-    onError: (e) => setErr(extractApiError(e, 'Could not save.')),
+    onError: (e) => setErr(extractApiError(e, t('people.couldNotSave'))),
   })
 
-  const title = initial.mode === 'add' ? 'Add a person'
-    : initial.mode === 'edit' ? `Edit ${initial.person.name}`
-    : initial.mode === 'add-photo' ? `Add a photo of ${initial.person.name}`
-    : `Enrol from ${initial.stranger.label}`
+  const title = initial.mode === 'add' ? t('people.editor.addTitle')
+    : initial.mode === 'edit' ? t('people.editor.editTitle', { name: initial.person.name })
+    : initial.mode === 'add-photo' ? t('people.editor.addPhotoTitle', { name: initial.person.name })
+    : t('people.editor.strangerTitle', { label: initial.stranger.label })
 
   return (
     <Modal
@@ -1152,9 +1163,9 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-[var(--danger)]">{err}</span>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>Cancel</Button>
+            <Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
             <Button variant="primary" disabled={save.isPending} onClick={() => save.mutate()}>
-              {save.isPending ? 'Saving…' : initial.mode === 'edit' ? 'Save' : initial.mode === 'add-photo' ? 'Add photo' : 'Enrol'}
+              {save.isPending ? t('common.saving') : initial.mode === 'edit' ? t('common.save') : initial.mode === 'add-photo' ? t('people.addPhoto') : t('people.enrol')}
             </Button>
           </div>
         </div>
@@ -1175,7 +1186,7 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
                 playsInline
                 muted
                 autoPlay
-                aria-label="Live view from this device's camera"
+                aria-label={t('people.deviceLiveView')}
                 /* Mirrored for the operator only — grabFrame captures the
                    true, unflipped frame. See its comment. */
                 className={`absolute inset-0 w-full h-full object-cover -scale-x-100 ${
@@ -1185,23 +1196,23 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
             {photoSource === 'device' ? (
               !cam.live && (
                 <span className="relative text-xs text-[var(--text-dim)] px-4 text-center">
-                  {cam.starting ? 'Starting the camera…'
+                  {cam.starting ? t('people.startingCamera')
                     : cam.problem ? <VideoOff size={18} className="mx-auto mb-1" />
-                      : 'Camera off'}
+                      : t('people.cameraOff')}
                 </span>
               )
             ) : preview ? (
-              <img src={preview} alt="face" className="w-full h-full object-cover" />
+              <img src={preview} alt={t('people.faceAlt')} className="w-full h-full object-cover" />
             ) : (
-              <span className="text-xs text-[var(--text-dim)] px-4 text-center">No photo yet</span>
+              <span className="text-xs text-[var(--text-dim)] px-4 text-center">{t('people.noPhotoYet')}</span>
             )}
           </div>
           {initial.mode !== 'stranger' && (
             <>
               <div className="flex flex-wrap gap-1">
-                <Chip active={photoSource === 'upload'} onClick={() => pickSource('upload')}>Upload</Chip>
-                <Chip active={photoSource === 'camera'} onClick={() => pickSource('camera')}>A door camera</Chip>
-                <Chip active={photoSource === 'device'} onClick={() => pickSource('device')}>This device</Chip>
+                <Chip active={photoSource === 'upload'} onClick={() => pickSource('upload')}>{t('common.upload')}</Chip>
+                <Chip active={photoSource === 'camera'} onClick={() => pickSource('camera')}>{t('people.source.doorCamera')}</Chip>
+                <Chip active={photoSource === 'device'} onClick={() => pickSource('device')}>{t('people.source.thisDevice')}</Chip>
               </div>
               {photoSource === 'device' ? (
                 <DeviceCapture
@@ -1217,7 +1228,7 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
                 <>
                   <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
                   <Button size="sm" variant="outline" className="w-full" onClick={() => fileRef.current?.click()}>
-                    <Upload size={14} /> {photoB64 ? 'Choose another' : 'Choose a photo'}
+                    <Upload size={14} /> {photoB64 ? t('people.chooseAnother') : t('people.choosePhoto')}
                   </Button>
                 </>
               ) : (
@@ -1227,27 +1238,27 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
                     value={cameraId}
                     onChange={(e) => setCameraId(e.target.value === '' ? '' : Number(e.target.value))}
                   >
-                    {cameras.length === 0 && <option value="">No cameras</option>}
+                    {cameras.length === 0 && <option value="">{t('people.noCameras')}</option>}
                     {cameras.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                   <Button size="sm" variant="outline" disabled={snapping || cameraId === ''} onClick={snap}>
-                    <Camera size={14} /> {snapping ? '…' : 'Snap'}
+                    <Camera size={14} /> {snapping ? '…' : t('people.snap')}
                   </Button>
                 </div>
               )}
               {initial.mode === 'edit' && photoB64 === null && (
-                <p className="text-[11px] text-[var(--text-dim)]">Keeping their {editing?.samples ?? 1} {(editing?.samples ?? 1) === 1 ? 'photo' : 'photos'}. Add one to cover a new angle, glasses, a beard.</p>
+                <p className="text-[11px] text-[var(--text-dim)]">{t((editing?.samples ?? 1) === 1 ? 'people.keeping.one' : 'people.keeping.other', { count: editing?.samples ?? 1 })}</p>
               )}
               {editing && photoB64 !== null && (
                 <label className="flex items-start gap-2 text-[11px] text-[var(--text-dim)]">
                   <input type="checkbox" className="mt-0.5" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-                  <span>Start over — replace their existing {editing.samples ?? 1} {(editing.samples ?? 1) === 1 ? 'photo' : 'photos'} with this one. Off: this photo is added to them.</span>
+                  <span>{t((editing.samples ?? 1) === 1 ? 'people.startOver.one' : 'people.startOver.other', { count: editing.samples ?? 1 })}</span>
                 </label>
               )}
             </>
           )}
           <p className="text-[11px] text-[var(--text-dim)]">
-            Best results: one person, facing the camera, good light, no sunglasses or hat, face at least a third of the frame. Skip infrared night shots.
+            {t('people.bestResults')}
           </p>
         </div>
 
@@ -1258,47 +1269,47 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
               <Avatar src={editing.thumbnail} name={editing.name} size="lg" />
               <div>
                 <div className="font-medium">{editing.name}</div>
-                <div className="text-xs text-[var(--text-dim)]">{editing.category} · {editing.samples ?? 1} {(editing.samples ?? 1) === 1 ? 'photo' : 'photos'} on file</div>
+                <div className="text-xs text-[var(--text-dim)]">{categoryLabel(t, editing.category)} · {t((editing.samples ?? 1) === 1 ? 'people.onFile.one' : 'people.onFile.other', { count: editing.samples ?? 1 })}</div>
               </div>
             </div>
             <p className="text-sm text-[var(--text-dim)]">
-              Each photo is another view the door can match against. The most useful ones are the ones this camera actually sees: from the door camera, at the usual angle, in evening light, with and without glasses. Five is where recognition gets reliable; twenty covers most conditions.
+              {t('people.eachPhoto')}
             </p>
             <p className="text-xs text-[var(--text-dim)]">
-              Tip: the fastest way to build this up is the strangers wall — when the door misses them, click the capture and choose their name.
+              {t('people.tip')}
             </p>
           </div>
         ) : (
         <div className="md:col-span-3 space-y-3">
-          <Field label="Name">
+          <Field label={t('common.name')}>
             <input
               autoFocus
               className="w-full px-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Alex Rivera"
+              placeholder="Alex Rivera" // i18n-ignore (example name)
             />
           </Field>
-          <Field label="Who they are" hint="Sets how the door reacts: family, resident and friend are greeted quietly; staff, contractor and visitor are noted; watchlist alarms.">
+          <Field label={t('people.field.who')} hint={t('people.field.whoHint')}>
             <div className="flex flex-wrap gap-1">
               {categories.map((c) => (
-                <Chip key={c} active={category === c} onClick={() => setCategory(c)}>{c}</Chip>
+                <Chip key={c} active={category === c} onClick={() => setCategory(c)}>{categoryLabel(t, c)}</Chip>
               ))}
             </div>
           </Field>
-          <Field label="Notes" hint="Flat or unit, department, vehicle, who to call — what a guard should see next to the name.">
+          <Field label={t('people.field.notes')} hint={t('people.field.notesHint')}>
             <input
               className="w-full px-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Flat 4B · white Swift KA01AB1234"
+              placeholder={t('people.field.notesPlaceholder')}
             />
           </Field>
           <Field
-            label="Valid until"
+            label={t('people.field.validUntil')}
             hint={wantsExpiry
-              ? 'A pass. After this date they are recognised but flagged as expired instead of greeted.'
-              : 'Optional. Leave blank for people who are always welcome.'}
+              ? t('people.field.validUntilPassHint')
+              : t('people.field.validUntilHint')}
           >
             <input
               type="date"
@@ -1307,16 +1318,16 @@ function PersonEditor({ appId, categories, cameras, initial, onClose, onSaved }:
               onChange={(e) => setValidUntil(e.target.value)}
             />
             {validUntil && (
-              <Button size="sm" variant="ghost" className="ml-1" onClick={() => setValidUntil('')}>clear</Button>
+              <Button size="sm" variant="ghost" className="ml-1" onClick={() => setValidUntil('')}>{t('people.clear')}</Button>
             )}
           </Field>
           {category === 'watchlist' && (
             <div className="text-xs border border-[var(--danger)]/40 bg-[var(--danger)]/5 p-2 text-[var(--text)]">
-              A watchlist match raises a <b>high</b> alert every time this face is seen. Use it for people who must not be let in unnoticed, not for anyone you would rather just not greet.
+              {rich(t('people.watchlistWarning'), { b: (c) => <b>{c}</b> })}
             </div>
           )}
           {needsPhoto && !photoB64 && initial.mode === 'add' && (
-            <p className="text-xs text-[var(--text-dim)]">A photo is required to enrol.</p>
+            <p className="text-xs text-[var(--text-dim)]">{t('people.photoRequired')}</p>
           )}
         </div>
         )}

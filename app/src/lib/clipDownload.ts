@@ -16,6 +16,8 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import type { Translate } from '../locales/types'
+
 // Clip download with real progress.
 //
 // The export route streams fragmented MP4 (chunked, no Content-Length), and
@@ -229,13 +231,14 @@ export const canPickFiles = () => typeof (window as PickerWindow).showSaveFilePi
  */
 export async function pickDestination(
   filenames: string[],
+  t: Translate,
 ): Promise<((name: string) => Promise<ClipSink>) | null | 'unsupported'> {
   const w = window as PickerWindow
   if (!w.showSaveFilePicker || filenames.length !== 1) return 'unsupported'
   try {
     const handle = await w.showSaveFilePicker({
       suggestedName: filenames[0],
-      types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }],
+      types: [{ description: t('clipDownload.mp4Video'), accept: { 'video/mp4': ['.mp4'] } }],
     })
     return () => handle.createWritable()
   } catch (e: any) {

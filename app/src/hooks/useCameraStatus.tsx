@@ -21,6 +21,7 @@ import { apiService } from '../lib/apiService'
 import { queryClient } from '../lib/queries'
 import { useAuth } from '../auth/AuthContext'
 import { useSnackbar } from '../components/Snackbar'
+import { useTranslation } from '../i18n'
 
 export type CameraConnectivity = 'online' | 'offline'
 
@@ -116,6 +117,10 @@ export function CameraStatusProvider({ children }: { children: ReactNode }) {
   // them behind a ref so the WS effect depends only on `token`.
   const toastRef = useRef({ showWarning, showSuccess, showError })
   toastRef.current = { showWarning, showSuccess, showError }
+  // Same for the translator: a language change must not reopen the socket.
+  const { t } = useTranslation()
+  const tRef = useRef(t)
+  tRef.current = t
 
   useEffect(() => {
     if (!token) return
@@ -158,7 +163,7 @@ export function CameraStatusProvider({ children }: { children: ReactNode }) {
       const cameraId = evt.camera_id
       const status = evt.payload?.status
       if (cameraId == null || (status !== 'online' && status !== 'offline')) return
-      const name = evt.payload?.camera_name || `Camera ${cameraId}`
+      const name = evt.payload?.camera_name || tRef.current('common.cameraN', { id: cameraId })
 
       // Refresh the tables even when this is a duplicate delivery the dedupe
       // below swallows — the toast is about the transition, the refetch is
@@ -171,13 +176,13 @@ export function CameraStatusProvider({ children }: { children: ReactNode }) {
         if (prev.statuses[cameraId] === status) return prev
 
         if (status === 'offline') {
-          toastRef.current.showWarning(`${name} is offline`)
+          toastRef.current.showWarning(tRef.current('useCameraStatus.offline', { name }))
           // Surface the drop even when the operator is on another tab.
           if (document.visibilityState !== 'visible' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-            try { new Notification('Camera offline', { body: `${name} is offline` }) } catch { /* ignore */ }
+            try { new Notification(tRef.current('useCameraStatus.cameraOfflineTitle'), { body: tRef.current('useCameraStatus.offline', { name }) }) } catch { /* ignore */ }
           }
         } else {
-          toastRef.current.showSuccess(`${name} is back online`)
+          toastRef.current.showSuccess(tRef.current('useCameraStatus.backOnline', { name }))
         }
 
         return {
@@ -196,7 +201,9 @@ export function CameraStatusProvider({ children }: { children: ReactNode }) {
       const severity = (p.severity as string) || 'warning'
       const description = (p.description as string) ||
         (evt.event_type === 'camera_event'
-          ? `Recording ${alertState === 'active' ? 'stalled' : 'resumed'} on ${p.camera_name || `camera ${evt.camera_id}`}`
+          ? tRef.current(alertState === 'active' ? 'useCameraStatus.recordingStalled' : 'useCameraStatus.recordingResumed', {
+              name: p.camera_name || tRef.current('useCameraStatus.cameraFallback', { id: evt.camera_id ?? '' }),
+            })
           : alertType)
 
       const alert: SystemAlertEvent = {
@@ -238,7 +245,7 @@ export function CameraStatusProvider({ children }: { children: ReactNode }) {
         toastRef.current.showError(description)
         // Critical host alerts (disk full) surface even from another tab.
         if (document.visibilityState !== 'visible' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          try { new Notification('OpenNVR system alert', { body: description }) } catch { /* ignore */ }
+          try { new Notification(tRef.current('useCameraStatus.systemAlert'), { body: description }) } catch { /* ignore */ }
         }
       } else {
         toastRef.current.showWarning(description)
@@ -251,7 +258,7 @@ export function CameraStatusProvider({ children }: { children: ReactNode }) {
     const handleAppAlert = (evt: CameraStatusEvent) => {
       const p = (evt.payload ?? {}) as Record<string, unknown>
       const severity = String(p.severity ?? 'high')
-      const title = String(p.title ?? 'New alert')
+      const title = String(p.title ?? tRef.current('useCameraStatus.newAlert'))
 
       queryClient.invalidateQueries({ queryKey: ['alerts-inbox-unacked'] })
       queryClient.invalidateQueries({ queryKey: ['alarms-page'] })

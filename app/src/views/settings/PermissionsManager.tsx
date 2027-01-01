@@ -26,7 +26,7 @@ import { useSnackbar } from '../../components/Snackbar'
 import { SearchBox } from '../../components/ui/SearchBox'
 import { EnforcementChanges } from './EnforcementChanges'
 import { isShownPermission } from '../../lib/hiddenFeatures'
-import { groupPermissions, WILDCARD } from '../../lib/permissionGroups'
+import { groupPermissions, permissionGroupLabel, WILDCARD } from '../../lib/permissionGroups'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 
@@ -287,7 +287,7 @@ export function PermissionsManager() {
         // The count is of the whole group, not of the rows the search left.
         const all = grouped.find(([g]) => g === group)?.[1] ?? perms
         const heldN = all.filter(p => held(p.id)).length
-        const groupName = group === 'Custom' ? t('admin.perm.customGroup') : group
+        const groupName = group === 'Custom' ? t('admin.perm.customGroup') : permissionGroupLabel(t, group)
         // The group's box ticks the rows shown.
         const pickable = perms
         const on = pickable.filter(p => assignedIds.includes(p.id)).length

@@ -245,6 +245,7 @@ export function Missions() {
             >
               {vehicles.map((v) => (
                 <option key={v.camera_id} value={v.camera_id}>
+                  {/* i18n-ignore: the stream path id */}
                   {v.vehicle ?? `cam${v.camera_id}`}
                 </option>
               ))}

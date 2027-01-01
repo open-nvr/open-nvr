@@ -31,6 +31,7 @@ import { useAuth } from '../auth/AuthContext'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import { useTranslation } from '../i18n'
+import type { Translate } from '../locales/types'
 
 export const SSO_STEP_UP_PREFIX = 'sso:'
 export const PASSWORD_STEP_UP_PREFIX = 'pw:'
@@ -70,20 +71,20 @@ function requestId(): string {
  * value to send as X-MFA-Code. The answer comes back over a same-origin
  * BroadcastChannel (a provider's Cross-Origin-Opener-Policy can cut the
  * pop-up off from window.opener), with postMessage as a second route. */
-export function confirmWithSso(): Promise<string> {
+export function confirmWithSso(t: Translate): Promise<string> {
   const rid = requestId()
   const popup = window.open(`/api/v1/auth/oidc/start?reauth=${rid}`, `opennvr-sso-${rid}`, 'popup,width=520,height=720')
-  if (!popup) return Promise.reject(new Error('The browser blocked the sign-in window. Allow pop-ups for this site and try again.'))
+  if (!popup) return Promise.reject(new Error(t('stepUpCode.popupBlocked')))
   return new Promise((resolve, reject) => {
     let channel: BroadcastChannel | null = null
     const finish = (data: StepUpMessage | null | undefined) => {
       if (!data || data.type !== 'sso-step-up' || data.rid !== rid) return
       cleanup()
       if (data.token) resolve(SSO_STEP_UP_PREFIX + data.token)
-      else reject(new Error(data.error || 'Single sign-on did not confirm it was you.'))
+      else reject(new Error(data.error || t('stepUpCode.notConfirmed')))
     }
     const onMessage = (e: MessageEvent) => { if (e.origin === window.location.origin) finish(e.data) }
-    const timer = window.setTimeout(() => { cleanup(); reject(new Error('Single sign-on took too long. Try again.')) }, WAIT_MS)
+    const timer = window.setTimeout(() => { cleanup(); reject(new Error(t('stepUpCode.timedOut'))) }, WAIT_MS)
     function cleanup() {
       window.clearTimeout(timer)
       window.removeEventListener('message', onMessage)
@@ -187,6 +188,7 @@ function PasswordStepUp({ value, onChange, className, autoFocus, ...rest }: Prop
 }
 
 function CodeOrSso({ value, onChange, className, placeholder = '123456', autoFocus, required, sso, ...rest }: Props & { sso: boolean }) {
+  const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -213,10 +215,10 @@ function CodeOrSso({ value, onChange, className, placeholder = '123456', autoFoc
     setBusy(true)
     setError(null)
     try {
-      onChange(await confirmWithSso())
+      onChange(await confirmWithSso(t))
     } catch (e) {
       onChange('')
-      setError(e instanceof Error ? e.message : 'Single sign-on failed')
+      setError(e instanceof Error ? e.message : t('stepUpCode.failed'))
     } finally {
       setBusy(false)
     }
@@ -233,12 +235,12 @@ function CodeOrSso({ value, onChange, className, placeholder = '123456', autoFoc
           data-testid="sso-step-up-button"
         >
           <ShieldCheck size={16} />
-          {busy ? 'Waiting for single sign-on…' : confirmed ? 'Confirm again' : 'Confirm with single sign-on'}
+          {busy ? t('stepUpCode.waiting') : confirmed ? t('stepUp.confirmAgain') : t('stepUpCode.confirmWithSso')}
         </button>
-        {confirmed && !busy && <span className="text-xs text-[var(--ok)]">Confirmed for the next few minutes</span>}
+        {confirmed && !busy && <span className="text-xs text-[var(--ok)]">{t('stepUp.passwordConfirmed')}</span>}
       </div>
       <span className="text-[10px] text-[var(--text-dim)]">
-        Your account signs in through single sign-on, so you confirm by signing in there again.
+        {t('stepUpCode.ssoHelp')}
       </span>
       {error && <span role="alert" className="text-xs text-[var(--danger)]">{error}</span>}
     </div>

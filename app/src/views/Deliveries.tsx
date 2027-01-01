@@ -35,7 +35,7 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { apiService } from '../lib/apiService'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation, type Translate } from '../i18n'
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, PageHeader, Skeleton,
@@ -135,83 +135,99 @@ function hhmm(ts: number | null | undefined): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-function ago(ts: number | null | undefined): string {
-  if (!ts) return 'never'
+function ago(t: Translate, ts: number | null | undefined): string {
+  if (!ts) return t('deliveries.ago.never')
   const age = Math.max(0, Date.now() / 1000 - ts)
-  if (age < 60) return 'just now'
-  if (age < 3600) return `${Math.floor(age / 60)} min ago`
-  if (age < 86400) return `${Math.floor(age / 3600)} h ago`
-  return `${Math.floor(age / 86400)} d ago`
+  if (age < 60) return t('deliveries.ago.justNow')
+  if (age < 3600) return t('deliveries.ago.minutes', { n: Math.floor(age / 60) })
+  if (age < 86400) return t('deliveries.ago.hours', { n: Math.floor(age / 3600) })
+  return t('deliveries.ago.days', { n: Math.floor(age / 86400) })
 }
 
 /** 1320 → "22 min", 5400 → "1 h 30 min", 40 → "40 s". */
-function span(s: number | null | undefined): string {
+function span(t: Translate, s: number | null | undefined): string {
   const v = Math.max(0, Math.floor(s ?? 0))
-  if (v < 60) return `${v} s`
-  if (v < 3600) return `${Math.floor(v / 60)} min`
+  if (v < 60) return t('deliveries.span.seconds', { n: v })
+  if (v < 3600) return t('deliveries.span.minutes', { n: Math.floor(v / 60) })
   const h = Math.floor(v / 3600)
   const m = Math.floor((v % 3600) / 60)
-  return m ? `${h} h ${m} min` : `${h} h`
+  return m ? t('deliveries.span.hoursMinutes', { h, m }) : t('deliveries.span.hours', { h })
 }
 
 // One table per vocabulary, so the door card, the timeline dot and the
 // stat row can never disagree about what "taken" looks like.
-const KIND_UI: Record<EventKind, { label: string; color: string }> = {
-  delivered:   { label: 'Delivered',    color: 'var(--accent)' },
-  picked_up:   { label: 'Collected',    color: 'var(--ok)' },
-  taken:       { label: 'Taken',        color: 'var(--danger)' },
-  reminder:    { label: 'Reminder',     color: 'var(--text-dim)' },
-  cleared:     { label: 'Cleared',      color: 'var(--text-dim)' },
-  false_alarm: { label: 'Not a package', color: 'var(--text-dim)' },
+const KIND_UI: Record<EventKind, { labelKey: string; color: string }> = {
+  delivered:   { labelKey: 'deliveries.kind.delivered',  color: 'var(--accent)' },
+  picked_up:   { labelKey: 'deliveries.kind.collected',  color: 'var(--ok)' },
+  taken:       { labelKey: 'deliveries.kind.taken',      color: 'var(--danger)' },
+  reminder:    { labelKey: 'deliveries.kind.reminder',   color: 'var(--text-dim)' },
+  cleared:     { labelKey: 'deliveries.kind.cleared',    color: 'var(--text-dim)' },
+  false_alarm: { labelKey: 'deliveries.kind.notAPackage', color: 'var(--text-dim)' },
 }
 
 const STATE_UI: Record<DoorState, {
-  label: string
+  labelKey: string
   variant: 'destructive' | 'warning' | 'neutral' | 'success' | 'info'
-  hint: string
+  hintKey: string
 }> = {
   clear: {
-    label: 'Clear', variant: 'success',
-    hint: 'Nothing on the doorstep.',
+    labelKey: 'deliveries.state.clear', variant: 'success',
+    hintKey: 'deliveries.state.clearHint',
   },
   waiting: {
-    label: 'Waiting', variant: 'warning',
-    hint: 'A package is sitting at the door. A reminder will fire if nobody collects it.',
+    labelKey: 'deliveries.state.waiting', variant: 'warning',
+    hintKey: 'deliveries.state.waitingHint',
   },
   'reminder-due': {
-    label: 'Reminder due', variant: 'destructive',
-    hint: 'Still waiting past the reminder delay — collect it, snooze, or acknowledge.',
+    labelKey: 'deliveries.state.reminderDue', variant: 'destructive',
+    hintKey: 'deliveries.state.reminderDueHint',
   },
   snoozed: {
-    label: 'Snoozed', variant: 'neutral',
-    hint: 'Reminders paused until the time shown. The count is still live.',
+    labelKey: 'deliveries.state.snoozed', variant: 'neutral',
+    hintKey: 'deliveries.state.snoozedHint',
   },
   acknowledged: {
-    label: 'Acknowledged', variant: 'info',
-    hint: 'An operator knows about these packages; reminders are off until the next delivery.',
+    labelKey: 'deliveries.state.acknowledged', variant: 'info',
+    hintKey: 'deliveries.state.acknowledgedHint',
   },
 }
 
+// Translation keys, read through t() where shown.
 const WHO_LABEL: Record<WhoKind, string> = {
-  courier: 'courier', known: 'known person', owner: 'resident', stranger: 'stranger',
-  unknown: 'someone', operator: 'operator',
+  courier: 'deliveries.who.courier', known: 'deliveries.who.known', owner: 'deliveries.who.owner',
+  stranger: 'deliveries.who.stranger', unknown: 'deliveries.who.unknown', operator: 'deliveries.who.operator',
 }
 
 const METHOD_LABEL: Record<Method, string> = {
-  package_detection: 'package detection',
-  object_detection: 'object detection',
-  vqa: 'visual question answering',
-  tier0_proxy: 'COCO stand-in',
-  operator: 'operator',
-  none: 'no counter',
+  package_detection: 'deliveries.method.packageDetection',
+  object_detection: 'deliveries.method.objectDetection',
+  vqa: 'deliveries.method.vqa',
+  tier0_proxy: 'deliveries.method.tier0Proxy',
+  operator: 'deliveries.method.operator',
+  none: 'deliveries.method.none',
+}
+
+function methodLabel(t: Translate, method: Method): string {
+  return METHOD_LABEL[method] ? t(METHOD_LABEL[method]) : method
 }
 
 const CHECK_REASON: Record<CheckReason, string> = {
-  'person-left': 'someone left the doorstep',
-  scheduled: 'scheduled',
-  action: 'you asked',
-  vehicle: 'a vehicle stopped',
-  startup: 'startup',
+  'person-left': 'deliveries.checkReason.personLeft',
+  scheduled: 'deliveries.checkReason.scheduled',
+  action: 'deliveries.checkReason.action',
+  vehicle: 'deliveries.checkReason.vehicle',
+  startup: 'deliveries.checkReason.startup',
+}
+
+const VEHICLE_LABEL: Record<NonNullable<Vehicle>, string> = {
+  truck: 'deliveries.vehicle.truck', car: 'deliveries.vehicle.car', van: 'deliveries.vehicle.van',
+}
+const VEHICLE_OUTSIDE: Record<NonNullable<Vehicle>, string> = {
+  truck: 'deliveries.vehicleOutside.truck', car: 'deliveries.vehicleOutside.car', van: 'deliveries.vehicleOutside.van',
+}
+
+function vehicleLabel(t: Translate, vehicle: NonNullable<Vehicle>): string {
+  return VEHICLE_LABEL[vehicle] ? t(VEHICLE_LABEL[vehicle]) : vehicle
 }
 
 function VehicleIcon({ vehicle, size = 13 }: { vehicle: Vehicle; size?: number }) {
@@ -220,8 +236,8 @@ function VehicleIcon({ vehicle, size = 13 }: { vehicle: Vehicle; size?: number }
 }
 
 /** "courier · van" / "Ravi" — the name when we have one, else the kind. */
-function whoLabel(who: Who): string {
-  return who.name ? who.name : WHO_LABEL[who.kind] ?? who.kind
+function whoLabel(t: Translate, who: Who): string {
+  return who.name ? who.name : WHO_LABEL[who.kind] ? t(WHO_LABEL[who.kind]) : who.kind
 }
 
 /* ------------------------------ Page ------------------------------ */
@@ -332,7 +348,7 @@ export function Deliveries() {
         <EmptyState
           icon={<Package size={28} />}
           title={t('deliveries.noApp')}
-          description="Install and enable Package Delivery from the App Catalog. It watches the porch zone you draw on each door camera, counts the packages whenever someone walks away, tells a courier from a resident from a stranger, reminds you while a parcel sits outside, and records who took it."
+          description={t('deliveries.noAppDescription')}
         />
       <AppCamerasCard app={app} />
       </section>
@@ -354,7 +370,7 @@ export function Deliveries() {
               <RefreshCw size={14} /> {t('deliveries.refresh')}
             </Button>
             {app && (
-              <AppConfigureButton app={app} size="sm" variant="outline" label="Configure" />
+              <AppConfigureButton app={app} size="sm" variant="outline" label={t('common.configure')} />
             )}
           </>
         }
@@ -363,13 +379,13 @@ export function Deliveries() {
       {/* ── Headline ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Stat icon={<Package size={16} />} value={waiting} label={t('deliveries.waitingNow')}
-              sub={oldestSince ? `since ${hhmm(oldestSince)}` : undefined}
+              sub={oldestSince ? t('deliveries.since', { time: hhmm(oldestSince) }) : undefined}
               tone={waiting > 0 ? 'warn' : undefined} />
         <Stat icon={<PackageCheck size={16} />} value={today.delivered} label={t('deliveries.deliveredToday')} />
         <Stat icon={<PackageOpen size={16} />} value={today.picked_up} label={t('deliveries.collectedToday')} />
         <Stat icon={today.taken > 0 ? <UserX size={16} /> : <PackageX size={16} />} value={today.taken}
               label={t('deliveries.taken')} tone={today.taken > 0 ? 'danger' : undefined}
-              title="Packages that left with someone we did not recognise" />
+              title={t('deliveries.takenHint')} />
       </div>
 
       {/* ── How packages are counted ── */}
@@ -381,11 +397,12 @@ export function Deliveries() {
         <div className="border border-[var(--warn)]/40 bg-[var(--warn)]/5 px-3 py-2 text-sm flex items-start gap-2">
           <PenLine size={14} className="text-[var(--warn)] shrink-0 mt-1" />
           <span className="flex-1">
-            {needsZone.length === 1 ? 'One door has no porch zone drawn:' : `${needsZone.length} doors have no porch zone drawn:`}{' '}
-            <b>{needsZone.map(cameraName).join(', ')}</b>. The whole frame is counted there, so a plant pot or a
-            doormat gets counted as a package. Draw the zone around the step where parcels are actually left.
+            {rich(
+              t(needsZone.length === 1 ? 'deliveries.needsZone.one' : 'deliveries.needsZone.other', { count: needsZone.length }),
+              { doors: () => <b>{needsZone.map(cameraName).join(', ')}</b> },
+            )}
           </span>
-          <AppConfigureButton app={app} variant="link" className="shrink-0 text-[var(--accent)] underline" label="Draw it" />
+          <AppConfigureButton app={app} variant="link" className="shrink-0 text-[var(--accent)] underline" label={t('deliveries.drawIt')} />
         </div>
       )}
 
@@ -399,9 +416,9 @@ export function Deliveries() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<CameraIcon size={24} />}
-          title="No door cameras selected"
-          description="Pick the cameras that see your doorsteps and draw a porch zone on each (Configure, top right). Each door then appears here with its live picture and count."
-          action={app ? <AppConfigureButton app={app} variant="primary" label="Configure" /> : undefined}
+          title={t('deliveries.noDoorCameras')}
+          description={t('deliveries.noDoorCamerasDescription')}
+          action={app ? <AppConfigureButton app={app} variant="primary" label={t('common.configure')} /> : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -417,16 +434,17 @@ export function Deliveries() {
         <CardHeader>
           <Clock size={16} className="text-[var(--text-dim)]" />
           <CardTitle>{t('deliveries.timeline')}</CardTitle>
-          <span className="text-xs text-[var(--text-dim)]">who brought and took what, newest first</span>
-          {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">updating…</span>}
+          <span className="text-xs text-[var(--text-dim)]">{t('deliveries.timelineSub')}</span>
+          {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">{t('common.updating')}</span>}
         </CardHeader>
         <CardContent>
           {statusQuery.isError ? null : statusQuery.isPending ? (
             <Skeleton className="h-24" />
           ) : events.length === 0 ? (
             <div className="text-sm text-[var(--text-dim)] py-4 text-center">
-              Nothing today. Deliveries appear here as soon as a courier leaves a parcel
-              {hours ? ` — expected between ${hours.start} and ${hours.end}` : ''}.
+              {hours
+                ? t('deliveries.nothingTodayHours', { start: hours.start, end: hours.end })
+                : t('deliveries.nothingToday')}
             </div>
           ) : (
             <ol className="divide-y divide-[var(--border)]">
@@ -451,19 +469,20 @@ function CountedBy({ counted, hours, checks }: {
   hours: { start: string; end: string } | null
   checks: number
 }) {
-  const method = METHOD_LABEL[counted.method] ?? counted.method
+  const { t } = useTranslation()
+  const method = methodLabel(t, counted.method)
   const engine = counted.adapter ?? counted.task
   const quality = counted.quality
   // The badge explains itself on hover; the text after it only says
   // what the app cannot know about itself (why proxy counting is weak).
   const QUALITY: Record<typeof quality, { label: string; variant: 'success' | 'neutral' | 'warning' | 'destructive'; hint: string }> = {
-    good: { label: 'good', variant: 'success', hint: 'A model that knows what a package is.' },
-    fair: { label: 'fair', variant: 'neutral', hint: 'Counts are usable but may miss small or odd-shaped parcels.' },
+    good: { label: t('deliveries.quality.good'), variant: 'success', hint: t('deliveries.quality.goodHint') },
+    fair: { label: t('deliveries.quality.fair'), variant: 'neutral', hint: t('deliveries.quality.fairHint') },
     proxy: {
-      label: 'proxy', variant: 'warning',
-      hint: 'COCO has no package class — counting bags and cases as a stand-in. Install a package-capable model for better results.',
+      label: t('deliveries.quality.proxy'), variant: 'warning',
+      hint: t('deliveries.quality.proxyHint'),
     },
-    none: { label: 'none', variant: 'destructive', hint: 'No skill can count packages on this box.' },
+    none: { label: t('deliveries.quality.none'), variant: 'destructive', hint: t('deliveries.noSkill') },
   }
   const q = QUALITY[quality] ?? QUALITY.none
 
@@ -472,10 +491,9 @@ function CountedBy({ counted, hours, checks }: {
       <div className="border border-[var(--danger)]/40 bg-[var(--danger)]/5 px-3 py-2 text-sm flex flex-wrap items-center gap-2">
         <AlertTriangle size={14} className="text-[var(--danger)]" />
         <span>
-          <b>No skill can count packages on this box.</b> Install a VQA or package-detection adapter
-          (AI &amp; Detections → AI Adapters) — until then the doors below are watched but never counted.
+          {rich(t('deliveries.noSkillBanner'), { b: (c) => <b>{c}</b> })}
         </span>
-        <Link to="/ai-adapters" className="ml-auto text-[var(--accent)] underline">AI Adapters</Link>
+        <Link to="/ai-adapters" className="ml-auto text-[var(--accent)] underline">{t('nav.aiAdapters')}</Link>
       </div>
     )
   }
@@ -484,17 +502,21 @@ function CountedBy({ counted, hours, checks }: {
       <ScanSearch size={14} className="shrink-0 mt-1" />
       <p className="m-0">
         <Badge variant={q.variant} title={q.hint} className="mr-2 align-middle">{q.label}</Badge>
-        Counted by <b className="text-[var(--text)]">{engine ?? method}</b>
-        {engine ? ` (${method})` : ''} when someone leaves the doorstep
-        {hours ? `, ${hours.start}–${hours.end}` : ''}.
+        {rich(
+          t('deliveries.countedBy', {
+            detail: engine ? ` (${method})` : '',
+            hours: hours ? `, ${hours.start}–${hours.end}` : '',
+          }),
+          { engine: () => <b className="text-[var(--text)]">{engine ?? method}</b> },
+        )}
         {/* The app's own CADENCE, so the page never claims an interval
             the operator has since changed — and not `note`, which is
             the whole sentence and printed this panel twice. */}
-        {counted.cadence ? ` Checked ${counted.cadence}.` : ''}
-        {checks > 0 ? ` ${checks} ${checks === 1 ? 'check' : 'checks'} today.` : ''}
+        {counted.cadence ? ` ${t('deliveries.checkedCadence', { cadence: counted.cadence })}` : ''}
+        {checks > 0 ? ` ${t(checks === 1 ? 'deliveries.checksToday.one' : 'deliveries.checksToday.other', { count: checks })}` : ''}
         {quality === 'proxy' && (
           <span className="text-xs">
-            {' '}COCO has no package class — counting bags and cases as a stand-in; install a package-capable model for better results.
+            {' '}{t('deliveries.proxyNote')}
           </span>
         )}
       </p>
@@ -510,6 +532,7 @@ function DoorCard({ row: r, name, busy, run }: {
   busy: boolean
   run: (action: string, params: Record<string, unknown>) => void
 }) {
+  const { t } = useTranslation()
   const ui = STATE_UI[r.state] ?? STATE_UI.clear
   const camId = idFromHandle(r.camera)
   const hasPackages = r.count > 0
@@ -519,25 +542,25 @@ function DoorCard({ row: r, name, busy, run }: {
   return (
     <Card className={r.state === 'reminder-due' ? 'border-[var(--warn)]/60' : undefined}>
       <div className="relative">
-        <Snapshot cameraId={camId} alt={`Live view of ${name}`} className="aspect-video w-full rounded-t" />
+        <Snapshot cameraId={camId} alt={t('deliveries.liveViewOf', { name })} className="aspect-video w-full rounded-t" />
         {hasPackages && (
           <div className="absolute left-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-xs text-white flex items-center gap-1.5"
-               aria-label={`${r.count} ${r.count === 1 ? 'package' : 'packages'} waiting`}>
+               aria-label={t(r.count === 1 ? 'deliveries.packagesWaiting.one' : 'deliveries.packagesWaiting.other', { count: r.count })}>
             <Package size={13} aria-hidden />
             <b className="tabular-nums">{r.count}</b>
-            {r.present_since && <span className="opacity-80">since {hhmm(r.present_since)}</span>}
+            {r.present_since && <span className="opacity-80">{t('deliveries.since', { time: hhmm(r.present_since) })}</span>}
           </div>
         )}
         {(r.people_now > 0 || r.vehicle_now) && (
           <div className="absolute right-2 top-2 flex items-center gap-1.5 rounded-full bg-black/70 px-2 py-1 text-xs text-white">
             {r.people_now > 0 && (
-              <span className="flex items-center gap-0.5" title={`${r.people_now} at the door now`}
-                    aria-label={`${r.people_now} ${r.people_now === 1 ? 'person' : 'people'} at the door now`}>
+              <span className="flex items-center gap-0.5" title={t('deliveries.atDoorNow', { count: r.people_now })}
+                    aria-label={t(r.people_now === 1 ? 'deliveries.peopleAtDoor.one' : 'deliveries.peopleAtDoor.other', { count: r.people_now })}>
                 <User size={13} aria-hidden />{r.people_now}
               </span>
             )}
             {r.vehicle_now && (
-              <span title={`A ${r.vehicle_now} is outside now`} aria-label={`A ${r.vehicle_now} is outside now`}>
+              <span title={t(VEHICLE_OUTSIDE[r.vehicle_now] ?? 'deliveries.vehicleOutside.other')} aria-label={t(VEHICLE_OUTSIDE[r.vehicle_now] ?? 'deliveries.vehicleOutside.other')}>
                 <VehicleIcon vehicle={r.vehicle_now} />
               </span>
             )}
@@ -546,57 +569,67 @@ function DoorCard({ row: r, name, busy, run }: {
       </div>
       <CardHeader>
         <CardTitle className="truncate">{name}</CardTitle>
-        <Badge variant={ui.variant} title={ui.hint}>
-          {ui.label}{r.state === 'snoozed' && r.snoozed_until ? ` until ${hhmm(r.snoozed_until)}` : ''}
+        <Badge variant={ui.variant} title={t(ui.hintKey)}>
+          {r.state === 'snoozed' && r.snoozed_until
+            ? t('deliveries.state.snoozedUntil', { time: hhmm(r.snoozed_until) })
+            : t(ui.labelKey)}
         </Badge>
-        {!r.zone_drawn && <Badge variant="warning" title="No porch zone — the whole frame is counted.">no zone</Badge>}
+        {!r.zone_drawn && <Badge variant="warning" title={t('deliveries.noZoneHint')}>{t('deliveries.noZone')}</Badge>}
       </CardHeader>
       <CardContent className="space-y-2">
         <div className="text-xs text-[var(--text-dim)]">
-          last checked {ago(r.last_check)}
-          {r.last_check_reason ? ` (${CHECK_REASON[r.last_check_reason] ?? r.last_check_reason})` : ''}
-          {r.next_reminder && remindersOn ? ` · reminder at ${hhmm(r.next_reminder)}` : ''}
+          {r.last_check_reason
+            ? t('deliveries.lastCheckedReason', {
+                when: ago(t, r.last_check),
+                reason: CHECK_REASON[r.last_check_reason] ? t(CHECK_REASON[r.last_check_reason]) : r.last_check_reason,
+              })
+            : t('deliveries.lastChecked', { when: ago(t, r.last_check) })}
+          {r.next_reminder && remindersOn ? ` · ${t('deliveries.reminderAt', { time: hhmm(r.next_reminder) })}` : ''}
         </div>
         {last ? (
           <div className="text-sm flex items-center gap-1.5 min-w-0">
             <span className="h-2 w-2 rounded-full shrink-0" style={{ background: KIND_UI[last.kind]?.color }} aria-hidden />
             <span className="truncate">
-              {KIND_UI[last.kind]?.label ?? last.kind} {hhmm(last.time)} by {whoLabel(last.who)}
-              {last.vehicle ? ` · ${last.vehicle}` : ''}
-              {last.kind === 'taken' && last.severity === 'high' ? ' · high' : ''}
+              {t('deliveries.lastEventLine', {
+                kind: KIND_UI[last.kind] ? t(KIND_UI[last.kind].labelKey) : last.kind,
+                time: hhmm(last.time),
+                who: whoLabel(t, last.who),
+              })}
+              {last.vehicle ? ` · ${vehicleLabel(t, last.vehicle)}` : ''}
+              {last.kind === 'taken' && last.severity === 'high' ? ` · ${t('deliveries.high')}` : ''}
             </span>
           </div>
         ) : (
-          <div className="text-sm text-[var(--text-dim)]">No deliveries seen yet.</div>
+          <div className="text-sm text-[var(--text-dim)]">{t('deliveries.noDeliveriesYet')}</div>
         )}
         <div className="flex flex-wrap gap-1.5 pt-1">
           {hasPackages && (
             <Button size="sm" variant="primary" disabled={busy} onClick={() => run('picked_up', p)}
-                    title="The package is gone or in your hands — records a collection and clears the count.">
-              <PackageOpen size={14} /> Collected
+                    title={t('deliveries.collectedHint')}>
+              <PackageOpen size={14} /> {t('deliveries.kind.collected')}
             </Button>
           )}
           {hasPackages && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => run('not_a_package', p)}
-                    title="A plant pot, a doormat, a shoe — clears the count and teaches the counter.">
-              <PackageX size={14} /> Not a package
+                    title={t('deliveries.notAPackageHint')}>
+              <PackageX size={14} /> {t('deliveries.kind.notAPackage')}
             </Button>
           )}
           {remindersOn && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => run('snooze', { ...p, minutes: 60 })}
-                    title="Pause reminders for an hour; the count stays live.">
-              <BellOff size={14} /> Snooze 1 h
+                    title={t('deliveries.snoozeHint')}>
+              <BellOff size={14} /> {t('deliveries.snooze1h')}
             </Button>
           )}
           {remindersOn && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => run('acknowledge', p)}
-                    title="You know about these packages — no more reminders until the next delivery.">
-              <Eye size={14} /> Acknowledge
+                    title={t('deliveries.acknowledgeHint')}>
+              <Eye size={14} /> {t('common.acknowledge')}
             </Button>
           )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => run('check_now', p)}
-                  title="Count the doorstep right now instead of waiting for the next trigger.">
-            <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} /> Check now
+                  title={t('deliveries.checkNowHint')}>
+            <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} /> {t('deliveries.checkNow')}
           </Button>
         </div>
       </CardContent>
@@ -611,6 +644,7 @@ function EventRow({ ev, name, alert, onView }: {
   alert: InboxAlert | undefined
   onView: (a: InboxAlert) => void
 }) {
+  const { t } = useTranslation()
   const ui = KIND_UI[ev.kind] ?? KIND_UI.cleared
   const isTaken = ev.kind === 'taken'
   const reasons = ev.who.reasons?.length ? ev.who.reasons.join(' · ') : null
@@ -618,33 +652,36 @@ function EventRow({ ev, name, alert, onView }: {
   return (
     <li className="py-2 flex items-start gap-3 text-sm">
       <span className="mt-1.5 h-2.5 w-2.5 rounded-full shrink-0" style={{ background: ui.color }}
-            role="img" aria-label={ui.label} />
+            role="img" aria-label={t(ui.labelKey)} />
       <span className="tabular-nums text-[var(--text-dim)] shrink-0 w-11 whitespace-nowrap">{hhmm(ev.time)}</span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className={`font-medium ${isTaken ? 'text-[var(--danger)]' : ''}`}>{ui.label}</span>
-          <span className="text-[var(--text-dim)]">at</span>
-          <span className="truncate max-w-[12rem]">{name}</span>
-          {ev.kind !== 'reminder' && ev.kind !== 'cleared' && (
-            <>
-              <span className="text-[var(--text-dim)]">by</span>
-              <span className={ev.who.kind === 'stranger' ? 'text-[var(--danger)]' : ''}>{whoLabel(ev.who)}</span>
-            </>
+          {/* One sentence, so a translator can reorder "what, where, who". */}
+          {rich(
+            t(ev.kind !== 'reminder' && ev.kind !== 'cleared' ? 'deliveries.eventLineBy' : 'deliveries.eventLine'),
+            {
+              kind: () => <span className={`font-medium ${isTaken ? 'text-[var(--danger)]' : ''}`}>{t(ui.labelKey)}</span>,
+              dim: (c) => <span className="text-[var(--text-dim)]">{c}</span>,
+              name: () => <span className="truncate max-w-[12rem]">{name}</span>,
+              who: () => <span className={ev.who.kind === 'stranger' ? 'text-[var(--danger)]' : ''}>{whoLabel(t, ev.who)}</span>,
+            },
           )}
           {ev.vehicle && (
-            <span className="text-[var(--text-dim)] flex items-center gap-1"><VehicleIcon vehicle={ev.vehicle} /> {ev.vehicle}</span>
+            <span className="text-[var(--text-dim)] flex items-center gap-1"><VehicleIcon vehicle={ev.vehicle} /> {vehicleLabel(t, ev.vehicle)}</span>
           )}
-          {isTaken && ev.severity === 'high' && <Badge variant="destructive">high</Badge>}
+          {isTaken && ev.severity === 'high' && <Badge variant="destructive">{t('deliveries.high')}</Badge>}
           <span className="text-xs text-[var(--text-dim)] tabular-nums flex items-center gap-1"
-                title="Packages counted before and after">
-            {ev.count_before} <ArrowRight size={11} aria-label="to" /> {ev.count_after}
+                title={t('deliveries.countBeforeAfter')}>
+            {ev.count_before} <ArrowRight size={11} aria-label={t('deliveries.countTo')} /> {ev.count_after}
           </span>
           {ev.kind === 'picked_up' && ev.dwell_seconds != null && (
-            <span className="text-xs text-[var(--text-dim)]">waited {span(ev.dwell_seconds)}</span>
+            <span className="text-xs text-[var(--text-dim)]">{t('deliveries.waited', { span: span(t, ev.dwell_seconds) })}</span>
           )}
           <Badge variant="neutral" className="ml-auto"
-                 title={`Counted by ${METHOD_LABEL[ev.method] ?? ev.method}${ev.confidence != null ? ` · ${Math.round(ev.confidence * 100)}% confident` : ''}`}>
-            {METHOD_LABEL[ev.method] ?? ev.method}
+                 title={ev.confidence != null
+                   ? t('deliveries.countedByMethodConfidence', { method: methodLabel(t, ev.method), percent: Math.round(ev.confidence * 100) })
+                   : t('deliveries.countedByMethod', { method: methodLabel(t, ev.method) })}>
+            {methodLabel(t, ev.method)}
           </Badge>
         </div>
         {reasons && <div className="text-xs text-[var(--text-dim)] mt-0.5">{reasons}</div>}
@@ -653,8 +690,8 @@ function EventRow({ ev, name, alert, onView }: {
         <button
           type="button"
           onClick={() => onView(alert)}
-          aria-label={`Open the ${pair.length === 2 ? 'before and after photos' : 'photo'} for this event`}
-          title="Open the photographs"
+          aria-label={t(pair.length === 2 ? 'deliveries.openPhotos' : 'deliveries.openPhoto')}
+          title={t('deliveries.openPhotographs')}
           className="flex items-center gap-1 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           {pair.map((n, i) => (
@@ -663,7 +700,7 @@ function EventRow({ ev, name, alert, onView }: {
               <AuthedImage
                 queryKey={['alert-image', alert.id, n]}
                 fetchBlob={(signal) => alertsInboxService.getAlertImage(alert.id, n, signal)}
-                alt={`${n} photo`}
+                alt={t(n === 'before' ? 'deliveries.photoBefore' : 'deliveries.photoAfter')}
                 className="h-10 w-16 object-cover border border-[var(--border)]"
               />
             </span>
@@ -687,6 +724,7 @@ function Snapshot({ cameraId, alt, className }: { cameraId: number | null; alt: 
     staleTime: 30_000,
     refetchInterval: 30_000,
   })
+  const { t } = useTranslation()
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
     const blob = query.data
@@ -700,8 +738,8 @@ function Snapshot({ cameraId, alt, className }: { cameraId: number | null; alt: 
       {url
         ? <img src={url} alt={alt} className="h-full w-full object-cover" />
         : query.isError || cameraId == null
-          ? <CameraOff size={20} className="text-[var(--text-dim)]" aria-label="No picture" />
-          : <CameraIcon size={20} className="text-[var(--text-dim)] opacity-50 animate-pulse" aria-label="Loading picture" />}
+          ? <CameraOff size={20} className="text-[var(--text-dim)]" aria-label={t('deliveries.noPicture')} />
+          : <CameraIcon size={20} className="text-[var(--text-dim)] opacity-50 animate-pulse" aria-label={t('deliveries.loadingPicture')} />}
     </div>
   )
 }

@@ -38,7 +38,7 @@ import {
   ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Upload, Volume2,
 } from 'lucide-react'
 import { apiService } from '../lib/apiService'
-import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
+import { useTranslation, useDateFormat, rich, type DateFormatters, type Translate } from '../i18n'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   alarmSeenAt,
@@ -64,6 +64,7 @@ import { StatTile } from '../components/ui/stats'
 import { Switch } from '../components/ui/Switch'
 import { InfoTip } from '../components/ui/InfoTip'
 import { formatSeenAt, seenAtTitle } from '../lib/time'
+import { detectionLabel } from '../lib/detectionLabels'
 import {
   LPR_SKILL,
   cameraAdopted,
@@ -296,13 +297,13 @@ const HEADER_SYNONYMS: Record<string, (typeof REGISTRY_FIELDS)[number] | 'plate'
   'number plate': 'plate', number: 'plate', 'vehicle no': 'plate',
   'vehicle number': 'plate', 'reg no': 'plate', 'registration no': 'plate',
   'registration number': 'plate', 'car no': 'plate', 'car number': 'plate',
-  owner: 'owner', 'owner name': 'owner', name: 'owner', resident: 'owner',
+  owner: 'owner', 'owner name': 'owner', name: 'owner', resident: 'owner', // i18n-ignore
   unit: 'unit', flat: 'unit', 'flat no': 'unit', 'flat number': 'unit',
   house: 'unit', 'house no': 'unit', apartment: 'unit', wing: 'unit',
   type: 'type', 'vehicle type': 'type', category: 'type',
   model: 'model', 'vehicle model': 'model', 'car model': 'model',
   make: 'model', 'make and model': 'model', 'make/model': 'model',
-  note: 'note', notes: 'note', remark: 'note', remarks: 'note',
+  note: 'note', notes: 'note', remark: 'note', remarks: 'note', // i18n-ignore
   expires: 'expires', expiry: 'expires', 'expiry date': 'expires',
   'valid till': 'expires', 'valid until': 'expires', 'valid upto': 'expires',
 }
@@ -448,12 +449,12 @@ export function parseCameraRoles(cfg: any): Record<string, CameraRoleEntry> {
   return out
 }
 
-export function roleLabel(entry: CameraRoleEntry | undefined): string | null {
+export function roleLabel(entry: CameraRoleEntry | undefined, t: Translate): string | null {
   if (!entry) return null
-  if (entry.role === 'gate_in') return 'IN'
-  if (entry.role === 'gate_out') return 'OUT'
-  if (entry.role === 'parking') return 'Parking'
-  return entry.label || 'Other'
+  if (entry.role === 'gate_in') return t('vehicles.roleIn')
+  if (entry.role === 'gate_out') return t('vehicles.roleOut')
+  if (entry.role === 'parking') return t('vehicles.roleParking')
+  return entry.label || t('vehicles.roleOther')
 }
 
 // ── Plate monitors ──────────────────────────────────────────────────
@@ -512,8 +513,8 @@ const MONITOR_HEADER_SYNONYMS: Record<string, MonitorColumn> = {
   ...(Object.fromEntries(
     Object.entries(HEADER_SYNONYMS).filter(([, f]) => f === 'plate'),
   ) as Record<string, 'plate'>),
-  note: 'note', notes: 'note', reason: 'note', remark: 'note', remarks: 'note',
-  description: 'note',
+  note: 'note', notes: 'note', reason: 'note', remark: 'note', remarks: 'note', // i18n-ignore
+  description: 'note', // i18n-ignore
   severity: 'severity', priority: 'severity', level: 'severity',
   'alert severity': 'severity',
   camera: 'camera', cameras: 'camera', where: 'camera', location: 'camera',
@@ -602,18 +603,18 @@ function monitorsToCsv(monitors: Monitor[], cameras: { id: number; name: string 
   ].join('\n')
 }
 
-function formatStay(seconds: number): string {
+function formatStay(seconds: number, t: Translate): string {
   const m = Math.round(seconds / 60)
-  if (m < 60) return `${m}m`
+  if (m < 60) return t('vehicles.stay.minutes', { m })
   const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ${m % 60}m`
-  return `${Math.floor(h / 24)}d ${h % 24}h`
+  if (h < 24) return t('vehicles.stay.hoursMinutes', { h, m: m % 60 })
+  return t('vehicles.stay.daysHours', { d: Math.floor(h / 24), h: h % 24 })
 }
 
 const RANGE_PRESETS = [
-  { key: '24h', label: 'Last 24h', hours: 24 },
-  { key: '7d', label: '7 days', hours: 24 * 7 },
-  { key: '30d', label: '30 days', hours: 24 * 30 },
+  { key: '24h', label: 'vehicles.rangeLast24h', hours: 24 },
+  { key: '7d', label: 'vehicles.range7d', hours: 24 * 7 },
+  { key: '30d', label: 'vehicles.range30d', hours: 24 * 30 },
 ] as const
 
 // One request's worth of rows for the CSV, and the server's own ceiling
@@ -810,7 +811,7 @@ export function Vehicles() {
       queryClient.invalidateQueries({ queryKey: ['cameras'] })
       queryClient.invalidateQueries({ queryKey: ['apps'] })
     },
-    onError: (e) => showError(extractApiError(e, 'Could not assign the camera.')),
+    onError: (e) => showError(extractApiError(e, t('vehicles.assignCameraFailed'))),
   })
   // Cameras actually reading plates. Empty means the skill is dormant:
   // reads stop, and the page has to say so rather than look broken.
@@ -918,7 +919,7 @@ export function Vehicles() {
       scope: { id: 'lpr-config' },
       mutationFn: async (vars: V) => {
         const app = findLprApp(queryClient.getQueryData<RegisteredApp[]>(['apps']))
-        if (!app) throw new Error('No enabled LPR app to hold the register.')
+        if (!app) throw new Error(t('vehicles.noLprAppForRegister'))
         await apiService.updateAppConfig(app.id, build(cfgOf(app), vars))
       },
       onMutate: async (vars: V) => {
@@ -947,7 +948,7 @@ export function Vehicles() {
 
   const saveConfig = useMutation(lprConfigWrite<Record<string, any>>(
     (cfg, patch) => ({ ...cfg, ...patch }),
-    'Could not save the register.',
+    t('vehicles.saveRegisterFailed'),
   ))
 
   // The providing app's live state: the review queue (reads a human
@@ -991,10 +992,10 @@ export function Vehicles() {
       if (current.some((m) => m.plate === plateText)) return cfg
       return { ...cfg, monitors: [...current, { plate: plateText, severity: 'high', active: true }] }
     },
-    'Could not update the watchlist.',
+    t('vehicles.updateWatchlistFailed'),
     (vars) => showSuccess(vars.list === 'monitor'
-      ? `${vars.plateText} is now monitored — configure its alert in the Monitoring tab`
-      : `${vars.plateText} added to the allowlist`),
+      ? t('vehicles.nowMonitored', { plate: vars.plateText })
+      : t('vehicles.addedToAllowlist', { plate: vars.plateText })),
   ))
 
   // Register and monitor are SEPARATE lists on the app's config, so they
@@ -1032,12 +1033,12 @@ export function Vehicles() {
       }
       return next
     },
-    'Could not update the watchlist.',
+    t('vehicles.updateWatchlistFailed'),
     (v) => showSuccess(v.list === 'registry'
-      ? (v.on ? `${v.plateText} registered — add owner details in the Vehicle register tab`
-        : `${v.plateText} removed from the vehicle register`)
-      : (v.on ? `${v.plateText} is now monitored — configure its alert in the Monitoring tab`
-        : `${v.plateText} is no longer monitored`)),
+      ? (v.on ? t('vehicles.nowRegistered', { plate: v.plateText })
+        : t('vehicles.removedFromRegister', { plate: v.plateText }))
+      : (v.on ? t('vehicles.nowMonitored', { plate: v.plateText })
+        : t('vehicles.noLongerMonitored', { plate: v.plateText }))),
   ))
 
   // Replace the whole monitors list (Monitoring tab edits). The tab
@@ -1072,12 +1073,12 @@ export function Vehicles() {
       URL.revokeObjectURL(a.href)
       // Say so rather than truncating in silence.
       if (typeof total === 'number' && total > rows.length) {
-        showError(`Exported the newest ${rows.length} of ${total} reads — narrow the window for the rest.`)
+        showError(t('vehicles.exportedPartial', { count: rows.length, total }))
       } else {
-        showSuccess(`Exported ${rows.length} read${rows.length === 1 ? '' : 's'}.`)
+        showSuccess(t(rows.length === 1 ? 'vehicles.exportedReads.one' : 'vehicles.exportedReads.other', { count: rows.length }))
       }
     } catch (e) {
-      showError(extractApiError(e, 'Could not export the reads.'))
+      showError(extractApiError(e, t('vehicles.exportFailed')))
     } finally {
       setExporting(false)
     }
@@ -1093,7 +1094,7 @@ export function Vehicles() {
       // visible. They are dim icons that brighten on approach — quiet
       // enough not to crowd the data, present enough that nobody has to
       // discover them by hovering.
-      key: 'watchlist', header: '', srHeader: 'Watchlist actions',
+      key: 'watchlist', header: '', srHeader: t('vehicles.watchlistActions'),
       width: 'w-[72px]', className: 'whitespace-nowrap',
       isAction: true,
       cell: (e) => {
@@ -1113,9 +1114,9 @@ export function Vehicles() {
         const toggle = async (list: 'registry' | 'monitor', on: boolean) => {
           if (list === 'registry' && !on && hasDetails
             && !(await confirm({
-              title: `${p} has owner or unit details in the vehicle register.`,
-              message: 'Removing it discards that entry and those details.',
-              confirmLabel: 'Remove',
+              title: t('vehicles.removeRegisteredTitle', { plate: p }),
+              message: t('vehicles.removeRegisteredMessage'),
+              confirmLabel: t('common.remove'),
               danger: true,
             }))) {
             return
@@ -1129,9 +1130,9 @@ export function Vehicles() {
               aria-pressed={registered}
               disabled={toggleList.isPending}
               title={registered
-                ? `${p} is in the vehicle register — click to remove`
-                : 'Register this vehicle — add owner details in the Vehicle register tab'}
-              aria-label={registered ? `Remove ${p} from the register` : `Register ${p}`}
+                ? t('vehicles.inRegisterClickRemove', { plate: p })
+                : t('vehicles.registerThisVehicle')}
+              aria-label={registered ? t('vehicles.removeFromRegisterNamed', { plate: p }) : t('vehicles.registerNamed', { plate: p })}
               className={`mr-2 rounded p-0.5 ${registered
                 ? 'text-[var(--badge-success-text)]'
                 : 'text-[var(--text-dim)] hover:text-[var(--text)]'}`}
@@ -1143,9 +1144,9 @@ export function Vehicles() {
               aria-pressed={monitored}
               disabled={toggleList.isPending}
               title={monitored
-                ? `${p} is monitored — click to stop alerting on it`
-                : 'Monitor this plate — alert whenever it is seen'}
-              aria-label={monitored ? `Stop monitoring ${p}` : `Monitor ${p}`}
+                ? t('vehicles.isMonitoredClickStop', { plate: p })
+                : t('vehicles.monitorThisPlate')}
+              aria-label={monitored ? t('vehicles.stopMonitoringNamed', { plate: p }) : t('vehicles.monitorNamed', { plate: p })}
               className={`rounded p-0.5 ${monitored
                 ? 'text-[var(--badge-destructive-text)]'
                 : 'text-[var(--text-dim)] hover:text-[var(--text)]'}`}
@@ -1158,13 +1159,13 @@ export function Vehicles() {
       },
     },
     {
-      key: 'photo', header: 'Photo', width: 'w-20',
+      key: 'photo', header: t('vehicles.colPhoto'), width: 'w-20',
       cell: (e) => (e.has_plate_evidence || e.has_evidence)
         ? <RowThumb e={e} plate={(e.plate_text ?? '').toUpperCase()} onOpen={() => setPreview(e)} />
         : <div className="h-8 w-14 grid place-items-center text-[10px] text-[var(--text-dim)] bg-[var(--bg-2)]">—</div>,
     },
     {
-      key: 'plate', header: 'Plate', width: 'w-[148px]',
+      key: 'plate', header: t('vehicles.plate'), width: 'w-[148px]',
       cellClassName: 'font-mono font-semibold',
       cell: (e) => {
         const p = (e.plate_text ?? '').toUpperCase()
@@ -1180,7 +1181,7 @@ export function Vehicles() {
       },
     },
     {
-      key: 'camera', header: 'Camera',
+      key: 'camera', header: t('common.camera'),
       // The one column with no width — it absorbs the slack. Under
       // table-fixed an over-long name WRAPS rather than widening, and an
       // uneven row height is exactly what the thumbnail rules exist to
@@ -1194,7 +1195,7 @@ export function Vehicles() {
         // gate direction, parking, or a label someone actually chose.
         const named = !!r && (r.role === 'gate_in' || r.role === 'gate_out'
           || r.role === 'parking' || !!r.label)
-        const label = named ? roleLabel(r) : null
+        const label = named ? roleLabel(r, t) : null
         const name = cameraName(e.camera_id)
         return (
           <span className="flex items-center gap-1.5 min-w-0" title={name}>
@@ -1209,7 +1210,7 @@ export function Vehicles() {
       },
     },
     {
-      key: 'seen', header: 'Date & time', width: 'w-[184px]',
+      key: 'seen', header: t('vehicles.colDateTime'), width: 'w-[184px]',
       className: 'whitespace-nowrap',
       // Colour and numerals belong to the DATA, not the header — putting
       // them on `className` dimmed this column's header and made it the
@@ -1221,7 +1222,7 @@ export function Vehicles() {
       },
     },
     {
-      key: 'status', header: 'Status', width: 'w-[120px]',
+      key: 'status', header: t('common.status'), width: 'w-[120px]',
       // Read-only again. A <select> in a data row was heavier than the
       // thing it described and put a second, differently-shaped control
       // next to the gutter toggles that already do this. The badge
@@ -1231,14 +1232,14 @@ export function Vehicles() {
         if (monitoredPlates.has(p)) {
           return (
             <Badge variant="destructive" title={monitors.find((m) => m.plate === p)?.note}>
-              Monitored
+              {t('vehicles.statusMonitored')}
             </Badge>
           )
         }
-        if (registryPlates.has(p)) return <Badge variant="success">Registered</Badge>
-        if (expiredPlates.has(p)) return <Badge variant="warning">Pass expired</Badge>
-        if (allow.includes(p)) return <Badge variant="success">Expected</Badge>
-        if (alarmOnUnknown) return <Badge variant="warning">Unknown</Badge>
+        if (registryPlates.has(p)) return <Badge variant="success">{t('vehicles.statusRegistered')}</Badge>
+        if (expiredPlates.has(p)) return <Badge variant="warning">{t('vehicles.statusPassExpired')}</Badge>
+        if (allow.includes(p)) return <Badge variant="success">{t('vehicles.statusExpected')}</Badge>
+        if (alarmOnUnknown) return <Badge variant="warning">{t('common.unknown')}</Badge>
         return <span className="text-[var(--text-dim)]">—</span>
       },
     },
@@ -1296,7 +1297,7 @@ export function Vehicles() {
                   { key: 'report', label: t('vehicles.report'), icon: <FileText size={13} />, onClick: () => setReportOpen(true) },
                   {
                     key: 'export',
-                    label: exporting ? 'Exporting…' : t('vehicles.export'),
+                    label: exporting ? t('vehicles.exporting') : t('vehicles.export'),
                     icon: <Download size={13} />,
                     onClick: exportCsv,
                     disabled: exporting,
@@ -1327,10 +1328,9 @@ export function Vehicles() {
             <Sparkles size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <span
               className="min-w-0 truncate text-[var(--text-dim)]"
-              title="Housing societies, industrial estates, factories, campuses, warehouses and logistics yards — phone-number & SMS alerts, WhatsApp notifications, gate & process automation, scheduled reports, or any custom feature."
+              title={t('vehicles.moreBannerTitle')}
             >
-              <span className="font-semibold text-[var(--text)]">Need more for your site?</span>{' '}
-              SMS &amp; WhatsApp alerts, gate automation, custom features — built per site.
+              {rich(t('vehicles.moreBanner'), { b: (c) => <span className="font-semibold text-[var(--text)]">{c}</span> })}
             </span>
             <a
               href={CONTACT_URL}
@@ -1372,9 +1372,9 @@ export function Vehicles() {
                 {(alarmCounts.data?.unacked ?? 0) > 0 && (
                   <span
                     className="bg-[var(--badge-warning-bg)] px-1.5 text-[10px] font-semibold leading-4 text-[var(--badge-warning-text)]"
-                    title={`${alarmCounts.data!.unacked} not yet acknowledged`}
+                    title={t('vehicles.notYetAcknowledged', { count: alarmCounts.data!.unacked ?? 0 })}
                   >
-                    {alarmCounts.data!.unacked} new
+                    {t('vehicles.countNew', { count: alarmCounts.data!.unacked ?? 0 })}
                   </span>
                 )}
               </span>
@@ -1417,11 +1417,7 @@ export function Vehicles() {
                 <ShieldCheck size={14} /> {t('vehicles.legacyAllowlist')}
               </div>
               <div className="text-[12px] text-[var(--text-dim)]">
-                These plates were marked "expected" before the register
-                unified the two lists: they suppress nothing beyond
-                lowering their read severity. Move them into the register
-                (recommended — one list, suppresses the unknown-vehicle
-                alarm too) or remove them.
+                {t('vehicles.legacyAllowlistHint')}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {allow.map((plate) => (
@@ -1442,7 +1438,7 @@ export function Vehicles() {
                             },
                             {
                               onSuccess: () => showSuccess(
-                                `${plate} moved to the vehicle register`),
+                                t('vehicles.movedToRegister', { plate })),
                             },
                           )
                         }
@@ -1458,7 +1454,7 @@ export function Vehicles() {
                           { allowlist: allow.filter((x) => x !== plate) },
                           {
                             onSuccess: () => showSuccess(
-                              `${plate} removed from expected vehicles`),
+                              t('vehicles.removedFromExpected', { plate })),
                           },
                         )
                       }
@@ -1485,15 +1481,15 @@ export function Vehicles() {
           onSetOverstay={(hours) => {
             saveConfig.mutate({ overstay_hours: hours }, {
               onSuccess: () => showSuccess(hours > 0
-                ? `Overstay alert ON — visitors inside longer than ${hours}h raise an alert`
-                : 'Overstay alert off'),
+                ? t('vehicles.overstayOn', { hours })
+                : t('vehicles.overstayOff')),
             })
           }}
           onToggleBarrier={(on) => {
             saveConfig.mutate({ barrier_mode: on ? 'registered' : 'off' }, {
               onSuccess: () => showSuccess(
-                on ? 'Automatic barrier ON — allow/deny decisions now publish for every gate-IN read'
-                   : 'Automatic barrier off'),
+                on ? t('vehicles.barrierOn')
+                   : t('vehicles.barrierOff')),
             })
           }}
           canEdit={Boolean(lprApp) && canConfigure}
@@ -1521,14 +1517,14 @@ export function Vehicles() {
           onPrefillConsumed={() => setRegisterPrefill('')}
           onSaveRegistry={(entries) => {
             saveConfig.mutate({ registry: entries }, {
-              onSuccess: () => showSuccess(`Register saved — ${entries.length} vehicles`),
+              onSuccess: () => showSuccess(t('vehicles.registerSaved', { count: entries.length })),
             })
           }}
           onToggleAlarm={(on) => {
             saveConfig.mutate({ alarm_on_unknown: on }, {
               onSuccess: () => showSuccess(
-                on ? 'Unknown-vehicle alarm enabled — strangers now raise a high-severity alert'
-                   : 'Unknown-vehicle alarm disabled'),
+                on ? t('vehicles.unknownAlarmEnabled')
+                   : t('vehicles.unknownAlarmDisabled')),
             })
           }}
         />
@@ -1540,12 +1536,10 @@ export function Vehicles() {
         <Card>
           <CardContent className="py-3">
             <div className="text-sm font-medium mb-1 text-[var(--warning,#b7791f)]">
-              Reads needing review ({reviewQueue.length})
+              {t('vehicles.reviewTitle', { count: reviewQueue.length })}
             </div>
             <div className="text-xs text-[var(--text-dim)] mb-2">
-              The app did not act on these — bad plate format or OCR confidence
-              below your threshold. A human decides: register the plate if it's
-              real, or ignore it (entries age out on their own).
+              {t('vehicles.reviewHint')}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -1557,8 +1551,10 @@ export function Vehicles() {
                       <td className="py-1 pr-3">
                         <Badge variant="warning">
                           {r.reason === 'low_confidence'
-                            ? `low confidence${r.confidence != null ? ` (${Math.round(r.confidence * 100)}%)` : ''}`
-                            : 'bad format'}
+                            ? (r.confidence != null
+                              ? t('vehicles.lowConfidencePct', { percent: Math.round(r.confidence * 100) })
+                              : t('vehicles.lowConfidence'))
+                            : t('vehicles.badFormat')}
                         </Badge>
                       </td>
                       <td className="py-1 pr-3 text-[var(--text-dim)]">
@@ -1573,7 +1569,7 @@ export function Vehicles() {
                             setTab('registry')
                           }}
                         >
-                          <Plus size={13} /> Register
+                          <Plus size={13} /> {t('vehicles.registerAction')}
                         </Button>
                         )}
                       </td>
@@ -1588,7 +1584,7 @@ export function Vehicles() {
 
       {/* ── Reads table ───────────────────────────────────────────── */}
       <DataTable<PlateEvent>
-        caption="Plate reads"
+        caption={t('vehicles.plateReads')}
         columns={readColumns}
         rows={events}
         rowKey={(e) => e.id}
@@ -1596,7 +1592,7 @@ export function Vehicles() {
         isFetching={eventsQuery.isFetching}
         isError={eventsQuery.isError}
         error={eventsQuery.error}
-        errorTitle="Could not load plate reads"
+        errorTitle={t('vehicles.loadReadsFailed')}
         onRetry={() => eventsQuery.refetch()}
         fillHeight
         fixed
@@ -1617,8 +1613,8 @@ export function Vehicles() {
               ? t('vehicles.noMatch')
               : t('vehicles.noReads')}
             description={lprCameras.length === 0
-              ? 'No camera is reading plates yet. Give a camera a role under Gate settings → Camera roles (or pick it under Configure → Cameras) and visits will appear here with their evidence photos.'
-              : 'Vehicle visits appear here with their evidence photos.'}
+              ? t('vehicles.noCameraReading')
+              : t('vehicles.visitsAppearHere')}
             action={(debouncedPlate || cameraId !== '') ? (
               <Button variant="outline" onClick={() => {
                 setPlate(''); setCameraId(''); reads.setPage(1)
@@ -1638,8 +1634,8 @@ export function Vehicles() {
               <input
                 value={plate}
                 onChange={(e) => { setPlate(e.target.value); reads.setPage(1) }}
-                placeholder="Plate contains… (e.g. 1234)"
-                aria-label="Filter by plate"
+                placeholder={t('vehicles.plateContains')}
+                aria-label={t('vehicles.filterByPlate')}
                 className="w-48 border border-[var(--border)] bg-[var(--bg-2)] py-1 pl-7 pr-2 text-xs"
               />
             </div>
@@ -1649,7 +1645,7 @@ export function Vehicles() {
                 setCameraId(e.target.value === '' ? '' : Number(e.target.value))
                 reads.setPage(1)
               }}
-              aria-label="Filter by camera"
+              aria-label={t('vehicles.filterByCamera')}
               className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs"
             >
               <option value="">{t('vehicles.allCameras')}</option>
@@ -1659,7 +1655,7 @@ export function Vehicles() {
             </select>
             <SegmentedControl
               label={t('vehicles.timeRange')}
-              options={RANGE_PRESETS.map((r) => ({ value: r.key, label: r.label }))}
+              options={RANGE_PRESETS.map((r) => ({ value: r.key, label: t(r.label) }))}
               value={range.key}
               onChange={(key) => {
                 setRange(RANGE_PRESETS.find((r) => r.key === key) ?? RANGE_PRESETS[0])
@@ -1670,9 +1666,9 @@ export function Vehicles() {
                 already show and the read count the pager already says. */}
             {lprApp && (stats?.unique_plates != null || (gatesConfigured && occupancyQuery.data?.inside != null)) && (
               <span className="font-mono text-[11px] tabular-nums text-[var(--text-dim)]">
-                {stats?.unique_plates != null && `${stats.unique_plates} unique plates`}
+                {stats?.unique_plates != null && t('vehicles.uniquePlatesCount', { count: stats.unique_plates })}
                 {stats?.unique_plates != null && gatesConfigured && occupancyQuery.data?.inside != null && ' · '}
-                {gatesConfigured && occupancyQuery.data?.inside != null && `${occupancyQuery.data.inside} inside now`}
+                {gatesConfigured && occupancyQuery.data?.inside != null && t('vehicles.insideNowCount', { count: occupancyQuery.data.inside })}
               </span>
             )}
             {!lprApp && (
@@ -1688,7 +1684,7 @@ export function Vehicles() {
                 rowCount={events.length}
                 hasNext={events.length === reads.pageSize}
                 isFetching={eventsQuery.isFetching}
-                label="reads"
+                label={t('vehicles.readsUnit')}
                 onPageChange={reads.setPage}
                 onPageSizeChange={reads.setPageSize}
               />
@@ -1717,7 +1713,7 @@ export function Vehicles() {
             <Skeleton className="h-24" />
           ) : historyQuery.isError ? (
             <div className="text-sm text-[var(--text-dim)]">
-              {extractApiError(historyQuery.error, 'Could not load this plate’s history.')}
+              {extractApiError(historyQuery.error, t('vehicles.historyLoadFailed'))}
             </div>
           ) : (
             <div className="space-y-3 text-sm">
@@ -1725,12 +1721,12 @@ export function Vehicles() {
                 const reg = registry.find((r) => r.plate === historyPlate)
                 return reg && (reg.owner || reg.unit || reg.type || reg.model || reg.note) ? (
                   <div className="border border-[var(--border)] bg-[var(--bg-2)] px-3 py-2">
-                    Registered{reg.owner ? ` to ${reg.owner}` : ''}
+                    {reg.owner ? t('vehicles.registeredTo', { owner: reg.owner }) : t('vehicles.statusRegistered')}
                     {reg.unit ? ` · ${reg.unit}` : ''}
-                    {reg.model ? ` · ${reg.model}` : reg.type ? ` · ${reg.type}` : ''}
-                    {reg.expires ? ` · valid till ${reg.expires}` : ''}
+                    {reg.model ? ` · ${reg.model}` : reg.type ? ` · ${vehicleTypeLabel(t, reg.type)}` : ''}
+                    {reg.expires ? ` · ${t('vehicles.validTillDate', { date: reg.expires })}` : ''}
                     {reg.note ? ` — ${reg.note}` : ''}
-                    {!entryActive(reg) && <Badge variant="warning" className="ml-2">expired</Badge>}
+                    {!entryActive(reg) && <Badge variant="warning" className="ml-2">{t('vehicles.expired')}</Badge>}
                   </div>
                 ) : null
               })()}
@@ -1757,7 +1753,7 @@ export function Vehicles() {
               {gatesConfigured && sessionsQuery.data && (
                 <div>
                   <div className="text-xs text-[var(--text-dim)] mb-1 flex items-center gap-2">
-                    Gate in / gate out
+                    {t('vehicles.gateInOut')}
                     {sessionsQuery.data.inside_now && (
                       <Badge variant="success">{t('vehicles.insideNow')}</Badge>
                     )}
@@ -1769,9 +1765,9 @@ export function Vehicles() {
                       <table className="w-full text-xs">
                         <thead>
                           <tr className="text-left text-[var(--text-dim)]">
-                            <th className="py-1 pr-2">In</th>
-                            <th className="py-1 pr-2">Out</th>
-                            <th className="py-1 text-right">Stay</th>
+                            <th className="py-1 pr-2">{t('vehicles.sessionIn')}</th>
+                            <th className="py-1 pr-2">{t('vehicles.sessionOut')}</th>
+                            <th className="py-1 text-right">{t('vehicles.sessionStay')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1780,15 +1776,15 @@ export function Vehicles() {
                               <td className="py-1 pr-2">
                                 {s.entered_at
                                   ? `${fmt.dateTime(s.entered_at)} · ${cameraName(s.entry_camera_id as number)}`
-                                  : <span className="text-[var(--text-dim)]">missed</span>}
+                                  : <span className="text-[var(--text-dim)]">{t('vehicles.missed')}</span>}
                               </td>
                               <td className="py-1 pr-2">
                                 {s.exited_at
                                   ? `${fmt.dateTime(s.exited_at)} · ${cameraName(s.exit_camera_id as number)}`
-                                  : <span className="text-[var(--text-dim)]">{i === 0 && sessionsQuery.data!.inside_now ? 'still inside' : 'missed'}</span>}
+                                  : <span className="text-[var(--text-dim)]">{i === 0 && sessionsQuery.data!.inside_now ? t('vehicles.stillInside') : t('vehicles.missed')}</span>}
                               </td>
                               <td className="py-1 text-right font-mono">
-                                {s.duration_seconds != null ? formatStay(s.duration_seconds) : '—'}
+                                {s.duration_seconds != null ? formatStay(s.duration_seconds, t) : '—'}
                               </td>
                             </tr>
                           ))}
@@ -1870,8 +1866,7 @@ function RowThumb({ e, plate, onOpen }: {
         title={t('vehicles.readFrameMissing')}
         className="h-8 w-14 bg-[var(--bg-2)] grid place-items-center text-[9px] leading-tight text-[var(--text-dim)] cursor-zoom-in"
       >
-        no read
-        <br />frame
+        {rich(t('vehicles.noReadFrame'), { br: () => <br /> })}
       </button>
     )
   }
@@ -1880,7 +1875,7 @@ function RowThumb({ e, plate, onOpen }: {
       {seen ? (
         <AuthedImage
           {...rowThumbImage(e)}
-          alt={`vehicle for ${plate}`}
+          alt={t('vehicles.vehicleForAlt', { plate })}
           // A camera frame is 16:9 against a 1.6:1 cell — close enough
           // that object-cover trims the sides rather than letterboxing a
           // already-small picture. Nothing here has to stay legible the
@@ -1949,19 +1944,19 @@ function EvidenceDialog({
 
   const caveats = [
     e.payload?.plate_merged &&
-      'read reconstructed from more than one frame — the crop shown is the clearer of them',
+      t('vehicles.caveatMerged'),
     typeof reads === 'number' && reads >= 2 &&
-      `confirmed by ${reads} separate looks at the car`,
+      t('vehicles.caveatConfirmed', { count: reads ?? 0 }),
     singleRead && hasRead &&
-      'single-frame read — no second look confirmed this number',
+      t('vehicles.caveatSingle'),
     // Says WHY an old read looks different from a new one, which is
     // otherwise indistinguishable from the feature being broken.
     readMissing && e.has_evidence &&
-      'the frame this plate was read from was not stored — the vehicle photo is from a different moment of the visit and may show another car',
+      t('vehicles.caveatFrameMissingPhoto'),
     readMissing && !e.has_evidence &&
-      'the frame this plate was read from was not stored',
+      t('vehicles.caveatFrameMissing'),
     !e.has_plate_evidence && (hasRead || e.has_evidence) &&
-      'no separate plate crop stored',
+      t('vehicles.caveatNoCrop'),
   ].filter(Boolean) as string[]
 
   // Anchored top-left so the card grows OVER the stage without moving:
@@ -1974,7 +1969,7 @@ function EvidenceDialog({
       type="button"
       onClick={() => setZoomed((z) => !z)}
       aria-pressed={zoomed}
-      aria-label={zoomed ? 'Shrink plate crop' : 'Enlarge plate crop'}
+      aria-label={zoomed ? t('vehicles.shrinkCrop') : t('vehicles.enlargeCrop')}
       className={`absolute top-2 left-2 z-20 w-[176px] origin-top-left text-left
         border border-white/20 bg-black/65 backdrop-blur-sm shadow-lg
         transition-transform duration-200 ease-out ${
@@ -1989,19 +1984,19 @@ function EvidenceDialog({
         <div className="w-full aspect-[26/10] bg-black/40">
           <AuthedImage
             {...plateCropSource(e)}
-            alt={`plate crop for ${plate}`}
+            alt={t('vehicles.plateCropAlt', { plate })}
             className="h-full w-full object-contain"
           />
         </div>
       )}
       <div className="px-2 py-1 border-t border-white/10">
         <div className="text-[11px] font-semibold leading-4 tracking-wide text-white">
-          {plate || 'plate not read'}
+          {plate || t('vehicles.plateNotRead')}
         </div>
         {/* The read time lives here, on the image, not in a footnote: it
             is the second thing anyone checks after the number itself. */}
         <div className="text-[10px] leading-4 text-white/70">
-          {seen ? `Seen ${seen}` : 'Read time not recorded'}
+          {seen ? t('vehicles.seenAt', { time: seen }) : t('vehicles.readTimeNotRecorded')}
         </div>
       </div>
     </button>
@@ -2023,13 +2018,11 @@ function EvidenceDialog({
           <div className="max-w-md space-y-3">
             <div className="text-sm font-medium">{t('vehicles.frameMissing')}</div>
             <div className="text-xs text-[var(--text-dim)]">
-              This number was written without the frame it was read from,
-              so there is no photo that is guaranteed to show the car it
-              belongs to.
+              {t('vehicles.frameMissingHint')}
             </div>
             {e.has_evidence && (
               <Button variant="outline" onClick={() => setShowVehicleAnyway(true)}>
-                Show the visit&apos;s vehicle photo anyway
+                {t('vehicles.showVisitPhoto')}
               </Button>
             )}
           </div>
@@ -2039,7 +2032,7 @@ function EvidenceDialog({
         <figure className="relative border border-[var(--border)] bg-[var(--bg-2)] overflow-hidden">
           {readMissing && (
             <div className="absolute bottom-2 right-2 z-20 px-2 py-1 text-[11px] bg-black/70 text-white border border-white/20">
-              vehicle photo from another moment — may be a different car
+              {t('vehicles.photoOtherMoment')}
             </div>
           )}
           {/* 16/9 is nominal — object-contain letterboxes anything else
@@ -2051,8 +2044,8 @@ function EvidenceDialog({
               {...stageSource}
               alt={
                 hasRead
-                  ? `the frame ${plate} was read from`
-                  : `vehicle frame for ${plate}`
+                  ? t('vehicles.readFrameAlt', { plate })
+                  : t('vehicles.vehicleFrameAlt', { plate })
               }
               className="h-full w-full object-contain"
             />
@@ -2089,7 +2082,23 @@ function EvidenceDialog({
 // The register's type column is free text (CSV imports carry whatever a
 // spreadsheet said), so these are the dialog's choices, not a closed set:
 // an existing value outside the list is kept and offered as-is.
-const VEHICLE_TYPES = ['Car', 'Two-wheeler', 'Truck', 'Van', 'Bus', 'Other']
+const VEHICLE_TYPES = ['Car', 'Two-wheeler', 'Truck', 'Van', 'Bus', 'Other'] // i18n-ignore: stored values, translated where shown
+
+// The stored value stays as written (it is what the CSV round-trips);
+// only the text shown for a known type is translated.
+const VEHICLE_TYPE_KEYS: Record<string, string> = {
+  car: 'vehicles.type.car',
+  'two-wheeler': 'vehicles.type.twoWheeler',
+  truck: 'vehicles.type.truck',
+  van: 'vehicles.type.van',
+  bus: 'vehicles.type.bus',
+  other: 'vehicles.type.other',
+}
+
+function vehicleTypeLabel(t: Translate, type: string): string {
+  const key = VEHICLE_TYPE_KEYS[type.trim().toLowerCase()]
+  return key ? t(key) : type
+}
 
 /** Where the overstay alert starts when it is switched on. */
 const OVERSTAY_DEFAULT_HOURS = 4
@@ -2186,16 +2195,16 @@ function RegistryTab({
         ? await registryFromExcel(await file.arrayBuffer())
         : registryFromCsv(await file.text())
       if (!imported.length) {
-        showError('No plates found in that file — the plate column was not recognised.')
+        showError(t('vehicles.importNoPlates'))
         return
       }
       // Imported rows win over existing ones with the same plate.
       const merged = new Map(registry.map((r) => [r.plate, r] as const))
       for (const e of imported) merged.set(e.plate, e)
       onSaveRegistry([...merged.values()])
-      showSuccess(`Imported ${imported.length} vehicles from ${file.name}`)
+      showSuccess(t('vehicles.importedVehicles', { count: imported.length, file: file.name }))
     } catch (e: any) {
-      showError(e?.message || 'Could not read that file.')
+      showError(e?.message || t('vehicles.importReadFailed'))
     }
   }
 
@@ -2205,8 +2214,8 @@ function RegistryTab({
     return (
       <EmptyState
         icon={<Car size={28} />}
-        title="The register needs an enabled LPR app"
-        description="Install and enable an ANPR — License Plate Recognition app from the App Catalog — the vehicle register and the unknown-vehicle alarm live in that app and apply live."
+        title={t('vehicles.registerNeedsLpr')}
+        description={t('vehicles.registerNeedsLprHint')}
       />
     )
   }
@@ -2264,50 +2273,50 @@ function RegistryTab({
 
   const registerColumns: Column<RegistryEntry>[] = [
     {
-      key: 'plate', header: 'Plate', width: 'w-[160px]',
+      key: 'plate', header: t('vehicles.plate'), width: 'w-[160px]',
       cellClassName: 'font-mono font-semibold whitespace-nowrap',
       cell: (r) => (
         <>
           {r.plate}
-          {!entryActive(r) && <Badge variant="warning" className="ml-1.5">expired</Badge>}
+          {!entryActive(r) && <Badge variant="warning" className="ml-1.5">{t('vehicles.expired')}</Badge>}
         </>
       ),
     },
-    { key: 'owner', header: 'Owner', width: 'w-[180px]', cellClassName: 'truncate', cell: (r) => r.owner || '—' },
-    { key: 'unit', header: 'Flat / unit', width: 'w-[110px]', cellClassName: 'truncate', cell: (r) => r.unit || '—' },
+    { key: 'owner', header: t('vehicles.owner'), width: 'w-[180px]', cellClassName: 'truncate', cell: (r) => r.owner || '—' },
+    { key: 'unit', header: t('vehicles.flatUnit'), width: 'w-[110px]', cellClassName: 'truncate', cell: (r) => r.unit || '—' },
     {
-      key: 'type', header: 'Type', width: 'w-[110px]', hideBelow: 'md',
-      cellClassName: 'truncate', cell: (r) => r.type || '—',
+      key: 'type', header: t('common.type'), width: 'w-[110px]', hideBelow: 'md',
+      cellClassName: 'truncate', cell: (r) => (r.type ? vehicleTypeLabel(t, r.type) : '—'),
     },
     {
-      key: 'model', header: 'Model', width: 'w-[150px]', hideBelow: 'lg',
+      key: 'model', header: t('common.model'), width: 'w-[150px]', hideBelow: 'lg',
       cellClassName: 'truncate', cell: (r) => r.model || '—',
     },
     {
-      key: 'expires', header: 'Valid till', width: 'w-[120px]',
+      key: 'expires', header: t('vehicles.validTill'), width: 'w-[120px]',
       cellClassName: 'whitespace-nowrap tabular-nums', cell: (r) => r.expires || '—',
     },
     // The flexible column — no width, so it takes the slack.
     {
-      key: 'note', header: 'Note', cellClassName: 'truncate text-[var(--text-dim)]',
+      key: 'note', header: t('vehicles.note'), cellClassName: 'truncate text-[var(--text-dim)]',
       cell: (r) => <span title={r.note || undefined}>{r.note || ''}</span>,
     },
     {
-      key: 'actions', header: '', srHeader: 'Actions', width: 'w-[84px]',
+      key: 'actions', header: '', srHeader: t('common.actions'), width: 'w-[84px]',
       align: 'right', className: 'whitespace-nowrap', isAction: true,
       cell: (r) => (
         <>
           <button
-            title={`Edit ${r.plate}`}
-            aria-label={`Edit ${r.plate}`}
+            title={t('vehicles.editNamed', { plate: r.plate })}
+            aria-label={t('vehicles.editNamed', { plate: r.plate })}
             className="mr-3 text-[var(--text-dim)] hover:text-[var(--text)]"
             onClick={() => editRow(r)}
           >
             <Pencil size={15} />
           </button>
           <button
-            title="Remove from the register"
-            aria-label={`Remove ${r.plate} from the register`}
+            title={t('vehicles.removeFromRegister')}
+            aria-label={t('vehicles.removeFromRegisterNamed', { plate: r.plate })}
             className="text-[var(--text-dim)] hover:text-[var(--danger,#e5484d)]"
             onClick={() => onSaveRegistry(registry.filter((x) => x.plate !== r.plate))}
           >
@@ -2395,7 +2404,7 @@ function RegistryTab({
                   <input
                     value={query}
                     onChange={(e) => { setQuery(e.target.value); pager.setPage(1) }}
-                    placeholder="Search plate, owner, flat…"
+                    placeholder={t('vehicles.searchRegisterPlaceholder')}
                     aria-label={t('vehicles.searchRegister')}
                     className="w-56 border border-[var(--border)] bg-[var(--bg-2)] py-1 pl-7 pr-2 text-xs"
                   />
@@ -2420,7 +2429,7 @@ function RegistryTab({
                     pageSize={pager.pageSize}
                     total={rows.length}
                     rowCount={pageRows.length}
-                    label="vehicles"
+                    label={t('vehicles.vehiclesUnit')}
                     onPageChange={pager.setPage}
                     onPageSizeChange={pager.setPageSize}
                   />
@@ -2474,20 +2483,13 @@ function RegistryTab({
                 icon={<Car size={18} className={barrierMode === 'registered' ? 'text-[var(--success,#46a758)]' : 'text-[var(--text-dim)]'} />}
                 title={t('vehicles.automaticBarrier')}
                 summary={hasIn
-                  ? 'Registered vehicles are allowed at Gate IN; everything else is denied.'
+                  ? t('vehicles.barrierSummary')
                   : (
                     <span className="text-[var(--warning,#b7791f)]">
-                      Needs a Gate IN camera — set one under Camera roles below.
+                      {t('vehicles.barrierNeedsGateIn')}
                     </span>
                   )}
-                info={
-                  <>
-                    Publishes an allow/deny decision for every read on a Gate IN
-                    camera. Install the <b>Gate Controller</b> app from the App
-                    Catalog to wire those decisions to your relay — it ships in
-                    dry-run, so nothing moves until you say so.
-                  </>
-                }
+                info={rich(t('vehicles.barrierInfo'), { b: (c) => <b>{c}</b> })}
               >
                 <Switch
                   checked={barrierMode === 'registered'}
@@ -2503,12 +2505,12 @@ function RegistryTab({
               >
                 {overstayHours > 0 && (
                   <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
-                    after
+                    {rich(t('vehicles.overstayAfterHours'), { input: () => (
                     <input
                       type="number"
                       min={0}
                       step={0.5}
-                      aria-label="Overstay threshold in hours"
+                      aria-label={t('vehicles.overstayThreshold')}
                       value={overstayDraft ?? String(overstayHours)}
                       onChange={(e) => setOverstayDraft(e.target.value)}
                       onBlur={commitOverstay}
@@ -2518,7 +2520,7 @@ function RegistryTab({
                       }}
                       className="w-16 border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-sm text-[var(--text)]"
                     />
-                    hours
+                    ) })}
                   </label>
                 )}
                 <Switch
@@ -2536,39 +2538,34 @@ function RegistryTab({
                 <div className="flex items-center gap-1.5 text-sm font-medium">
                   {t('vehicles.cameraRoles')}
                   <InfoTip label={t('vehicles.aboutRoles')}>
-                    <b>Gate IN</b> is required for gate features. <b>Gate OUT</b>{' '}
-                    unlocks exit times, stay durations and “inside now”.{' '}
-                    <b>Parking</b>, or a named location of your own, enriches each
-                    vehicle’s history.
+                    {rich(t('vehicles.rolesInfo'), { b: (c) => <b>{c}</b> })}
                   </InfoTip>
                 </div>
                 <div className="text-xs text-[var(--text-dim)]">
-                  Assign a location role to each camera selected for ANPR.
+                  {t('vehicles.assignRoleHint')}
                 </div>
                 {reading.length > 0 && !hasIn && (
                   <div className="border border-[var(--warning,#b7791f)] px-3 py-2 text-xs text-[var(--warning,#b7791f)]">
-                    No Gate IN camera yet — mark at least one. Until then there is no gate
-                    history and no “inside now”; reads still collect normally.
+                    {t('vehicles.noGateIn')}
                   </div>
                 )}
                 {reading.length > 0 && hasIn && !hasOut && (
                   <div className="border border-[var(--border)] px-3 py-2 text-xs text-[var(--text-dim)]">
-                    No Gate OUT camera — entries are recorded, but exit times, stay
-                    durations and “inside now” stay off until you mark one.
+                    {t('vehicles.noGateOut')}
                   </div>
                 )}
                 {reading.length === 0 ? (
                   <div role="status" className="text-xs text-[var(--text-dim)]">
-                    No cameras selected for ANPR yet. Select cameras using Configure → Cameras; selected cameras will appear here.
+                    {t('vehicles.noAnprCameras')}
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="text-left text-xs text-[var(--text-dim)] border-b border-[var(--border)]">
-                          <th className="py-1.5 pr-4 font-normal">Camera</th>
-                          <th className="py-1.5 pr-4 font-normal">Role</th>
-                          <th className="py-1.5 font-normal">Plate reading</th>
+                          <th className="py-1.5 pr-4 font-normal">{t('common.camera')}</th>
+                          <th className="py-1.5 pr-4 font-normal">{t('vehicles.role')}</th>
+                          <th className="py-1.5 font-normal">{t('vehicles.plateReading')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2584,7 +2581,7 @@ function RegistryTab({
                                 <div className="flex items-center gap-2">
                                   <select
                                     value={entry?.role ?? ''}
-                                    aria-label={`Role of ${c.name}`}
+                                    aria-label={t('vehicles.roleOf', { name: c.name })}
                                     onChange={(e) => {
                                       const role = e.target.value as CameraRole | ''
                                       onSetRole(c.id, role, role === 'other' ? (entry?.label ?? '') : undefined)
@@ -2592,16 +2589,16 @@ function RegistryTab({
                                     className="py-1 px-2 border border-[var(--border)] bg-[var(--bg-2)] text-sm"
                                   >
                                     <option value="">{t('vehicles.noRole')}</option>
-                                    <option value="gate_in">Gate IN</option>
-                                    <option value="gate_out">Gate OUT</option>
-                                    <option value="parking">Parking</option>
-                                    <option value="other">Other…</option>
+                                    <option value="gate_in">{t('vehicles.gateIn')}</option>
+                                    <option value="gate_out">{t('vehicles.gateOut')}</option>
+                                    <option value="parking">{t('vehicles.roleParking')}</option>
+                                    <option value="other">{t('vehicles.otherEllipsis')}</option>
                                   </select>
                                   {entry?.role === 'other' && (
                                     <input
                                       defaultValue={entry.label ?? ''}
-                                      placeholder="e.g. Basement"
-                                      aria-label={`Location name for ${c.name}`}
+                                      placeholder={t('vehicles.locationPlaceholder')}
+                                      aria-label={t('vehicles.locationNameFor', { name: c.name })}
                                       onBlur={(e) => onSetRole(c.id, 'other', e.target.value.trim())}
                                       onKeyDown={(e) => {
                                         if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -2636,10 +2633,10 @@ function RegistryTab({
 
       {importOpen && (
         <ImportDialog
-          title="Import vehicles"
-          noun="vehicle"
-          columns={REGISTER_IMPORT_COLUMNS}
-          notes={REGISTER_IMPORT_NOTES}
+          title={t('vehicles.importVehicles')}
+          intro={t('vehicles.importIntroVehicle')}
+          columns={registerImportColumns(t)}
+          notes={registerImportNotes(t)}
           onClose={() => setImportOpen(false)}
           onChooseFile={() => fileRef.current?.click()}
           // Header row only, no sample vehicles: a sample plate left in by
@@ -2690,40 +2687,36 @@ function headerSynonyms(table: Record<string, string>, field: string): string[] 
     .map(([header]) => header)
 }
 
-const REGISTER_IMPORT_COLUMNS: ImportColumn[] = ([
-  ['plate', 'Vehicle number', 'MH12DE1433'],
-  ['owner', 'Owner or resident', 'A. Sharma'],
-  ['unit', 'Flat / unit', 'B-402'],
-  ['type', 'Vehicle type', 'Car'],
-  ['model', 'Make / model', 'Honda City'],
-  ['note', 'Anything else', 'Second car'],
-  ['expires', 'Valid till — visitor pass', '2026-12-31'],
+/** A column name inside a translated note, in the font of the table above. */
+const importCode = { code: (c: string) => <span className="font-mono">{c}</span> }
+
+const registerImportColumns = (t: Translate): ImportColumn[] => ([
+  ['plate', t('vehicles.importCol.plate'), 'MH12DE1433'],
+  ['owner', t('vehicles.importCol.owner'), 'A. Sharma'], // i18n-ignore
+  ['unit', t('vehicles.flatUnit'), 'B-402'],
+  ['type', t('vehicles.importCol.type'), 'Car'], // i18n-ignore
+  ['model', t('vehicles.importCol.model'), 'Honda City'], // i18n-ignore
+  ['note', t('vehicles.importCol.note'), t('vehicles.importExample.note')],
+  ['expires', t('vehicles.importCol.expires'), '2026-12-31'],
 ] as const).map(([field, meaning, example]) => ({
   field, meaning, example,
   required: field === 'plate',
   synonyms: headerSynonyms(HEADER_SYNONYMS, field),
 }))
 
-const REGISTER_IMPORT_NOTES: ReactNode[] = [
-  <>
-    Only <span className="font-mono">plate</span> is required. Column order doesn’t
-    matter and names aren’t case-sensitive, but each must be one of the names above.
-  </>,
-  <>
-    <span className="font-mono">expires</span> is a date written YYYY-MM-DD. Leave it
-    empty for a resident; a date makes the row a visitor pass that lapses after that
-    day. Date-formatted Excel cells are converted for you.
-  </>,
-  'A plate already in the register is replaced by the file’s row; every other vehicle stays.',
-  'If the plate column’s name isn’t recognised, the first row is read as a vehicle and the columns are taken in the order above.',
+const registerImportNotes = (t: Translate): ReactNode[] => [
+  rich(t('vehicles.importNote.onlyPlate'), importCode),
+  rich(t('vehicles.importNote.expires'), importCode),
+  t('vehicles.importNote.registerReplace'),
+  t('vehicles.importNote.registerNoHeader'),
 ]
 
 function ImportDialog({
-  title, noun, columns, notes, onClose, onChooseFile, onDownloadTemplate,
+  title, intro, columns, notes, onClose, onChooseFile, onDownloadTemplate,
 }: {
   title: string
-  /** What one row is, for the intro: "vehicle", "monitored plate". */
-  noun: string
+  /** What the file is, said for what one row holds: a vehicle, a monitored plate. */
+  intro: string
   columns: ImportColumn[]
   notes: ReactNode[]
   onClose: () => void
@@ -2753,8 +2746,7 @@ function ImportDialog({
     >
       <div className="space-y-3 text-sm">
         <p className="text-[var(--text-dim)]">
-          A CSV or Excel file (.csv, .xlsx, .xls) with one {noun} per row and the
-          column names in the first row. From Excel, the first sheet is read.
+          {intro}
         </p>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -2802,13 +2794,14 @@ function SettingRow({
   info?: ReactNode
   children?: ReactNode
 }) {
+  const { t } = useTranslation()
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
       <span className="shrink-0">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           {title}
-          {info && <InfoTip label={`About ${title.toLowerCase()}`}>{info}</InfoTip>}
+          {info && <InfoTip label={t('vehicles.aboutSetting', { title: title.toLowerCase() })}>{info}</InfoTip>}
         </div>
         <div className="text-xs text-[var(--text-dim)]">{summary}</div>
       </div>
@@ -2831,6 +2824,7 @@ function VehicleDialog({
   onClose: () => void
   onSave: (entry: RegistryEntry, replaces: string | null) => void
 }) {
+  const { t } = useTranslation()
   const formId = useId()
   const [draft, setDraft] = useState<RegistryEntry>(initial)
   const plate = normalizePlate(draft.plate)
@@ -2841,7 +2835,7 @@ function VehicleDialog({
       setDraft((d) => ({ ...d, [k]: e.target.value }))
 
   const type = draft.type ?? ''
-  const knownType = VEHICLE_TYPES.find((t) => t.toLowerCase() === type.toLowerCase())
+  const knownType = VEHICLE_TYPES.find((v) => v.toLowerCase() === type.toLowerCase())
   const typeOptions = type && !knownType ? [...VEHICLE_TYPES, type] : VEHICLE_TYPES
 
   const submit = (e: FormEvent) => {
@@ -2862,61 +2856,61 @@ function VehicleDialog({
     <Modal
       open
       onClose={onClose}
-      title={editing ? `Edit ${editing}` : 'Add vehicle'}
+      title={editing ? t('vehicles.editNamed', { plate: editing }) : t('vehicles.add')}
       widthClassName="w-full max-w-lg mx-4"
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
+          <Button variant="outline" size="sm" onClick={onClose}>{t('common.cancel')}</Button>
           <Button variant="primary" size="sm" type="submit" form={formId} disabled={!plate || saving}>
-            {editing ? 'Save changes' : 'Add vehicle'}
+            {editing ? t('vehicles.saveChanges') : t('vehicles.add')}
           </Button>
         </div>
       }
     >
       <form id={formId} onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className={labelCls}>
-          Plate <span aria-hidden>*</span>
+          {t('vehicles.plate')} <span aria-hidden>*</span>
           <input
             autoFocus
             required
             value={draft.plate}
             onChange={set('plate')}
-            placeholder="e.g. MH12DE1433"
+            placeholder={t('vehicles.platePlaceholder')}
             className={`${inputCls} font-mono uppercase`}
           />
           {clash && (
             <span className="mt-1 block text-[var(--warning,#b7791f)]">
-              Already registered — saving replaces that entry.
+              {t('vehicles.alreadyRegistered')}
             </span>
           )}
         </label>
         <label className={labelCls}>
-          Owner
-          <input value={draft.owner ?? ''} onChange={set('owner')} placeholder="e.g. A. Sharma" className={inputCls} />
+          {t('vehicles.owner')}
+          <input value={draft.owner ?? ''} onChange={set('owner')} placeholder={t('vehicles.ownerPlaceholder')} className={inputCls} />
         </label>
         <label className={labelCls}>
-          Flat / unit
-          <input value={draft.unit ?? ''} onChange={set('unit')} placeholder="e.g. B-402" className={inputCls} />
+          {t('vehicles.flatUnit')}
+          <input value={draft.unit ?? ''} onChange={set('unit')} placeholder={t('vehicles.unitPlaceholder')} className={inputCls} />
         </label>
         <label className={labelCls}>
-          Type
+          {t('common.type')}
           <select value={knownType ?? type} onChange={set('type')} className={inputCls}>
             <option value="">—</option>
-            {typeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+            {typeOptions.map((v) => <option key={v} value={v}>{vehicleTypeLabel(t, v)}</option>)}
           </select>
         </label>
         <label className={labelCls}>
-          Model
-          <input value={draft.model ?? ''} onChange={set('model')} placeholder="e.g. Honda City" className={inputCls} />
+          {t('common.model')}
+          <input value={draft.model ?? ''} onChange={set('model')} placeholder={t('vehicles.modelPlaceholder')} className={inputCls} />
         </label>
         <label className={labelCls}>
-          Valid till
+          {t('vehicles.validTill')}
           <input type="date" value={draft.expires ?? ''} onChange={set('expires')} className={inputCls} />
-          <span className="mt-1 block">Empty for a resident; a date makes it a visitor pass.</span>
+          <span className="mt-1 block">{t('vehicles.validTillHint')}</span>
         </label>
         <label className={`${labelCls} sm:col-span-2`}>
-          Note
-          <input value={draft.note ?? ''} onChange={set('note')} placeholder="e.g. second car, parks in B2" className={inputCls} />
+          {t('vehicles.note')}
+          <input value={draft.note ?? ''} onChange={set('note')} placeholder={t('vehicles.notePlaceholder')} className={inputCls} />
         </label>
       </form>
     </Modal>
@@ -2929,38 +2923,25 @@ function VehicleDialog({
 // camera it matters. Edits write through the app's config and apply
 // live — the same path as the register and the watchlists.
 
-const MONITOR_IMPORT_COLUMNS: ImportColumn[] = ([
-  ['plate', 'Vehicle number', 'MH12DE1433'],
-  ['note', 'Why it is watched', 'Reported stolen'],
-  ['severity', 'info, low, medium, high or critical', 'high'],
-  ['camera', 'Camera name; several split by ;', 'Gate IN'],
-  ['armed', 'yes or no', 'yes'],
+const monitorImportColumns = (t: Translate): ImportColumn[] => ([
+  ['plate', t('vehicles.importCol.plate'), 'MH12DE1433'],
+  ['note', t('vehicles.importCol.monitorNote'), t('vehicles.importExample.monitorNote')],
+  ['severity', t('vehicles.importCol.severity'), 'high'],
+  ['camera', t('vehicles.importCol.camera'), t('vehicles.gateIn')],
+  ['armed', t('vehicles.importCol.armed'), 'yes'],
 ] as const).map(([field, meaning, example]) => ({
   field, meaning, example,
   required: field === 'plate',
   synonyms: headerSynonyms(MONITOR_HEADER_SYNONYMS, field),
 }))
 
-const MONITOR_IMPORT_NOTES: ReactNode[] = [
-  <>
-    Only <span className="font-mono">plate</span> is required. Column order doesn’t
-    matter and names aren’t case-sensitive, but each must be one of the names above.
-  </>,
-  <>
-    <span className="font-mono">severity</span>: anything else, or empty, becomes high.
-  </>,
-  <>
-    <span className="font-mono">camera</span> is the camera’s name as on the Cameras
-    page, or its handle (cam1); separate several with “;”. Empty — or “any” — watches
-    every camera. A name that matches no camera is skipped and reported, and a rule
-    left with none watches every camera.
-  </>,
-  <>
-    <span className="font-mono">armed</span>: empty means armed; no, false, off or
-    silenced keeps the rule without alerting.
-  </>,
-  'A plate already monitored is replaced by the file’s row; every other rule stays.',
-  'If the plate column’s name isn’t recognised, the first row is read as a plate and the columns are taken in the order above.',
+const monitorImportNotes = (t: Translate): ReactNode[] => [
+  rich(t('vehicles.importNote.onlyPlate'), importCode),
+  rich(t('vehicles.importNote.severity'), importCode),
+  rich(t('vehicles.importNote.camera'), importCode),
+  rich(t('vehicles.importNote.armed'), importCode),
+  t('vehicles.importNote.monitorReplace'),
+  t('vehicles.importNote.monitorNoHeader'),
 ]
 
 function MonitoringTab({
@@ -2990,7 +2971,7 @@ function MonitoringTab({
       <EmptyState
         icon={<ShieldAlert size={28} />}
         title={t('vehicles.monitorNeedsLpr')}
-        description="Install and enable an ANPR — License Plate Recognition app from the App Catalog — monitors live in that app and apply live."
+        description={t('vehicles.monitorNeedsLprHint')}
       />
     )
   }
@@ -3007,21 +2988,24 @@ function MonitoringTab({
     try {
       const { monitors: imported, unknownCameras } = monitorsFromRows(await fileRows(file), cameras)
       if (!imported.length) {
-        showError('No plates found in that file — the plate column was not recognised.')
+        showError(t('vehicles.importNoPlates'))
         return
       }
       // Imported rows win over existing rules for the same plate.
       const merged = new Map(monitors.map((m) => [m.plate, m] as const))
       for (const m of imported) merged.set(m.plate, m)
       onSave([...merged.values()])
-      showSuccess(
-        `Imported ${imported.length} monitored plate${imported.length === 1 ? '' : 's'} from ${file.name}`
-        + (unknownCameras.length
-          ? ` — no camera named ${unknownCameras.map((c) => `“${c}”`).join(', ')}, skipped`
-          : ''),
-      )
+      const values = {
+        count: imported.length,
+        file: file.name,
+        cameras: unknownCameras.map((c) => t('vehicles.quotedName', { name: c })).join(', '),
+      }
+      const one = imported.length === 1
+      showSuccess(unknownCameras.length
+        ? t(one ? 'vehicles.importedMonitorsSkipped.one' : 'vehicles.importedMonitorsSkipped.other', values)
+        : t(one ? 'vehicles.importedMonitors.one' : 'vehicles.importedMonitors.other', values))
     } catch (e: any) {
-      showError(e?.message || 'Could not read that file.')
+      showError(e?.message || t('vehicles.importReadFailed'))
     }
   }
 
@@ -3040,7 +3024,7 @@ function MonitoringTab({
 
   const columns: Column<Monitor>[] = [
     {
-      key: 'plate', header: 'Plate', width: 'w-[160px]',
+      key: 'plate', header: t('vehicles.plate'), width: 'w-[160px]',
       cellClassName: 'font-mono font-semibold whitespace-nowrap', cell: (m) => m.plate,
     },
     // The flexible column — no width, so it takes the slack.
@@ -3051,11 +3035,11 @@ function MonitoringTab({
         : <span className="text-[var(--text-dim)]">—</span>,
     },
     {
-      key: 'severity', header: 'Severity', width: 'w-[110px]',
+      key: 'severity', header: t('vehicles.severityHeader'), width: 'w-[110px]',
       cell: (m) => <SeverityBadge severity={m.severity ?? 'high'} />,
     },
     {
-      key: 'where', header: 'Where', width: 'w-[180px]', hideBelow: 'md', cellClassName: 'truncate',
+      key: 'where', header: t('vehicles.where'), width: 'w-[180px]', hideBelow: 'md', cellClassName: 'truncate',
       cell: (m) => m.cameras?.length
         ? <span title={m.cameras.map(cameraLabel).join(', ')}>{m.cameras.map(cameraLabel).join(', ')}</span>
         : <span className="text-[var(--text-dim)]">{t('vehicles.anyCamera')}</span>,
@@ -3063,27 +3047,27 @@ function MonitoringTab({
     {
       // A switch in the row: silencing a rule for a while is the everyday
       // change, and it should not take a dialog.
-      key: 'armed', header: 'Armed', width: 'w-[130px]', className: 'whitespace-nowrap',
+      key: 'armed', header: t('vehicles.armed'), width: 'w-[130px]', className: 'whitespace-nowrap',
       isAction: true,
       cell: (m) => (
         <span className="inline-flex items-center gap-2">
           <Switch
             checked={m.active !== false}
             onChange={(on) => save({ ...m, active: on })}
-            label={`${m.plate} armed`}
+            label={t('vehicles.plateArmed', { plate: m.plate })}
           />
           <span className="text-xs text-[var(--text-dim)]">{m.active !== false ? t('vehicles.armed') : t('vehicles.silenced')}</span>
         </span>
       ),
     },
     {
-      key: 'actions', header: '', srHeader: 'Actions', width: 'w-[84px]',
+      key: 'actions', header: '', srHeader: t('common.actions'), width: 'w-[84px]',
       align: 'right', className: 'whitespace-nowrap', isAction: true,
       cell: (m) => (
         <>
           <button
-            title={`Edit ${m.plate}`}
-            aria-label={`Edit ${m.plate}`}
+            title={t('vehicles.editNamed', { plate: m.plate })}
+            aria-label={t('vehicles.editNamed', { plate: m.plate })}
             className="mr-3 text-[var(--text-dim)] hover:text-[var(--text)]"
             onClick={() => editRow(m)}
           >
@@ -3091,7 +3075,7 @@ function MonitoringTab({
           </button>
           <button
             title={t('vehicles.stopMonitoring')}
-            aria-label={`Stop monitoring ${m.plate}`}
+            aria-label={t('vehicles.stopMonitoringNamed', { plate: m.plate })}
             className="text-[var(--text-dim)] hover:text-[var(--danger,#e5484d)]"
             onClick={() => onSave(monitors.filter((x) => x.plate !== m.plate))}
           >
@@ -3112,7 +3096,7 @@ function MonitoringTab({
   )
   const importButton = (
     <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-      <Upload size={14} /> Import CSV / Excel
+      <Upload size={14} /> {t('vehicles.import')}
     </Button>
   )
 
@@ -3140,7 +3124,7 @@ function MonitoringTab({
           <EmptyState
             icon={<ShieldAlert size={28} />}
             title={t('vehicles.noMonitored')}
-            description="Monitor a plate — or use the shield button on any read — and you'll be alerted the moment it passes a camera, at the severity you choose."
+            description={t('vehicles.noMonitoredHint')}
             action={<div className="flex flex-wrap justify-center gap-2">{addButton}{importButton}</div>}
           />
         </Card>
@@ -3162,8 +3146,8 @@ function MonitoringTab({
           empty={
             <EmptyState
               icon={<Search size={28} />}
-              title={`No monitored plate matches “${query.trim()}”`}
-              description="Search looks at the plate and the reason."
+              title={t('vehicles.noMonitorMatch', { query: query.trim() })}
+              description={t('vehicles.monitorSearchFields')}
             />
           }
           toolbar={
@@ -3173,14 +3157,14 @@ function MonitoringTab({
                 <input
                   value={query}
                   onChange={(e) => { setQuery(e.target.value); pager.setPage(1) }}
-                  placeholder="Search plate or reason…"
+                  placeholder={t('vehicles.searchMonitoredPlaceholder')}
                   aria-label={t('vehicles.searchMonitored')}
                   className="w-56 border border-[var(--border)] bg-[var(--bg-2)] py-1 pl-7 pr-2 text-xs"
                 />
               </div>
               {importButton}
               <Button variant="outline" size="sm" onClick={exportCsv}>
-                <Download size={14} /> Export CSV
+                <Download size={14} /> {t('vehicles.export')}
               </Button>
               {addButton}
               <div className="ml-auto">
@@ -3189,7 +3173,7 @@ function MonitoringTab({
                   pageSize={pager.pageSize}
                   total={rows.length}
                   rowCount={pageRows.length}
-                  label="plates"
+                  label={t('vehicles.platesUnit')}
                   onPageChange={pager.setPage}
                   onPageSizeChange={pager.setPageSize}
                 />
@@ -3199,16 +3183,15 @@ function MonitoringTab({
         />
       )}
       <div className="text-xs text-[var(--text-dim)]">
-        Monitored plates never trigger the unknown-vehicle alarm — they fire their own
-        alert at the severity set here, and a silenced rule is kept without alerting.
+        {t('vehicles.monitoredFootnote')}
       </div>
 
       {importOpen && (
         <ImportDialog
-          title="Import monitored plates"
-          noun="monitored plate"
-          columns={MONITOR_IMPORT_COLUMNS}
-          notes={MONITOR_IMPORT_NOTES}
+          title={t('vehicles.importMonitors')}
+          intro={t('vehicles.importIntroMonitor')}
+          columns={monitorImportColumns(t)}
+          notes={monitorImportNotes(t)}
           onClose={() => setImportOpen(false)}
           onChooseFile={() => fileRef.current?.click()}
           onDownloadTemplate={() => downloadCsv(monitorsToCsv([], cameras), 'monitored-plates-template.csv')}
@@ -3244,6 +3227,7 @@ function MonitorDialog({
   onClose: () => void
   onSave: (m: Monitor, replaces: string | null) => void
 }) {
+  const { t } = useTranslation()
   const formId = useId()
   const [plate, setPlate] = useState(initial.plate)
   const [note, setNote] = useState(initial.note ?? '')
@@ -3261,7 +3245,7 @@ function MonitorDialog({
     ...cameras.map((c) => ({ handle: `cam${c.id}`, name: c.name })),
     ...(initial.cameras ?? [])
       .filter((h) => !cameras.some((c) => `cam${c.id}` === h))
-      .map((h) => ({ handle: h, name: `${h} (not found)` })),
+      .map((h) => ({ handle: h, name: t('vehicles.cameraNotFound', { handle: h }) })),
   ]
   const toggleWhere = (handle: string, on: boolean) =>
     setWhere((w) => (on ? [...w, handle] : w.filter((x) => x !== handle)))
@@ -3285,58 +3269,58 @@ function MonitorDialog({
     <Modal
       open
       onClose={onClose}
-      title={editing ? `Edit ${editing}` : 'Monitor a plate'}
+      title={editing ? t('vehicles.editNamed', { plate: editing }) : t('vehicles.monitorAdd')}
       widthClassName="w-full max-w-lg mx-4"
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
+          <Button variant="outline" size="sm" onClick={onClose}>{t('common.cancel')}</Button>
           <Button variant="primary" size="sm" type="submit" form={formId} disabled={!norm || saving}>
-            {editing ? 'Save changes' : 'Monitor plate'}
+            {editing ? t('vehicles.saveChanges') : t('vehicles.monitorPlate')}
           </Button>
         </div>
       }
     >
       <form id={formId} onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className={labelCls}>
-          Plate <span aria-hidden>*</span>
+          {t('vehicles.plate')} <span aria-hidden>*</span>
           <input
             autoFocus
             required
             value={plate}
             onChange={(e) => setPlate(e.target.value)}
-            placeholder="e.g. MH12DE1433"
+            placeholder={t('vehicles.platePlaceholder')}
             className={`${inputCls} font-mono uppercase`}
           />
           {clash && (
             <span className="mt-1 block text-[var(--warning,#b7791f)]">
-              Already monitored — saving replaces that rule.
+              {t('vehicles.alreadyMonitored')}
             </span>
           )}
         </label>
         <label className={labelCls}>
-          Alert severity
+          {t('vehicles.alertSeverity')}
           <select
             value={severity}
             onChange={(e) => setSeverity(e.target.value as NonNullable<Monitor['severity']>)}
             className={inputCls}
           >
-            {MONITOR_SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+            {MONITOR_SEVERITIES.map((s) => <option key={s} value={s}>{t(`vehicles.severity.${s}`)}</option>)}
           </select>
         </label>
         <label className={`${labelCls} sm:col-span-2`}>
-          Reason / note
+          {t('vehicles.reason')}
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="e.g. reported stolen — FIR 42/2026"
+            placeholder={t('vehicles.reasonPlaceholder')}
             className={inputCls}
           />
         </label>
         <fieldset className={`${labelCls} sm:col-span-2`}>
-          <legend>Where</legend>
+          <legend>{t('vehicles.where')}</legend>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1.5 border border-[var(--border)] bg-[var(--bg-2)] px-3 py-2 text-sm text-[var(--text)]">
             {options.length === 0 && (
-              <span className="text-xs text-[var(--text-dim)]">No cameras yet.</span>
+              <span className="text-xs text-[var(--text-dim)]">{t('vehicles.noCameras')}</span>
             )}
             {options.map((o) => (
               <label key={o.handle} className="inline-flex items-center gap-2">
@@ -3352,14 +3336,14 @@ function MonitorDialog({
           </div>
           <span className="mt-1 block">
             {where.length
-              ? `Alerts only on ${where.length === 1 ? 'this camera' : 'these cameras'}.`
-              : 'None ticked — alerts on every camera.'}
+              ? t(where.length === 1 ? 'vehicles.alertsOnlyOn.one' : 'vehicles.alertsOnlyOn.other')
+              : t('vehicles.alertsEveryCamera')}
           </span>
         </fieldset>
         <div className="flex items-center gap-3 sm:col-span-2">
-          <Switch checked={armed} onChange={setArmed} label="Armed" />
+          <Switch checked={armed} onChange={setArmed} label={t('vehicles.armed')} />
           <span className="text-sm">
-            {armed ? 'Armed — alerts when this plate is read' : 'Silenced — the rule is kept without alerting'}
+            {armed ? t('vehicles.armedHint') : t('vehicles.silencedHint')}
           </span>
         </div>
       </form>
@@ -3461,6 +3445,7 @@ function ReportOverlay({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 overflow-y-auto print:overflow-visible">
+      {/* i18n-ignore */}
       <style>{`
         @media print {
           body * { visibility: hidden !important; }
@@ -3503,7 +3488,7 @@ function ReportOverlay({
           <Skeleton className="h-64" />
         ) : reportQuery.isError ? (
           <div className="text-sm text-neutral-500">
-            {extractApiError(reportQuery.error, 'Could not build the report.')}
+            {extractApiError(reportQuery.error, t('vehicles.reportBuildFailed'))}
           </div>
         ) : report && (
           <div className="text-sm leading-relaxed">
@@ -3511,7 +3496,7 @@ function ReportOverlay({
             <div className="mb-6">
               <div className="text-2xl font-semibold">{t('vehicles.reportTitle')}</div>
               <div className="text-neutral-500">
-                {monthLabel(report.year, report.month, fmt)} · generated {fmt.date(new Date())} · OpenNVR
+                {t('vehicles.reportSubtitle', { month: monthLabel(report.year, report.month, fmt), date: fmt.date(new Date()) })}
               </div>
             </div>
 
@@ -3531,26 +3516,28 @@ function ReportOverlay({
             </div>
             <div className="mb-6 text-neutral-600">
               {(report.per_camera ?? []).map((c) => {
-                const label = roleLabel(cameraRoles[String(c.camera_id)])
-                return `${cameraName(c.camera_id)}${label ? ` (${label})` : ''}: ${c.reads} reads`
+                const label = roleLabel(cameraRoles[String(c.camera_id)], t)
+                return label
+                  ? t('vehicles.reportCameraReadsRole', { camera: cameraName(c.camera_id), role: label, count: c.reads })
+                  : t('vehicles.reportCameraReads', { camera: cameraName(c.camera_id), count: c.reads })
               }).join(' · ')}
-              {busiestDay && ` · busiest day ${busiestDay.day} (${busiestDay.reads})`}
+              {busiestDay && ` · ${t('vehicles.busiestDay', { day: busiestDay.day, count: busiestDay.reads })}`}
             </div>
 
             {/* registered by unit */}
             <div className="text-base font-semibold mb-1 mt-6">{t('vehicles.registeredVehicles')}</div>
             {registered.length === 0 ? (
-              <div className="text-neutral-500">No registered vehicle was seen this month.</div>
+              <div className="text-neutral-500">{t('vehicles.noRegisteredSeen')}</div>
             ) : (
               <table className="w-full border-collapse mb-2">
                 <thead>
                   <tr className="text-left text-xs text-neutral-500 border-b border-neutral-300">
-                    <th className="py-1 pr-2">Flat / unit</th>
-                    <th className="py-1 pr-2">Plate</th>
-                    <th className="py-1 pr-2">Owner</th>
-                    <th className="py-1 pr-2">Model</th>
-                    <th className="py-1 pr-2 text-right">Visits</th>
-                    <th className="py-1 pl-3">Last seen</th>
+                    <th className="py-1 pr-2">{t('vehicles.flatUnit')}</th>
+                    <th className="py-1 pr-2">{t('vehicles.plate')}</th>
+                    <th className="py-1 pr-2">{t('vehicles.owner')}</th>
+                    <th className="py-1 pr-2">{t('common.model')}</th>
+                    <th className="py-1 pr-2 text-right">{t('vehicles.visits')}</th>
+                    <th className="py-1 pl-3">{t('common.lastSeen')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3559,7 +3546,7 @@ function ReportOverlay({
                       <td className="py-1 pr-2">{r.unit}</td>
                       <td className="py-1 pr-2 font-mono font-semibold">{r.entry.plate}</td>
                       <td className="py-1 pr-2">{r.entry.owner || '—'}</td>
-                      <td className="py-1 pr-2">{r.entry.model || r.entry.type || '—'}</td>
+                      <td className="py-1 pr-2">{r.entry.model || (r.entry.type ? vehicleTypeLabel(t, r.entry.type) : '—')}</td>
                       <td className="py-1 pr-2 text-right font-mono">{r.reads}</td>
                       <td className="py-1 pl-3 text-neutral-600">{dt(r.last)}</td>
                     </tr>
@@ -3571,15 +3558,15 @@ function ReportOverlay({
             {/* visitors */}
             <div className="text-base font-semibold mb-1 mt-6">{t('vehicles.visitorsVehicles')}</div>
             {visitors.length === 0 ? (
-              <div className="text-neutral-500">No unregistered vehicle was seen this month.</div>
+              <div className="text-neutral-500">{t('vehicles.noUnregisteredSeen')}</div>
             ) : (
               <table className="w-full border-collapse mb-2">
                 <thead>
                   <tr className="text-left text-xs text-neutral-500 border-b border-neutral-300">
-                    <th className="py-1 pr-2">Plate</th>
-                    <th className="py-1 pr-2 text-right">Visits</th>
-                    <th className="py-1 pl-3">First seen</th>
-                    <th className="py-1 pl-3">Last seen</th>
+                    <th className="py-1 pr-2">{t('vehicles.plate')}</th>
+                    <th className="py-1 pr-2 text-right">{t('vehicles.visits')}</th>
+                    <th className="py-1 pl-3">{t('vehicles.firstSeenHeader')}</th>
+                    <th className="py-1 pl-3">{t('common.lastSeen')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3602,10 +3589,10 @@ function ReportOverlay({
                 <table className="w-full border-collapse mb-2">
                   <thead>
                     <tr className="text-left text-xs text-neutral-500 border-b border-neutral-300">
-                      <th className="py-1 pr-2">Plate</th>
-                      <th className="py-1 pr-2">Reason</th>
-                      <th className="py-1 pr-2 text-right">Sightings</th>
-                      <th className="py-1 pl-3">Last seen</th>
+                      <th className="py-1 pr-2">{t('vehicles.plate')}</th>
+                      <th className="py-1 pr-2">{t('vehicles.reasonHeader')}</th>
+                      <th className="py-1 pr-2 text-right">{t('vehicles.sightings')}</th>
+                      <th className="py-1 pl-3">{t('common.lastSeen')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3623,8 +3610,7 @@ function ReportOverlay({
             )}
 
             <div className="mt-8 pt-3 border-t border-neutral-200 text-xs text-neutral-400">
-              Generated by OpenNVR · plate reads are recorded with photographic
-              evidence; individual entries can be verified on the Vehicles page.
+              {t('vehicles.reportFooter')}
             </div>
           </div>
         )}
@@ -3645,6 +3631,7 @@ function ReportOverlay({
 /* eslint-enable no-restricted-syntax */
 
 function VehicleAlarmsTab({ cameraName }: { cameraName: (id: number) => string }) {
+  const { t } = useTranslation()
   const [onlyUnacked, setOnlyUnacked] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<string | null>(null)
   const pager = usePagination(25, 'vehicle-alarms')
@@ -3679,7 +3666,7 @@ function VehicleAlarmsTab({ cameraName }: { cameraName: (id: number) => string }
     // two different components depending on where you opened it.
     <>
       <AlarmsTable
-          caption="Vehicle alarms"
+          caption={t('vehicles.vehicleAlarms')}
           rows={rows}
           selected={sel.selected}
           onToggle={sel.toggle}
@@ -3694,8 +3681,8 @@ function VehicleAlarmsTab({ cameraName }: { cameraName: (id: number) => string }
           isError={list.isError}
           error={list.error}
           onRetry={() => list.refetch()}
-          emptyTitle={onlyUnacked ? 'No unacknowledged vehicle alarms' : 'No vehicle alarms yet'}
-          emptyDescription="Arm the unknown-vehicle alarm in the Vehicle register tab, or monitor a plate."
+          emptyTitle={onlyUnacked ? t('vehicles.noUnackedAlarms') : t('vehicles.noAlarmsYet')}
+          emptyDescription={t('vehicles.noAlarmsHint')}
           toolbar={
             <>
               <div className="flex flex-wrap items-center gap-2 py-1.5 pl-3">
@@ -3710,7 +3697,7 @@ function VehicleAlarmsTab({ cameraName }: { cameraName: (id: number) => string }
                   allOnPage={rows.length > 0 && rows.every((a) => sel.has(a.id))}
                   allMatching={sel.allMatching}
                   matchingTotal={list.total}
-                  label="vehicle alarms"
+                  label={t('vehicles.vehicleAlarmsUnit')}
                   onSelectAllMatching={sel.selectAllMatching}
                   onClear={sel.clear}
                   onAck={() => ack.mutate(
@@ -3725,7 +3712,7 @@ function VehicleAlarmsTab({ cameraName }: { cameraName: (id: number) => string }
                     rowCount={rows.length}
                     hasNext={rows.length === pager.pageSize}
                     isFetching={list.isFetching}
-                    label="alarms"
+                    label={t('vehicles.alarmsUnit')}
                     onPageChange={pager.setPage}
                     onPageSizeChange={pager.setPageSize}
                   />
@@ -3754,13 +3741,15 @@ type VehicleCounts = {
   buckets: Array<VehicleCountCell & { camera_id: number; bucket: string }>
 }
 
-function breakdown(m: Record<string, number>): string {
-  return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ') || '—'
+// `name` is how a key is SHOWN (a vehicle type in the reader's language);
+// the CSV passes none, so the file keeps the values as stored.
+function breakdown(m: Record<string, number>, name: (k: string) => string = (k) => k): string {
+  return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${name(k)} ${v}`).join(' · ') || '—'
 }
 
-function topOf(m: Record<string, number>): string {
+function topOf(m: Record<string, number>, name: (k: string) => string = (k) => k): string {
   const [k, v] = Object.entries(m).sort((a, b) => b[1] - a[1])[0] ?? ['—', 0]
-  return v ? `${k} (${v})` : '—'
+  return v ? `${name(k)} (${v})` : '—'
 }
 
 function VehicleReportTab({ cameraName }: { cameraName: (id: number) => string }) {
@@ -3789,6 +3778,7 @@ function VehicleReportTab({ cameraName }: { cameraName: (id: number) => string }
     ? fmt.date(iso, { day: '2-digit', month: 'short' })
     : fmt.dateTime(iso, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
   type Row = VehicleCounts['buckets'][number]
+  const typeName = (k: string) => detectionLabel(t, k)
   const columns: Column<Row>[] = [
     { key: 'bucket', header: bucket === 'day' ? t('vehicles.reportDay') : t('vehicles.reportHour'), width: 'w-[150px]',
       cellClassName: 'whitespace-nowrap', cell: (r) => fmtBucket(r.bucket) },
@@ -3797,7 +3787,7 @@ function VehicleReportTab({ cameraName }: { cameraName: (id: number) => string }
     { key: 'total', header: t('vehicles.reportVehicles'), width: 'w-[100px]',
       cellClassName: 'font-semibold tabular-nums', cell: (r) => r.total },
     { key: 'types', header: t('vehicles.reportByType'), cellClassName: 'truncate',
-      cell: (r) => <span title={breakdown(r.by_type)}>{breakdown(r.by_type)}</span> },
+      cell: (r) => <span title={breakdown(r.by_type, typeName)}>{breakdown(r.by_type, typeName)}</span> },
     { key: 'colours', header: t('vehicles.reportByColour'), cellClassName: 'truncate',
       cell: (r) => <span title={breakdown(r.by_colour)}>{breakdown(r.by_colour)}</span> },
   ]
@@ -3815,7 +3805,7 @@ function VehicleReportTab({ cameraName }: { cameraName: (id: number) => string }
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedControl
           label={t('vehicles.timeRange')}
-          options={RANGE_PRESETS.map((r) => ({ value: r.key, label: r.label }))}
+          options={RANGE_PRESETS.map((r) => ({ value: r.key, label: t(r.label) }))}
           value={range.key}
           onChange={(key) => setRange(RANGE_PRESETS.find((r) => r.key === key) ?? RANGE_PRESETS[0])}
         />
@@ -3829,9 +3819,9 @@ function VehicleReportTab({ cameraName }: { cameraName: (id: number) => string }
         </button>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatTile label={t('vehicles.reportVehicles')} value={data ? totals.total : '…'} sub={range.label} />
+        <StatTile label={t('vehicles.reportVehicles')} value={data ? totals.total : '…'} sub={t(range.label)} />
         <StatTile label={t('vehicles.reportCameras')} value={data ? data.per_camera.length : '…'} />
-        <StatTile label={t('vehicles.reportTopType')} value={data ? topOf(totals.by_type) : '…'} />
+        <StatTile label={t('vehicles.reportTopType')} value={data ? topOf(totals.by_type, typeName) : '…'} />
         <StatTile label={t('vehicles.reportTopColour')} value={data ? topOf(totals.by_colour) : '…'} />
       </div>
       <p className="text-xs text-[var(--text-dim)]">{t('vehicles.reportHint')}</p>

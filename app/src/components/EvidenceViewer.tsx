@@ -22,6 +22,7 @@
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { AuthedImage } from './AuthedImage'
+import { useTranslation } from '../i18n'
 
 export type EvidenceViewerProps = {
   /** Identifies the record — the alarm title, or the screening's verdict. */
@@ -54,12 +55,13 @@ function caption(name: string): string {
 export function EvidenceViewer({
   title, subtitle, images, queryKeyPrefix, fetchBlob, extra, onClose,
 }: EvidenceViewerProps) {
+  const { t } = useTranslation()
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`Evidence for: ${title}`}
+      aria-label={t('evidenceViewer.evidenceFor', { title })}
       // Escape and a click on the backdrop both close it: a photo
       // overlay that traps the operator is worse than no overlay.
       onClick={onClose}
@@ -82,7 +84,7 @@ export function EvidenceViewer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t('common.close')}
             className="rounded p-1 text-[var(--text-dim)] hover:bg-[var(--panel)]
                        hover:text-[var(--text)]"
           >
@@ -95,7 +97,7 @@ export function EvidenceViewer({
               <AuthedImage
                 queryKey={[...queryKeyPrefix, name]}
                 fetchBlob={(signal) => fetchBlob(name, signal)}
-                alt={`${caption(name)} for: ${title}`}
+                alt={t('evidenceViewer.photoFor', { name: caption(name), title })}
                 className="max-h-[60vh] rounded border border-[var(--border)]"
               />
               <figcaption className="mt-1 text-center text-[11px]

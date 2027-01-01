@@ -32,7 +32,8 @@ import {
 import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { apiService } from '../lib/apiService'
-import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
+import { rich, useTranslation, useDateFormat, type DateFormatters, type Translate } from '../i18n'
+import { detectionLabel } from '../lib/detectionLabels'
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
   EmptyState, PageHeader, Skeleton,
@@ -125,13 +126,13 @@ function idFromHandle(handle: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-function ago(ts: number | null | undefined): string {
+function ago(ts: number | null | undefined, t: Translate): string {
   if (!ts) return '—'
   const age = Math.max(0, Date.now() / 1000 - ts)
-  if (age < 60) return 'just now'
-  if (age < 3600) return `${Math.floor(age / 60)}m ago`
-  if (age < 86400) return `${Math.floor(age / 3600)}h ago`
-  return `${Math.floor(age / 86400)}d ago`
+  if (age < 60) return t('loitering.agoJustNow')
+  if (age < 3600) return t('loitering.agoMinutes', { n: Math.floor(age / 60) })
+  if (age < 86400) return t('loitering.agoHours', { n: Math.floor(age / 3600) })
+  return t('loitering.agoDays', { n: Math.floor(age / 86400) })
 }
 
 /** 75 → "1:15", 12 → "12s", 0 → "0s". */
@@ -144,10 +145,10 @@ function mmss(s: number | null | undefined): string {
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
 const STAGE_TONE: Record<string, { variant: 'destructive' | 'warning' | 'neutral' | 'success' | 'info'; text: string }> = {
-  watching: { variant: 'info', text: 'watching' },
-  alerted: { variant: 'destructive', text: 'alerted' },
-  escalated: { variant: 'destructive', text: 'escalated' },
-  dismissed: { variant: 'success', text: 'dismissed' },
+  watching: { variant: 'info', text: 'loitering.stageWatching' },
+  alerted: { variant: 'destructive', text: 'loitering.stageAlerted' },
+  escalated: { variant: 'destructive', text: 'loitering.stageEscalated' },
+  dismissed: { variant: 'success', text: 'loitering.stageDismissed' },
 }
 
 /* ----------------------------- Page ----------------------------- */
@@ -310,7 +311,7 @@ export function Loitering() {
         <EmptyState
           icon={<Hourglass size={28} />}
           title={t('loitering.noApp')}
-          description="Install and enable Loitering Detection from the App Catalog. It rides the detection stream the platform already produces — no extra model, no GPU — and alerts when a tracked person or vehicle stays in a zone you draw longer than you allow."
+          description={t('loitering.noAppDescription')}
         />
       <AppCamerasCard app={app} />
       </section>
@@ -327,10 +328,12 @@ export function Loitering() {
   const barMax = Math.max(threshold * 2, ...dwelling.map((d) => d.dwell_s))
   const quiet = state.alerts_active_now === false
   const policy = quiet
-    ? 'outside alert hours'
+    ? t('loitering.policyQuiet')
     : state.after_hours
-      ? `after hours · alert at ${mmss(threshold)}`
-      : `alert at ${mmss(threshold)}${state.escalate_after_seconds ? ` · escalate +${mmss(state.escalate_after_seconds)}` : ''}`
+      ? t('loitering.policyAfterHours', { time: mmss(threshold) })
+      : state.escalate_after_seconds
+        ? t('loitering.policyAlertEscalate', { time: mmss(threshold), escalate: mmss(state.escalate_after_seconds) })
+        : t('loitering.policyAlert', { time: mmss(threshold) })
 
   return (
     <section className="space-y-3">
@@ -348,18 +351,18 @@ export function Loitering() {
                   className={`px-2.5 py-1.5 ${windowDays === d ? 'bg-[var(--accent)] text-white' : 'bg-[var(--bg-2)] text-[var(--text-dim)] hover:text-[var(--text)]'}`}
                   onClick={() => setWindowDays(d)}
                 >
-                  {d === 1 ? 'Today, by hour' : '7 days'}
+                  {d === 1 ? t('loitering.windowToday') : t('loitering.window7Days')}
                 </button>
               ))}
             </div>
             <Button size="sm" variant="outline" onClick={exportCsv} disabled={!historyQuery.data}>
-              <Download size={14} /> CSV
+              <Download size={14} /> {/* i18n-ignore: file format */}CSV
             </Button>
             <Button size="sm" variant="outline" onClick={() => { statusQuery.refetch(); historyQuery.refetch() }}>
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} /> {t('common.refresh')}
             </Button>
             {app && (
-              <AppConfigureButton app={app} size="sm" variant="outline" label="Configure" />
+              <AppConfigureButton app={app} size="sm" variant="outline" label={t('common.configure')} />
             )}
           </>
         }
@@ -367,20 +370,20 @@ export function Loitering() {
 
       {/* ── Headline ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Stat icon={<Users size={18} />} value={state.dwelling_now ?? 0} label="Dwelling now"
-              sub={overCount > 0 ? `${overCount} over threshold` : `threshold ${mmss(threshold)}`}
+        <Stat icon={<Users size={18} />} value={state.dwelling_now ?? 0} label={t('loitering.dwellingNow')}
+              sub={overCount > 0 ? t('loitering.overThreshold', { count: overCount }) : t('loitering.thresholdAt', { time: mmss(threshold) })}
               tone={overCount > 0 ? 'danger' : 'accent'} />
-        <Stat icon={<Hourglass size={18} />} value={num(today.stays)} label="Stays today"
-              sub={rows.length ? `avg ${mmss(avgToday)}` : undefined} tone="accent" />
+        <Stat icon={<Hourglass size={18} />} value={num(today.stays)} label={t('loitering.staysToday')}
+              sub={rows.length ? t('loitering.avg', { time: mmss(avgToday) }) : undefined} tone="accent" />
         <Stat
           icon={quiet ? <Moon size={18} /> : <AlertTriangle size={18} />}
           value={today.alerts}
-          label="Alerts today"
+          label={t('loitering.alertsToday')}
           sub={policy}
           tone={today.alerts > 0 ? 'warn' : 'neutral'}
         />
-        <Stat icon={<Timer size={18} />} value={mmss(today.longest_s)} label="Longest stay today"
-              sub={today.longest_s > threshold ? `${(today.longest_s / threshold).toFixed(1)}× threshold` : undefined}
+        <Stat icon={<Timer size={18} />} value={mmss(today.longest_s)} label={t('loitering.longestToday')}
+              sub={today.longest_s > threshold ? t('loitering.timesThreshold', { times: (today.longest_s / threshold).toFixed(1) }) : undefined}
               tone="neutral" />
       </div>
 
@@ -388,10 +391,11 @@ export function Loitering() {
         <div className="border border-[var(--warn)]/40 bg-[var(--warn)]/5 px-3 py-2 text-sm flex flex-wrap items-center gap-2">
           <PenLine size={14} className="text-[var(--warn)]" />
           <span>
-            {needsZone.length === 1 ? 'One camera has no zone drawn:' : `${needsZone.length} cameras have no zone drawn:`}{' '}
-            <b>{needsZone.map(cameraName).join(', ')}</b>. The whole frame is watched there, which usually means a threshold that never matters or one that fires on everyone.
+            {rich(t(needsZone.length === 1 ? 'loitering.needsZone.one' : 'loitering.needsZone.other', { count: needsZone.length }), {
+              names: () => <b>{needsZone.map(cameraName).join(', ')}</b>,
+            })}
           </span>
-          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label="Draw it" />
+          <AppConfigureButton app={app} variant="link" className="ml-auto text-[var(--accent)] underline" label={t('loitering.drawIt')} />
         </div>
       )}
 
@@ -399,9 +403,9 @@ export function Loitering() {
       <Card>
         <CardHeader>
           <Users size={16} className="text-[var(--text-dim)]" />
-          <CardTitle>Dwelling now</CardTitle>
-          <span className="text-xs text-[var(--text-dim)]">threshold {mmss(threshold)}</span>
-          {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">updating…</span>}
+          <CardTitle>{t('loitering.dwellingNow')}</CardTitle>
+          <span className="text-xs text-[var(--text-dim)]">{t('loitering.thresholdAt', { time: mmss(threshold) })}</span>
+          {statusQuery.isFetching && <span className="ml-auto text-xs text-[var(--text-dim)]">{t('common.updating')}</span>}
         </CardHeader>
         <CardContent>
           {statusQuery.isError ? (
@@ -409,7 +413,7 @@ export function Loitering() {
       ) : statusQuery.isPending ? (
             <Skeleton className="h-16" />
           ) : dwelling.length === 0 ? (
-            <div className="text-sm text-[var(--text-dim)] py-3 text-center">Nobody is inside a zone right now.</div>
+            <div className="text-sm text-[var(--text-dim)] py-3 text-center">{t('loitering.nobodyInside')}</div>
           ) : (
             <ul className="space-y-1.5">
               {dwelling.map((d) => {
@@ -425,10 +429,10 @@ export function Loitering() {
                       style={{ borderLeftColor: barColor, background: hot ? 'color-mix(in srgb, var(--danger) 6%, transparent)' : undefined }}>
                     <div className="min-w-0">
                       <div className="font-medium truncate">{cameraName(d.camera)}</div>
-                      <div className="text-xs text-[var(--text-dim)] truncate">{d.label} · track {d.track}</div>
+                      <div className="text-xs text-[var(--text-dim)] truncate">{t('loitering.labelTrack', { label: detectionLabel(t, d.label), track: d.track })}</div>
                     </div>
                     <div className="relative h-2.5 bg-[var(--bg-2)] border border-[var(--border)]"
-                         title={`${Math.round(d.progress * 100)}% of the ${mmss(threshold)} threshold`}>
+                         title={t('loitering.progressOfThreshold', { pct: Math.round(d.progress * 100), time: mmss(threshold) })}>
                       <div className="h-full transition-[width] duration-700" style={{ width: `${pct}%`, background: barColor }} />
                       <div className="absolute -top-1.5 -bottom-1.5 w-0.5 bg-[var(--text)]" style={{ left: `${markPct}%` }} />
                     </div>
@@ -436,11 +440,11 @@ export function Loitering() {
                       <span className="font-semibold" style={{ color: hot ? 'var(--danger)' : undefined }}>{mmss(d.dwell_s)}</span>
                       <span className="text-xs text-[var(--text-dim)]"> / {mmss(threshold)}</span>
                     </div>
-                    <Badge variant={tone.variant} className="hidden sm:inline-flex justify-center uppercase tracking-wide text-[10px] font-semibold">{tone.text}</Badge>
+                    <Badge variant={tone.variant} className="hidden sm:inline-flex justify-center uppercase tracking-wide text-[10px] font-semibold">{t(tone.text)}</Badge>
                     {d.stage !== 'dismissed' ? (
-                      <Button size="sm" variant="outline" title="Known person — raise nothing more for this stay"
+                      <Button size="sm" variant="outline" title={t('loitering.dismissHint')}
                               disabled={dismiss.isPending} onClick={() => dismiss.mutate(d)}>
-                        <UserCheck size={14} /> Dismiss
+                        <UserCheck size={14} /> {t('common.dismiss')}
                       </Button>
                     ) : <span />}
                   </li>
@@ -460,9 +464,9 @@ export function Loitering() {
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<Hourglass size={24} />}
-            title="No cameras selected"
-            description="Select cameras for Loitering Detection and draw each one's zone (Configure, top right). The app starts measuring within a few seconds."
-            action={app ? <AppConfigureButton app={app} variant="primary" label="Configure" /> : undefined}
+            title={t('common.noCamerasSelected')}
+            description={t('loitering.noCamerasDescription')}
+            action={app ? <AppConfigureButton app={app} variant="primary" label={t('common.configure')} /> : undefined}
           />
         ) : (
           <div className="grid grid-cols-1 gap-3">
@@ -471,31 +475,31 @@ export function Loitering() {
                 <CardHeader>
                   <Hourglass size={16} className="text-[var(--text-dim)]" />
                   <CardTitle>{cameraName(r.camera)}</CardTitle>
-                  <Badge variant="neutral" title={r.drawn ? 'Zone watched on this camera' : 'No zone drawn — the whole frame is watched'}>
-                    <MapPin size={11} /> {r.drawn ? r.zone : 'whole frame'}
+                  <Badge variant="neutral" title={r.drawn ? t('loitering.zoneWatched') : t('loitering.noZoneDrawn')}>
+                    <MapPin size={11} /> {r.drawn ? r.zone : t('loitering.wholeFrame')}
                   </Badge>
-                  {r.dwelling > 0 && <Badge variant="warning">{r.dwelling} inside</Badge>}
-                  <span className="ml-auto text-xs text-[var(--text-dim)]">last seen {ago(r.last)}</span>
+                  {r.dwelling > 0 && <Badge variant="warning">{t('loitering.nInside', { count: r.dwelling })}</Badge>}
+                  <span className="ml-auto text-xs text-[var(--text-dim)]">{t('loitering.lastSeenAgo', { ago: ago(r.last, t) })}</span>
                 </CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-3 sm:grid-cols-5 border border-[var(--border)] divide-x divide-[var(--border)] mb-3">
-                    <Mini value={num(r.stays_today)} label="stays today" />
-                    <Mini value={r.alerts_today} label="alerts" tone={r.alerts_today > 0 ? 'warn' : undefined} />
-                    <Mini value={mmss(r.longest_s)} label="longest" />
-                    <Mini value={mmss(r.avg_s)} label="average" className="hidden sm:block" />
-                    <Mini value={num(r.total)} label="since start" dim className="hidden sm:block" />
+                    <Mini value={num(r.stays_today)} label={t('loitering.miniStaysToday')} />
+                    <Mini value={r.alerts_today} label={t('loitering.miniAlerts')} tone={r.alerts_today > 0 ? 'warn' : undefined} />
+                    <Mini value={mmss(r.longest_s)} label={t('loitering.miniLongest')} />
+                    <Mini value={mmss(r.avg_s)} label={t('loitering.miniAverage')} className="hidden sm:block" />
+                    <Mini value={num(r.total)} label={t('loitering.miniSinceStart')} dim className="hidden sm:block" />
                   </div>
                   <div className="grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-5">
                     <div className="min-w-0">
                       <SectionLabel
-                        title={windowDays === 7 ? 'Stays per day · last 7 days' : 'Stays per hour · last 24 h'}
-                        legend={windowDays === 1 ? <><Swatch color="var(--accent)" /> stays <Swatch color="var(--danger)" /> alerts</> : undefined}
+                        title={windowDays === 7 ? t('loitering.staysPerDay') : t('loitering.staysPerHour')}
+                        legend={windowDays === 1 ? <><Swatch color="var(--accent)" /> {t('loitering.legendStays')} <Swatch color="var(--danger)" /> {t('loitering.legendAlerts')}</> : undefined}
                       />
                       <StayBars series={seriesFor(r.camera)} daily={windowDays === 7} />
                     </div>
                     <div className="min-w-0">
-                      <SectionLabel title="How long people stayed · today"
-                                    legend={<><Swatch color="var(--warn)" /> at/over {mmss(threshold)}</>} />
+                      <SectionLabel title={t('loitering.howLongToday')}
+                                    legend={<><Swatch color="var(--warn)" /> {t('loitering.atOver', { time: mmss(threshold) })}</>} />
                       <Histogram buckets={r.histogram} threshold={threshold} />
                     </div>
                   </div>
@@ -510,17 +514,17 @@ export function Loitering() {
         <Card className={`flex flex-col min-w-0 ${rows.length > 0 ? 'xl:h-0 xl:min-h-full' : ''}`}>
           <CardHeader>
             <Hourglass size={16} className="text-[var(--text-dim)]" />
-            <CardTitle>Recent stays</CardTitle>
-            <span className="ml-auto text-xs text-[var(--text-dim)]">last {recent.length}</span>
+            <CardTitle>{t('loitering.recentStays')}</CardTitle>
+            <span className="ml-auto text-xs text-[var(--text-dim)]">{t('loitering.lastN', { count: recent.length })}</span>
           </CardHeader>
           <div className="flex-1 min-h-0 flex flex-col">
             {recent.length === 0 ? (
-              <div className="text-sm text-[var(--text-dim)] py-4 text-center">No stays yet.</div>
+              <div className="text-sm text-[var(--text-dim)] py-4 text-center">{t('loitering.noStaysYet')}</div>
             ) : (
               <ul className="divide-y divide-[var(--border)] text-sm max-h-[22rem] xl:max-h-none flex-1 min-h-0 overflow-y-auto thin-scroll">
                 {recent.map((c, i) => {
                   const alert = Boolean(c.level && c.level !== 'info')
-                  const full = c.message && c.camera ? c.message.replace(c.camera, cameraName(c.camera)) : (c.message ?? `${c.label ?? 'object'} at ${c.camera ?? ''}`)
+                  const full = c.message && c.camera ? c.message.replace(c.camera, cameraName(c.camera)) : (c.message ?? t('loitering.objectAt', { label: c.label ? detectionLabel(t, c.label) : t('loitering.object'), camera: c.camera ?? '' }))
                   // The chip beside it shows the stay's length; the
                   // message's own "after 15s" / "for 1:04" only repeated it.
                   const text = c.dwell_s != null ? full.replace(/\s+(after|for)\s+[\d:]+s?\.?$/, '') : full
@@ -537,7 +541,7 @@ export function Loitering() {
                           {mmss(c.dwell_s)}
                         </span>
                       )}
-                      <span className={`${c.dwell_s != null ? '' : 'ml-auto'} w-16 text-right text-xs text-[var(--text-dim)] shrink-0`}>{ago(c.time)}</span>
+                      <span className={`${c.dwell_s != null ? '' : 'ml-auto'} w-16 text-right text-xs text-[var(--text-dim)] shrink-0`}>{ago(c.time, t)}</span>
                     </li>
                   )
                 })}
@@ -555,7 +559,7 @@ export function Loitering() {
           is unchanged everywhere else. */}
       <div className="flex flex-col h-[18rem] min-h-0 [&_td]:py-1! [&_th]:py-1! [&_td_img]:h-7! [&_td_img]:w-7!">
         <AlarmsTable
-          caption="Loitering alarms"
+          caption={t('loitering.alarmsCaption')}
           rows={alarmRows}
           cameraLabel={(handle) => (handle ? cameraName(handle) : '—')}
           selected={sel.selected}
@@ -568,8 +572,8 @@ export function Loitering() {
           isError={alarms.isError}
           error={alarms.error}
           onRetry={() => alarms.refetch()}
-          emptyTitle={onlyUnacked || severityFilter || typeFilter || cameraFilter != null ? 'No loitering alarms match these filters' : 'No loitering alarms'}
-          emptyDescription="Alarms appear here with a snapshot from the camera as they fire. Lower threshold_seconds in the app's config if nothing ever fires."
+          emptyTitle={onlyUnacked || severityFilter || typeFilter || cameraFilter != null ? t('loitering.noAlarmsMatch') : t('loitering.noAlarms')}
+          emptyDescription={t('loitering.noAlarmsDescription')}
           fillHeight={false}
           fillParent
           toolbar={
@@ -592,7 +596,7 @@ export function Loitering() {
                 allMatching={sel.allMatching}
                 matchingTotal={alarms.total}
                 canSelectAllMatching={ackCanMatchFilter}
-                label="loitering alarms"
+                label={t('loitering.alarmsLabel')}
                 onSelectAllMatching={sel.selectAllMatching}
                 onClear={sel.clear}
                 onAck={() => ack.mutate(
@@ -609,8 +613,8 @@ export function Loitering() {
           footer={
             <div className="flex flex-wrap items-center gap-x-4 px-3">
               <div className="text-xs text-[var(--text-dim)]">
-                Last 7 days across all zones: {num(week.stays)} stays · average {mmss(week.avg)} · longest {mmss(week.longest)}.
-                {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">All alarms</Link>
+                {t('loitering.weekSummary', { stays: num(week.stays), avg: mmss(week.avg), longest: mmss(week.longest) })}
+                {' '}<Link to="/alerts-incidents" className="text-[var(--accent)] underline">{t('loitering.allAlarms')}</Link>
               </div>
               <div className="ml-auto">
                 <Pagination
@@ -620,7 +624,7 @@ export function Loitering() {
                   rowCount={alarmRows.length}
                   hasNext={alarmRows.length === pager.pageSize}
                   isFetching={alarms.isFetching}
-                  label="alarms"
+                  label={t('loitering.alarmsPagerLabel')}
                   onPageChange={pager.setPage}
                   onPageSizeChange={pager.setPageSize}
                 />
@@ -687,18 +691,19 @@ function Swatch({ color }: { color: string }) {
  *  danger colour. Plain flex bars so it fills the card at any width. */
 function StayBars({ series, daily }: { series: Bucket[]; daily: boolean }) {
   const dfmt = useDateFormat()
+  const { t } = useTranslation()
   if (series.length === 0) {
-    return <div className="text-xs text-[var(--text-dim)] py-10 text-center border border-dashed border-[var(--border)]">No history yet for this window.</div>
+    return <div className="text-xs text-[var(--text-dim)] py-10 text-center border border-dashed border-[var(--border)]">{t('loitering.noHistory')}</div>
   }
   const top = Math.max(1, ...series.map((s) => s.stays))
-  const fmt = (t: number) => {
-    const d = new Date(t * 1000)
+  const fmt = (ts: number) => {
+    const d = new Date(ts * 1000)
     return daily ? dfmt.date(d, { weekday: 'short' }) : dfmt.time(d, { hour: '2-digit' })
   }
   const every = daily ? 1 : Math.max(1, Math.ceil(series.length / 8))
   const peak = series.reduce((m, s) => (s.stays > m.stays ? s : m), series[0])
   return (
-    <div role="img" aria-label={`Stays per ${daily ? 'day' : 'hour'}, alerts in red`}>
+    <div role="img" aria-label={daily ? t('loitering.barsAriaDay') : t('loitering.barsAriaHour')}>
       <div className="flex gap-2 pt-4">
         <div className="flex flex-col justify-between text-[10px] text-[var(--text-dim)] tabular-nums text-right h-28 -mt-1 -mb-1">
           <span>{top}</span><span>{Math.round(top / 2)}</span><span>0</span>
@@ -710,7 +715,7 @@ function StayBars({ series, daily }: { series: Bucket[]; daily: boolean }) {
             const h = (s.stays / top) * 100
             const a = s.stays ? (s.alerts / s.stays) * 100 : 0
             return (
-              <div key={s.t} className="group relative flex-1 h-full flex items-end" title={`${fmt(s.t)} · ${s.stays} stays · ${s.alerts} alerts`}>
+              <div key={s.t} className="group relative flex-1 h-full flex items-end" title={t('loitering.barTitle', { when: fmt(s.t), stays: s.stays, alerts: s.alerts })}>
                 <div className="w-full flex flex-col justify-end transition-[height] duration-500 group-hover:opacity-80"
                      style={{ height: `${h}%`, minHeight: s.stays ? 2 : 0 }}>
                   <div className="w-full flex-1" style={{ background: 'var(--accent)' }} />
@@ -751,18 +756,19 @@ function bucketFloor(label: string): number {
  *  it, it is too loose. */
 function Histogram({ buckets, threshold }: { buckets: { bucket: string; n: number }[]; threshold: number }) {
   const { number: num } = useDateFormat()
+  const { t } = useTranslation()
   const top = Math.max(1, ...buckets.map((b) => b.n))
   const total = buckets.reduce((s, b) => s + b.n, 0)
   if (buckets.length === 0) {
-    return <div className="text-xs text-[var(--text-dim)] py-10 text-center border border-dashed border-[var(--border)]">No stays yet today.</div>
+    return <div className="text-xs text-[var(--text-dim)] py-10 text-center border border-dashed border-[var(--border)]">{t('loitering.noStaysToday')}</div>
   }
   return (
-    <ul className="space-y-1.5" aria-label="Stay length histogram, today">
+    <ul className="space-y-1.5" aria-label={t('loitering.histogramAria')}>
       {buckets.map((b) => {
         const over = bucketFloor(b.bucket) >= threshold
         const pct = total ? Math.round((b.n / total) * 100) : 0
         return (
-          <li key={b.bucket} className="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2 text-xs" title={`${b.n} stays of ${b.bucket} (${pct}%)`}>
+          <li key={b.bucket} className="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2 text-xs" title={t('loitering.histogramTitle', { count: b.n, bucket: b.bucket, pct })}>
             <span className="text-[var(--text-dim)] tabular-nums">{b.bucket}</span>
             <div className="h-3.5 bg-[var(--bg-2)]">
               <div className="h-full transition-[width] duration-500"

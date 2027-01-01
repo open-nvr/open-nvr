@@ -20,6 +20,7 @@ import type { RegisteredApp } from '../AppCatalog'
 import { AppConfigureButton, appHasNoCameras } from './AppSetup'
 import { skillLabel } from '../../lib/skillNames'
 import { useAppCameras } from './CameraPicker'
+import { rich, useTranslation } from '../../i18n'
 
 /** Cameras shown before "+N more" — enough for a typical site, few
  *  enough that a 40-camera app does not turn the row into a wall. */
@@ -34,6 +35,7 @@ export function AppCamerasCard({ app, embedded = false }: {
   const takesPicks = !!app && app.camera_picker !== false
   const picks = useAppCameras(app?.id ?? '', takesPicks)
   const [expanded, setExpanded] = useState(false)
+  const { t } = useTranslation()
   if (!app || appHasNoCameras(app)) return null
   const skills = app.skills ?? picks.data?.skills ?? []
   const cameras = (picks.data?.cameras ?? []).filter((c) => c.picked)
@@ -53,36 +55,36 @@ export function AppCamerasCard({ app, embedded = false }: {
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className={`inline-flex items-center gap-1.5 ${dim}`}>
           <CameraIcon size={14} />
-          {cameras.length > 0 ? `Cameras (${cameras.length})` : 'Cameras'}
+          {cameras.length > 0 ? t('appCamerasCard.camerasCount', { count: cameras.length }) : t('common.cameras')}
         </span>
         {app.all_cameras ? (
-          <span title="The system assigns every camera to this app.">All cameras</span>
+          <span title={t('appCamerasCard.allCamerasHint')}>{t('appCamerasCard.allCameras')}</span>
         ) : !takesPicks ? (
-          <span className={dim} title="This app works on other apps’ alerts, not on video.">
-            Not needed
+          <span className={dim} title={t('appCamerasCard.notNeededHint')}>
+            {t('appCamerasCard.notNeeded')}
           </span>
         ) : picks.isPending ? (
-          <span className={dim}>Loading…</span>
+          <span className={dim}>{t('common.loading')}</span>
         ) : cameras.length === 0 ? (
-          <span className="text-[var(--badge-warning-text)]">None selected</span>
+          <span className="text-[var(--badge-warning-text)]">{t('appCamerasCard.noneSelected')}</span>
         ) : (
           <>
             {visible.map((c) => (
               <Badge key={c.id} variant={c.live_online === false ? 'warning' : 'neutral'}
                      className="max-w-[180px]"
-                     title={c.live_online === false ? `${c.name} — camera is offline` : [c.name, c.location].filter(Boolean).join(' — ')}>
+                     title={c.live_online === false ? t('appCamerasCard.cameraOffline', { name: c.name }) : [c.name, c.location].filter(Boolean).join(' — ')}>
                 <span className="min-w-0 truncate">{c.name}</span>
               </Badge>
             ))}
             {hidden > 0 && (
               <button type="button" className={pill} onClick={() => setExpanded(true)}
                       title={cameras.slice(SHOWN).map((c) => c.name).join(', ')}>
-                +{hidden} more
+                {t('appCamerasCard.more', { count: hidden })}
               </button>
             )}
             {expanded && cameras.length > SHOWN && (
               <button type="button" className={pill} onClick={() => setExpanded(false)}>
-                Show less
+                {t('appCamerasCard.showLess')}
               </button>
             )}
           </>
@@ -92,8 +94,8 @@ export function AppCamerasCard({ app, embedded = false }: {
             app={app}
             variant="link"
             className={pill}
-            title="Choose which cameras this app works on"
-            label={<><PenLine size={12} /> {cameras.length ? 'Change' : 'Select'}</>}
+            title={t('appCamerasCard.chooseHint')}
+            label={<><PenLine size={12} /> {cameras.length ? t('appCamerasCard.change') : t('appCamerasCard.select')}</>}
           />
         )}
       </div>
@@ -103,14 +105,14 @@ export function AppCamerasCard({ app, embedded = false }: {
       {skills.length > 0 && (
         <span className={`ml-auto inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] ${dim}`}>
           <Info size={12} className="shrink-0" aria-hidden="true" />
-          <span>Adds</span>
-          {skills.map((sk, i) => (
-            <span key={sk} className="inline-flex items-center gap-1.5">
-              {i > 0 && <span aria-hidden="true">·</span>}
-              <span className="font-medium text-[var(--text)]">{skillLabel(sk)}</span>
-            </span>
-          ))}
-          <span>to each camera</span>
+          {rich(t('appCamerasCard.adds'), {
+            skills: () => <>{skills.map((sk, i) => (
+              <span key={sk} className="inline-flex items-center gap-1.5">
+                {i > 0 && <span aria-hidden="true">·</span>}
+                <span className="font-medium text-[var(--text)]">{skillLabel(sk)}</span>
+              </span>
+            ))}</>,
+          })}
         </span>
       )}
     </>

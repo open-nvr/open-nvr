@@ -38,7 +38,7 @@ import { ServerIdLine } from '../components/ServerIdLine'
 import { extractApiError } from '../lib/apiError'
 import { Modal } from '../components/Modal'
 import { useSnackbar } from '../components/Snackbar'
-import { useDateFormat, useTranslation, type DateFormatters } from '../i18n'
+import { rich, useDateFormat, useTranslation, type DateFormatters, type Translate } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, ErrorCard, PageHeader, Skeleton, type BadgeVariant } from '../components/ui'
 import { GeometryEditor } from './apps/GeometryEditor'
@@ -163,8 +163,12 @@ export type Entitlement = {
 
 /** A small pricing badge for cards and listings; nothing for free apps. */
 function PricingBadge({ pricing, note }: { pricing?: string; note?: string }) {
+  const { t } = useTranslation()
   if (!pricing || pricing === 'free') return null
-  const label = pricing === 'contact' ? 'contact for pricing' : pricing
+  const label = pricing === 'contact' ? t('appCatalog.pricing.contact')
+    : pricing === 'paid' ? t('appCatalog.pricing.paid')
+    : pricing === 'subscription' ? t('appCatalog.pricing.subscription')
+    : pricing
   return (
     <Badge variant="neutral" title={note || undefined}>
       {label}{note ? ` · ${note}` : ''}
@@ -176,13 +180,14 @@ function PricingBadge({ pricing, note }: { pricing?: string; note?: string }) {
  * licensed app will not enable until an administrator enters a key the
  * app accepts (the installed card then carries the LicensePanel). */
 function LicenceRequiredBadge({ entitlement }: { entitlement?: string }) {
+  const { t } = useTranslation()
   if (entitlement !== 'license_key') return null
   return (
     <Badge
       variant="warning"
-      title="Installs normally, but cannot be enabled until an administrator enters a licence key the app verifies"
+      title={t('appCatalog.licenceRequiredTitle')}
     >
-      <KeyRound size={12} /> licence key required
+      <KeyRound size={12} /> {t('appCatalog.licenceRequired')}
     </Badge>
   )
 }
@@ -192,13 +197,14 @@ function LicenceRequiredBadge({ entitlement }: { entitlement?: string }) {
  * this badge means MORE than that: the OpenNVR maintainers run this app
  * in production and vouch for it. Set by reviewers in the index. */
 function VerifiedBadge({ verified, author }: { verified?: boolean; author?: string }) {
+  const { t } = useTranslation()
   if (!verified) return null
   return (
     <Badge
       variant="success"
-      title={`Maintainer-verified${author ? ` (by ${author})` : ''} — the OpenNVR maintainers run this app in production`}
+      title={author ? t('appCatalog.verifiedTitleBy', { author }) : t('appCatalog.verifiedTitle')}
     >
-      <BadgeCheck size={12} /> maintainer-verified
+      <BadgeCheck size={12} /> {t('appCatalog.verified')}
     </Badge>
   )
 }
@@ -206,44 +212,45 @@ function VerifiedBadge({ verified, author }: { verified?: boolean; author?: stri
 /** What an operator should know before installing: where the code is,
  * who to reach, and which hosts the app talks to outside the stack. */
 function ProvenanceLine({ app, hideEgress = false }: { app: IndexApp; hideEgress?: boolean }) {
+  const { t } = useTranslation()
   const egress = app.network_egress ?? []
   const external = app.kind === 'external'
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-dim)]">
       {external ? (
-        <span title="Distributed by its author; OpenNVR has not reviewed it and never installs it">not reviewed by OpenNVR</span>
+        <span title={t('appCatalog.notReviewedTitle')}>{t('appCatalog.notReviewed')}</span>
       ) : app.license === 'proprietary' ? (
-        <span title="A first-party app from OpenNVR: the image is built and signed by OpenNVR's CI; its source is not published">
-          closed source · by OpenNVR
+        <span title={t('appCatalog.closedSourceTitle')}>
+          {t('appCatalog.closedSource')}
         </span>
       ) : app.source ? (
         <a href={app.source} target="_blank" rel="noreferrer" className="hover:text-[var(--text)]"
-           title="Open source — the catalog image is built from this repository">
-          open source · built from source
+           title={t('appCatalog.openSourceTitle')}>
+          {t('appCatalog.openSource')}
         </a>
       ) : null}
       {!external && app.signed_by && (
-        <span title={`Image signed (Sigstore) by ${app.signed_by}; the installer verifies the signature before installing`}>
-          signed
+        <span title={t('appCatalog.signedTitle', { signer: app.signed_by })}>
+          {t('appCatalog.signed')}
         </span>
       )}
       {app.contact && (
         <a href={app.contact.includes('@') && !app.contact.startsWith('http') ? `mailto:${app.contact}` : app.contact}
            target="_blank" rel="noreferrer" className="hover:text-[var(--text)]">
-          contact
+          {t('appCatalog.contact')}
         </a>
       )}
       {!external && !hideEgress && (
         <span
           title={
             egress.length
-              ? 'Apps run on an isolated network. These are the only hosts this one declared, reviewed with the listing; anything else it tries is blocked and reported after install.'
-              : 'Apps run on an isolated network with no route to your LAN or the internet, and this one declared no hosts at all — anything it tries is blocked and reported.'
+              ? t('appCatalog.egressDeclaredTitle')
+              : t('appCatalog.egressNoneTitle')
           }
         >
           {egress.length === 0
-            ? 'no outside connections'
-            : `connects to: ${egress.join(', ')}`}
+            ? t('appCatalog.noOutsideConnections')
+            : t('appCatalog.connectsTo', { hosts: egress.join(', ') })}
         </span>
       )}
     </div>
@@ -425,16 +432,17 @@ export function isNotFound(e: any): boolean {
 // A command or file to copy, with its Copy button: the install modal's
 // command and compose block, and the removal command on an installed app.
 export function CopyBlock({ label, text, tall }: { label: string; text: string; tall?: boolean }) {
+  const { t } = useTranslation()
   const { showSuccess, showError } = useSnackbar()
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {
       await copyText(text)
       setCopied(true)
-      showSuccess('Copied to clipboard')
+      showSuccess(t('appCatalog.copiedToClipboard'))
       window.setTimeout(() => setCopied(false), 1500)
     } catch {
-      showError('Copy failed — select the text and copy manually')
+      showError(t('appCatalog.copyFailed'))
     }
   }
   return (
@@ -442,7 +450,7 @@ export function CopyBlock({ label, text, tall }: { label: string; text: string; 
       <div className="flex items-center justify-between mb-1">
         <span className="text-xs font-medium text-[var(--text-dim)]">{label}</span>
         <Button variant="ghost" className="text-xs px-2 py-1" onClick={copy}>
-          {copied ? <Check size={12} /> : <Copy size={12} />} Copy
+          {copied ? <Check size={12} /> : <Copy size={12} />} {t('common.copy')}
         </Button>
       </div>
       <pre
@@ -461,6 +469,7 @@ export function CopyBlock({ label, text, tall }: { label: string; text: string; 
 // by hand — the same fail-closed fallback the install dialog has had. The
 // server derives the command from the app id (its compose service name).
 export function RemoveByHand({ app, reason }: { app: RegisteredApp; reason: string }) {
+  const { t } = useTranslation()
   const command = app.remove_command?.trim()
   return (
     <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 text-sm space-y-2">
@@ -468,20 +477,16 @@ export function RemoveByHand({ app, reason }: { app: RegisteredApp; reason: stri
       {command ? (
         <>
           <div className="text-[var(--text-dim)]">
-            Remove it by hand: run this in the OpenNVR checkout on the host. The card
-            disappears once the app stops answering.
+            {t('appCatalog.removeByHand')}
           </div>
-          <CopyBlock label="Command" text={command} />
+          <CopyBlock label={t('appCatalog.command')} text={command} />
           <div className="text-xs text-[var(--text-dim)]">
-            If you picked this app when you installed OpenNVR, also take its id out of
-            OPENNVR_EXAMPLE_PROFILE in .env, or the next ./start.sh up starts it again
-            (the two default apps: OPENNVR_DEFAULT_APPS=off).
+            {t('appCatalog.removeByHandProfile')}
           </div>
         </>
       ) : (
         <div className="text-[var(--text-dim)]">
-          Remove it the way it was installed — its id is not a compose service name, so
-          there is no command to show.
+          {t('appCatalog.removeNoCommand')}
         </div>
       )}
     </div>
@@ -636,16 +641,17 @@ function InstallWatcher({ id, onSettled }: { id: string; onSettled: () => void }
 const LONG_INSTALL_MESSAGE = 160
 
 function InstallStatusNote({ status, watchEnded = false }: { status: InstallStatusResp; watchEnded?: boolean }) {
+  const { t } = useTranslation()
   const fmt = useDateFormat()
   const variant: BadgeVariant =
     status.status === 'applied' ? 'success' : status.status === 'failed' ? 'destructive' : 'warning'
   const label =
     status.status === 'applied'
-      ? 'applied'
+      ? t('appCatalog.installStatus.applied')
       : status.status === 'failed'
-        ? 'failed, retrying'
+        ? t('appCatalog.installStatus.failedRetrying')
         : status.status === 'pending'
-          ? 'pending'
+          ? t('appCatalog.installStatus.pending')
           : status.status
   // The installer stores one sentence on success and the end of the
   // output on failure, but rows written before that hold compose's whole
@@ -662,7 +668,7 @@ function InstallStatusNote({ status, watchEnded = false }: { status: InstallStat
       {long && (
         <details className="text-[var(--text-dim)]">
           <summary className="cursor-pointer select-none">
-            {status.status === 'failed' ? 'What went wrong' : 'Installer output'}
+            {status.status === 'failed' ? t('appCatalog.whatWentWrong') : t('appCatalog.installerOutput')}
           </summary>
           <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--bg-2)] p-2 text-xs">
             {message}
@@ -671,8 +677,8 @@ function InstallStatusNote({ status, watchEnded = false }: { status: InstallStat
       )}
       {status.status === 'failed' && (
         <div className="text-[var(--text-dim)]" data-testid="install-retry-note">
-          {watchEnded ? RETRY_WATCH_ENDED_NOTE : INSTALL_RETRY_NOTE}
-          {lastAttemptText(status.updated_at, fmt) && ` ${lastAttemptText(status.updated_at, fmt)}.`}
+          {t(watchEnded ? RETRY_WATCH_ENDED_NOTE : INSTALL_RETRY_NOTE)}
+          {lastAttemptText(status.updated_at, fmt, t) && ` ${lastAttemptText(status.updated_at, fmt, t)}.`}
         </div>
       )}
     </div>
@@ -714,25 +720,26 @@ function suggestionsFor(p: ManifestParam, seenLabels: string[]): string[] {
 /** What an app needs from the models on this system, in plain words:
  *  either "all there" or exactly which piece is missing. */
 function RequiresBadge({ requires, caps, tier0 }: { requires: string[]; caps: CapabilitiesLike; tier0: Tier0Like }) {
+  const { t } = useTranslation()
   if (requires.length === 0) return null
-  const missing = requires.filter((t) => !taskProvider(t, caps, tier0))
+  const missing = requires.filter((task) => !taskProvider(task, caps, tier0))
   const say = (ids: string[]) => {
     const text = listOf(ids.map(skillLabel))
     return text.charAt(0).toUpperCase() + text.slice(1)
   }
   if (missing.length === 0) {
     return (
-      <Badge variant="success" title="Everything this app needs is already running on this system.">
-        ✓ {say(requires)} — available
+      <Badge variant="success" title={t('appCatalog.requiresAvailableTitle')}>
+        {t('appCatalog.requiresAvailable', { skills: say(requires) })}
       </Badge>
     )
   }
   return (
     <Badge
       variant="warning"
-      title="Nothing on this system provides this yet. Add a model for it under AI & Detections, then install the app."
+      title={t('appCatalog.requiresMissingTitle')}
     >
-      {say(missing)} — not available yet
+      {t('appCatalog.requiresMissing', { skills: say(missing) })}
     </Badge>
   )
 }
@@ -828,6 +835,7 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
    *  an app page's "Draw it" lands on the right camera. */
   initialCamera?: number | string
 }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { showSuccess } = useSnackbar()
   const params = app.manifest?.params ?? []
@@ -920,10 +928,10 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
       if (config) await apiService.updateAppConfig(app.id, config)
     },
     onSuccess: () => {
-      showSuccess(`${app.name} configuration saved`)
+      showSuccess(t('appCatalog.configSaved', { name: app.name }))
       onClose()
     },
-    onError: (e) => setError(extractApiError(e, 'Failed to save app configuration.')),
+    onError: (e) => setError(extractApiError(e, t('appCatalog.configSaveFailed'))),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
       queryClient.invalidateQueries({ queryKey: ['cameras'] })
@@ -941,12 +949,12 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
     for (const p of params) {
       if (!canEditParam(p)) continue   // untouched site-wide keys stay as stored
       const raw = values[p.name]
-      const t = (p.type || '').toLowerCase()
+      const ptype = (p.type || '').toLowerCase()
       if (hasChoices(p)) {
         const picked = (p.choices ?? [])[Number(raw)]
         if (!picked) {
           if (p.required) {
-            setError(`"${paramLabel(p)}" is required.`)
+            setError(t('common.fieldRequired', { field: paramLabel(p) }))
             return
           }
           continue
@@ -956,7 +964,7 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
         const text = String(raw ?? '').trim()
         if (!text) {
           if (p.required) {
-            setError(`"${paramLabel(p)}" is required.`)
+            setError(t('common.fieldRequired', { field: paramLabel(p) }))
             return
           }
           continue
@@ -964,30 +972,30 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
         try {
           config[p.name] = JSON.parse(text)
         } catch {
-          setError(`"${paramLabel(p)}" is not valid JSON.`)
+          setError(t('appCatalog.notValidJson', { field: paramLabel(p) }))
           return
         }
-      } else if (t === 'bool') {
+      } else if (ptype === 'bool') {
         config[p.name] = Boolean(raw)
-      } else if (t === 'int' || t === 'float') {
+      } else if (ptype === 'int' || ptype === 'float') {
         const text = String(raw ?? '').trim()
         if (!text) {
           if (p.required) {
-            setError(`"${paramLabel(p)}" is required.`)
+            setError(t('common.fieldRequired', { field: paramLabel(p) }))
             return
           }
           continue
         }
         const num = Number(text)
-        if (!Number.isFinite(num) || (t === 'int' && !Number.isInteger(num))) {
-          setError(`"${paramLabel(p)}" must be a valid ${t === 'int' ? 'integer' : 'number'}.`)
+        if (!Number.isFinite(num) || (ptype === 'int' && !Number.isInteger(num))) {
+          setError(t(ptype === 'int' ? 'appCatalog.mustBeInteger' : 'appCatalog.mustBeNumber', { field: paramLabel(p) }))
           return
         }
         config[p.name] = num
       } else {
         const text = String(raw ?? '')
         if (!text && p.required) {
-          setError(`"${paramLabel(p)}" is required.`)
+          setError(t('common.fieldRequired', { field: paramLabel(p) }))
           return
         }
         if (text || !p.required) config[p.name] = text
@@ -999,7 +1007,7 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
   return (
     <Modal
       open
-      title={`Configure ${app.name}`}
+      title={t('appCatalog.configureName', { name: app.name })}
       onClose={onClose}
       // A side panel, not a centred dialog: configuring an app is work
       // you do AGAINST the page you came from — the screening list, the
@@ -1024,9 +1032,9 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
       <AppCameraScope.Provider value={takesPicks ? (draftPicks ?? NO_PICKS) : null}>
       {takesPicks && (
         <section className="mb-5">
-          <h3 className="mb-1 text-sm font-semibold">Cameras</h3>
+          <h3 className="mb-1 text-sm font-semibold">{t('common.cameras')}</h3>
           <p className="mb-2 text-xs text-[var(--text-dim)]">
-            The cameras {app.name} watches. A camera can be used by several apps.
+            {t('appCatalog.camerasWatched', { name: app.name })}
           </p>
           <CameraPicker
             appName={app.name}
@@ -1043,14 +1051,14 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
         <CameraSetupDialog
           appName={app.name}
           cameraId={setupCamera.id}
-          cameraName={cameraLabel(setupCamera, picksQuery.data?.cameras ?? [])}
+          cameraName={cameraLabel(setupCamera, picksQuery.data?.cameras ?? [], t)}
           location={setupCamera.location}
           params={cameraParams}
           values={values}
           canEdit={setupCamera.can_manage}
           otherCameras={(picksQuery.data?.cameras ?? [])
             .filter((c) => draftPicks?.has(c.id) && c.id !== setupCamera.id)
-            .map((c) => ({ id: c.id, name: cameraLabel(c, picksQuery.data?.cameras ?? []) }))}
+            .map((c) => ({ id: c.id, name: cameraLabel(c, picksQuery.data?.cameras ?? [], t) }))}
           onCancel={() => setSetupCameraId(null)}
           onDone={(edited) => {
             setValues((v) => ({ ...v, ...edited }))
@@ -1060,7 +1068,7 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
       )}
       {formParams.length === 0 ? (
         cameraParams.length === 0 && (
-          <div className="text-sm text-[var(--text-dim)]">This app declares no configurable parameters.</div>
+          <div className="text-sm text-[var(--text-dim)]">{t('catalog.noParameters')}</div>
         )
       ) : (
         <ParamForm
@@ -1076,10 +1084,10 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
       {error && <div className="mt-3 text-sm text-[var(--danger)]">{error}</div>}
 
       <div className="mt-4 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button variant="ghost" onClick={onClose}>{t('catalog.cancel')}</Button>
         {(params.length > 0 || takesPicks) && (
           <Button variant="primary" onClick={submit} disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? 'Saving…' : 'Save'}
+            {saveMutation.isPending ? t('common.saving') : t('common.save')}
           </Button>
         )}
       </div>
@@ -1093,6 +1101,7 @@ export function AppConfigModal({ app, onClose, initialCamera }: {
 // image as RAW base64 (data: prefix stripped) into the param value and
 // shows a thumbnail. Used by smart-doorbell's face enrollment.
 function ImageParamInput({ hasValue, onPick }: { hasValue: boolean; onPick: (b64: string) => void }) {
+  const { t } = useTranslation()
   const [preview, setPreview] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const MAX_BYTES = 6 * 1024 * 1024 // under the SDK's 8MB action-body cap after base64
@@ -1100,15 +1109,15 @@ function ImageParamInput({ hasValue, onPick }: { hasValue: boolean; onPick: (b64
   const onFile = (file: File | undefined) => {
     setErr(null)
     if (!file) return
-    if (!file.type.startsWith('image/')) return setErr('Please choose an image file.')
-    if (file.size > MAX_BYTES) return setErr('Image is too large (max ~6 MB).')
+    if (!file.type.startsWith('image/')) return setErr(t('appCatalog.chooseImageFile'))
+    if (file.size > MAX_BYTES) return setErr(t('appCatalog.imageTooLarge'))
     const reader = new FileReader()
     reader.onload = () => {
       const dataUrl = String(reader.result || '')
       setPreview(dataUrl)
       onPick(dataUrl.includes(',') ? dataUrl.split(',', 2)[1] : dataUrl) // raw base64
     }
-    reader.onerror = () => setErr('Could not read the file.')
+    reader.onerror = () => setErr(t('appCatalog.couldNotReadFile'))
     reader.readAsDataURL(file)
   }
 
@@ -1121,9 +1130,9 @@ function ImageParamInput({ hasValue, onPick }: { hasValue: boolean; onPick: (b64
         onChange={(e) => onFile(e.target.files?.[0])}
       />
       {preview && (
-        <img src={preview} alt="selected" className="h-24 border border-[var(--border)] object-cover" />
+        <img src={preview} alt={t('appCatalog.selectedAlt')} className="h-24 border border-[var(--border)] object-cover" />
       )}
-      {!preview && hasValue && <div className="text-xs text-[var(--text-dim)]">image selected</div>}
+      {!preview && hasValue && <div className="text-xs text-[var(--text-dim)]">{t('appCatalog.imageSelected')}</div>}
       {err && <div className="text-xs text-[var(--danger)]">{err}</div>}
     </div>
   )
@@ -1161,6 +1170,7 @@ export function AppActionModal({
   action: ManifestAction
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const confirm = useConfirm()
   const { showSuccess } = useSnackbar()
   const params = action.params ?? []
@@ -1203,8 +1213,8 @@ export function AppActionModal({
     if (data.ok !== true || Array.isArray(data.results)) return null
     if (typeof data.message === 'string' && data.message.trim()) return data.message.trim()
     return Array.isArray(data.cameras) && data.cameras.length
-      ? `${action.label}: done on ${data.cameras.map(cameraName).join(', ')}.`
-      : `${action.label}: done.`
+      ? t('appCatalog.actionDoneOn', { action: action.label, cameras: data.cameras.map(cameraName).join(', ') })
+      : t('appCatalog.actionDone', { action: action.label })
   }
 
   const runMutation = useMutation({
@@ -1224,7 +1234,7 @@ export function AppActionModal({
       }
       setResult(data)
     },
-    onError: (e) => setError(extractApiError(e, `${action.label} failed.`)),
+    onError: (e) => setError(extractApiError(e, t('appCatalog.actionFailed', { action: action.label }))),
   })
 
   const submit = async () => {
@@ -1232,36 +1242,36 @@ export function AppActionModal({
     const payload: Record<string, any> = {}
     for (const p of params) {
       const raw = values[p.name]
-      const t = (p.type || '').toLowerCase()
+      const ptype = (p.type || '').toLowerCase()
       const text = String(raw ?? '').trim()
-      if (t === 'bool') {
+      if (ptype === 'bool') {
         payload[p.name] = Boolean(raw)
-      } else if (t === 'int' || t === 'float') {
+      } else if (ptype === 'int' || ptype === 'float') {
         if (!text) {
-          if (p.required) return setError(`"${humanParamLabel(p)}" is required.`)
+          if (p.required) return setError(t('common.fieldRequired', { field: humanParamLabel(p) }))
           continue
         }
         const num = Number(text)
-        if (!Number.isFinite(num) || (t === 'int' && !Number.isInteger(num))) {
-          return setError(`"${humanParamLabel(p)}" must be a valid ${t === 'int' ? 'integer' : 'number'}.`)
+        if (!Number.isFinite(num) || (ptype === 'int' && !Number.isInteger(num))) {
+          return setError(t(ptype === 'int' ? 'appCatalog.mustBeInteger' : 'appCatalog.mustBeNumber', { field: humanParamLabel(p) }))
         }
         payload[p.name] = num
-      } else if (t === 'list' || t === 'dict') {
+      } else if (ptype === 'list' || ptype === 'dict') {
         if (!text) {
-          if (p.required) return setError(`"${humanParamLabel(p)}" is required.`)
+          if (p.required) return setError(t('common.fieldRequired', { field: humanParamLabel(p) }))
           continue
         }
         try {
           payload[p.name] = JSON.parse(text)
         } catch {
-          return setError(`"${humanParamLabel(p)}" is not valid JSON.`)
+          return setError(t('appCatalog.notValidJson', { field: humanParamLabel(p) }))
         }
       } else {
-        if (!text && p.required) return setError(`"${humanParamLabel(p)}" is required.`)
+        if (!text && p.required) return setError(t('common.fieldRequired', { field: humanParamLabel(p) }))
         if (text || !p.required) payload[p.name] = text
       }
     }
-    if (action.confirm && !(await confirm({ title: `Run "${action.label}" on ${app.name}?` }))) return
+    if (action.confirm && !(await confirm({ title: t('appCatalog.runActionConfirm', { action: action.label, name: app.name }) }))) return
     runMutation.mutate(payload)
   }
 
@@ -1274,14 +1284,14 @@ export function AppActionModal({
           <div className="text-sm text-[var(--text-dim)]">{action.description}</div>
         )}
         {params.map((p) => {
-          const t = (p.type || '').toLowerCase()
+          const ptype = (p.type || '').toLowerCase()
           const value = values[p.name]
           return (
             <div key={p.name}>
               <label className="block text-sm mb-1">
                 <span className="font-medium">{humanParamLabel(p)}</span>
                 {p.required && (
-                  <span className="ml-2 text-xs text-[var(--text-dim)]">required</span>
+                  <span className="ml-2 text-xs text-[var(--text-dim)]">{t('appCatalog.required')}</span>
                 )}
               </label>
               {p.description && (
@@ -1293,29 +1303,29 @@ export function AppActionModal({
                   value={String(value ?? '')}
                   onChange={(e) => setValues((v) => ({ ...v, [p.name]: e.target.value }))}
                 >
-                  <option value="">{p.required ? 'Choose a camera…' : 'Every camera'}</option>
+                  <option value="">{p.required ? t('appCatalog.chooseCamera') : t('appCatalog.everyCamera')}</option>
                   {actionCameras.map((c) => (
                     <option key={c.key} value={c.key}>{c.name}</option>
                   ))}
                 </select>
-              ) : t === 'bool' ? (
+              ) : ptype === 'bool' ? (
                 <label className="inline-flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
                     checked={Boolean(value)}
                     onChange={(e) => setValues((v) => ({ ...v, [p.name]: e.target.checked }))}
                   />
-                  Enabled
+                  {t('common.enabled')}
                 </label>
-              ) : t === 'image' || t === 'file' ? (
+              ) : ptype === 'image' || ptype === 'file' ? (
                 <ImageParamInput
                   hasValue={Boolean(String(value ?? ''))}
                   onPick={(b64) => setValues((v) => ({ ...v, [p.name]: b64 }))}
                 />
               ) : (
                 <input
-                  type={t === 'int' || t === 'float' ? 'number' : 'text'}
-                  step={t === 'float' ? 'any' : undefined}
+                  type={ptype === 'int' || ptype === 'float' ? 'number' : 'text'}
+                  step={ptype === 'float' ? 'any' : undefined}
                   className="w-full px-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
                   value={String(value ?? '')}
                   onChange={(e) => setValues((v) => ({ ...v, [p.name]: e.target.value }))}
@@ -1331,9 +1341,9 @@ export function AppActionModal({
         {error && <div className="text-sm text-[var(--danger)]">{error}</div>}
 
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <Button variant="ghost" onClick={onClose}>{t('catalog.close')}</Button>
           <Button variant="primary" onClick={submit} disabled={runMutation.isPending}>
-            {runMutation.isPending ? 'Running…' : action.label}
+            {runMutation.isPending ? t('appCatalog.running') : action.label}
           </Button>
         </div>
 
@@ -1341,10 +1351,11 @@ export function AppActionModal({
           <div className="pt-2 border-t border-[var(--border)] space-y-2">
             {resultsList ? (
               resultsList.length === 0 ? (
-                <div className="text-sm text-[var(--text-dim)]">No results.</div>
+                <div className="text-sm text-[var(--text-dim)]">{t('catalog.noResults')}</div>
               ) : (
                 <TableView
-                  view={{ name: 'results', label: `Results (${resultsList.length})`, kind: 'table' }}
+                  // i18n-ignore: the view name is an identifier
+                  view={{ name: 'results', label: t('appCatalog.resultsCount', { count: resultsList.length }), kind: 'table' }}
                   value={resultsList}
                 />
               )
@@ -1365,6 +1376,7 @@ export function AppActionModal({
 // Lazy: only fetched after the operator clicks "Check" — the registry list is
 // cheap, but /status proxies to each app's /health, so don't fan out on mount.
 function AppStatusChip({ appId }: { appId: string }) {
+  const { t } = useTranslation()
   const [requested, setRequested] = useState(false)
   const statusQuery = useQuery({
     queryKey: ['app-status', appId],
@@ -1382,15 +1394,15 @@ function AppStatusChip({ appId }: { appId: string }) {
         variant="ghost"
         className="text-xs px-2 py-1"
         onClick={() => setRequested(true)}
-        title="Ask the app for its health — core fetches the app's /health and /state on demand. Not automatic: probing every card on load would fan out one request per installed app."
+        title={t('appCatalog.checkHealthTitle')}
       >
-        <Activity size={12} /> Check health
+        <Activity size={12} /> {t('catalog.health')}
       </Button>
     )
   }
   if (statusQuery.isPending) return <Skeleton className="h-5 w-16" />
   if (statusQuery.isError) {
-    return <Badge variant="destructive">{extractApiError(statusQuery.error, 'status check failed')}</Badge>
+    return <Badge variant="destructive">{extractApiError(statusQuery.error, t('appCatalog.statusCheckFailed'))}</Badge>
   }
   // Core normalises `status` onto /health now. Still derive from the
   // contract's own `ready` when it is absent, so a newer UI against an
@@ -1408,7 +1420,7 @@ function AppStatusChip({ appId }: { appId: string }) {
   return (
     <span className="inline-flex items-center gap-1">
       <Badge variant={statusVariant(health)}>{health}</Badge>
-      <Button variant="ghost" className="text-xs px-1.5 py-1" onClick={() => statusQuery.refetch()} title="Re-check status">
+      <Button variant="ghost" className="text-xs px-1.5 py-1" onClick={() => statusQuery.refetch()} title={t('catalog.recheck')}>
         <RefreshCw size={12} className={statusQuery.isFetching ? 'animate-spin' : ''} />
       </Button>
     </span>
@@ -1461,6 +1473,7 @@ function MetricView({ view, value }: { view: StateViewSpec; value: any }) {
 }
 
 function TableView({ view, value }: { view: StateViewSpec; value: any }) {
+  const { t } = useTranslation()
   // Accept a list of dicts, a list of scalars, or a dict-of-dicts
   // (rendered with the key as a leading "id" column) — /state shapes
   // vary and the renderer must never crash on live data.
@@ -1505,7 +1518,7 @@ function TableView({ view, value }: { view: StateViewSpec; value: any }) {
         </tbody>
       </table>
       {rows.length > 25 && (
-        <div className="text-xs text-[var(--text-dim)] mt-1">…and {rows.length - 25} more</div>
+        <div className="text-xs text-[var(--text-dim)] mt-1">{t('appCatalog.andMore', { count: rows.length - 25 })}</div>
       )}
     </div>
   )
@@ -1564,17 +1577,17 @@ function GaugeView({ view, value }: { view: StateViewSpec; value: any }) {
 /** A feed's time as the operator reads it. The formatters come from the
  *  caller's useDateFormat(): the operator's language and format, not the
  *  browser's (tests/test_ui_date_localisation.py). */
-function fmtWhen(v: unknown, fmt: DateFormatters): string {
+function fmtWhen(v: unknown, fmt: DateFormatters, t: Translate): string {
   if (v == null) return ''
   if (typeof v === 'number') {
     // epoch seconds or ms → relative age
     const now = Date.now() / 1000
-    const t = v > 1e12 ? v / 1000 : v
-    const age = Math.max(0, now - t)
-    if (age < 60) return `${Math.floor(age)}s ago`
-    if (age < 3600) return `${Math.floor(age / 60)}m ago`
-    if (age < 86400) return `${Math.floor(age / 3600)}h ago`
-    return `${Math.floor(age / 86400)}d ago`
+    const at = v > 1e12 ? v / 1000 : v
+    const age = Math.max(0, now - at)
+    if (age < 60) return t('appCatalog.ago.seconds', { n: Math.floor(age) })
+    if (age < 3600) return t('appCatalog.ago.minutes', { n: Math.floor(age / 60) })
+    if (age < 86400) return t('appCatalog.ago.hours', { n: Math.floor(age / 3600) })
+    return t('appCatalog.ago.days', { n: Math.floor(age / 86400) })
   }
   // An ISO time WITH a zone ("…T01:20:29+00:00", "…Z") is shown in the
   // viewer's local time; a bare string is the app's own wording, as is.
@@ -1596,6 +1609,7 @@ function ReviewAlertButton({ appId, row }: {
   appId: string
   row: { alert_id: string; camera?: string; time?: string }
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (
     <>
@@ -1603,9 +1617,9 @@ function ReviewAlertButton({ appId, row }: {
         type="button"
         onClick={() => setOpen(true)}
         className="shrink-0 border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--accent,var(--text))] hover:bg-[var(--panel)]"
-        title="See this alarm's photo and the footage around it"
+        title={t('appCatalog.reviewTitle')}
       >
-        Review
+        {t('appCatalog.review')}
       </button>
       {open && (
         <AlertReview sourceName={appId} alertId={row.alert_id} camera={row.camera}
@@ -1620,6 +1634,7 @@ function LogView({ view, value, appId }: { view: StateViewSpec; value: any; appI
   // A line with an "alert_id" (and its "camera") is an alarm the app
   // raised: it gets a Review button that opens the alarm itself.
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   if (!Array.isArray(value) || value.length === 0) return null
   const limit = view.limit ?? 12
   const rows = value.slice(-limit).reverse()
@@ -1630,7 +1645,7 @@ function LogView({ view, value, appId }: { view: StateViewSpec; value: any; appI
         {rows.map((row, i) => {
           const isObj = row != null && typeof row === 'object'
           const msg = isObj ? row.message ?? row.text ?? row.msg ?? JSON.stringify(row) : String(row)
-          const when = isObj ? fmtWhen(row.time ?? row.ts ?? row.timestamp ?? row.at, fmt) : ''
+          const when = isObj ? fmtWhen(row.time ?? row.ts ?? row.timestamp ?? row.at, fmt, t) : ''
           const level = isObj ? String(row.level ?? row.severity ?? '') : ''
           const dot = level === 'high' || level === 'error' ? 'var(--danger,#ef4444)'
             : level === 'warn' || level === 'warning' ? 'var(--warning,#f59e0b)'
@@ -1658,6 +1673,7 @@ function GalleryView({ view, value }: { view: StateViewSpec; value: any }) {
   // A thumbnail wall: array of {image|url|src (data-uri or path), label, time}.
   // For LPR plate crops, package-on-porch snapshots, doorbell faces.
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   if (!Array.isArray(value) || value.length === 0) return null
   const limit = view.limit ?? 12
   const items = value.slice(-limit).reverse()
@@ -1669,13 +1685,13 @@ function GalleryView({ view, value }: { view: StateViewSpec; value: any }) {
           const isObj = it != null && typeof it === 'object'
           const src = isObj ? it.image ?? it.url ?? it.src ?? it.thumbnail : typeof it === 'string' ? it : undefined
           const caption = isObj ? it.label ?? it.plate ?? it.name ?? it.caption : undefined
-          const when = isObj ? fmtWhen(it.time ?? it.ts ?? it.timestamp ?? it.at, fmt) : ''
+          const when = isObj ? fmtWhen(it.time ?? it.ts ?? it.timestamp ?? it.at, fmt, t) : ''
           return (
             <div key={i} className="border border-[var(--border)] bg-[var(--bg-2)] overflow-hidden">
               {src ? (
-                <img src={src} alt={caption || 'snapshot'} className="w-full h-24 object-cover" loading="lazy" />
+                <img src={src} alt={caption || t('appCatalog.snapshotAlt')} className="w-full h-24 object-cover" loading="lazy" />
               ) : (
-                <div className="w-full h-24 grid place-items-center text-[var(--text-dim)] text-xs">no image</div>
+                <div className="w-full h-24 grid place-items-center text-[var(--text-dim)] text-xs">{t('appCatalog.noImage')}</div>
               )}
               {(caption || when) && (
                 <div className="px-2 py-1 text-xs flex items-center justify-between gap-1">
@@ -1744,6 +1760,15 @@ export function LiveStateViews({ appId, views }: { appId: string; views: StateVi
 // The registry's lifecycle vocabulary → badge colors. Distinct from
 // statusVariant (health strings): dormant is a normal resting state, not
 // a warning.
+// The same vocabulary as words: translation keys, passed to t() on the card.
+const SKILL_STATUS_KEY: Record<SkillEntry['status'], string> = {
+  available: 'appCatalog.skill.available',
+  dormant: 'appCatalog.skill.dormant',
+  active: 'appCatalog.skill.active',
+  degraded: 'appCatalog.skill.degraded',
+  'missing-dependency': 'appCatalog.skill.missingDependency',
+}
+
 function skillStatusVariant(status: SkillEntry['status']): BadgeVariant {
   switch (status) {
     case 'active':
@@ -1767,10 +1792,11 @@ const KEY_INPUT = 'min-w-0 flex-[1_1_12rem] px-2 py-1.5 text-sm font-mono border
  *  installed card used to be most of each card's height. One line says
  *  where it is; the text is a click away and still read by screen readers. */
 function PanelHelp({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
   return (
     <details className="group text-[var(--text-dim)]">
       <summary className="cursor-pointer list-none inline-flex items-center gap-1 hover:text-[var(--text)] [&::-webkit-details-marker]:hidden">
-        <Info size={12} aria-hidden /> <span className="group-open:hidden">What this means</span><span className="hidden group-open:inline">Hide</span>
+        <Info size={12} aria-hidden /> <span className="group-open:hidden">{t('appCatalog.whatThisMeans')}</span><span className="hidden group-open:inline">{t('common.hide')}</span>
       </summary>
       <p className="mt-1 leading-relaxed">{children}</p>
     </details>
@@ -1779,11 +1805,11 @@ function PanelHelp({ children }: { children: ReactNode }) {
 
 /** What uninstalling costs an app that holds a licence key (with a leading
  *  space, to follow another sentence); empty for any other app. */
-export function uninstallLicenceWarning(app: RegisteredApp): string {
+export function uninstallLicenceWarning(app: RegisteredApp, t: Translate): string {
   if (!app.entitlement?.has_license_key) return ''
   return app.entitlement.plan === 'trial' && app.trial_resumable
-    ? ' Its trial keeps running; install it again to resume it.'
-    : ' Its licence key is removed too: keep a copy, it has to be entered again after a reinstall.'
+    ? ` ${t('appCatalog.uninstallTrialKeeps')}`
+    : ` ${t('appCatalog.uninstallKeyRemoved')}`
 }
 
 /** The licence line on a licensed app's card: status, plan, expiry, the
@@ -1802,42 +1828,42 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
     status === 'valid' ? 'success' : status === 'invalid' ? 'destructive' : 'warning'
   const label =
     status === 'valid'
-      ? `licensed${ent?.plan ? ` · ${ent.plan}` : ''}${ent?.expires_at ? ` · until ${ent.expires_at.slice(0, 10)}` : ''}`
+      ? `${t('appCatalog.licence.licensed')}${ent?.plan ? ` · ${ent.plan}` : ''}${ent?.expires_at ? ` · ${t('appCatalog.licence.until', { date: ent.expires_at.slice(0, 10) })}` : ''}`
       : status === 'invalid'
-        ? 'licence rejected'
+        ? t('appCatalog.licence.rejected')
         : status === 'unverified'
-          ? 'licence not yet verified'
-          : 'licence required'
+          ? t('appCatalog.licence.unverified')
+          : t('appCatalog.licence.required')
   const set = useMutation({
     mutationFn: () => apiService.setAppLicense(app.id, key.trim()),
     onSuccess: (res: any) => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
       setKey('')
       const e = res?.data?.entitlement
-      if (e?.status === 'valid') showSuccess(`${app.name}: licence accepted`)
-      else showError(`${app.name}: ${e?.message || 'licence not accepted'}`)
+      if (e?.status === 'valid') showSuccess(t('appCatalog.licence.accepted', { name: app.name }))
+      else showError(t('appCatalog.nameMessage', { name: app.name, message: e?.message || t('appCatalog.licence.notAccepted') }))
     },
-    onError: (e) => showError(extractApiError(e, 'Could not store the licence key.')),
+    onError: (e) => showError(extractApiError(e, t('appCatalog.licence.storeFailed'))),
   })
   const verify = useMutation({
     mutationFn: () => apiService.verifyAppLicense(app.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['apps'] }),
-    onError: (e) => showError(extractApiError(e, 'Could not re-verify the licence.')),
+    onError: (e) => showError(extractApiError(e, t('appCatalog.licence.reverifyFailed'))),
   })
   const clear = useMutation({
     mutationFn: () => apiService.clearAppLicense(app.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['apps'] }),
-    onError: (e) => showError(extractApiError(e, 'Could not clear the licence key.')),
+    onError: (e) => showError(extractApiError(e, t('appCatalog.licence.clearFailed'))),
   })
   const startTrial = useMutation({
     mutationFn: (_offer: 'start' | 'resume') => appsService.startTrial(app.id),
     onSuccess: (_res, offer) => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
-      showSuccess(`${app.name}: trial ${offer === 'resume' ? 'resumed' : 'started'}`)
+      showSuccess(offer === 'resume' ? t('appCatalog.trialResumed', { name: app.name }) : t('appCatalog.trialStarted', { name: app.name }))
     },
     onError: (e) => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
-      showError(extractApiError(e, 'The trial could not be started.'))
+      showError(extractApiError(e, t('appCatalog.trialStartFailed')))
     },
   })
   const onTrial = status === 'valid' && ent?.plan === 'trial'
@@ -1855,18 +1881,18 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
         <div className={`${KEY_ROW} [&_button]:whitespace-nowrap`}>
           <input
             className={KEY_INPUT}
-            placeholder={ent?.has_license_key ? 'replace licence key…' : 'licence key'}
+            placeholder={ent?.has_license_key ? t('appCatalog.licence.replacePlaceholder') : t('appCatalog.licence.placeholder')}
             value={key}
             onChange={(e) => setKey(e.target.value)}
             autoComplete="off"
             spellCheck={false}
           />
           <Button variant="outline" onClick={() => set.mutate()} disabled={!key.trim() || set.isPending}>
-            {set.isPending ? 'Verifying…' : 'Save & verify'}
+            {set.isPending ? t('appCatalog.licence.verifying') : t('appCatalog.licence.saveVerify')}
           </Button>
           {ent?.has_license_key && (
             <>
-              <Button variant="ghost" onClick={() => verify.mutate()} disabled={verify.isPending}>Re-check</Button>
+              <Button variant="ghost" onClick={() => verify.mutate()} disabled={verify.isPending}>{t('appCatalog.licence.recheck')}</Button>
               <Button
                 variant="ghost"
                 disabled={clear.isPending}
@@ -1880,7 +1906,7 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
                   if (ok) clear.mutate()
                 }}
               >
-                Forget
+                {t('catalog.forget')}
               </Button>
             </>
           )}
@@ -1918,8 +1944,8 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
         <details className="group text-xs">
           <summary className="cursor-pointer list-none inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text)] [&::-webkit-details-marker]:hidden">
             <KeyRound size={12} aria-hidden />
-            <span className="group-open:hidden">Manage licence</span>
-            <span className="hidden group-open:inline">Hide</span>
+            <span className="group-open:hidden">{t('appCatalog.licence.manage')}</span>
+            <span className="hidden group-open:inline">{t('common.hide')}</span>
           </summary>
           <div className="mt-2 space-y-2">{manage}</div>
         </details>
@@ -1936,15 +1962,16 @@ export function LicensePanel({ app, isAdmin, compact = false }: { app: Registere
  *  what it had: the app runs, the new part is refused. Shown only while
  *  something waits. */
 export function ScopesPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
   const approve = useMutation({
     mutationFn: () => apiService.approveAppScopes(app.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
-      showSuccess(`${app.name}: new event access approved`)
+      showSuccess(t('appCatalog.scopes.approved', { name: app.name }))
     },
-    onError: (e) => showError(extractApiError(e, 'Could not approve the new event access.')),
+    onError: (e) => showError(extractApiError(e, t('appCatalog.scopes.approveFailed'))),
   })
   const reads = app.scopes?.pending?.scopes ?? []
   const publishes = app.scopes?.pending?.families ?? []
@@ -1952,8 +1979,8 @@ export function ScopesPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boo
   return (
     <div className="border border-[var(--warning,var(--border))] p-2 space-y-1 text-xs">
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="font-medium text-[var(--text)]">Event access</span>
-        <Badge variant="warning">waiting for approval</Badge>
+        <span className="font-medium text-[var(--text)]">{t('appCatalog.scopes.title')}</span>
+        <Badge variant="warning">{t('appCatalog.scopes.waiting')}</Badge>
         {isAdmin && (
           <Button
             variant="outline"
@@ -1961,26 +1988,23 @@ export function ScopesPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boo
             onClick={() => approve.mutate()}
             disabled={approve.isPending}
           >
-            Approve
+            {t('appCatalog.scopes.approve')}
           </Button>
         )}
       </div>
       <ul className="list-disc pl-4 text-[var(--text)]">
-        {reads.map((s) => <li key={`r-${s}`}>Read {s.replace(/^events:/, '')} events</li>)}
-        {publishes.map((f) => <li key={`p-${f}`}>Publish {f} events</li>)}
+        {reads.map((s) => <li key={`r-${s}`}>{t('appCatalog.scopes.read', { events: s.replace(/^events:/, '') })}</li>)}
+        {publishes.map((f) => <li key={`p-${f}`}>{t('appCatalog.scopes.publish', { events: f })}</li>)}
       </ul>
       <PanelHelp>
-        This version of the app asks for more than it was approved for when
-        it was installed. It keeps running with what it had; the new access
-        is refused on the event bus until a superuser approves it. Publishing
-        matters most: other apps act on these events (a gate relay opens on
-        an access decision).
+        {t('appCatalog.scopes.help')}
       </PanelHelp>
     </div>
   )
 }
 
 function OverlayPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
   const on = Boolean(app.overlay_enabled)
@@ -1989,16 +2013,16 @@ function OverlayPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
     onSuccess: (_d, enabled) => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
       showSuccess(enabled
-        ? `${app.name} may now draw boxes over the live view (turn on "Boxes" in Live View to see them)`
-        : `${app.name} no longer draws over the live view`)
+        ? t('appCatalog.overlay.nowDraws', { name: app.name })
+        : t('appCatalog.overlay.noLongerDraws', { name: app.name }))
     },
-    onError: (e) => showError(extractApiError(e, 'Could not change the overlay setting.')),
+    onError: (e) => showError(extractApiError(e, t('appCatalog.overlay.changeFailed'))),
   })
   return (
     <div className="border border-[var(--border)] p-2 space-y-1 text-xs">
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="font-medium text-[var(--text)]">Overlay</span>
-        <Badge variant={on ? 'success' : 'neutral'}>{on ? 'draws on live view' : 'not drawn'}</Badge>
+        <span className="font-medium text-[var(--text)]">{t('appCatalog.overlay.title')}</span>
+        <Badge variant={on ? 'success' : 'neutral'}>{on ? t('appCatalog.overlay.draws') : t('appCatalog.overlay.notDrawn')}</Badge>
         {isAdmin && (
           <Button
             variant="outline"
@@ -2007,20 +2031,19 @@ function OverlayPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
             disabled={set.isPending}
             aria-pressed={on}
           >
-            {on ? 'Stop drawing' : 'Allow drawing'}
+            {on ? t('appCatalog.overlay.stop') : t('appCatalog.overlay.allow')}
           </Button>
         )}
       </div>
       <PanelHelp>
-        This app publishes boxes it wants shown over the live video — plate
-        outlines, zones. They appear only if you allow it here <em>and</em> an
-        operator has Boxes on in Live View. The app keeps running either way.
+        {rich(t('appCatalog.overlay.help'), { em: c => <em>{c}</em> })}
       </PanelHelp>
     </div>
   )
 }
 
 function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const fmt = useDateFormat()
   const { showSuccess, showError } = useSnackbar()
@@ -2032,9 +2055,9 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
       setDraft('')
-      showSuccess(`${app.name}: allowed hosts updated`)
+      showSuccess(t('appCatalog.network.hostsUpdated', { name: app.name }))
     },
-    onError: (e) => showError(extractApiError(e, 'Could not update the allowed hosts.')),
+    onError: (e) => showError(extractApiError(e, t('appCatalog.network.updateFailed'))),
   })
   if (!eg) return null
   const allow = eg.allow ?? []
@@ -2053,21 +2076,21 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           heaviest block on a card whose usual answer is "nothing". */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="font-medium text-[var(--text)]">Network</span>
+        <span className="font-medium text-[var(--text)]">{t('common.network')}</span>
         {eg.enforced.length === 0 && denied.length === 0 ? (
-          <span className="text-[var(--text-dim)]">nothing outside OpenNVR</span>
+          <span className="text-[var(--text-dim)]">{t('appCatalog.network.nothingOutside')}</span>
         ) : null}
         {listingHosts.map((h) => (
-          <Badge key={`l-${h}`} variant="neutral" title="Declared in the catalog listing">{h}</Badge>
+          <Badge key={`l-${h}`} variant="neutral" title={t('appCatalog.network.declaredTitle')}>{h}</Badge>
         ))}
         {allow.map((h) => (
           <span key={`a-${h}`} className="inline-flex items-center gap-1">
-            <Badge variant="success" title="Allowed by an administrator for this install">{h}</Badge>
+            <Badge variant="success" title={t('appCatalog.network.allowedTitle')}>{h}</Badge>
             {isAdmin && (
               <button
                 type="button"
                 className="text-[var(--text-dim)] hover:text-[var(--text)]"
-                title="Stop allowing this host"
+                title={t('appCatalog.network.stopAllowing')}
                 onClick={() => save.mutate(allow.filter((x) => x !== h))}
                 disabled={save.isPending}
               >
@@ -2077,8 +2100,8 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           </span>
         ))}
         {notes.length > 0 && (
-          <span className="text-[var(--text-dim)]" title="From the listing — a note, not a rule">
-            also: {notes.join('; ')}
+          <span className="text-[var(--text-dim)]" title={t('appCatalog.network.noteTitle')}>
+            {t('appCatalog.network.also', { notes: notes.join('; ') })}
           </span>
         )}
       </div>
@@ -2089,30 +2112,26 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-dim)]">
         <button type="button" className="inline-flex items-center gap-1 hover:text-[var(--text)]"
           aria-expanded={open === 'help'} onClick={() => setOpen(open === 'help' ? null : 'help')}>
-          <Info size={12} aria-hidden /> {open === 'help' ? 'Hide' : 'What this means'}
+          <Info size={12} aria-hidden /> {open === 'help' ? t('common.hide') : t('appCatalog.whatThisMeans')}
         </button>
         {isAdmin && (
           <button type="button" className="inline-flex items-center gap-1 hover:text-[var(--text)]"
             aria-expanded={open === 'allow'} onClick={() => setOpen(open === 'allow' ? null : 'allow')}>
-            <Check size={12} aria-hidden /> {open === 'allow' ? 'Hide' : 'Allow a host'}
+            <Check size={12} aria-hidden /> {open === 'allow' ? t('common.hide') : t('appCatalog.network.allowHost')}
           </button>
         )}
       </div>
       </div>
       {open === 'help' && (
         <p className="text-[var(--text-dim)] leading-relaxed">
-          Apps run on an isolated network with no route to your camera
-          network or the internet. Everything above is what this app may
-          reach through the OpenNVR egress proxy — anything else is blocked
-          and reported here, so an app cannot quietly send footage or data
-          somewhere you did not approve.
-          {isAdmin && ' Allow a host only if you know why the app needs it.'}
+          {t('appCatalog.network.help')}
+          {isAdmin && ` ${t('appCatalog.network.helpAdmin')}`}
         </p>
       )}
       {denied.length > 0 && (
         <div className="space-y-1">
           <div className="text-[var(--text-dim)]">
-            Refused by the egress proxy — the app tried to reach these and they are neither declared nor allowed:
+            {t('appCatalog.network.refused')}
           </div>
           {denied.map((d) => {
             const dest = d.port ? `${d.host}:${d.port}` : d.host
@@ -2120,11 +2139,11 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
               <div key={dest} className="flex items-center gap-2 flex-wrap">
                 <Badge variant="destructive">{dest}</Badge>
                 <span className="text-[var(--text-dim)]">
-                  {d.count}× · last {fmtWhen(d.last_seen, fmt)}
+                  {t('appCatalog.network.deniedCount', { count: d.count, when: fmtWhen(d.last_seen, fmt, t) })}
                 </span>
                 {isAdmin && (
                   <Button variant="outline" onClick={() => addHost(dest)} disabled={save.isPending}>
-                    Allow
+                    {t('shared.allow')}
                   </Button>
                 )}
               </div>
@@ -2137,7 +2156,7 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
           <input
             className={KEY_INPUT}
             autoFocus
-            placeholder="allow a host: ha.local:8123, *.ntfy.sh, 192.168.1.0/24"
+            placeholder={t('appCatalog.network.allowPlaceholder')}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addHost(draft) } }}
@@ -2145,7 +2164,7 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
             spellCheck={false}
           />
           <Button variant="outline" onClick={() => addHost(draft)} disabled={!draft.trim() || save.isPending}>
-            Allow
+            {t('shared.allow')}
           </Button>
         </div>
       )}
@@ -2154,6 +2173,7 @@ function NetworkPanel({ app, isAdmin }: { app: RegisteredApp; isAdmin: boolean }
 }
 
 function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: CapabilitiesLike; tier0: Tier0Like; skill?: SkillEntry }) {
+  const { t } = useTranslation()
   const confirm = useConfirm()
   const queryClient = useQueryClient()
   const { showSuccess, showError } = useSnackbar()
@@ -2199,7 +2219,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
         setEnableNote(false)
         // Say what it does, now that it does something: disabling used
         // to leave the app running and only stop operator actions.
-        showSuccess(`${app.name} disabled — it stops watching its cameras within a few seconds. Its settings and camera selection are kept.`)
+        showSuccess(t('appCatalog.card.disabledToast', { name: app.name }))
         return
       }
       // Enabling used to redirect straight to the app's page, which
@@ -2208,14 +2228,14 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
       // where it now lives and let them choose to go.
       showSuccess(
         externalUrl
-          ? `${app.name} enabled — open it at ${externalUrl}`
+          ? t('appCatalog.card.enabledOpenAt', { name: app.name, url: externalUrl })
           : vertical
-            ? `${app.name} enabled — listed under Applications → ${vertical.label}`
-            : `${app.name} enabled — open it from its card`
+            ? t('appCatalog.card.enabledListed', { name: app.name, page: t(vertical.label) })
+            : t('appCatalog.card.enabledOpenCard', { name: app.name })
       )
       setEnableNote(true)
     },
-    onError: (e) => showError(extractApiError(e, `Failed to ${app.enabled ? 'disable' : 'enable'} ${app.name}.`)),
+    onError: (e) => showError(extractApiError(e, app.enabled ? t('appCatalog.card.disableFailed', { name: app.name }) : t('appCatalog.card.enableFailed', { name: app.name }))),
   })
 
   const uninstallStatus = useInstallStatusPoll(app.id, uninstallPollActive)
@@ -2233,7 +2253,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
       setRemoveByHand(false)
     },
     onSuccess: () => {
-      showSuccess(`Uninstall requested — ${app.name} will be removed once the reconciler applies it`)
+      showSuccess(t('appCatalog.card.uninstallRequested', { name: app.name }))
       setUninstallPollActive(true)
     },
     onError: (e) => {
@@ -2241,17 +2261,17 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
         setUninstallNote(
           extractApiError(
             e,
-            "One-click uninstall is disabled by your operator (or you don't have permission)."
+            t('appCatalog.card.uninstallForbidden')
           )
         )
         setRemoveByHand(true)
       } else if (isNotFound(e)) {
         // Installed some other way than the curated catalog — the
         // reconciler has no entry for it.
-        setUninstallNote(`One-click removal covers catalog apps only; ${app.name} was installed another way.`)
+        setUninstallNote(t('appCatalog.card.uninstallNotCatalog', { name: app.name }))
         setRemoveByHand(true)
       } else {
-        setUninstallNote(extractApiError(e, `Failed to request uninstall of ${app.name}.`))
+        setUninstallNote(extractApiError(e, t('appCatalog.card.uninstallFailed', { name: app.name })))
       }
     },
   })
@@ -2264,9 +2284,9 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
 
   const confirmUninstall = async () => {
     if (await confirm({
-      title: `Uninstall ${app.name}?`,
-      message: `Removes the app from this host, with its settings and camera selection.${uninstallLicenceWarning(app)} With one-click off you get the command to run instead.`,
-      confirmLabel: 'Uninstall',
+      title: t('appCatalog.card.uninstallTitle', { name: app.name }),
+      message: t('appCatalog.card.uninstallMessage', { warning: uninstallLicenceWarning(app, t) }),
+      confirmLabel: t('common.uninstall'),
       danger: true,
     })) {
       uninstallMutation.mutate()
@@ -2288,7 +2308,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
             <CardTitle className="break-words leading-snug">{app.name}</CardTitle>
           </Link>
           <Badge variant={app.enabled ? 'success' : 'neutral'} className="shrink-0">
-            {app.enabled ? 'Enabled' : 'Disabled'}
+            {app.enabled ? t('common.enabled') : t('common.disabled')}
           </Badge>
         </div>
         {/* The health check sits at the end of the facts line: beside the
@@ -2307,7 +2327,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
             app's page): a six-line summary made one card twice as tall as
             its row. */}
         <div className="line-clamp-2 text-[var(--text-dim)]" title={app.manifest?.summary || undefined}>
-          {app.manifest?.summary || 'No summary provided.'}
+          {app.manifest?.summary || t('appCatalog.noSummary')}
         </div>
 
         {app.manifest?.entitlement === 'license_key' && (
@@ -2333,21 +2353,21 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
                 not only inside Configure, because an enabled app with no
                 cameras otherwise looks exactly like one that is working. */}
             {noCameras && (
-              <Badge variant="warning" title="Select cameras in Open & configure — until then this app does nothing">
-                No cameras selected
+              <Badge variant="warning" title={t('appCatalog.card.noCamerasTitle')}>
+                {t('appCatalog.card.noCameras')}
               </Badge>
             )}
             {app.all_cameras && (
-              <Badge title="Runs on every camera — the platform selects them for this app, and its skills are in every camera's set while it is enabled">
-                All cameras
+              <Badge title={t('appCatalog.card.allCamerasTitle')}>
+                {t('appCatalog.card.allCameras')}
               </Badge>
             )}
             {skill && (
               <Badge
                 variant={skillStatusVariant(skill.status)}
-                title={skill.publishes.length > 0 ? `Publishes ${skill.publishes.join(', ')}` : undefined}
+                title={skill.publishes.length > 0 ? t('appCatalog.card.publishes', { events: skill.publishes.join(', ') }) : undefined}
               >
-                Skill {skill.status}
+                {t('appCatalog.card.skillStatus', { status: SKILL_STATUS_KEY[skill.status] ? t(SKILL_STATUS_KEY[skill.status]) : skill.status })}
                 {skill.reason ? ` — ${skill.reason}` : ''}
               </Badge>
             )}
@@ -2382,16 +2402,16 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
             variant={app.enabled ? 'default' : 'primary'}
             onClick={() => toggleMutation.mutate()}
             disabled={toggleMutation.isPending || (!app.enabled && needsLicense)}
-            title={!app.enabled && needsLicense ? 'Enter a licence key the app accepts first' : undefined}
+            title={!app.enabled && needsLicense ? t('appCatalog.card.licenceFirst') : undefined}
             aria-pressed={app.enabled}
           >
-            {toggleMutation.isPending ? 'Working…' : app.enabled ? 'Disable' : 'Enable'}
+            {toggleMutation.isPending ? t('common.working') : app.enabled ? t('common.disable') : t('common.enable')}
           </Button>
           )}
           {/* Configuration lives on the app's own page: the catalog is
               the store (install, enable, remove), the page is the product. */}
           <Link to={verticalFor(app.manifest)?.to ?? `/app-catalog/${app.id}`}>
-            <Button size="sm" variant="outline"><Settings2 size={13} /> Open &amp; configure</Button>
+            <Button size="sm" variant="outline"><Settings2 size={13} /> {t('appCatalog.card.openConfigure')}</Button>
           </Link>
           {app.manifest?.ui_mode === 'external' && app.manifest?.ui_url && (
             // A full application with its own web UI (the OpenNVR Agent):
@@ -2401,25 +2421,25 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
               variant="primary"
               onClick={() => window.open(resolveUiUrl(app.manifest!.ui_url!), '_blank', 'noopener,noreferrer')}
               disabled={!app.enabled}
-              title={app.enabled ? resolveUiUrl(app.manifest.ui_url) : 'Enable the app first'}
+              title={app.enabled ? resolveUiUrl(app.manifest.ui_url) : t('appCatalog.card.enableFirst')}
             >
-              <ExternalLink size={13} /> Open app
+              <ExternalLink size={13} /> {t('appCatalog.card.openApp')}
             </Button>
           )}
           <div className="ml-auto">
             <MoreMenu
-              label={`More actions for ${app.name}`}
+              label={t('appCatalog.card.moreActions', { name: app.name })}
               items={[
                 ...(canAct ? manifestActions.map((a) => ({
                   key: a.name,
                   label: a.label,
                   onClick: () => setActiveAction(a),
                   disabled: !app.enabled,
-                  title: app.enabled ? (a.description || a.name) : 'Enable the app first',
+                  title: app.enabled ? (a.description || a.name) : t('appCatalog.card.enableFirst'),
                 })) : []),
                 {
                   key: 'uninstall',
-                  label: <span className="text-[var(--danger)]">{uninstallInFlight ? 'Uninstalling…' : 'Uninstall'}</span>,
+                  label: <span className="text-[var(--danger)]">{uninstallInFlight ? t('appCatalog.card.uninstalling') : t('common.uninstall')}</span>,
                   icon: <Trash2 size={13} className="text-[var(--danger)]" />,
                   onClick: confirmUninstall,
                   disabled: uninstallInFlight,
@@ -2434,7 +2454,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
             {externalUrl ? (
               <>
                 <div className="text-[var(--text-dim)]">
-                  {app.name} runs as its own application. Open it at:
+                  {t('appCatalog.card.runsAsOwn', { name: app.name })}
                 </div>
                 <a
                   href={externalUrl}
@@ -2447,21 +2467,25 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
               </>
             ) : vertical ? (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[var(--text-dim)]">
-                  Listed in the sidebar under Applications →
-                </span>
-                <Link to={vertical.to} className="text-[var(--accent)] hover:underline">
-                  {vertical.label}
-                </Link>
+                {rich(t('appCatalog.card.listedUnder'), {
+                  dim: c => <span className="text-[var(--text-dim)]">{c}</span>,
+                  page: () => (
+                    <Link to={vertical.to} className="text-[var(--accent)] hover:underline">
+                      {t(vertical.label)}
+                    </Link>
+                  ),
+                })}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[var(--text-dim)]">
-                  This app has no page of its own — its dashboard lives on
-                </span>
-                <Link to={`/app-catalog/${app.id}`} className="text-[var(--accent)] hover:underline">
-                  its app page
-                </Link>
+                {rich(t('appCatalog.card.noOwnPage'), {
+                  dim: c => <span className="text-[var(--text-dim)]">{c}</span>,
+                  link: c => (
+                    <Link to={`/app-catalog/${app.id}`} className="text-[var(--accent)] hover:underline">
+                      {c}
+                    </Link>
+                  ),
+                })}
               </div>
             )}
           </div>
@@ -2475,7 +2499,7 @@ function AppCard({ app, caps, tier0, skill }: { app: RegisteredApp; caps: Capabi
         {uninstallStatus.timedOut && (
           <RemoveByHand
             app={app}
-            reason="Still pending after 5 minutes — the app-installer service may not be running (APP_INSTALLER=on in .env, then ./start.sh up; see docs/APPS_INSTALL.md)."
+            reason={t('appCatalog.card.uninstallTimedOut')}
           />
         )}
       </CardContent>
@@ -2504,6 +2528,7 @@ function InstallModal({
    *  watching the reconciler even after this dialog is dismissed. */
   onAccepted: (id: string) => void
 }) {
+  const { t } = useTranslation()
   const { showSuccess } = useSnackbar()
   const [pollActive, setPollActive] = useState(false)
   const [forbidden, setForbidden] = useState<string | null>(null)
@@ -2518,7 +2543,7 @@ function InstallModal({
       setError(null)
     },
     onSuccess: () => {
-      showSuccess('Install requested — the app will appear under Installed once the reconciler applies it')
+      showSuccess(t('appCatalog.install.requested'))
       setPollActive(true)
       // Hand the intent to the page too: closing this dialog unmounts the
       // poll above, and that poll is what refreshes the groups. Without
@@ -2532,11 +2557,11 @@ function InstallModal({
         setForbidden(
           extractApiError(
             e,
-            "One-click install is disabled by your operator (or you don't have permission). Run the command below instead."
+            t('appCatalog.install.forbidden')
           )
         )
       } else {
-        setError(extractApiError(e, 'Failed to request install.'))
+        setError(extractApiError(e, t('appCatalog.install.failed')))
       }
     },
   })
@@ -2555,22 +2580,21 @@ function InstallModal({
   const installed = pollActive && status === 'applied'
 
   return (
-    <Modal open title={installed ? `${app.name} installed` : `Install ${app.name}`} onClose={onClose} widthClassName="w-[640px]">
+    <Modal open title={installed ? t('appCatalog.install.installedTitle', { name: app.name }) : t('appCatalog.install.title', { name: app.name })} onClose={onClose} widthClassName="w-[640px]">
       <div className="space-y-4">
         {/* Primary path: one-click install (opt-in + RBAC gated server-side). */}
         <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 space-y-2">
           {installed ? (
             <div className="text-sm">
-              {app.name} is installed. It is listed under Installed, where you open and
-              configure it.
+              {t('appCatalog.install.isInstalled', { name: app.name })}
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="primary" onClick={() => installMutation.mutate()} disabled={inFlight}>
-                <Download size={14} /> {inFlight ? 'Installing…' : 'Install (one-click)'}
+                <Download size={14} /> {inFlight ? t('appCatalog.installing') : t('appCatalog.install.oneClick')}
               </Button>
               <span className="text-xs text-[var(--text-dim)]">
-                The backend enforces opt-in and permissions; if it's disabled, use the command below.
+                {t('appCatalog.install.backendNote')}
               </span>
             </div>
           )}
@@ -2581,9 +2605,7 @@ function InstallModal({
           )}
           {statusQuery.timedOut && (
             <div className="text-sm text-[var(--warn)]">
-              Still pending after 5 minutes — the app-installer service may not be
-              running. Start it with the app-installer compose profile (see
-              docs/APPS_INSTALL.md), or use the command below.
+              {t('appCatalog.install.timedOut')}
             </div>
           )}
         </div>
@@ -2591,24 +2613,23 @@ function InstallModal({
         {!installed && (
           <>
             <div className="text-sm text-[var(--text-dim)]">
-              Or run this in the OpenNVR checkout on your host, then the app self-registers and
-              appears under Installed. The checkout's .env carries the compose files the stack
-              runs with, so the command names none.
+              {t('appCatalog.install.orRun')}
             </div>
 
-            {command && <CopyBlock label="Command" text={command} />}
+            {command && <CopyBlock label={t('appCatalog.command')} text={command} />}
 
+            {/* i18n-ignore: a file name */}
             {compose && <CopyBlock label="docker-compose.yml" text={compose} tall />}
 
             {!command && !compose && (
-              <div className="text-sm text-[var(--text-dim)]">This entry provides no install instructions.</div>
+              <div className="text-sm text-[var(--text-dim)]">{t('appCatalog.install.noInstructions')}</div>
             )}
           </>
         )}
       </div>
 
       <div className="mt-4 flex justify-end">
-        <Button variant="primary" onClick={onClose}>Done</Button>
+        <Button variant="primary" onClick={onClose}>{t('catalog.done')}</Button>
       </div>
     </Modal>
   )
@@ -2617,6 +2638,7 @@ function InstallModal({
 /* ------------------------ Available app card --------------------- */
 
 function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps: CapabilitiesLike; tier0: Tier0Like; onInstall: () => void }) {
+  const { t } = useTranslation()
   const requires = asStringList(app.requires_tasks)
 
   return (
@@ -2639,23 +2661,22 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
           <PricingBadge pricing={app.pricing} note={app.price_note} />
           <LicenceRequiredBadge entitlement={app.entitlement} />
           <PopularityBadge popularity={app.popularity} />
-          {app.kind === 'external' && <Badge variant="neutral">third-party</Badge>}
+          {app.kind === 'external' && <Badge variant="neutral">{t('catalog.thirdParty')}</Badge>}
         </div>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-2.5 p-3 text-sm">
         <ScreenshotStrip shots={app.screenshots} appName={app.name} />
-        <div className="line-clamp-2 text-[var(--text-dim)]" title={app.summary || undefined}>{app.summary || 'No summary provided.'}</div>
+        <div className="line-clamp-2 text-[var(--text-dim)]" title={app.summary || undefined}>{app.summary || t('appCatalog.noSummary')}</div>
         {(app.author || app.verified) && (
           <div className="flex items-center gap-2 text-xs text-[var(--text-dim)]">
-            {app.author && <span>by {app.author}</span>}
+            {app.author && <span>{t('appCatalog.byAuthor', { author: app.author })}</span>}
             <VerifiedBadge verified={app.verified} author={app.author} />
           </div>
         )}
         <ProvenanceLine app={app} />
         {app.entitlement === 'license_key' && (
           <div className="text-xs text-[var(--text-dim)]">
-            Licensed app: after install, an administrator enters the vendor's key in the
-            catalog; the app cannot be enabled until it accepts one.
+            {t('appCatalog.licensedAppNote')}
           </div>
         )}
 
@@ -2671,19 +2692,19 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
           {app.kind === 'external' && app.external_url ? (
             <a href={app.external_url} target="_blank" rel="noreferrer">
               <Button size="sm" variant="primary">
-                <ExternalLink size={13} /> Learn more
+                <ExternalLink size={13} /> {t('catalog.learnMore')}
               </Button>
             </a>
           ) : (
             <Button size="sm" variant="primary" onClick={onInstall}>
-              <Download size={13} /> Install
+              <Download size={13} /> {t('catalog.install')}
             </Button>
           )}
           <Link
             to={`/app-catalog/${app.id}`}
             className="inline-flex items-center gap-1 text-xs text-[var(--text-dim)] hover:text-[var(--text)]"
           >
-            Details <ArrowRight size={13} />
+            {t('common.details')} <ArrowRight size={13} />
           </Link>
           {app.docs_url && (
             <a
@@ -2692,7 +2713,7 @@ function AvailableAppCard({ app, caps, tier0, onInstall }: { app: IndexApp; caps
               rel="noreferrer"
               className="ml-auto inline-flex items-center gap-1 text-xs text-[var(--text-dim)] hover:text-[var(--text)]"
             >
-              <ExternalLink size={13} /> Docs
+              <ExternalLink size={13} /> {t('catalog.docs')}
             </a>
           )}
         </div>
@@ -2715,6 +2736,7 @@ function ContributeNote({ appName }: { appName?: string }) {
         className="text-[var(--accent)] hover:underline"
         href="mailto:contact@opennvr.org?subject=OpenNVR%20App%20Catalog%20feedback"
       >
+        {/* i18n-ignore: an e-mail address */}
         contact@opennvr.org
       </a>
       , {t('catalog.orSend')}{' '}
@@ -2740,6 +2762,7 @@ function ContributeNote({ appName }: { appName?: string }) {
  *  piece it needs (provenance, requires, egress, install) already lives
  *  in this file. */
 export function UninstalledAppPage({ appId }: { appId: string }) {
+  const { t } = useTranslation()
   const indexQuery = useAppIndex()
   const capsQuery = useKaiCapabilities()
   const tier0Query = useTier0()
@@ -2750,7 +2773,7 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
 
   const back = (
     <Link to="/app-catalog" className="inline-flex items-center gap-1 text-sm text-[var(--text-dim)] hover:text-[var(--text)]">
-      <ArrowLeft size={14} /> App Catalog
+      <ArrowLeft size={14} /> {t('catalog.title')}
     </Link>
   )
 
@@ -2771,8 +2794,8 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
       <div className="space-y-3">
         {back}
         <ErrorCard
-          title="App index unavailable"
-          message={extractApiError(indexQuery.error, `Could not look up "${appId}".`)}
+          title={t('catalog.indexUnavailable')}
+          message={extractApiError(indexQuery.error, t('appCatalog.lookupFailed', { id: appId }))}
           onRetry={() => indexQuery.refetch()}
         />
       </div>
@@ -2782,7 +2805,7 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
     return (
       <div className="space-y-3">
         {back}
-        <ErrorCard message={`"${appId}" is not installed, and no app by that id is listed in the catalog.`} />
+        <ErrorCard message={t('appCatalog.notInCatalog', { id: appId })} />
       </div>
     )
   }
@@ -2799,8 +2822,8 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
   const egress = app.network_egress ?? []
   const emits = app.emits ?? []
   const humanize = (s: string) => {
-    const t = s.replace(/[-_]+/g, ' ')
-    return t.charAt(0).toUpperCase() + t.slice(1)
+    const words = s.replace(/[-_]+/g, ' ')
+    return words.charAt(0).toUpperCase() + words.slice(1)
   }
   const row = 'grid grid-cols-1 gap-1 sm:grid-cols-[11rem_1fr] sm:gap-4'
   const term = 'text-[var(--text-dim)]'
@@ -2819,27 +2842,27 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
           <LicenceRequiredBadge entitlement={app.entitlement} />
           <PopularityBadge popularity={app.popularity} />
           <VerifiedBadge verified={app.verified} author={app.author} />
-          {external && <Badge variant="neutral">third-party</Badge>}
-          <Badge variant="neutral">{registryLagging ? 'Installing…' : 'Not installed'}</Badge>
+          {external && <Badge variant="neutral">{t('catalog.thirdParty')}</Badge>}
+          <Badge variant="neutral">{registryLagging ? t('appCatalog.installing') : t('appCatalog.notInstalled')}</Badge>
         </>}
         meta={<ProvenanceLine app={app} hideEgress />}
         actions={<>
           {external && app.external_url ? (
             <a href={app.external_url} target="_blank" rel="noreferrer">
-              <Button size="sm" variant="primary"><ExternalLink size={14} /> Learn more</Button>
+              <Button size="sm" variant="primary"><ExternalLink size={14} /> {t('catalog.learnMore')}</Button>
             </a>
           ) : registryLagging ? (
             <Button size="sm" variant="outline" onClick={() => indexQuery.refetch()}>
-              <RefreshCw size={14} /> Finishing install…
+              <RefreshCw size={14} /> {t('appCatalog.finishingInstall')}
             </Button>
           ) : (
             <Button size="sm" variant="primary" onClick={() => setInstallOpen(true)}>
-              <Download size={14} /> Install
+              <Download size={14} /> {t('catalog.install')}
             </Button>
           )}
           {app.docs_url && (
             <a href={app.docs_url} target="_blank" rel="noreferrer">
-              <Button size="sm" variant="outline"><ExternalLink size={14} /> Docs</Button>
+              <Button size="sm" variant="outline"><ExternalLink size={14} /> {t('catalog.docs')}</Button>
             </a>
           )}
         </>}
@@ -2850,7 +2873,7 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
               <img
                 key={src}
                 src={`/${src}`}
-                alt={`${app.name} screenshot`}
+                alt={t('appCatalog.screenshotAlt', { name: app.name })}
                 loading="lazy"
                 className="h-56 border border-[var(--border)] bg-[var(--bg-2)] shrink-0"
                 onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none' }}
@@ -2867,7 +2890,7 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
         <dl className="space-y-2.5 text-sm">
           {requires.length > 0 && (
             <div className={row}>
-              <dt className={term}>Needs</dt>
+              <dt className={term}>{t('appCatalog.detail.needs')}</dt>
               <dd className="flex flex-wrap gap-2">
                 <RequiresBadge requires={requires} caps={capsQuery.data} tier0={tier0Query.data} />
                 <HardwareBadge hardware={app.hardware} />
@@ -2876,11 +2899,11 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
           )}
           <div className={row}>
             <dt className={`${term} inline-flex items-center gap-1.5`}>
-              Internet access <InfoTip>{'Apps run on an isolated network with no route to your cameras or the internet. Anything not listed here is blocked and reported.'}</InfoTip>
+              {t('appCatalog.detail.internetAccess')} <InfoTip>{t('appCatalog.detail.internetAccessTip')}</InfoTip>
             </dt>
             <dd>
               {egress.length === 0 ? (
-                <span className="text-[var(--badge-success-text)]">None — stays inside OpenNVR</span>
+                <span className="text-[var(--badge-success-text)]">{t('appCatalog.detail.noneStaysInside')}</span>
               ) : (
                 <div className="flex flex-wrap gap-1">
                   {egress.map((h) => <Badge key={h} variant="neutral" className="font-mono">{h}</Badge>)}
@@ -2890,7 +2913,7 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
           </div>
           {emits.length > 0 && (
             <div className={row}>
-              <dt className={term}>Alerts it can raise</dt>
+              <dt className={term}>{t('appCatalog.detail.alerts')}</dt>
               <dd className="flex flex-wrap gap-1">
                 {emits.map((e) => <Badge key={e} variant="neutral" title={e}>{humanize(e)}</Badge>)}
               </dd>
@@ -2898,10 +2921,9 @@ export function UninstalledAppPage({ appId }: { appId: string }) {
           )}
           {app.entitlement === 'license_key' && (
             <div className={row}>
-              <dt className={term}>Licence</dt>
+              <dt className={term}>{t('appCatalog.detail.licence')}</dt>
               <dd className="text-[var(--text-dim)]">
-                Needs a licence key from the vendor. An administrator enters it after install;
-                the app can’t be turned on until it’s accepted.
+                {t('appCatalog.detail.licenceNote')}
               </dd>
             </div>
           )}
@@ -2976,7 +2998,7 @@ function CatalogFilters({
           value={query}
           onChange={(e) => onQuery(e.target.value)}
           placeholder={t('catalog.search')}
-          aria-label="Search apps"
+          aria-label={t('appCatalog.searchApps')}
           className="w-full rounded-[var(--radius)] pl-7 pr-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
         />
       </div>
@@ -2989,7 +3011,7 @@ function CatalogFilters({
         <select
           value={sort}
           onChange={(e) => onSort(e.target.value as CatalogSort)}
-          aria-label="Sort apps"
+          aria-label={t('appCatalog.sortApps')}
           className="px-2 py-1 text-xs border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
         >
           <option value="recommended">{t('catalog.recommended')}</option>
@@ -2999,7 +3021,7 @@ function CatalogFilters({
       </label>
       {resultCount !== null && (
         <span className="text-xs text-[var(--text-dim)]">
-          {resultCount === 0 ? 'no matches' : `${resultCount} match${resultCount === 1 ? '' : 'es'}`}
+          {resultCount === 0 ? t('appCatalog.noMatches') : t(resultCount === 1 ? 'appCatalog.matches.one' : 'appCatalog.matches.other', { count: resultCount })}
         </span>
       )}
       {/* On a phone the chips are one row that scrolls sideways; wrapped,
@@ -3007,7 +3029,7 @@ function CatalogFilters({
       <div
         className="flex w-full items-center gap-1 sm:flex-wrap max-sm:overflow-x-auto max-sm:pb-1 [&>button]:shrink-0 [&>button]:max-sm:py-1.5"
         role="group"
-        aria-label="Filter by category"
+        aria-label={t('appCatalog.filterByCategory')}
       >
         <button
           type="button"
@@ -3015,7 +3037,7 @@ function CatalogFilters({
           aria-pressed={category === null}
           className={`${CHIP} ${category === null ? CHIP_ON : CHIP_OFF}`}
         >
-          All
+          {t('common.all')}
         </button>
         {categories.map((c) => (
           <button
@@ -3038,13 +3060,14 @@ function CatalogFilters({
  *  "87" would read as telemetry this product deliberately does not
  *  collect. Only the clearly-popular end of the scale says anything. */
 function PopularityBadge({ popularity }: { popularity?: number | null }) {
+  const { t } = useTranslation()
   if (typeof popularity !== 'number' || popularity < 70) return null
   return (
     <Badge
       variant="info"
-      title="Editorial pick by the OpenNVR maintainers — not an install count; deployments never phone home."
+      title={t('appCatalog.popularTitle')}
     >
-      popular
+      {t('appCatalog.popular')}
     </Badge>
   )
 }
@@ -3052,6 +3075,7 @@ function PopularityBadge({ popularity }: { popularity?: number | null }) {
 /** Listing screenshots. Local files only (see app/public/app-screenshots),
  *  so this never reaches off-site and works air-gapped. */
 function ScreenshotStrip({ shots, appName }: { shots?: string[]; appName: string }) {
+  const { t } = useTranslation()
   if (!shots || shots.length === 0) return null
   return (
     <div className="flex gap-2 overflow-x-auto pb-1">
@@ -3059,7 +3083,7 @@ function ScreenshotStrip({ shots, appName }: { shots?: string[]; appName: string
         <img
           key={src}
           src={`/${src}`}
-          alt={`${appName} screenshot`}
+          alt={t('appCatalog.screenshotAlt', { name: appName })}
           loading="lazy"
           className="h-24 border border-[var(--border)] bg-[var(--bg-2)] shrink-0"
           // A listing must survive a missing file rather than showing a
@@ -3240,11 +3264,11 @@ export function AppCatalog() {
           <EmptyState
             icon={<Boxes size={28} />}
             title={t('catalog.noInstalled')}
-            description="Apps self-register on boot; install one from the index below or see sdk/opennvr-app-sdk to build your own."
+            description={t('appCatalog.noInstalledDescription')}
           />
         ) : shownInstalled.length === 0 ? (
           <div className="text-sm text-[var(--text-dim)]">
-            No installed app matches this filter.
+            {t('appCatalog.noInstalledMatch')}
           </div>
         ) : (
           // Cards stretch to their row and keep the actions at the foot.
@@ -3276,7 +3300,7 @@ export function AppCatalog() {
           same cards twice. */}
       {!indexQuery.isError && !filtering && featured.length > 0 && (
         <div className="space-y-3">
-          <GroupHeader title="Featured" count={featured.length} />
+          <GroupHeader title={t('appCatalog.featured')} count={featured.length} />
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
             {featured.map((app) => (
               <AvailableAppCard key={`featured-${app.id}`} app={app} caps={capsQuery.data} tier0={tier0Query.data} onInstall={() => setInstallApp(app)} />
@@ -3287,18 +3311,18 @@ export function AppCatalog() {
 
       {!indexQuery.isError && (
         <div className="space-y-3">
-          <GroupHeader title="Available to install" count={shownAvailable.length} />
+          <GroupHeader title={t('appCatalog.availableToInstall')} count={shownAvailable.length} />
           {indexQuery.isPending ? (
             <SkeletonGrid count={3} />
           ) : available.length === 0 ? (
             <EmptyState
               icon={<Boxes size={28} />}
-              title="No additional apps available"
-              description="Every app in the index is already installed."
+              title={t('appCatalog.noAdditional')}
+              description={t('appCatalog.allInstalled')}
             />
           ) : shownAvailable.length === 0 ? (
             <div className="text-sm text-[var(--text-dim)]">
-              No available app matches this filter.
+              {t('appCatalog.noAvailableMatch')}
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -3355,6 +3379,7 @@ function ParamForm({
   canEditParam: (p: ManifestParam) => boolean
   seenLabels: string[]
 }) {
+  const { t } = useTranslation()
   const [showAdvanced, setShowAdvanced] = useState(false)
   const basic = params.filter((p) => !p.advanced)
   const advanced = params.filter((p) => p.advanced)
@@ -3400,7 +3425,7 @@ function ParamForm({
             aria-expanded={showAdvanced}
             className="text-xs text-[var(--accent)] hover:brightness-110"
           >
-            {showAdvanced ? 'Hide' : 'Show'} advanced settings ({advanced.length})
+            {t(showAdvanced ? 'appCatalog.param.hideAdvanced' : 'appCatalog.param.showAdvanced', { count: advanced.length })}
           </button>
           {showAdvanced && render(advanced)}
         </div>
@@ -3418,7 +3443,8 @@ function ParamField({
   canEditParam: (p: ManifestParam) => boolean
   seenLabels: string[]
 }) {
-  const t = (p.type || '').toLowerCase()
+  const { t } = useTranslation()
+  const ptype = (p.type || '').toLowerCase()
   const value = values[p.name]
   return (
               <div key={p.name}>
@@ -3431,18 +3457,18 @@ function ParamField({
                       tells an operator nothing the input does not. */}
                   <span className="ml-2 text-xs text-[var(--text-dim)]">
                     {p.label ? p.name : p.type}
-                    {p.per_camera ? ' · per camera' : ''}
-                    {p.required ? ' · required' : ''}
+                    {p.per_camera ? ` · ${t('appCatalog.param.perCamera')}` : ''}
+                    {p.required ? ` · ${t('appCatalog.required')}` : ''}
                   </span>
                 </label>
                 {p.description && <div className="text-xs text-[var(--text-dim)] mb-1">{p.description}</div>}
                 {!canEditParam(p) ? (
                   <div
                     className="w-full px-2 py-1.5 text-sm font-mono border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text-dim)] whitespace-pre-wrap break-all"
-                    title="Site-wide setting — only an administrator can change it"
+                    title={t('appCatalog.param.siteWideTitle')}
                   >
                     {String(value ?? '') || '—'}
-                    <span className="ml-2 text-[11px] font-sans">(administrator only)</span>
+                    <span className="ml-2 text-[11px] font-sans">({t('catalog.adminOnly')})</span>
                   </div>
                 ) : hasChoices(p) ? (
                   <select
@@ -3458,26 +3484,26 @@ function ParamField({
                       <option key={i} value={String(i)}>{c.label}</option>
                     ))}
                   </select>
-                ) : t === 'color.hsv_range' ? (
+                ) : ptype === 'color.hsv_range' ? (
                   <ColorRangeEditor
                     value={String(value ?? '')}
                     onChange={(json) => setValues((v) => ({ ...v, [p.name]: json }))}
                   />
-                ) : t === 'geometry.polygon' || t === 'geometry.tripwire' ? (
+                ) : ptype === 'geometry.polygon' || ptype === 'geometry.tripwire' ? (
                   <GeometryEditor
-                    kind={t === 'geometry.tripwire' ? 'tripwire' : 'polygon'}
+                    kind={ptype === 'geometry.tripwire' ? 'tripwire' : 'polygon'}
                     value={String(value ?? '')}
                     onChange={(json) => setValues((v) => ({ ...v, [p.name]: json }))}
                   />
-                ) : t === 'list' && !p.per_camera ? (
+                ) : ptype === 'list' && !p.per_camera ? (
                   <ChipListEditor
                     value={String(value ?? '')}
-                    placeholder={`add ${p.name} value, Enter`}
+                    placeholder={t('appCatalog.param.addValue', { name: p.name })}
                     onChange={(json) => setValues((v) => ({ ...v, [p.name]: json }))}
                     suggestions={suggestionsFor(p, seenLabels)}
-                    suggestionsLabel={/label/i.test(p.name) && seenLabels.length > 0 ? 'Seen on your cameras / suggested:' : 'Suggestions:'}
+                    suggestionsLabel={/label/i.test(p.name) && seenLabels.length > 0 ? t('appCatalog.param.seenSuggested') : t('appCatalog.param.suggestions')}
                   />
-                ) : t === 'time_range' ? (
+                ) : ptype === 'time_range' ? (
                   <TimeWindowEditor
                     value={String(value ?? '')}
                     onChange={(range) => setValues((v) => ({ ...v, [p.name]: range }))}
@@ -3486,22 +3512,23 @@ function ParamField({
                   <textarea
                     className="w-full h-28 px-2 py-1.5 text-sm font-mono border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
                     value={String(value ?? '')}
+                    // i18n-ignore: the JSON shape expected
                     placeholder={p.per_camera ? '{"camera_id": …}' : '[…]'}
                     onChange={(e) => setValues((v) => ({ ...v, [p.name]: e.target.value }))}
                   />
-                ) : t === 'bool' ? (
+                ) : ptype === 'bool' ? (
                   <label className="inline-flex items-center gap-2 text-sm">
                     <input
                       type="checkbox"
                       checked={Boolean(value)}
                       onChange={(e) => setValues((v) => ({ ...v, [p.name]: e.target.checked }))}
                     />
-                    Enabled
+                    {t('common.enabled')}
                   </label>
                 ) : (
                   <input
-                    type={t === 'int' || t === 'float' ? 'number' : 'text'}
-                    step={t === 'float' ? 'any' : undefined}
+                    type={ptype === 'int' || ptype === 'float' ? 'number' : 'text'}
+                    step={ptype === 'float' ? 'any' : undefined}
                     className="w-full px-2 py-1.5 text-sm border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)]"
                     value={String(value ?? '')}
                     onChange={(e) => setValues((v) => ({ ...v, [p.name]: e.target.value }))}

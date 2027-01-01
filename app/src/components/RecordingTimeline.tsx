@@ -197,7 +197,7 @@ export const RecordingTimeline: React.FC<RecordingTimelineProps> = ({
       <div className="mb-3">
         <h4 className="text-sm font-medium text-[var(--text)] mb-1">{t('shared.recordingTimeline')}</h4>
         <p className="text-xs text-[var(--text-dim)]">
-          Drag on the timeline to select a time range to analyze
+          {t('recordingTimeline.dragHint')}
         </p>
       </div>
 
@@ -220,14 +220,14 @@ export const RecordingTimeline: React.FC<RecordingTimelineProps> = ({
               onClick={handleClearSelection}
               className="text-xs text-[var(--text-dim)] hover:text-[var(--text)]"
             >
-              Clear
+              {t('common.clear')}
             </button>
           </div>
           <div className="text-[var(--text)] font-mono text-xs">
             {formatTime(new Date(selectedRange.start))} - {formatTime(new Date(selectedRange.end))}
           </div>
           <div className="text-[var(--text-dim)] text-xs">
-            Duration: {formatDuration(new Date(selectedRange.end).getTime() - new Date(selectedRange.start).getTime())}
+            {t('recordingTimeline.duration', { duration: formatDuration(new Date(selectedRange.end).getTime() - new Date(selectedRange.start).getTime()) })}
           </div>
         </div>
       )}
@@ -238,7 +238,7 @@ export const RecordingTimeline: React.FC<RecordingTimelineProps> = ({
           disabled={!selectedRange}
           className="flex-1 px-4 py-2 bg-[var(--accent)] hover:bg-[var(--accent)] disabled:bg-[var(--panel-2)] disabled:text-[var(--text-dim)] text-white font-medium transition-colors"
         >
-          {selectedRange ? 'Analyze Selected Range' : 'Select a range first'}
+          {selectedRange ? t('recordingTimeline.analyzeSelected') : t('recordingTimeline.selectFirst')}
         </button>
         <button
           onClick={() => {
@@ -247,7 +247,7 @@ export const RecordingTimeline: React.FC<RecordingTimelineProps> = ({
           }}
           className="px-4 py-2 bg-[var(--panel-2)] hover:bg-[var(--panel)] border border-[var(--border)] text-[var(--text)] font-medium transition-colors"
         >
-          Analyze All
+          {t('recordingTimeline.analyzeAll')}
         </button>
       </div>
     </div>

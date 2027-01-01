@@ -223,7 +223,7 @@ export function PlaybackConsole({
       return
     }
     if (segQuery.error) {
-      setError((segQuery.error as any)?.message || 'Failed to load recordings')
+      setError((segQuery.error as any)?.message || t('playbackConsole.loadFailed'))
       setLoading(false)
       return
     }
@@ -246,7 +246,7 @@ export function PlaybackConsole({
     const initKey = `${cameraId}:${date}`
     if (initKeyRef.current !== initKey) {
       if (parsed.length === 0) {
-        setError('No recordings found for this day.')
+        setError(t('playbackConsole.noRecordingsDay'))
         setLoading(false)
         return
       }
@@ -263,7 +263,7 @@ export function PlaybackConsole({
       windowStartRef.current = parsed[0].startMs
     }
     setLoading(false)
-  }, [segQuery.data, segQuery.isPending, segQuery.error, cameraId, date])
+  }, [segQuery.data, segQuery.isPending, segQuery.error, cameraId, date, t])
 
   // Mirror segments to a ref so async callbacks read the latest list.
   useEffect(() => {
@@ -348,11 +348,11 @@ export function PlaybackConsole({
           browserMp4Url = res.data.browser_mp4_url
           fileOffsetSec = res.data.file_offset_seconds || 0
         }
-        if (!manifestUrl && !browserMp4Url) throw new Error('No manifest returned')
+        if (!manifestUrl && !browserMp4Url) throw new Error('No manifest returned') // i18n-ignore
       } catch {
         if (token === loadTokenRef.current) {
           setBuffering(false)
-          setError('Failed to start playback for this clip.')
+          setError(t('playbackConsole.startFailed'))
         }
         return
       }
@@ -430,7 +430,7 @@ export function PlaybackConsole({
           () => {
             if (token === loadTokenRef.current) {
               setBuffering(false)
-              setError('Failed to play this recording.')
+              setError(t('playbackConsole.playFailed'))
             }
           },
           { once: true }
@@ -458,10 +458,10 @@ export function PlaybackConsole({
         el.addEventListener('loadedmetadata', startAtOffset, { once: true })
       } else {
         setBuffering(false)
-        setError('HLS is not supported in this browser.')
+        setError(t('playbackConsole.hlsUnsupported'))
       }
     },
-    [cameraId, rateIdx, muted, teardownHls]
+    [cameraId, rateIdx, muted, teardownHls, t]
   )
 
   // Start playback at the first clip once segments are ready.
@@ -648,7 +648,7 @@ export function PlaybackConsole({
         filename: `${cameraName.replace(/\s+/g, '-')}_${stamp(selection.inMs)}.mp4`,
       })
       const url = res.data?.download_url
-      if (!url) throw new Error('No download URL returned')
+      if (!url) throw new Error(t('playbackConsole.noDownloadUrl'))
       const a = document.createElement('a')
       a.href = url
       document.body.appendChild(a)
@@ -742,7 +742,7 @@ export function PlaybackConsole({
           <button
             onClick={onClose}
             className="p-1.5 hover:bg-[var(--panel)] transition-colors"
-            aria-label="Close"
+            aria-label={t('common.close')}
           >
             <X size={18} />
           </button>
@@ -786,11 +786,10 @@ export function PlaybackConsole({
                   <div className="text-center p-6 max-w-sm">
                     <Radio size={36} className="mx-auto mb-3 text-[var(--on-video-ok)] animate-pulse" />
                     <p className="text-sm text-[var(--on-video)] mb-1 font-medium">
-                      You've reached the live edge
+                      {t('playbackConsole.liveEdgeTitle')}
                     </p>
                     <p className="text-xs text-[var(--on-video-dim)] mb-4">
-                      This part is still being recorded and will appear here once
-                      it's finished. Watch what's happening now in Live View.
+                      {t('playbackConsole.liveEdgeBody')}
                     </p>
                     <div className="flex items-center justify-center gap-2">
                       <button
@@ -800,13 +799,13 @@ export function PlaybackConsole({
                         }}
                         className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--ok)] text-white text-xs font-medium hover:opacity-90 transition-opacity"
                       >
-                        <Radio size={13} /> Open Live View
+                        <Radio size={13} /> {t('header.openLiveView')}
                       </button>
                       <button
                         onClick={() => setLivePrompt(false)}
                         className="px-3 py-1.5 border border-white/25 text-xs text-[var(--on-video)] hover:bg-white/5 transition-colors"
                       >
-                        Stay in playback
+                        {t('playbackConsole.stayInPlayback')}
                       </button>
                     </div>
                   </div>
@@ -819,36 +818,36 @@ export function PlaybackConsole({
         {/* Toolbar */}
         {!error && (
           <div className="shrink-0 flex items-center gap-1 px-3 py-2 bg-[var(--panel-2)] border-t border-[var(--border)]">
-            <IconBtn title="Previous frame" onClick={() => stepFrame(-1)}>
+            <IconBtn title={t('playbackConsole.previousFrame')} onClick={() => stepFrame(-1)}>
               <SkipBack size={16} />
             </IconBtn>
-            <IconBtn title={isPlaying ? 'Pause' : 'Play'} onClick={togglePlay}>
+            <IconBtn title={isPlaying ? t('video.pause') : t('video.play')} onClick={togglePlay}>
               {isPlaying ? <Pause size={18} /> : <Play size={18} />}
             </IconBtn>
-            <IconBtn title="Next frame" onClick={() => stepFrame(1)}>
+            <IconBtn title={t('playbackConsole.nextFrame')} onClick={() => stepFrame(1)}>
               <SkipForward size={16} />
             </IconBtn>
 
             <div className="mx-1 flex items-center gap-1">
-              <IconBtn title="Slower" onClick={() => changeSpeed(-1)}>
+              <IconBtn title={t('playbackConsole.slower')} onClick={() => changeSpeed(-1)}>
                 <Rewind size={16} />
               </IconBtn>
               <span className="text-xs font-mono w-8 text-center tabular-nums">
                 {SPEEDS[rateIdx]}x
               </span>
-              <IconBtn title="Faster" onClick={() => changeSpeed(1)}>
+              <IconBtn title={t('playbackConsole.faster')} onClick={() => changeSpeed(1)}>
                 <FastForward size={16} />
               </IconBtn>
             </div>
 
             {!noAudio && (
-              <IconBtn title={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+              <IconBtn title={muted ? t('video.unmute') : t('video.mute')} onClick={toggleMute}>
                 {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
               </IconBtn>
             )}
 
             {!exportDenied && <button
-              title={clipMode ? 'Exit clip mode' : 'Clip / export'}
+              title={clipMode ? t('playbackConsole.exitClipMode') : t('playbackConsole.clipExport')}
               onClick={toggleClipMode}
               className={`p-1.5 rounded transition-colors ${
                 clipMode
@@ -858,7 +857,7 @@ export function PlaybackConsole({
             >
               <span className="flex items-center gap-1">
                 <Scissors size={16} />
-                <span className="text-[11px] font-medium hidden sm:inline">{clipMode ? 'Done' : 'Export'}</span>
+                <span className="text-[11px] font-medium hidden sm:inline">{clipMode ? t('common.done') : t('common.export')}</span>
               </span>
             </button>}
 
@@ -882,7 +881,7 @@ export function PlaybackConsole({
             </div>
 
             <IconBtn
-              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              title={isFullscreen ? t('video.exitFullscreen') : t('video.fullscreen')}
               onClick={toggleFullscreen}
             >
               {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -896,8 +895,8 @@ export function PlaybackConsole({
             <Scissors size={14} className="text-[var(--accent)] shrink-0" />
             <span className="text-[var(--text-dim)]">
               {selectionSeconds > 0
-                ? `Selection: ${selectionSeconds}s`
-                : 'Drag across the timeline to select a range to export'}
+                ? t('playbackConsole.selection', { seconds: selectionSeconds })
+                : t('playbackConsole.dragToSelect')}
             </span>
             <div className="flex-1" />
             <button
@@ -906,13 +905,13 @@ export function PlaybackConsole({
               className="flex items-center gap-1.5 px-3 py-1 bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
             >
               {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-              {exporting ? 'Exporting…' : 'Export clip'}
+              {exporting ? t('cameraIo.exporting') : t('playbackConsole.exportClip')}
             </button>
             <button
               onClick={toggleClipMode}
               className="px-3 py-1 border border-[var(--border)] text-xs text-[var(--text-dim)] hover:bg-[var(--panel)] transition-colors"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         )}

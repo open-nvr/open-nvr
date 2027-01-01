@@ -39,6 +39,7 @@ export function layerOf(source: string, label: string, layer?: string | null): O
   }
   if (source === TIER0_SOURCE) {
     const cls = label.replace(/_/g, ' ')
+    // i18n-ignore: the group's identity; OverlayLayersButton translates it where shown.
     return { key: `${TIER0_SOURCE}|${label}`, name: cls.charAt(0).toUpperCase() + cls.slice(1), group: 'Detector' }
   }
   const kind = kindOf(label) || label

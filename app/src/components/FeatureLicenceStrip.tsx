@@ -19,11 +19,13 @@ import { ServerIdLine } from './ServerIdLine'
 import { featureService, type FeatureView } from '../services/featureService'
 import { daysLeft, trialRequestHref } from '../lib/featureLinks'
 import { ExtendedTrialLink, TrialDaysLeft } from './TrialControls'
+import { useTranslation } from '../i18n'
 
 /** A licence (not a trial) shows the strip this many days before it ends. */
 const RENEW_WARN_DAYS = 30
 
 export function FeatureLicenceStrip({ view, onChanged }: { view: FeatureView; onChanged?: () => void }) {
+  const { t } = useTranslation()
   const { isAdmin } = usePermissions()
   const { showError, showSuccess } = useSnackbar()
   const [entering, setEntering] = useState(false)
@@ -39,12 +41,12 @@ export function FeatureLicenceStrip({ view, onChanged }: { view: FeatureView; on
     setBusy(true)
     try {
       await featureService.enterLicence(view.app_id, key.trim())
-      showSuccess('Licence key saved')
+      showSuccess(t('featureLicenceStrip.saved'))
       setKey('')
       setEntering(false)
       onChanged?.()
     } catch (e) {
-      showError(extractApiError(e, 'The licence key was not accepted'))
+      showError(extractApiError(e, t('featureLicenceStrip.notAccepted')))
     } finally {
       setBusy(false)
     }
@@ -53,18 +55,18 @@ export function FeatureLicenceStrip({ view, onChanged }: { view: FeatureView; on
   return (
     <div className="border border-[var(--border)] bg-[var(--panel-2)] px-3 py-2 space-y-2 text-sm">
       <div className="flex items-center gap-3 flex-wrap">
-        <TrialDaysLeft expiresAt={lic.expires_at} label={trial ? 'Trial' : 'Licence'} />
+        <TrialDaysLeft expiresAt={lic.expires_at} label={trial ? t('featureLicenceStrip.trial') : t('featureLicenceStrip.licence')} />
         <ExtendedTrialLink href={requestHref} />
         <Button size="sm" variant="ghost" onClick={() => setEntering((v) => !v)}>
-          <KeyRound size={12} /> Enter licence key
+          <KeyRound size={12} /> {t('featureLicenceStrip.enterKey')}
         </Button>
       </div>
       {entering && (
         <div className="space-y-2">
           <div className="flex gap-2">
-            <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste the licence key"
+            <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('featureLicenceStrip.pasteKey')}
               autoComplete="off" spellCheck={false} />
-            <Button disabled={busy || !key.trim()} onClick={save}>Use key</Button>
+            <Button disabled={busy || !key.trim()} onClick={save}>{t('featureLicenceStrip.useKey')}</Button>
           </div>
           {lic.server_id && <ServerIdLine id={lic.server_id} />}
         </div>

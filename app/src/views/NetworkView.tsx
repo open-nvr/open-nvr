@@ -17,16 +17,17 @@
  */
 
 import { NavLink, useLocation } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useSnackbar } from '../components/Snackbar'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
 import { usePermissions } from '../hooks/usePermissions'
 import { PageHeader } from '../components/ui'
 
+// Only the keys are used: the tab text comes from t() where it is drawn.
 const SUBTABS = [
-  { key: 'camera-lan', label: 'Camera LAN' },
-  { key: 'uplink', label: 'Uplink' },
+  { key: 'camera-lan', label: 'Camera LAN' }, // i18n-ignore
+  { key: 'uplink', label: 'Uplink' }, // i18n-ignore
 ]
 
 export function NetworkView() {
@@ -36,6 +37,9 @@ export function NetworkView() {
   const canSaveLan = hasPermission('network.manage')
   const canSaveUplink = hasPermission('settings.manage')
   const { t } = useTranslation()
+  // Read by the load effect: a change of language must not reload the forms.
+  const tRef = useRef(t)
+  tRef.current = t
   const location = useLocation()
   const active = (location.pathname.split('/network/')[1] || '').replace(/\/$/, '') || 'camera-lan'
   const [lan, setLan] = useState<any | null>(null)
@@ -61,11 +65,13 @@ export function NetworkView() {
       const cidr = lan?.subnet_cidr
       showSuccess(
         cidr
-          ? `Camera LAN saved — subnet ${cidr}${extra ? ` (+${extra} scan subnet${extra > 1 ? 's' : ''})` : ''}`
-          : 'Camera LAN settings saved'
+          ? (extra
+            ? t(extra > 1 ? 'networkView.lanSavedSubnetExtra.other' : 'networkView.lanSavedSubnetExtra.one', { cidr, count: extra })
+            : t('networkView.lanSavedSubnet', { cidr }))
+          : t('networkView.lanSaved')
       )
     } catch (e: any) {
-      showError(e?.data?.detail || e?.message || 'Failed to save Camera LAN settings')
+      showError(e?.data?.detail || e?.message || t('networkView.failedSaveLan'))
     } finally {
       setSavingLan(false)
     }
@@ -75,9 +81,9 @@ export function NetworkView() {
     setSavingUplink(true)
     try {
       await apiService.updateUplink(uplink)
-      showSuccess('Uplink settings saved')
+      showSuccess(t('networkView.uplinkSaved'))
     } catch (e: any) {
-      showError(e?.data?.detail || e?.message || 'Failed to save Uplink settings')
+      showError(e?.data?.detail || e?.message || t('networkView.failedSaveUplink'))
     } finally {
       setSavingUplink(false)
     }
@@ -100,7 +106,7 @@ export function NetworkView() {
         if (uplinkRes.status === 'fulfilled') setUplink(uplinkRes.value.data?.settings || null)
         else setUplinkFailed(true)
       } catch (e: any) {
-        setError(e?.data?.detail || e?.message || 'Failed to load network settings')
+        setError(e?.data?.detail || e?.message || tRef.current('networkView.failedLoad'))
       } finally {
         setLoaded(true)
       }
@@ -169,11 +175,11 @@ export function NetworkView() {
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-[var(--text-dim)]">{t('network.subnetCidr')}</span>
-                <input className="input" placeholder="e.g., 192.168.1.0/24" defaultValue={lan?.subnet_cidr||''} onBlur={(e)=> setLan((s:any)=>({...s, subnet_cidr:e.target.value}))} />
+                <input className="input" placeholder={t('networkView.example', { example: '192.168.1.0/24' })} defaultValue={lan?.subnet_cidr||''} onBlur={(e)=> setLan((s:any)=>({...s, subnet_cidr:e.target.value}))} />
               </label>
               <label className="flex flex-col gap-1 md:col-span-2">
-                <span className="text-[var(--text-dim)]">{t('network.additionalSubnets')} <span className="text-xs">({t('network.commaSeparated')}, e.g. 10.0.0.0/24,172.16.0.0/24)</span></span>
-                <input className="input" placeholder="e.g., 10.0.0.0/24,172.16.1.0/24" defaultValue={(lan?.scan_subnets||[]).join(',')} onBlur={(e)=> setLan((s:any)=>({...s, scan_subnets: e.target.value.split(',').map((v:string)=>v.trim()).filter(Boolean)}))} />
+                <span className="text-[var(--text-dim)]">{t('network.additionalSubnets')} <span className="text-xs">({t('networkView.commaSeparatedExample', { example: '10.0.0.0/24,172.16.0.0/24' })})</span></span>
+                <input className="input" placeholder={t('networkView.example', { example: '10.0.0.0/24,172.16.1.0/24' })} defaultValue={(lan?.scan_subnets||[]).join(',')} onBlur={(e)=> setLan((s:any)=>({...s, scan_subnets: e.target.value.split(',').map((v:string)=>v.trim()).filter(Boolean)}))} />
               </label>
               <label className="flex flex-col gap-1 md:col-span-3">
                 <span className="text-[var(--text-dim)]">{t('network.description')}</span>
@@ -201,7 +207,7 @@ export function NetworkView() {
           <div className="space-y-3 text-sm">
             <div className="text-[var(--text-dim)]">{t('network.uplinkDescription')}</div>
             <div className="text-xs text-[var(--text-dim)]">
-              Media uplink servers (where streams are pushed) are under <NavLink to="/settings/more-settings/uplink" className="text-[var(--accent)] hover:underline">Settings &rsaquo; More Settings &rsaquo; Uplink</NavLink>.
+              {rich(t('networkView.uplinkServersHint'), { link: c => <NavLink to="/settings/more-settings/uplink" className="text-[var(--accent)] hover:underline">{c}</NavLink> })}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <label className="flex flex-col gap-1">
@@ -245,7 +251,7 @@ export function NetworkView() {
             </div>
           </div>
         ) : (
-          <div className="text-sm text-[var(--text-dim)]">Select a section.</div>
+          <div className="text-sm text-[var(--text-dim)]">{t('networkView.selectSection')}</div>
         )}
       </div>
     </section>

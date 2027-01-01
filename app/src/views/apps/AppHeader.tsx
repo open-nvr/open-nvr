@@ -47,14 +47,15 @@ export function AppHeader({
    *  a header whose children are tall (a screenshot strip). */
   sticky?: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <Card className={sticky ? 'sticky top-12 z-30 px-4 py-3' : 'px-4 py-3'}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <Link
           to="/app-catalog"
           className="grid h-8 w-8 shrink-0 place-items-center text-[var(--text-dim)] hover:bg-[var(--panel)] hover:text-[var(--text)]"
-          title="Back to App Catalog"
-          aria-label="Back to App Catalog"
+          title={t('appHeader.back')}
+          aria-label={t('appHeader.back')}
         >
           <ArrowLeft size={16} />
         </Link>
@@ -71,7 +72,7 @@ export function AppHeader({
           {/* The whole sentence: cut at the card's edge it ended mid-word
               ("and the dwell …") on any window narrower than ~1800px. */}
           <p className="mt-0.5 text-sm leading-snug text-[var(--text-dim)]">
-            {summary || 'No summary provided.'}
+            {summary || t('appHeader.noSummary')}
           </p>
           {meta && <div className="mt-1">{meta}</div>}
         </div>
@@ -101,17 +102,18 @@ export function AppStatusBadges({ health, uptimeS, enabled, onRefresh, refreshin
   onRefresh?: () => void
   refreshing?: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <span className="inline-flex items-center gap-1.5 text-xs">
-      <Badge variant={statusVariant(health)}>{health === 'ok' ? 'Running' : health}</Badge>
+      <Badge variant={statusVariant(health)}>{health === 'ok' ? t('appHeader.running') : health}</Badge>
       {uptimeS != null && (
-        <span className="text-[var(--text-dim)]">up {formatUptime(uptimeS)}</span>
+        <span className="text-[var(--text-dim)]">{t('appHeader.uptime', { uptime: formatUptime(uptimeS) })}</span>
       )}
       {enabled && onRefresh && (
         <button
           className="text-[var(--text-dim)] hover:text-[var(--text)]"
-          title="Refresh status"
-          aria-label="Refresh status"
+          title={t('appHeader.refreshStatus')}
+          aria-label={t('appHeader.refreshStatus')}
           onClick={onRefresh}
         >
           <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
@@ -137,11 +139,11 @@ export function AppEnableSwitch({ app }: { app: Pick<RegisteredApp, 'id' | 'name
       queryClient.invalidateQueries({ queryKey: ['apps'] })
       showSuccess(
         app.enabled
-          ? `${app.name} disabled — it stops watching its cameras within a few seconds. Its settings and camera selection are kept.`
-          : `${app.name} enabled`
+          ? t('appHeader.disabledNotice', { name: app.name })
+          : t('appHeader.enabledNamed', { name: app.name })
       )
     },
-    onError: (e) => showError(extractApiError(e, 'Failed to toggle app.')),
+    onError: (e) => showError(extractApiError(e, t('appHeader.toggleFailed'))),
   })
   // Turning an app on or off is a site decision: the server lets only a
   // superuser do it. Anyone else got the switch, the confirmation and
@@ -150,7 +152,7 @@ export function AppEnableSwitch({ app }: { app: Pick<RegisteredApp, 'id' | 'name
   return (
     <label
       className="inline-flex items-center gap-2 border border-[var(--border)] px-2.5 py-1 text-sm"
-      title={app.enabled ? 'Turn the app off. Its settings and cameras are kept.' : 'Turn the app on'}
+      title={app.enabled ? t('appHeader.turnOffHint') : t('appHeader.turnOnHint')}
     >
       <Switch
         checked={app.enabled}
@@ -167,10 +169,10 @@ export function AppEnableSwitch({ app }: { app: Pick<RegisteredApp, 'id' | 'name
           toggle.mutate()
         }}
         disabled={toggle.isPending}
-        label={`${app.name} enabled`}
+        label={t('appHeader.enabledNamed', { name: app.name })}
       />
       <span className={app.enabled ? '' : 'text-[var(--text-dim)]'}>
-        {toggle.isPending ? 'Working…' : app.enabled ? 'On' : 'Off'}
+        {toggle.isPending ? t('common.working') : app.enabled ? t('common.on') : t('common.off')}
       </span>
     </label>
   )

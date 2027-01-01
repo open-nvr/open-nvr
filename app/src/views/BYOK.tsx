@@ -211,7 +211,7 @@ export function BYOK() {
             <button 
               onClick={() => setShowInfo(true)} 
               className="text-[var(--text-dim)] hover:text-[var(--accent)] transition-colors"
-              title="Learn about BYOK"
+              title={t('bYOK.learnAbout')}
             >
               <Info size={18} />
             </button>
@@ -280,7 +280,7 @@ export function BYOK() {
               <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
                 <div className="font-medium flex items-center gap-2">
                   <FileText size={16} className="text-[var(--accent)]" />
-                  {t('byok.certificate')} (PEM)
+                  {t('byok.certificate')} (PEM){/* i18n-ignore */}
                 </div>
                 {hasCert && <span className="text-xs text-[var(--ok)] flex items-center gap-1"><CheckCircle size={12} /> {t('byok.loaded')}</span>}
               </div>
@@ -298,7 +298,7 @@ export function BYOK() {
                   className="w-full h-48 bg-[var(--panel)] border border-[var(--border)] px-3 py-2 text-sm font-mono resize-none focus:outline-none focus:border-[var(--accent)]" 
                   value={draft.cert_pem || ''} 
                   onChange={(e) => setDraft({ ...draft, cert_pem: e.target.value })} 
-                  placeholder="-----BEGIN CERTIFICATE-----&#10;MIIDXTCCAkWgAwIBAgIJAJC1...&#10;-----END CERTIFICATE-----" 
+                  placeholder="-----BEGIN CERTIFICATE-----&#10;MIIDXTCCAkWgAwIBAgIJAJC1...&#10;-----END CERTIFICATE-----" // i18n-ignore 
                 />
                 <p className="text-xs text-[var(--text-dim)]">
                   {t('byok.certificateHint')}
@@ -311,7 +311,7 @@ export function BYOK() {
               <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
                 <div className="font-medium flex items-center gap-2">
                   <KeyRound size={16} className="text-[var(--warn)]" />
-                  {t('byok.privateKey')} (PEM)
+                  {t('byok.privateKey')} (PEM){/* i18n-ignore */}
                 </div>
                 {hasKey && <span className="text-xs text-[var(--ok)] flex items-center gap-1"><CheckCircle size={12} /> {t('byok.loaded')}</span>}
               </div>
@@ -329,7 +329,7 @@ export function BYOK() {
                   className="w-full h-48 bg-[var(--panel)] border border-[var(--border)] px-3 py-2 text-sm font-mono resize-none focus:outline-none focus:border-[var(--accent)]" 
                   value={draft.key_pem || ''} 
                   onChange={(e) => setDraft({ ...draft, key_pem: e.target.value })} 
-                  placeholder="-----BEGIN PRIVATE KEY-----&#10;MIIEvgIBADANBgkqhkiG9w0B...&#10;-----END PRIVATE KEY-----" 
+                  placeholder="-----BEGIN PRIVATE KEY-----&#10;MIIEvgIBADANBgkqhkiG9w0B...&#10;-----END PRIVATE KEY-----" // i18n-ignore 
                 />
                 <p className="text-xs text-[var(--text-dim)]">
                   {t('byok.privateKeyHint')}
@@ -344,7 +344,7 @@ export function BYOK() {
               <label className="text-sm text-[var(--text-dim)] mb-1 block">{t('byok.description')}</label>
               <input 
                 className="w-full bg-[var(--panel)] border border-[var(--border)] px-3 py-2 text-sm focus:outline-none focus:border-[var(--accent)]" 
-                placeholder="e.g., Production certificate for cloud streaming - expires Dec 2025" 
+                placeholder={t('bYOK.descriptionPlaceholder')} 
                 value={draft.description || ''} 
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })} 
               />

@@ -50,6 +50,7 @@ import { api } from '../lib/api'
 import { AuthedImage } from './AuthedImage'
 import { Modal } from './Modal'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
+import { detectionLabel } from '../lib/detectionLabels'
 import { Badge, Button, EmptyState, Skeleton } from './ui'
 
 export type JourneyHop = {
@@ -292,7 +293,7 @@ function StopCard({
                   signal,
                 })
               }
-              alt={`${label ?? 'object'} on ${cameraName ?? cameraId}`}
+              alt={t('journeyPanel.evidenceAlt', { label: label ? detectionLabel(t, label) : t('journey.unknownLabel'), camera: cameraName ?? cameraId })}
               className="h-full w-full object-cover"
             />
           ) : (
@@ -305,7 +306,7 @@ function StopCard({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2 text-xs">
             <span className="text-[var(--text-dim)] tabular-nums">{lead}</span>
-            <span className="truncate font-medium">{cameraName ?? `cam${cameraId}`}</span>
+            <span className="truncate font-medium">{cameraName ?? t('journeyPanel.camFallback', { id: cameraId })}</span>
             <span className="ml-auto tabular-nums text-[var(--text-dim)]">{clockTime(at, fmt)}</span>
           </div>
           {hop ? (
@@ -339,7 +340,7 @@ function StopCard({
             </>
           ) : (
             <div className="text-[10px] text-[var(--text-dim)]">
-              {label ?? t('journey.unknownLabel')}
+              {label ? detectionLabel(t, label) : t('journey.unknownLabel')}
             </div>
           )}
         </div>

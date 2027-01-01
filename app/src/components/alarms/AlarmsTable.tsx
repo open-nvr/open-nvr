@@ -113,7 +113,7 @@ export function AlarmsTable({
         <input
           type="checkbox"
           className="accent-[var(--accent)] align-middle"
-          aria-label="Select all on this page"
+          aria-label={t('alarmsTable.selectAllOnPage')}
           checked={pageIds.length > 0 && allOnPage}
           ref={(el) => { if (el) el.indeterminate = someOnPage && !allOnPage }}
           onChange={(e) => onToggleAll?.(e.target.checked)}
@@ -124,7 +124,7 @@ export function AlarmsTable({
         <input
           type="checkbox"
           className="accent-[var(--accent)] align-middle"
-          aria-label={`Select: ${a.title}`}
+          aria-label={t('alarmsTable.selectRow', { title: a.title })}
           checked={selected!.has(a.id)}
           onChange={() => onToggle?.(a.id)}
           onClick={(e) => e.stopPropagation()}
@@ -136,14 +136,14 @@ export function AlarmsTable({
       // an operator performs on most rows should not require discovering
       // it by hovering. It is a dim icon until you approach it, so it
       // stays quiet without hiding.
-      key: 'ack', header: '', srHeader: 'Acknowledge',
+      key: 'ack', header: '', srHeader: t('common.acknowledge'),
       width: 'w-10', className: 'whitespace-nowrap',
       isAction: true,
       cell: (a) => a.acknowledged_at ? null : (
         <button
           type="button"
-          title="Acknowledge this alarm"
-          aria-label={`Acknowledge: ${a.title}`}
+          title={t('alarmsTable.ackThis')}
+          aria-label={t('alarmsTable.ackRow', { title: a.title })}
           className="p-1 text-[var(--text-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--text)]"
           disabled={ackPending}
           onClick={() => onAck([a.id])}
@@ -153,7 +153,7 @@ export function AlarmsTable({
       ),
     },
     ...(anyImages ? [{
-      key: 'photo', header: '', srHeader: 'Evidence photo',
+      key: 'photo', header: '', srHeader: t('alarmsTable.evidencePhoto'),
       width: 'w-[46px]',
       cell: (a: InboxAlert) => {
         const name = bestImageName(a.images)
@@ -163,7 +163,7 @@ export function AlarmsTable({
             queryKey={['alert-image', a.id, name]}
             fetchBlob={(signal) =>
               alertsInboxService.getAlertImage(a.id, name, signal)}
-            alt={`Evidence for: ${a.title}`}
+            alt={t('alarmsTable.evidenceFor', { title: a.title })}
             className={clsx(
               'h-8 w-8 cursor-zoom-in  object-cover',
               'border border-[var(--border)]',
@@ -215,12 +215,12 @@ export function AlarmsTable({
       },
     },
     ...(showSource ? [{
-      key: 'source', header: 'Source', hideBelow: 'lg' as const,
+      key: 'source', header: t('alarmsTable.source'), hideBelow: 'lg' as const,
       width: 'w-[168px]', cellClassName: 'text-[var(--text-dim)] truncate',
-      cell: (a: InboxAlert) => (a.source_kind === 'camera' ? `camera · ${a.source_name || ''}` : a.source_name || '—'),
+      cell: (a: InboxAlert) => (a.source_kind === 'camera' ? t('alarmsTable.sourceCamera', { name: a.source_name || '' }) : a.source_name || '—'),
     }] : []),
     {
-      key: 'camera', header: 'Camera', hideBelow: 'sm', width: 'w-[140px]',
+      key: 'camera', header: t('common.camera'), hideBelow: 'sm', width: 'w-[140px]',
       className: 'truncate',
       // The reads table resolves a friendly name and this printed the raw
       // handle, so one screen called the same camera `Demo IN` and `cam1`.
@@ -328,8 +328,9 @@ export function AlarmsSelectionBar({
    */
   canSelectAllMatching?: boolean
 }) {
+  const { t } = useTranslation()
   if (!count && !allMatching) return null
-  const noun = label ?? 'alarms'
+  const noun = label ?? t('alarmsTable.nounAlarms')
   return (
     // Inline, not a strip of its own. A full-width bar appearing above
     // the filters pushed the whole table down the moment a checkbox was
@@ -339,21 +340,21 @@ export function AlarmsSelectionBar({
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1 text-xs">
       <span className="font-medium text-[var(--text)]">
         {allMatching
-          ? `All ${matchingTotal ?? ''} ${noun} selected`
-          : `${count} selected`}
+          ? t('alarmsTable.allSelected', { total: matchingTotal ?? '', noun })
+          : t('alarmsTable.nSelected', { count })}
       </span>
       {!allMatching && canSelectAllMatching && allOnPage && typeof matchingTotal === 'number' && matchingTotal > count && (
         <button type="button" onClick={onSelectAllMatching}
                 className="underline text-[var(--accent)] hover:brightness-110">
-          Select all {matchingTotal} {noun}
+          {t('alarmsTable.selectAllMatching', { total: matchingTotal, noun })}
         </button>
       )}
       <Button variant="outline" size="sm" disabled={ackPending} onClick={onAck}>
-        <Check size={13} /> Acknowledge
+        <Check size={13} /> {t('common.acknowledge')}
       </Button>
       <button type="button" onClick={onClear}
               className="text-[var(--text-dim)] hover:text-[var(--text)]">
-        Clear
+        {t('common.clear')}
       </button>
     </div>
   )
@@ -407,13 +408,13 @@ export function AlarmEvidenceViewer({
 export const ALARM_SEVERITIES = ['critical', 'high', 'medium', 'low'] as const
 
 const SEVERITY_OPTIONS: SegmentOption<string | null>[] = [
-  { value: null, label: 'All' },
+  { value: null, label: 'All' }, // i18n-ignore
   ...ALARM_SEVERITIES.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) })),
 ]
 
 const STATUS_OPTIONS: SegmentOption<'all' | 'unacked'>[] = [
-  { value: 'all', label: 'All' },
-  { value: 'unacked', label: 'Unacknowledged', title: 'Only alarms nobody has acknowledged yet' },
+  { value: 'all', label: 'All' }, // i18n-ignore
+  { value: 'unacked', label: 'Unacknowledged', title: 'Only alarms nobody has acknowledged yet' }, // i18n-ignore
 ]
 
 export function AlarmsFilters({
@@ -436,7 +437,7 @@ export function AlarmsFilters({
   cameras?: { id: number; name: string }[]
 }) {
   const { t } = useTranslation()
-  const severityOptions: SegmentOption<string | null>[] = [{ value: null, label: t('alerts.all') }, ...ALARM_SEVERITIES.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))]
+  const severityOptions: SegmentOption<string | null>[] = [{ value: null, label: t('alerts.all') }, ...ALARM_SEVERITIES.map((s) => ({ value: s, label: t(`alarmsTable.severity.${s}`) }))]
   const statusOptions: SegmentOption<'all' | 'unacked'>[] = [{ value: 'all', label: t('alerts.all') }, { value: 'unacked', label: t('alerts.unacknowledged'), title: t('alerts.onlyUnacknowledged') }]
   return (
     <>
@@ -461,14 +462,14 @@ export function AlarmsFilters({
             triaging the inbox needs this and not only the volume knob. */}
         {onAlertType && alertTypes.length > 0 && (
           <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
-            Type
+            {t('common.type')}
             <select
               value={alertType ?? ''}
               onChange={(e) => onAlertType(e.target.value || null)}
-              aria-label="Filter by alert type"
+              aria-label={t('alarmsTable.filterByType')}
               className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs text-[var(--text)]"
             >
-              <option value="">All types</option>
+              <option value="">{t('alarmsTable.allTypes')}</option>
               {alertTypes.map((t) => (
                 <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>
               ))}
@@ -477,14 +478,14 @@ export function AlarmsFilters({
         )}
         {onCameraId && cameras.length > 0 && (
           <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
-            Camera
+            {t('common.camera')}
             <select
               value={cameraId ?? ''}
               onChange={(e) => onCameraId(e.target.value === '' ? null : Number(e.target.value))}
-              aria-label="Filter by camera"
+              aria-label={t('alarmsTable.filterByCamera')}
               className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs text-[var(--text)]"
             >
-              <option value="">All cameras</option>
+              <option value="">{t('alarmsTable.allCameras')}</option>
               {cameras.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}

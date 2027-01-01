@@ -46,6 +46,8 @@ import { subscribeDetections, type DetectionFeed, type OverlayFrame, type Overla
 import { planMerge, TIER0_SOURCE, wearLabel } from '../../lib/overlayMerge'
 import { BADGE_LAYER, layerOf, type OverlayLayer } from '../../lib/overlayLayers'
 import { hiddenLayers, onLayersChange, reportLayers } from '../../lib/overlayLayerStore'
+import { detectionLabel } from '../../lib/detectionLabels'
+import { useTranslation, type Translate } from '../../i18n'
 
 export interface DetectionOverlayProps {
   cameraId: number
@@ -126,6 +128,10 @@ export function DetectionOverlay({ cameraId, staleMs = 2000, badge = true, zoom,
   // Read by the draw loop: switching views' scope must not restart it.
   const scopeRef = useRef(scope)
   scopeRef.current = scope
+  // Read by the draw loop too: a change of language must not restart it.
+  const { t } = useTranslation()
+  const tRef = useRef(t)
+  tRef.current = t
   const canvasRef = useRef<HTMLCanvasElement>(null)
   // Layers: what this camera draws is reported to, and what the viewer
   // switched off is read from, the camera's store (lib/overlayLayerStore),
@@ -253,10 +259,11 @@ export function DetectionOverlay({ cameraId, staleMs = 2000, badge = true, zoom,
         const wearer = plan.labelled.get(key)
         const z = zoomRef.current
         drawTrack(ctx, z && z.s > 1 ? zoomed(s, z, canvas.clientWidth || 1, canvas.clientHeight || 1) : s, W, H, alpha,
-          wearer ? wearLabel(s.track, wearer.track) : undefined)
+          tRef.current, wearer ? wearLabel(s.track, wearer.track) : undefined)
       }
       if (badge && anyFresh && frames.has(TIER0_SOURCE)) {
-        present.set(BADGE_LAYER, { key: BADGE_LAYER, name: 'Object count (corner)', group: 'Detector' })
+        // i18n-ignore: the group's identity, as in lib/overlayLayers.ts.
+        present.set(BADGE_LAYER, { key: BADGE_LAYER, name: tRef.current('detectionOverlay.objectCount'), group: 'Detector' })
       }
       if (badge && anyFresh && !hiddenSet?.has(BADGE_LAYER)) drawBadge(ctx, W, alive, fpsRef.current.fps)
       // Report when the set changes, and every few seconds besides so the
@@ -321,7 +328,7 @@ function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
 }
 
 function drawTrack(ctx: CanvasRenderingContext2D, s: Shown, W: number, H: number, alpha: number,
-                   wearing?: OverlayTrack) {
+                   tr: Translate, wearing?: OverlayTrack) {
   // `wearing`: an app's label on this detector box (who, not what).
   const t = wearing ?? s.track
   const [nx, ny, nw, nh] = s.box
@@ -386,7 +393,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, s: Shown, W: number, H: number
   ctx.textBaseline = 'top'
   const idPart = t.id != null ? `  #${t.id}` : ''
   const pct = t.score == null ? '' : `  ${Math.round(t.score * 100)}%`
-  const text = `${t.label.replace(/_/g, ' ')}${idPart}${pct}`
+  const text = `${detectionLabel(tr, t.label).replace(/_/g, ' ')}${idPart}${pct}`
   const padX = Math.round(fontPx * 0.55), padY = Math.round(fontPx * 0.32)
   const tw = ctx.measureText(text).width
   const chipW = tw + padX * 2, chipH = fontPx + padY * 2 + (t.score == null ? 0 : 3 * dpr)

@@ -19,6 +19,7 @@ import { AlarmEvidenceViewer, bestImageName } from './AlarmsTable'
 import { AlertClip } from './AlertClip'
 import { Modal } from '../Modal'
 import { Skeleton } from '../ui'
+import { useTranslation } from '../../i18n'
 
 /** How far around the feed's time to look: the feed's clock is the
  *  app's, the inbox's is core's, and the two may disagree a little. */
@@ -31,6 +32,7 @@ export function AlertReview({ sourceName, alertId, camera, at, onClose }: {
   at?: string | null
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const atMs = at ? new Date(at).getTime() : NaN
   const found = useQuery({
     queryKey: ['alert-review', sourceName, alertId],
@@ -53,14 +55,14 @@ export function AlertReview({ sourceName, alertId, camera, at, onClose }: {
   const alert: InboxAlert | null | undefined = found.data
   if (alert) return <AlarmReviewer alert={alert} onClose={onClose} />
   return onTop(
-    <Modal open title="Review alarm" onClose={onClose} widthClassName="w-[720px]">
+    <Modal open title={t('alertReview.title')} onClose={onClose} widthClassName="w-[720px]">
       {found.isPending ? (
         <Skeleton className="h-64" />
       ) : (
         <p className="text-sm text-[var(--text-dim)]">
           {found.isError
-            ? 'Could not look this alarm up right now.'
-            : 'This alarm is not in the alarm list: it may have been removed, it may be on a camera you cannot see, or it was raised before the app started naming its alarms.'}
+            ? t('alertReview.lookupFailed')
+            : t('alertReview.notFound')}
         </p>
       )}
     </Modal>,
@@ -94,6 +96,7 @@ export function AlarmReviewer({ alert, onClose }: { alert: InboxAlert; onClose: 
  *  of a feed share one inbox query (same key), refreshed with the feed,
  *  and each photo is fetched once and kept. */
 export function AlarmThumb({ sourceName, alertId }: { sourceName: string; alertId: string }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const alarms = useQuery({
     queryKey: ['app-alarms', sourceName],
@@ -117,7 +120,7 @@ export function AlarmThumb({ sourceName, alertId }: { sourceName: string; alertI
       <AuthedImage
         queryKey={['alert-image', alert.id, name]}
         fetchBlob={(signal) => alertsInboxService.getAlertImage(alert.id, name, signal)}
-        alt={`Evidence for: ${alert.title}`}
+        alt={t('alertReview.evidenceAlt', { title: alert.title })}
         className="h-8 w-12 shrink-0 cursor-zoom-in rounded object-cover"
         onClick={() => setOpen(true)}
       />

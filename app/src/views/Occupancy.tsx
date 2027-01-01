@@ -31,7 +31,8 @@ import { api } from '../lib/api'
 import { apiService } from '../lib/apiService'
 import { extractApiError } from '../lib/apiError'
 import { useSnackbar } from '../components/Snackbar'
-import { useTranslation, useDateFormat } from '../i18n'
+import { rich, useTranslation, useDateFormat, type Translate } from '../i18n'
+import { detectionLabel } from '../lib/detectionLabels'
 import {
   Badge, Button, Card, CardContent,
   EmptyState, ErrorCard, PageHeader, Skeleton,
@@ -153,11 +154,11 @@ export function findOccupancyApp(apps: RegisteredApp[] | undefined): RegisteredA
   )
 }
 
-function levelBadge(level: string | undefined) {
-  if (level === 'over') return <Badge variant="destructive">over limit</Badge>
-  if (level === 'under') return <Badge variant="warning">under minimum</Badge>
-  if (level === 'normal') return <Badge variant="success">normal</Badge>
-  return <Badge variant="neutral">{level || 'counting…'}</Badge>
+function levelBadge(t: Translate, level: string | undefined) {
+  if (level === 'over') return <Badge variant="destructive">{t('occupancy.overLimit')}</Badge>
+  if (level === 'under') return <Badge variant="warning">{t('occupancy.underMinimum')}</Badge>
+  if (level === 'normal') return <Badge variant="success">{t('occupancy.levelNormal')}</Badge>
+  return <Badge variant="neutral">{level || t('occupancy.counting')}</Badge>
 }
 
 export function Occupancy() {
@@ -191,7 +192,8 @@ export function Occupancy() {
   // every occupancy product settles on — a page-level range, not one
   // per widget).
   const [windowHours, setWindowHours] = useState<number>(24)
-  const windowLabel = WINDOWS.find((w) => w.hours === windowHours)?.short ?? `${windowHours} h`
+  const activeWindow = WINDOWS.find((w) => w.hours === windowHours)
+  const windowLabel = activeWindow ? t(activeWindow.shortKey) : `${windowHours} h`
 
   // History charts (occupancy.changed.v1 samples persisted by core).
   const historyQuery = useQuery({
@@ -265,11 +267,11 @@ export function Occupancy() {
 
   const saveThresholds = useMutation({
     mutationFn: async () => {
-      if (!occApp) throw new Error('No enabled occupancy app.')
+      if (!occApp) throw new Error(t('occupancy.noEnabledApp'))
       const cfg = { ...((occApp.config ?? {}) as Record<string, any>) }
       const nextMax = Number(draftMax ?? maxOccupancy)
       if (!Number.isFinite(nextMax) || nextMax < 1) {
-        throw new Error('Max occupancy must be at least 1.')
+        throw new Error(t('occupancy.maxTooLow'))
       }
       cfg.max_occupancy = Math.floor(nextMax)
       const nextMin = Number(draftMin ?? minOccupancy)
@@ -281,9 +283,9 @@ export function Occupancy() {
       queryClient.invalidateQueries({ queryKey: ['apps'] })
       setDraftMax(null)
       setDraftMin(null)
-      showSuccess('Thresholds saved — applied live')
+      showSuccess(t('occupancy.thresholdsSaved'))
     },
-    onError: (e) => showError(extractApiError(e, 'Could not save thresholds.')),
+    onError: (e) => showError(extractApiError(e, t('occupancy.thresholdsSaveFailed'))),
   })
 
   const seriesFor = (key: string) => {
@@ -335,7 +337,7 @@ export function Occupancy() {
         <EmptyState
           icon={<Users size={28} />}
           title={t('occupancy.noApp')}
-          description="Install and enable Occupancy Counting from the App Catalog — it rides the detection stream the platform already produces, so it adds zero inference cost."
+          description={t('occupancy.noAppHint')}
         />
       </section>
     )
@@ -345,11 +347,11 @@ export function Occupancy() {
     <section className="space-y-4">
       <AppPageHeader
         app={occApp}
-        title="Occupancy"
-        description="Live head-counts per watched zone — riding the platform's detection stream, zero extra inference. Thresholds apply live."
+        title={t('occupancy.title')}
+        description={t('occupancy.liveDescription')}
         actions={
           <div className="flex items-center gap-2">
-            <div className="flex border border-[var(--border)] overflow-hidden" role="group" aria-label="Time window">
+            <div className="flex border border-[var(--border)] overflow-hidden" role="group" aria-label={t('occupancy.timeWindow')}>
               {WINDOWS.map((w) => (
                 <button
                   key={w.hours}
@@ -360,22 +362,22 @@ export function Occupancy() {
                     : 'text-[var(--text-dim)] hover:text-[var(--text)]'}`}
                   aria-pressed={windowHours === w.hours}
                 >
-                  {w.label}
+                  {t(w.labelKey)}
                 </button>
               ))}
             </div>
             {occApp && canConfigure && (
               <Button variant="outline" onClick={() => setConfigOpen(true)}>
-                <Settings2 size={14} /> Configure
+                <Settings2 size={14} /> {t('occupancy.configure')}
               </Button>
             )}
             {occApp && (
               <Button variant="outline" onClick={() => setReportOpen(true)}>
-                <FileText size={14} /> Report
+                <FileText size={14} /> {t('occupancy.report')}
               </Button>
             )}
             <Button onClick={() => statusQuery.refetch()} disabled={statusQuery.isFetching}>
-              <RefreshCw size={14} className={statusQuery.isFetching ? 'animate-spin' : ''} /> Refresh
+              <RefreshCw size={14} className={statusQuery.isFetching ? 'animate-spin' : ''} /> {t('occupancy.refresh')}
             </Button>
           </div>
         }
@@ -386,18 +388,19 @@ export function Occupancy() {
         <Card>
           <CardContent className="py-3 text-sm flex flex-wrap items-center gap-2">
             <span>
-              {vehicleCams.map((c) => c.name).join(', ')} {vehicleCams.length === 1 ? 'is' : 'are'} assigned a
-              vehicle skill, but Occupancy only watches <code>{watchLabels.join(', ')}</code> — it will count
-              nothing there.
+              {rich(t(vehicleCams.length === 1 ? 'occupancy.vehicleHint.one' : 'occupancy.vehicleHint.other'), {
+                names: () => vehicleCams.map((c) => c.name).join(', '),
+                labels: () => <code>{watchLabels.join(', ')}</code>,
+              })}
             </span>
             <Button variant="outline" onClick={() => setConfigOpen(true)}>
-              Add car / truck to watch labels
+              {t('occupancy.addVehicleLabels')}
             </Button>
           </CardContent>
         </Card>
       )}
       {!canConfigure && (
-        <div className="text-xs text-[var(--text-dim)]">Showing the cameras you have access to.</div>
+        <div className="text-xs text-[var(--text-dim)]">{t('occupancy.showingAccess')}</div>
       )}
 
       {/* Headline: capacity first — the number an operator acts on. */}
@@ -410,14 +413,14 @@ export function Occupancy() {
               </div>
               {capacityState && (
                 <Badge variant={capacityState === 'over' ? 'destructive' : capacityState === 'near' ? 'warning' : 'success'}>
-                  {capacityState === 'over' ? 'over limit' : capacityState === 'near' ? `${worstPct}% of limit` : 'within limit'}
+                  {capacityState === 'over' ? t('occupancy.overLimit') : capacityState === 'near' ? t('occupancy.pctOfLimit', { pct: worstPct ?? 0 }) : t('occupancy.withinLimit')}
                 </Badge>
               )}
             </div>
             <div className="text-xs text-[var(--text-dim)]">
               {nowCount === null
-                ? (statusQuery.isError ? 'People now — app unreachable' : 'People now — waiting for the app')
-                : maxOccupancy > 0 ? `People now · limit ${maxOccupancy} per zone` : 'People now · no limit set'}
+                ? (statusQuery.isError ? t('occupancy.peopleNowUnreachable') : t('occupancy.peopleNowWaiting'))
+                : maxOccupancy > 0 ? t('occupancy.peopleNowLimit', { max: maxOccupancy }) : t('occupancy.peopleNowNoLimit')}
             </div>
           </CardContent>
         </Card>
@@ -427,7 +430,7 @@ export function Occupancy() {
               {history ? peakInWindow : '—'}
             </div>
             <div className="text-xs text-[var(--text-dim)]">
-              {history ? `Peak in a zone (${windowLabel})` : 'Peak — loading'}
+              {history ? t('occupancy.peakInZone', { window: windowLabel }) : t('occupancy.peakLoading')}
             </div>
           </CardContent>
         </Card>
@@ -437,8 +440,8 @@ export function Occupancy() {
               {zonesOver ?? '—'}
             </div>
             <div className="text-xs text-[var(--text-dim)]">
-              {zonesOver === null ? 'Zones over limit — waiting for the app'
-                : maxOccupancy > 0 ? 'Zones over limit' : 'Zones over limit — no limit set'}
+              {zonesOver === null ? t('occupancy.zonesOverWaiting')
+                : maxOccupancy > 0 ? t('occupancy.zonesOver') : t('occupancy.zonesOverNoLimit')}
             </div>
           </CardContent>
         </Card>
@@ -448,7 +451,7 @@ export function Occupancy() {
               {zones.length}
             </div>
             <div className="text-xs text-[var(--text-dim)]">
-              {zones.length === 0 ? 'Zones watched — select cameras for Occupancy in the App Catalog' : 'Zones watched'}
+              {zones.length === 0 ? t('occupancy.zonesWatchedEmpty') : t('occupancy.zonesWatched')}
             </div>
           </CardContent>
         </Card>
@@ -459,15 +462,15 @@ export function Occupancy() {
         || footfall.totals.dwell_count > 0) && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            { label: `Entered (${windowLabel})`, value: footfall.totals.entries },
-            { label: `Exited (${windowLabel})`, value: footfall.totals.exits },
-            { label: `Average stay (${windowLabel})`, value: fmtDuration(footfall.totals.dwell_avg_seconds) },
-            { label: `Longest stay (${windowLabel})`, value: fmtDuration(footfall.totals.dwell_max_seconds) },
-          ].map((t) => (
-            <Card key={t.label}>
+            { label: t('occupancy.entered', { window: windowLabel }), value: footfall.totals.entries },
+            { label: t('occupancy.exited', { window: windowLabel }), value: footfall.totals.exits },
+            { label: t('occupancy.averageStay', { window: windowLabel }), value: fmtDuration(footfall.totals.dwell_avg_seconds) },
+            { label: t('occupancy.longestStay', { window: windowLabel }), value: fmtDuration(footfall.totals.dwell_max_seconds) },
+          ].map((tile) => (
+            <Card key={tile.label}>
               <CardContent className="py-3">
-                <div className="text-2xl font-semibold" style={{ fontVariantNumeric: 'tabular-nums' }}>{t.value ?? '—'}</div>
-                <div className="text-xs text-[var(--text-dim)]">{t.label}</div>
+                <div className="text-2xl font-semibold" style={{ fontVariantNumeric: 'tabular-nums' }}>{tile.value ?? '—'}</div>
+                <div className="text-xs text-[var(--text-dim)]">{tile.label}</div>
               </CardContent>
             </Card>
           ))}
@@ -479,7 +482,7 @@ export function Occupancy() {
       <Card>
         <CardContent className="py-3 flex flex-wrap items-end gap-3">
           <label className="text-xs text-[var(--text-dim)]">
-            Max occupancy (alert when over)
+            {t('occupancy.maxLabel')}
             <input
               type="number"
               min={1}
@@ -489,7 +492,7 @@ export function Occupancy() {
             />
           </label>
           <label className="text-xs text-[var(--text-dim)]">
-            Min occupancy (0 = off)
+            {t('occupancy.minLabel')}
             <input
               type="number"
               min={0}
@@ -502,10 +505,10 @@ export function Occupancy() {
             onClick={() => saveThresholds.mutate()}
             disabled={saveThresholds.isPending || !occApp || (draftMax === null && draftMin === null)}
           >
-            Save thresholds
+            {t('occupancy.saveThresholds')}
           </Button>
           <span className="text-xs text-[var(--text-dim)] ml-auto">
-            Zones, entry lines and watch labels are per camera — use Configure (top right).
+            {t('occupancy.thresholdsHint')}
           </span>
         </CardContent>
       </Card>
@@ -515,9 +518,9 @@ export function Occupancy() {
       {(history?.busiest_hours?.length ?? 0) > 0 && (
         <Card>
           <CardContent className="py-3">
-            <div className="text-sm font-medium mb-0.5">Busiest hours</div>
+            <div className="text-sm font-medium mb-0.5">{t('occupancy.busiestHours')}</div>
             <div className="text-xs text-[var(--text-dim)] mb-2">
-              Average head-count by hour of day, last 7 days — staff the peaks.
+              {t('occupancy.busiestHoursHint')}
             </div>
             <BusiestHoursChart hours={history!.busiest_hours} />
           </CardContent>
@@ -528,9 +531,9 @@ export function Occupancy() {
       {footfall && footfall.cameras.some((c) => c.entries + c.exits > 0) && (
         <Card>
           <CardContent className="py-3">
-            <div className="text-sm font-medium mb-0.5">Flow, {WINDOWS.find((w) => w.hours === windowHours)?.label.toLowerCase() ?? windowLabel}</div>
+            <div className="text-sm font-medium mb-0.5">{activeWindow ? t(activeWindow.flowKey) : t('occupancy.flow.other', { window: windowLabel })}</div>
             <div className="text-xs text-[var(--text-dim)] mb-2">
-              Entries and exits across every camera with an entry line, by hour.
+              {t('occupancy.flowHint')}
             </div>
             <FlowChart cameras={footfall.cameras} />
           </CardContent>
@@ -543,8 +546,8 @@ export function Occupancy() {
         // with the reason, instead of an empty board that looks like
         // "nothing is happening".
         <ErrorCard
-          title="Occupancy app not reachable"
-          message={extractApiError(statusQuery.error, 'Core could not fetch the app\'s live state. Is the occupancy-counting container running and registered?')}
+          title={t('occupancy.appNotReachable')}
+          message={extractApiError(statusQuery.error, t('occupancy.appNotReachableHint'))}
           onRetry={() => statusQuery.refetch()}
         />
       ) : statusQuery.isPending && Boolean(occApp) ? (
@@ -552,8 +555,8 @@ export function Occupancy() {
       ) : zones.length === 0 ? (
         <EmptyState
           icon={<Users size={28} />}
-          title="No zones counting yet"
-          description={`The app is watching for: ${watchLabels.join(', ')}. It counts every camera assigned the occupancy skill (whole frame until you draw a zone) — if your cameras show vehicles rather than people, add "car" to the watch labels in Configure.`}
+          title={t('occupancy.noZones')}
+          description={t('occupancy.noZonesHint', { labels: watchLabels.map((l) => detectionLabel(t, l)).join(', ') })}
         />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -576,14 +579,14 @@ export function Occupancy() {
                       </div>
                     </div>
                     <div className="flex flex-col items-end gap-1">
-                      {levelBadge(z.level)}
+                      {levelBadge(t, z.level)}
                       {state?.heatmap_enabled !== false && (
                         <Button
                           variant="ghost"
                           onClick={() => setHeatmapFor(key)}
-                          title="Where watched entities stand on this camera — foot-point heatmap"
+                          title={t('occupancy.heatmapHint')}
                         >
-                          <Flame size={14} /> Heatmap
+                          <Flame size={14} /> {t('occupancy.heatmap')}
                         </Button>
                       )}
                     </div>
@@ -605,9 +608,9 @@ export function Occupancy() {
                       {z.has_entry_line && (
                         <div>
                           <dt className="text-[var(--text-dim)]">
-                            In / out ({windowLabel})
+                            {t('occupancy.inOut', { window: windowLabel })}
                             {z.entry_direction && z.entry_direction !== 'both' && (
-                              <span title="Which crossings count as entries — change it in Configure"> · entries {z.entry_direction === 'a_to_b' ? 'A→B' : 'B→A'}</span>
+                              <span title={t('occupancy.entryDirectionHint')}> · {t('occupancy.entriesDirection', { direction: z.entry_direction === 'a_to_b' ? 'A→B' : 'B→A' })}</span>
                             )}
                           </dt>
                           <dd className="font-medium">
@@ -616,15 +619,15 @@ export function Occupancy() {
                         </div>
                       )}
                       <div>
-                        <dt className="text-[var(--text-dim)]">Avg stay ({windowLabel})</dt>
+                        <dt className="text-[var(--text-dim)]">{t('occupancy.avgStay', { window: windowLabel })}</dt>
                         <dd className="font-medium">{fmtDuration(footfallFor(key)?.dwell_avg_seconds ?? z.dwell_avg_s)}</dd>
                       </div>
                       <div>
-                        <dt className="text-[var(--text-dim)]">Inside now</dt>
+                        <dt className="text-[var(--text-dim)]">{t('occupancy.insideNow')}</dt>
                         <dd className="font-medium">
                           {z.inside_now ?? 0}
                           {(z.longest_current_dwell_s ?? 0) >= 60 && (
-                            <span className="text-[var(--text-dim)]"> · longest {fmtDuration(z.longest_current_dwell_s)}</span>
+                            <span className="text-[var(--text-dim)]"> · {t('occupancy.longestNow', { duration: fmtDuration(z.longest_current_dwell_s) })}</span>
                           )}
                         </dd>
                       </div>
@@ -693,6 +696,7 @@ function fmtDuration(seconds: number | null | undefined): string {
  * series told apart by side AND legend, never colour alone. */
 function FlowChart({ cameras }: { cameras: FootfallResp['cameras'] }) {
   const dfmt = useDateFormat()
+  const { t } = useTranslation()
   const byHour = new Map<string, { entries: number; exits: number }>()
   for (const c of cameras) {
     for (const h of c.hours) {
@@ -714,7 +718,7 @@ function FlowChart({ cameras }: { cameras: FootfallResp['cameras'] }) {
   return (
     <div className="overflow-x-auto">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ minWidth: 480, height: H }}
-           role="img" aria-label="Entries above the line and exits below it, per hour">
+           role="img" aria-label={t('occupancy.flowAria')}>
         <line x1={PAD} x2={W - PAD} y1={MID} y2={MID}
               stroke="var(--border,#333)" strokeWidth="1" />
         {slots.map((sl, i) => {
@@ -732,7 +736,7 @@ function FlowChart({ cameras }: { cameras: FootfallResp['cameras'] }) {
                       fill="var(--text-dim,#6b7280)" fillOpacity="0.55" />
               )}
               <rect x={x} y={0} width={bw} height={H - LABEL_H} fill="transparent">
-                <title>{`${label(sl.t)} · in ${sl.entries} · out ${sl.exits}`}</title>
+                <title>{t('occupancy.flowTip', { time: label(sl.t), entries: sl.entries, exits: sl.exits })}</title>
               </rect>
               {(i % Math.max(1, Math.round(slots.length / 6)) === 0) && (
                 <text x={x + bw / 2} y={H - 3} textAnchor="middle" fontSize="9"
@@ -744,10 +748,10 @@ function FlowChart({ cameras }: { cameras: FootfallResp['cameras'] }) {
       </svg>
       <div className="flex gap-4 text-[10px] text-[var(--text-dim)] mt-1">
         <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2 w-3" style={{ background: 'var(--accent,#3b82f6)' }} /> entries (above)
+          <span className="inline-block h-2 w-3" style={{ background: 'var(--accent,#3b82f6)' }} /> {t('occupancy.legendEntries')}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2 w-3" style={{ background: 'var(--text-dim,#6b7280)', opacity: 0.55 }} /> exits (below)
+          <span className="inline-block h-2 w-3" style={{ background: 'var(--text-dim,#6b7280)', opacity: 0.55 }} /> {t('occupancy.legendExits')}
         </span>
       </div>
     </div>
@@ -760,10 +764,10 @@ function FlowChart({ cameras }: { cameras: FootfallResp['cameras'] }) {
 // print stylesheet that hides everything else. The browser's print
 // dialog is the PDF exporter — no server-side renderer to maintain.
 
-const REPORT_PERIODS: { label: string; days: number }[] = [
-  { label: 'Last 7 days', days: 7 },
-  { label: 'Last 14 days', days: 14 },
-  { label: 'Last 30 days', days: 30 },
+const REPORT_PERIODS: { days: number }[] = [
+  { days: 7 },
+  { days: 14 },
+  { days: 30 },
 ]
 
 /* eslint-disable no-restricted-syntax -- a paper print sheet: black on white in every theme */
@@ -775,6 +779,7 @@ function OccupancyReportOverlay({
   onClose: () => void
 }) {
   const dfmt = useDateFormat()
+  const { t } = useTranslation()
   const [days, setDays] = useState(7)
   const reportQuery = useQuery({
     queryKey: ['occupancy-report', days],
@@ -801,6 +806,7 @@ function OccupancyReportOverlay({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 overflow-y-auto print:overflow-visible">
+      {/* i18n-ignore */}
       <style>{`
         @media print {
           body * { visibility: hidden !important; }
@@ -819,17 +825,17 @@ function OccupancyReportOverlay({
             className="py-1.5 px-2 rounded border border-neutral-300 bg-white text-sm"
           >
             {REPORT_PERIODS.map((p) => (
-              <option key={p.days} value={p.days}>{p.label}</option>
+              <option key={p.days} value={p.days}>{t('occupancy.report.lastDays', { count: p.days })}</option>
             ))}
           </select>
           <Button onClick={() => window.print()} disabled={!report}>
-            <FileText size={14} /> Print / Save as PDF
+            <FileText size={14} /> {t('occupancy.report.print')}
           </Button>
           <button
             className="ml-auto text-neutral-500 hover:text-neutral-900 text-sm"
             onClick={onClose}
           >
-            ✕ Close
+            ✕ {t('common.close')}
           </button>
         </div>
 
@@ -837,30 +843,30 @@ function OccupancyReportOverlay({
           <Skeleton className="h-64" />
         ) : reportQuery.isError ? (
           <div className="text-sm text-neutral-500">
-            {extractApiError(reportQuery.error, 'Could not build the report.')}
+            {extractApiError(reportQuery.error, t('occupancy.report.failed'))}
           </div>
         ) : report && (
           <div className="text-sm leading-relaxed">
             <div className="mb-6">
-              <div className="text-2xl font-semibold">Occupancy Report</div>
+              <div className="text-2xl font-semibold">{t('occupancy.report.title')}</div>
               <div className="text-neutral-500">
-                {dateOnly(report.start)} – {dateOnly(report.end)} ({report.days} days) · generated {dfmt.date(report.generated_at)} · OpenNVR
+                {t('occupancy.report.subtitle', { start: dateOnly(report.start), end: dateOnly(report.end), days: report.days, generated: dfmt.date(report.generated_at) })}
               </div>
             </div>
 
             {report.cameras.length === 0 ? (
-              <div className="text-neutral-500">No occupancy history in this period.</div>
+              <div className="text-neutral-500">{t('occupancy.report.empty')}</div>
             ) : (
               <>
                 <div className="grid grid-cols-4 gap-3 mb-6">
                   {[
-                    ['Peak occupancy', report.totals.peak_occupancy,
+                    [t('occupancy.report.peakOccupancy'), report.totals.peak_occupancy,
                       report.totals.peak_camera_id != null
                         ? `${cameraName(report.totals.peak_camera_id)} · ${dt(report.totals.peak_at)}` : ''],
-                    ['Entries', report.totals.entries, `${report.totals.exits} exits`],
-                    ['Average stay', fmtDuration(report.totals.dwell_avg_seconds),
-                      `${report.totals.dwell_count} stays`],
-                    ['Longest stay', fmtDuration(report.totals.dwell_max_seconds), ''],
+                    [t('occupancy.report.entries'), report.totals.entries, t('occupancy.report.exitsNote', { count: report.totals.exits })],
+                    [t('occupancy.report.averageStay'), fmtDuration(report.totals.dwell_avg_seconds),
+                      t('occupancy.report.staysNote', { count: report.totals.dwell_count })],
+                    [t('occupancy.report.longestStay'), fmtDuration(report.totals.dwell_max_seconds), ''],
                   ].map(([label, value, note]) => (
                     <div key={String(label)} className="border border-neutral-200 rounded p-3">
                       <div className="text-xl font-semibold" style={num}>{value}</div>
@@ -871,19 +877,19 @@ function OccupancyReportOverlay({
                 </div>
                 {maxOccupancy > 0 && (
                   <div className="mb-6 text-neutral-600">
-                    Configured limit {maxOccupancy}; the limit was exceeded {report.totals.over_transitions} time{report.totals.over_transitions === 1 ? '' : 's'} in the period.
+                    {t(report.totals.over_transitions === 1 ? 'occupancy.report.limitExceeded.one' : 'occupancy.report.limitExceeded.other', { max: maxOccupancy, count: report.totals.over_transitions })}
                   </div>
                 )}
 
                 {report.daily.length > 0 && (
                   <div className="mb-6">
-                    <div className="font-medium mb-1">Footfall by day</div>
+                    <div className="font-medium mb-1">{t('occupancy.report.footfallByDay')}</div>
                     <table className="w-full text-xs border-collapse">
                       <thead>
                         <tr className="text-left text-neutral-500 border-b border-neutral-200">
-                          <th className="py-1 pr-2">Day</th>
-                          <th className="py-1 pr-2 text-right">Entries</th>
-                          <th className="py-1 pr-2 text-right">Exits</th>
+                          <th className="py-1 pr-2">{t('occupancy.report.day')}</th>
+                          <th className="py-1 pr-2 text-right">{t('occupancy.report.entries')}</th>
+                          <th className="py-1 pr-2 text-right">{t('occupancy.report.exits')}</th>
                           <th className="py-1 w-1/2"></th>
                         </tr>
                       </thead>
@@ -905,19 +911,19 @@ function OccupancyReportOverlay({
                   </div>
                 )}
 
-                <div className="font-medium mb-1">Per camera</div>
+                <div className="font-medium mb-1">{t('occupancy.report.perCamera')}</div>
                 <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr className="text-left text-neutral-500 border-b border-neutral-200">
-                      <th className="py-1 pr-2">Camera</th>
-                      <th className="py-1 pr-2 text-right">Avg</th>
-                      <th className="py-1 pr-2 text-right">Peak</th>
-                      <th className="py-1 pr-2">Peak at</th>
-                      <th className="py-1 pr-2">Busiest hour</th>
-                      <th className="py-1 pr-2 text-right">In</th>
-                      <th className="py-1 pr-2 text-right">Out</th>
-                      <th className="py-1 pr-2 text-right">Avg stay</th>
-                      <th className="py-1 text-right">Longest</th>
+                      <th className="py-1 pr-2">{t('common.camera')}</th>
+                      <th className="py-1 pr-2 text-right">{t('occupancy.report.avg')}</th>
+                      <th className="py-1 pr-2 text-right">{t('occupancy.report.peak')}</th>
+                      <th className="py-1 pr-2">{t('occupancy.report.peakAt')}</th>
+                      <th className="py-1 pr-2">{t('occupancy.report.busiestHour')}</th>
+                      <th className="py-1 pr-2 text-right">{t('occupancy.report.in')}</th>
+                      <th className="py-1 pr-2 text-right">{t('occupancy.report.out')}</th>
+                      <th className="py-1 pr-2 text-right">{t('occupancy.report.avgStay')}</th>
+                      <th className="py-1 text-right">{t('occupancy.report.longest')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -928,7 +934,7 @@ function OccupancyReportOverlay({
                         <td className="py-1 pr-2 text-right" style={num}>{c.peak_occupancy}</td>
                         <td className="py-1 pr-2">{dt(c.peak_at)}</td>
                         <td className="py-1 pr-2">
-                          {c.busiest_hour ? `${hourLabel(c.busiest_hour.hour)} (avg ${c.busiest_hour.avg})` : '—'}
+                          {c.busiest_hour ? t('occupancy.report.busiestCell', { hours: hourLabel(c.busiest_hour.hour), avg: c.busiest_hour.avg }) : '—'}
                         </td>
                         <td className="py-1 pr-2 text-right" style={num}>{c.entries}</td>
                         <td className="py-1 pr-2 text-right" style={num}>{c.exits}</td>
@@ -939,7 +945,7 @@ function OccupancyReportOverlay({
                   </tbody>
                 </table>
                 <div className="mt-6 text-[11px] text-neutral-400">
-                  Occupancy is sampled on change from the app's zone counts; footfall counts crossings of each camera's entry line (in = a→b); stays are timed per tracked visitor inside the zone. Busiest hour and days are in this browser's local time.
+                  {t('occupancy.report.footnote')}
                 </div>
               </>
             )}
@@ -957,17 +963,17 @@ function OccupancyReportOverlay({
 // still regardless of resolution. Colour carries magnitude only; the
 // legend and the stats line carry the numbers.
 
-const HEAT_RANGES: { label: string; hours: number }[] = [
-  { label: 'Last hour', hours: 1 },
-  { label: 'Today', hours: 24 },
-  { label: '7 days', hours: 24 * 7 },
+const HEAT_RANGES: { labelKey: string; hours: number }[] = [
+  { labelKey: 'occupancy.window.lastHour', hours: 1 },
+  { labelKey: 'occupancy.window.today', hours: 24 },
+  { labelKey: 'occupancy.window.sevenDays', hours: 24 * 7 },
 ]
 
 /** The page's time windows (history is capped at 7 days server-side). */
-const WINDOWS: { label: string; short: string; hours: number }[] = [
-  { label: 'Last hour', short: '1 h', hours: 1 },
-  { label: 'Today', short: '24 h', hours: 24 },
-  { label: '7 days', short: '7 d', hours: 24 * 7 },
+const WINDOWS: { labelKey: string; shortKey: string; flowKey: string; hours: number }[] = [
+  { labelKey: 'occupancy.window.lastHour', shortKey: 'occupancy.window.short1h', flowKey: 'occupancy.flow.lastHour', hours: 1 },
+  { labelKey: 'occupancy.window.today', shortKey: 'occupancy.window.short24h', flowKey: 'occupancy.flow.today', hours: 24 },
+  { labelKey: 'occupancy.window.sevenDays', shortKey: 'occupancy.window.short7d', flowKey: 'occupancy.flow.sevenDays', hours: 24 * 7 },
 ]
 
 /** One hue (the app accent, blue) from light+transparent to dark+opaque.
@@ -1112,6 +1118,7 @@ function HeatmapDialog({
   onClose: () => void
 }) {
   const dfmt = useDateFormat()
+  const { t } = useTranslation()
   const [hours, setHours] = useState(initialHours)
   const heatQuery = useQuery({
     queryKey: ['occupancy-heatmap', cameraId, hours],
@@ -1128,11 +1135,12 @@ function HeatmapDialog({
   const heat = heatQuery.data
   const hasHeat = !!heat && heat.max > 0
   const perFrame = heat && heat.frames > 0 ? (heat.max / heat.frames) : 0
+  const watched = watchLabels.map((l) => detectionLabel(t, l)).join(' / ')
   return (
     <Modal
       open
       onClose={onClose}
-      title={`Heatmap — ${cameraLabel}`}
+      title={t('occupancy.heat.title', { camera: cameraLabel })}
       widthClassName="w-full max-w-[960px] mx-4"
     >
       <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -1142,11 +1150,11 @@ function HeatmapDialog({
             variant={r.hours === hours ? 'primary' : 'outline'}
             onClick={() => setHours(r.hours)}
           >
-            {r.label}
+            {t(r.labelKey)}
           </Button>
         ))}
         <span className="text-xs text-[var(--text-dim)] ml-auto">
-          Where {watchLabels.join(' / ')} stood (foot point), summed over the window.
+          {t('occupancy.heat.caption', { labels: watched })}
         </span>
       </div>
 
@@ -1154,23 +1162,23 @@ function HeatmapDialog({
         {still.data ? (
           <img
             src={still.data}
-            alt={`current view of ${cameraLabel}`}
+            alt={t('occupancy.heat.stillAlt', { camera: cameraLabel })}
             className="absolute inset-0 h-full w-full object-fill opacity-90"
           />
         ) : (
           <div className="absolute inset-0 grid place-items-center text-xs text-[var(--text-dim)]">
-            {still.isPending ? 'Fetching a still of the camera…' : 'No camera still available — heat is drawn on a blank frame.'}
+            {still.isPending ? t('occupancy.heat.fetchingStill') : t('occupancy.heat.noStill')}
           </div>
         )}
         {hasHeat && <HeatmapCanvas heat={heat!} />}
         {heatQuery.isPending && (
           <div className="absolute inset-0 grid place-items-center text-xs text-white/80 bg-black/30">
-            Loading heat…
+            {t('occupancy.heat.loading')}
           </div>
         )}
         {!heatQuery.isPending && !hasHeat && (
           <div className="absolute inset-x-0 bottom-0 px-3 py-2 text-xs text-white/85 bg-black/60">
-            No heat in this window yet — the app ships its grid about once a minute while it sees {watchLabels.join(' / ')}.
+            {t('occupancy.heat.empty', { labels: watched })}
           </div>
         )}
       </div>
@@ -1178,25 +1186,27 @@ function HeatmapDialog({
       <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-dim)]"
            style={{ fontVariantNumeric: 'tabular-nums' }}>
         <span className="inline-flex items-center gap-1.5">
-          quiet
+          {t('occupancy.heat.quiet')}
           <span
             className="inline-block h-2.5 w-28"
             style={{ background: 'linear-gradient(90deg, rgba(147,197,253,0.25), rgba(30,64,175,0.9))' }}
             aria-hidden="true"
           />
-          busy
+          {t('occupancy.heat.busy')}
         </span>
         {heat && hasHeat && (
           <>
-            <span>· peak cell {heat.max} hits{perFrame > 0 ? ` (${perFrame.toFixed(2)}/frame)` : ''}</span>
-            <span>· {heat.frames} frames over {heat.hours_covered} h</span>
+            <span>· {perFrame > 0
+              ? t('occupancy.heat.peakCellRate', { max: heat.max, rate: perFrame.toFixed(2) })
+              : t('occupancy.heat.peakCell', { max: heat.max })}</span>
+            <span>· {t('occupancy.heat.frames', { frames: heat.frames, hours: heat.hours_covered })}</span>
             {heat.updated_at && (
-              <span>· updated {dfmt.time(heat.updated_at)}</span>
+              <span>· {t('occupancy.heat.updated', { time: dfmt.time(heat.updated_at) })}</span>
             )}
           </>
         )}
         {heatQuery.isError && (
-          <span className="text-[var(--danger)]">{extractApiError(heatQuery.error, 'Could not load the heatmap.')}</span>
+          <span className="text-[var(--danger)]">{extractApiError(heatQuery.error, t('occupancy.heat.failed'))}</span>
         )}
       </div>
     </Modal>
@@ -1219,10 +1229,11 @@ function OccupancySparkline({
   ceiling: number
 }) {
   const dfmt = useDateFormat()
+  const { t } = useTranslation()
   if (samples.length < 2) {
     return (
       <div className="mt-2 text-[11px] text-[var(--text-dim)]">
-        Trend appears as history accrues.
+        {t('occupancy.spark.empty')}
       </div>
     )
   }
@@ -1231,7 +1242,7 @@ function OccupancySparkline({
   const t1 = new Date(samples[samples.length - 1].t).getTime()
   const span = Math.max(1, t1 - t0)
   const top = Math.max(ceiling, ...samples.map((s) => s.max), 1)
-  const x = (t: string) => PAD + ((new Date(t).getTime() - t0) / span) * (W - 2 * PAD)
+  const x = (at: string) => PAD + ((new Date(at).getTime() - t0) / span) * (W - 2 * PAD)
   const y = (v: number) => H - PAD - (v / top) * (H - 2 * PAD)
   const line = samples.map((s, i) => `${i ? 'L' : 'M'}${x(s.t).toFixed(1)},${y(s.avg).toFixed(1)}`).join(' ')
   const area = `${line} L${x(samples[samples.length - 1].t).toFixed(1)},${H - PAD} L${x(samples[0].t).toFixed(1)},${H - PAD} Z`
@@ -1239,7 +1250,7 @@ function OccupancySparkline({
   return (
     <div className="mt-2">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H }} role="img"
-           aria-label={`Occupancy over the last 24 hours, currently ${last.avg}`}>
+           aria-label={t('occupancy.spark.aria', { value: last.avg })}>
         {ceiling > 0 && (
           <line x1={PAD} x2={W - PAD} y1={y(ceiling)} y2={y(ceiling)}
                 stroke="var(--danger,#e5484d)" strokeOpacity="0.35"
@@ -1251,15 +1262,15 @@ function OccupancySparkline({
         {samples.map((sm) => (
           <circle key={sm.t} cx={x(sm.t)} cy={y(sm.avg)} r="5"
                   fill="transparent">
-            <title>{`${dfmt.time(sm.t)} · avg ${sm.avg} · peak ${sm.max}`}</title>
+            <title>{t('occupancy.spark.tip', { time: dfmt.time(sm.t), avg: sm.avg, peak: sm.max })}</title>
           </circle>
         ))}
         <circle cx={x(last.t)} cy={y(last.avg)} r="3.5"
                 fill="var(--accent,#3b82f6)" stroke="var(--bg-1,#fff)" strokeWidth="2" />
       </svg>
       <div className="flex justify-between text-[10px] text-[var(--text-dim)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
-        <span>24h ago</span>
-        <span>avg {last.avg} now</span>
+        <span>{t('occupancy.spark.dayAgo')}</span>
+        <span>{t('occupancy.spark.avgNow', { value: last.avg })}</span>
       </div>
     </div>
   )
@@ -1268,6 +1279,7 @@ function OccupancySparkline({
 /** Average head-count by hour of day (7d) — one sequential hue, the
  * peak bar direct-labeled, everything else on hover. */
 function BusiestHoursChart({ hours }: { hours: { hour: number; avg: number }[] }) {
+  const { t } = useTranslation()
   const byHour = new Map(hours.map((h) => [h.hour, h.avg]))
   const slots = Array.from({ length: 24 }, (_, h) => ({ hour: h, avg: byHour.get(h) ?? 0 }))
   const top = Math.max(...slots.map((s) => s.avg), 1)
@@ -1279,7 +1291,7 @@ function BusiestHoursChart({ hours }: { hours: { hour: number; avg: number }[] }
   return (
     <div className="overflow-x-auto">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ minWidth: 480, height: H }}
-           role="img" aria-label={`Busiest hour is ${fmtHour(peak.hour)} with an average of ${peak.avg}`}>
+           role="img" aria-label={t('occupancy.busiestAria', { hour: fmtHour(peak.hour), avg: peak.avg })}>
         {slots.map((sl) => {
           const barTop = y(sl.avg)
           const barH = Math.max(H - LABEL_H - PAD - barTop, sl.avg > 0 ? 2 : 0)
@@ -1299,7 +1311,7 @@ function BusiestHoursChart({ hours }: { hours: { hour: number; avg: number }[] }
               )}
               <rect x={PAD + sl.hour * bw} y={0} width={bw} height={H - LABEL_H}
                     fill="transparent">
-                <title>{`${fmtHour(sl.hour)} · avg ${sl.avg}`}</title>
+                <title>{t('occupancy.busiestTip', { hour: fmtHour(sl.hour), avg: sl.avg })}</title>
               </rect>
               {isPeak && (
                 <text x={PAD + sl.hour * bw + bw / 2} y={Math.max(barTop - 4, 10)}

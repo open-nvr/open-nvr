@@ -5,6 +5,8 @@
 // count cap, then an estimate ("≈ 756,000") or a lower bound ("100,000+").
 // Used by components/SearchCount and views/Search.
 
+import type { Translate } from '../locales/types'
+
 export type CountKind = 'exact' | 'estimate' | 'lower_bound'
 
 /** What became of an asked-for exact count. */
@@ -26,17 +28,15 @@ export function formatCount(num: NumberFormat, value: number, kind: CountKind | 
 }
 
 /** The same, with its noun: "1 result", "≈ 756,000 results". */
-export function formatResults(num: NumberFormat, value: number, kind: CountKind | undefined): string {
-  const noun = kind === 'exact' || kind === undefined
-    ? (value === 1 ? 'result' : 'results')
-    : 'results'
-  return `${formatCount(num, value, kind)} ${noun}`
+export function formatResults(t: Translate, num: NumberFormat, value: number, kind: CountKind | undefined): string {
+  const one = (kind === 'exact' || kind === undefined) && value === 1
+  return t(one ? 'libSearchCount.results.one' : 'libSearchCount.results.other', { count: formatCount(num, value, kind) })
 }
 
 /** Why an estimated count is estimated — for a hint that runs a different
  *  search when clicked, so cannot itself count. */
-export function estimateNote(kind: CountKind | undefined): string | undefined {
-  if (kind === 'estimate') return 'Estimated count; the exact number is close to this.'
-  if (kind === 'lower_bound') return 'More than this matched; counting stopped here to keep search fast.'
+export function estimateNote(t: Translate, kind: CountKind | undefined): string | undefined {
+  if (kind === 'estimate') return t('libSearchCount.estimateNote')
+  if (kind === 'lower_bound') return t('libSearchCount.lowerBoundNote')
   return undefined
 }

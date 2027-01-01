@@ -19,6 +19,7 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Usb } from 'lucide-react'
 import { apiService } from '../lib/apiService'
+import { rich, useTranslation } from '../i18n'
 import { HostWebcamPicker } from './HostWebcamPicker'
 import { WebcamList, WebcamOption } from './WebcamOption'
 
@@ -61,18 +62,20 @@ export function useLocalWebcams(enabled: boolean): LocalWebcams {
  *  webcam (a VM) does not land here: the overlay goes in anyway and the
  *  picker says "plug one in". */
 export function WebcamsOffNotice() {
+  const { t } = useTranslation()
+  const code = (c: string) => <code className="font-mono">{c}</code>
   return (
     <div className="p-3 border border-[var(--warn)] bg-[color-mix(in_oklab,var(--warn)_10%,transparent)] text-sm space-y-1">
       <div className="flex items-center gap-2 font-medium"><AlertTriangle size={14} className="text-[var(--warn)]" />
-        USB webcams are off on the OpenNVR server
+        {t('serverWebcamPicker.offTitle')}
       </div>
       <div className="text-[var(--text-dim)]">
-        Turn them on in the OpenNVR folder there: set this in <code className="font-mono">.env</code>, then run the second line.
+        {rich(t('serverWebcamPicker.offHowTo'), { code })}
       </div>
-      <code className="block mt-1 px-2 py-1 text-xs font-mono bg-[var(--bg-2)] border border-[var(--border)] select-all break-all">WEBCAMS=on</code>
+      <code className="block mt-1 px-2 py-1 text-xs font-mono bg-[var(--bg-2)] border border-[var(--border)] select-all break-all">{'WEBCAMS=on' /* i18n-ignore */}</code>
       <code className="block mt-1 px-2 py-1 text-xs font-mono bg-[var(--bg-2)] border border-[var(--border)] select-all break-all">./start.sh up</code>
       <div className="text-xs text-[var(--text-dim)]">
-        Already set? Run <code className="font-mono">./start.sh up</code> once so it takes effect.
+        {rich(t('serverWebcamPicker.alreadySet'), { code })}
       </div>
     </div>
   )
@@ -83,10 +86,11 @@ export function LocalWebcamPicker({ webcams, value, onChange, ownCameraId }: {
   /** When editing a camera: its own webcam is pickable, not "in use". */
   ownCameraId?: number
 }) {
+  const { t } = useTranslation()
   if (webcams.length === 0) {
     return (
       <div className="text-sm text-[var(--text-dim)]">
-        No USB webcam is plugged into the OpenNVR server right now. Plug one in; it appears here within a few seconds.
+        {t('serverWebcamPicker.nonePlugged')}
       </div>
     )
   }
@@ -97,10 +101,10 @@ export function LocalWebcamPicker({ webcams, value, onChange, ownCameraId }: {
           key={w.id}
           icon={<Usb size={14} />}
           name={w.name}
-          subtitle={`USB · ${w.node}`}
+          subtitle={`USB · ${w.node}` /* i18n-ignore */}
           selected={value === w.id}
           takenBy={w.assigned_camera_id && w.assigned_camera_id !== ownCameraId
-            ? w.assigned_camera_name || `camera ${w.assigned_camera_id}` : null}
+            ? w.assigned_camera_name || t('serverWebcamPicker.cameraN', { id: w.assigned_camera_id }) : null}
           onSelect={() => onChange(w.id, w.name)}
         />
       ))}
@@ -117,8 +121,9 @@ export function ServerWebcamPicker({ value, onChange, ownCameraId }: {
   ownCameraId?: number
 }) {
   const local = useLocalWebcams(true)
+  const { t } = useTranslation()
   if (local.loading) {
-    return <div className="text-sm text-[var(--text-dim)]">Looking for webcams on the server…</div>
+    return <div className="text-sm text-[var(--text-dim)]">{t('serverWebcamPicker.looking')}</div>
   }
   if (local.available) {
     return <LocalWebcamPicker webcams={local.webcams} value={value} onChange={onChange} ownCameraId={ownCameraId} />

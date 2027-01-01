@@ -286,7 +286,7 @@ export function RolesManager() {
             )}
             <label className="flex flex-col gap-1">
               <span className="text-xs text-[var(--text-dim)]">{t('admin.name')} *</span>
-              <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder="e.g., operator" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required minLength={1} maxLength={50} />
+              <input type="text" className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm" placeholder={t('rolesManager.namePlaceholder')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required minLength={1} maxLength={50} />
             </label>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-[var(--text-dim)]">{t('admin.description')}</span>

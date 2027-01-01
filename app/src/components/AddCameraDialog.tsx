@@ -31,7 +31,8 @@ import { Tabs } from './ui/Tabs'
 import { Camera, ChevronDown, CheckCircle, Loader2, Monitor, Plus, RefreshCw, Search, SearchX, Server, Video, X } from 'lucide-react'
 import { WebcamAddPanel } from './WebcamAddPanel'
 import { JobView, type Job } from './cameras/CameraImportExport'
-import { useTranslation } from '../i18n'
+import { rich, useTranslation } from '../i18n'
+import type { Translate } from '../locales/types'
 import { extractApiError } from '../lib/apiError'
 import {
   bulkRowsForChannels,
@@ -156,15 +157,15 @@ function subnet24(ip: string): string | null {
  * ("GetProfiles failed: <?xml … ter:NotAuthorized …") is reduced to its
  * fault code; nothing with markup reaches the red box.
  */
-const humanServerDetail = (detail: string): string => {
+const humanServerDetail = (detail: string, t: Translate): string => {
   if (!detail) return ''
   if (!detail.includes('<')) return detail.length <= 400 ? detail : detail.slice(0, 397) + '…'
   const code = detail.match(/ter:([A-Za-z]+)/)?.[1] || detail.match(/wsse:([A-Za-z]+)/)?.[1]
   const prefix = detail.split('<')[0].replace(/[:\s]+$/, '')
   if (code === 'NotAuthorized' || code === 'FailedAuthentication') {
-    return 'The camera rejected the ONVIF username or password. Some cameras keep an ONVIF account separate from the web login, or need ONVIF turned on.'
+    return t('addCameraDialog.onvifAuthRejected')
   }
-  return `${prefix || 'The camera returned an error'}${code ? ` (${code})` : ''}.`
+  return `${prefix || t('addCameraDialog.cameraError')}${code ? ` (${code})` : ''}.`
 }
 
 function parseLanBlock(e: any): { configured: string[] } | null {
@@ -180,7 +181,7 @@ export function AddCameraDialog({
   onCameraAdded,
   onCameraSelected,
   existingCameras = [],
-  title = 'Add Camera to Tile',
+  title = 'Add Camera to Tile', // i18n-ignore: sentinel, replaced by cameraDialog.title below
 }: {
   onClose: () => void
   onCameraAdded: (cameraId?: number) => void
@@ -189,7 +190,13 @@ export function AddCameraDialog({
   title?: string
 }) {
   const { t } = useTranslation()
-  const localizedTitle = title === 'Add Camera to Tile' ? t('cameraDialog.title') : title
+  const localizedTitle = title === 'Add Camera to Tile' ? t('cameraDialog.title') : title // i18n-ignore
+  // The host commands in the "network not listed" hints, and the refresh icon.
+  const refreshNetParts = {
+    sh: () => <code className="font-mono">{'start.sh refresh-net'}</code>, // i18n-ignore
+    ps: () => <code className="font-mono">{'start.ps1 refresh-net'}</code>, // i18n-ignore
+    icon: () => <RefreshCw size={9} className="inline align-baseline" />,
+  }
   // Scanning needs onvif.discover (the server refuses it otherwise): without
   // it the dialog opens on Manual and offers no Discover tab.
   const { hasPermission } = usePermissions()
@@ -327,7 +334,7 @@ export function AddCameraDialog({
         setError(
           (typeof e?.data?.detail === 'string' ? e.data.detail : null) ||
             e?.message ||
-            'Failed to add camera'
+            t('addCameraDialog.addFailed')
         )
       }
     } finally {
@@ -406,7 +413,7 @@ export function AddCameraDialog({
       })), 'sweep'))
     } catch (e: any) {
       if (seq !== scanSeqRef.current || e?.name === 'AbortError') return
-      setError(extractApiError(e, 'Discovery failed. Try manual entry.'))
+      setError(extractApiError(e, t('addCameraDialog.discoveryFailed')))
     } finally {
       if (seq === scanSeqRef.current) setDiscovering(false)
     }
@@ -444,7 +451,7 @@ export function AddCameraDialog({
       }
       await handleDiscover()
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to update Camera LAN.')
+      setError(e?.data?.detail || e?.message || t('addCameraDialog.lanUpdateFailed'))
     } finally {
       setSavingRange(false)
     }
@@ -584,7 +591,7 @@ export function AddCameraDialog({
     // Password is intentionally optional — some cameras ship with no
     // password set, and the backend accepts an empty one.
     if (!selectedCamera || !credentials.username.trim()) {
-      setError('Username is required')
+      setError(t('addCameraDialog.usernameRequired'))
       return
     }
 
@@ -632,7 +639,7 @@ export function AddCameraDialog({
         }
 
         if (!firstWithUri.stream_uri && !isMultiChannel(chans)) {
-          setError('Could not get RTSP URL. Check camera settings.')
+          setError(t('addCameraDialog.noRtspUrl'))
         }
       } else {
         setError(t('cameraDialog.noProfiles'))
@@ -645,11 +652,11 @@ export function AddCameraDialog({
         // Fixable in place: offer to extend the Camera LAN with this subnet.
         setLanPrompt({ ip: selectedCamera.ip, subnet, configured: lanBlock.configured })
       } else if (e?.status === 401 || detail.includes('401') || detail.toLowerCase().includes('authentication')) {
-        setError(humanServerDetail(detail) || 'Authentication failed. Check username and password.')
+        setError(humanServerDetail(detail, t) || t('addCameraDialog.authFailed'))
       } else if (detail.includes('timeout') || detail.includes('connect')) {
           setError(t('cameraDialog.connectError'))
       } else {
-        setError(humanServerDetail(detail) || 'Connection failed. Check credentials and network.')
+        setError(humanServerDetail(detail, t) || t('addCameraDialog.connectFailed'))
       }
     } finally {
       setAuthenticating(false)
@@ -676,7 +683,7 @@ export function AddCameraDialog({
       setLanPrompt(null)
       await handleAuthenticate()
     } catch (e: any) {
-      setLanPromptError(e?.data?.detail || e?.message || 'Failed to update Camera LAN.')
+      setLanPromptError(e?.data?.detail || e?.message || t('addCameraDialog.lanUpdateFailed'))
     } finally {
       setLanPromptBusy(false)
     }
@@ -715,7 +722,7 @@ export function AddCameraDialog({
   // Add discovered camera
   const handleAddDiscoveredCamera = async () => {
     if (!selectedCamera || !rtspUrl) {
-      setError('RTSP URL not available')
+      setError(t('addCameraDialog.rtspUnavailable'))
       return
     }
 
@@ -874,19 +881,21 @@ export function AddCameraDialog({
   // One line under the toolbar; scan_cidrs from the server is the single
   // source of truth for what was actually swept.
   const statusText = discovering
-    ? `Scanning ${scanInfo?.cidrs.join(', ') || '...'} — usually under a minute`
+    ? t('addCameraDialog.statusScanning', { range: scanInfo?.cidrs.join(', ') || '...' })
     : discoveredCameras.length > 0
-    ? `Found ${discoveredCameras.length} camera${discoveredCameras.length === 1 ? '' : 's'}${scanInfo && scanInfo.cidrs.length > 0 ? ` in ${scanInfo.cidrs.join(', ')}` : ''}`
+    ? (scanInfo && scanInfo.cidrs.length > 0
+        ? t(discoveredCameras.length === 1 ? 'addCameraDialog.statusFoundIn.one' : 'addCameraDialog.statusFoundIn.other', { count: discoveredCameras.length, range: scanInfo.cidrs.join(', ') })
+        : t(discoveredCameras.length === 1 ? 'addCameraDialog.statusFound.one' : 'addCameraDialog.statusFound.other', { count: discoveredCameras.length }))
     : scanStopped
-    ? 'Scan stopped.'
+    ? t('addCameraDialog.statusStopped')
     : noAutoRange
-    ? "Couldn't auto-detect your camera network — enter the subnet your cameras are on and press Scan."
+    ? t('addCameraDialog.statusNoAutoRange')
     : scanInfo?.source === 'override'
-    ? 'One-off range — the saved Camera LAN is unchanged.'
+    ? t('addCameraDialog.statusOneOff')
     : scanInfo?.source === 'auto-detected'
-    ? 'Auto-detected from this host’s networks.'
+    ? t('addCameraDialog.statusAutoDetected')
     : scanInfo
-    ? 'Default range from Camera LAN settings.'
+    ? t('addCameraDialog.statusDefault')
     : ''
 
   // Connect step is derived, not tracked: a selected camera means we're on
@@ -907,7 +916,7 @@ export function AddCameraDialog({
         }
       : mode === 'discover' && selectedCamera && !connected
       ? {
-          label: authenticating ? 'Connecting...' : 'Connect',
+          label: authenticating ? t('addCameraDialog.connecting') : t('addCameraDialog.connect'),
           onClick: handleAuthenticate,
           disabled: authenticating || !credentials.username.trim() || lanPromptBusy,
         }
@@ -939,15 +948,15 @@ export function AddCameraDialog({
       {duplicatePrompt && (
         <div className="p-3 border border-[var(--warn)] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-sm">
           <div className="mb-2">
-            A camera with this IP address or stream URL is already added
-            {duplicatePrompt.names.length > 0 && (
-              <>: <span className="font-medium">{duplicatePrompt.names.join(', ')}</span></>
-            )}
-            . Add it again anyway?
+            {duplicatePrompt.names.length > 0
+              ? rich(t('addCameraDialog.duplicateNamed'), {
+                  names: () => <span className="font-medium">{duplicatePrompt.names.join(', ')}</span>,
+                })
+              : t('addCameraDialog.duplicate')}
           </div>
           <div className="flex justify-end gap-2">
             <Button onClick={() => setDuplicatePrompt(null)} disabled={loading}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <button
               className="px-3 py-1 text-sm bg-[var(--warn)] text-white disabled:opacity-50"
@@ -1054,7 +1063,7 @@ export function AddCameraDialog({
                       aria-expanded={rangeMenuOpen}
                       aria-haspopup="listbox"
                       aria-controls="range-networks-listbox"
-                      aria-label="Scan range (CIDR)"
+                      aria-label={t('addCameraDialog.scanRangeLabel')}
                       className="w-full px-3 py-1.5 pr-8 text-sm font-mono bg-[var(--panel)] border border-[var(--border)] focus:border-[var(--accent)] outline-none"
                       placeholder="e.g. 192.168.1.0/24"
                       value={rangeInput}
@@ -1084,7 +1093,7 @@ export function AddCameraDialog({
                         setRangeMenuOpen(opening)
                         if (opening) refreshPlan()
                       }}
-                      aria-label="Choose a detected network"
+                      aria-label={t('cameraDialog.chooseNetwork')}
                       title={t('cameraDialog.chooseNetworkTitle')}
                     >
                       <ChevronDown size={14} className={`transition-transform ${rangeMenuOpen ? 'rotate-180' : ''}`} />
@@ -1102,7 +1111,7 @@ export function AddCameraDialog({
                             className="p-0.5 text-[var(--text-dim)] hover:text-[var(--text)] disabled:opacity-50"
                             onClick={() => refreshPlan()}
                             disabled={planRefreshing}
-                            aria-label="Re-detect networks"
+                            aria-label={t('cameraDialog.redetect')}
                             title={t('cameraDialog.redetectTitle')}
                           >
                             <RefreshCw size={12} className={planRefreshing ? 'animate-spin' : ''} />
@@ -1110,16 +1119,9 @@ export function AddCameraDialog({
                         </div>
                         {rangeOptions.length === 0 && (
                           <div className="px-2 py-2 text-xs text-[var(--text-dim)]">
-                            {planRefreshing ? (
-                              'Detecting networks...'
-                            ) : (
-                              <>
-                                No networks detected. Type a range above, or run{' '}
-                                <code className="font-mono">start.sh refresh-net</code> (or{' '}
-                                <code className="font-mono">start.ps1 refresh-net</code>) on the
-                                host, then press <RefreshCw size={9} className="inline align-baseline" />.
-                              </>
-                            )}
+                            {planRefreshing
+                              ? t('addCameraDialog.detectingNetworks')
+                              : rich(t('addCameraDialog.noNetworksDetected'), refreshNetParts)}
                           </div>
                         )}
                         {rangeOptions.map((s) => (
@@ -1138,7 +1140,7 @@ export function AddCameraDialog({
                           >
                             <span className="font-mono">{s}</span>
                             <span className="text-[10px] text-[var(--text-dim)] whitespace-nowrap">
-                              {s === configuredCidr ? 'Camera LAN' : s === clientCidr ? 'your network' : 'host network'}
+                              {s === configuredCidr ? t('addCameraDialog.cameraLan') : s === clientCidr ? t('cameraDialog.yourNetwork') : t('addCameraDialog.hostNetwork')}
                             </span>
                           </button>
                         ))}
@@ -1147,11 +1149,7 @@ export function AddCameraDialog({
                             looking when that happens. */}
                         {rangeOptions.length > 0 && (
                           <div className="px-2 py-1.5 border-t border-[var(--border)] text-[10px] leading-relaxed text-[var(--text-dim)]">
-                            Don't see your network? Type its range above (e.g.
-                            192.168.1.0/24) and Scan. If the host moved to a new
-                            network, run <code className="font-mono">start.sh refresh-net</code> (or{' '}
-                            <code className="font-mono">start.ps1 refresh-net</code>) on it,
-                            then press <RefreshCw size={9} className="inline align-baseline" />.
+                            {rich(t('addCameraDialog.networkNotListed'), refreshNetParts)}
                           </div>
                         )}
                       </div>
@@ -1164,17 +1162,17 @@ export function AddCameraDialog({
                     className="shrink-0 min-w-[88px] justify-center"
                     onClick={() => (showStop ? cancelScan() : handleScanClick())}
                     disabled={!discovering && noAutoRange && !rangeInput.trim()}
-                    aria-label={showStop ? 'Stop scan' : 'Scan'}
+                    aria-label={showStop ? t('addCameraDialog.stopScan') : t('cameraDialog.scan')}
                   >
                     {showStop ? (
                       <>
                         <X size={14} />
-                        Stop
+                        {t('common.stop')}
                       </>
                     ) : (
                       <>
                         <Search size={14} />
-                        Scan
+                        {t('cameraDialog.scan')}
                       </>
                     )}
                   </Button>
@@ -1196,8 +1194,10 @@ export function AddCameraDialog({
             {saveMovesBoundary && (
               <div className="shrink-0 flex items-center gap-2 border border-[var(--border)] bg-[var(--panel-2)]/40 px-3 py-2 text-xs text-[var(--text-dim)]">
                 <span className="flex-1 min-w-0 truncate">
-                  Scans of <span className="font-mono">{rangeInput.trim()}</span> are one-off — the saved
-                  Camera LAN (<span className="font-mono">{configuredCidr}</span>) is unchanged.
+                  {rich(t('addCameraDialog.oneOffScans'), {
+                    range: () => <span className="font-mono">{rangeInput.trim()}</span>,
+                    lan: () => <span className="font-mono">{configuredCidr}</span>,
+                  })}
                 </span>
                 <Button
                   className="text-xs px-2 py-1 shrink-0"
@@ -1231,7 +1231,7 @@ export function AddCameraDialog({
                       onClick={() => { setMode('manual'); cancelScan(); setError(null) }}
                     >
                       <Plus size={12} />
-                      Add manually
+                      {t('cameraDialog.addManually')}
                     </Button>
                   </div>
                 </div>
@@ -1242,7 +1242,7 @@ export function AddCameraDialog({
                   <EmptyState
                     icon={<SearchX size={28} />}
                     title={t('cameraDialog.noRange')}
-                    description="Type the subnet your cameras are on in the bar above (e.g. 192.168.1.0/24), then press Scan."
+                    description={t('addCameraDialog.noRangeHelp')}
                   />
                 ) : scanStopped ? (
                   <EmptyState
@@ -1259,7 +1259,7 @@ export function AddCameraDialog({
                 ) : (
                   <EmptyState
                     icon={<SearchX size={28} />}
-                    title={`${t('cameraDialog.noCameras')}${scanInfo && scanInfo.cidrs.length > 0 ? ` in ${scanInfo.cidrs.join(', ')}` : ''}`}
+                    title={scanInfo && scanInfo.cidrs.length > 0 ? t('addCameraDialog.noCamerasIn', { range: scanInfo.cidrs.join(', ') }) : t('cameraDialog.noCameras')}
                     description={
                       suggestionCidrs.length > 0
                         ? t('cameraDialog.tryNetwork')
@@ -1292,9 +1292,7 @@ export function AddCameraDialog({
                         {/* Visible without opening the dropdown — the dropdown
                             repeats this for people already looking there. */}
                         <div className="text-[10px] leading-relaxed text-[var(--text-dim)] max-w-md mx-auto">
-                          {t('cameraDialog.networkMissing')}{' '}
-                          <code className="font-mono">start.sh refresh-net</code> (or{' '}
-                          <code className="font-mono">start.ps1 refresh-net</code> {t('cameraDialog.hostRefresh')}
+                          {rich(t('addCameraDialog.networkMissing'), refreshNetParts)}
                         </div>
                       </div>
                     }
@@ -1340,7 +1338,7 @@ export function AddCameraDialog({
                 className="text-xs text-[var(--accent)] flex items-center gap-1 hover:underline"
                 onClick={resetConnectStep}
               >
-                ← Back to camera list
+                {t('addCameraDialog.backToList')}
               </button>
             )}
 
@@ -1349,8 +1347,8 @@ export function AddCameraDialog({
                 <Camera size={24} className="text-[var(--accent)]" />
                 <div>
                   <div className="font-medium flex items-center gap-2">
-                    ONVIF Camera
-                    {addedByIp.has(selectedCamera.ip) && <Badge variant="info">Already added</Badge>}
+                    {t('addCameraDialog.onvifCamera')}
+                    {addedByIp.has(selectedCamera.ip) && <Badge variant="info">{t('cameraDialog.alreadyAdded')}</Badge>}
                   </div>
                   <div className="text-xs text-[var(--text-dim)]">
                     {selectedCamera.ip} · {deviceSubtitle(selectedCamera)}
@@ -1375,7 +1373,7 @@ export function AddCameraDialog({
                 <input
                   type="password"
                   className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm"
-                  placeholder="Leave blank if none"
+                  placeholder={t('addCameraDialog.passwordBlank')}
                   autoFocus
                   value={credentials.password}
                   disabled={!!bulkJob}
@@ -1394,16 +1392,16 @@ export function AddCameraDialog({
             {lanPrompt && (
               <div className="p-3 border border-[var(--warn)] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-sm space-y-2">
                 <div>
-                  This camera ({lanPrompt.ip}) is outside the configured Camera LAN
-                  {lanPrompt.configured.length > 0 && (
-                    <> (<span className="font-mono">{lanPrompt.configured.join(', ')}</span>)</>
-                  )}
-                  . The Camera LAN controls which networks cameras can be connected on.
+                  {lanPrompt.configured.length > 0
+                    ? rich(t('addCameraDialog.lanOutsideConfigured', { ip: lanPrompt.ip }), {
+                        lan: () => <span className="font-mono">{lanPrompt.configured.join(', ')}</span>,
+                      })
+                    : t('addCameraDialog.lanOutside', { ip: lanPrompt.ip })}
                 </div>
                 {lanPromptError && <div className="text-xs text-[var(--danger)]">{lanPromptError}</div>}
                 <div className="flex justify-end gap-2">
                   <Button onClick={() => { setLanPrompt(null); setLanPromptError(null) }} disabled={lanPromptBusy}>
-                    Cancel
+                    {t('common.cancel')}
                   </Button>
                   <button
                     className="px-3 py-1 text-sm bg-[var(--warn)] text-white disabled:opacity-50 inline-flex items-center gap-2"
@@ -1411,7 +1409,7 @@ export function AddCameraDialog({
                     disabled={lanPromptBusy}
                   >
                     {lanPromptBusy && <Loader2 size={12} className="animate-spin" />}
-                    Add {lanPrompt.subnet} to Camera LAN & retry
+                    {t('addCameraDialog.addToLanRetry', { subnet: lanPrompt.subnet })}
                   </button>
                 </div>
               </div>
@@ -1438,7 +1436,7 @@ export function AddCameraDialog({
                   <input
                     type="text"
                     className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm"
-                    placeholder="e.g., Warehouse NVR"
+                    placeholder={t('addCameraDialog.namePrefixPlaceholder')}
                     autoFocus
                     value={namePrefix}
                     onChange={(e) => setNamePrefix(e.target.value)}
@@ -1511,7 +1509,7 @@ export function AddCameraDialog({
                 <div className="p-2.5 bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] border border-[var(--ok)]">
                   <div className="flex items-center gap-2 text-[var(--ok)] text-sm">
                     <CheckCircle size={14} />
-                    Connected{rtspUrl ? ' — stream found' : ''}
+                    {rtspUrl ? t('addCameraDialog.connectedStream') : t('addCameraDialog.connected')}
                   </div>
                   {rtspUrl && (
                     <details className="mt-1">
@@ -1526,7 +1524,7 @@ export function AddCameraDialog({
                   <input
                     type="text"
                     className="bg-[var(--bg-2)] border border-[var(--border)] px-3 py-2 text-sm"
-                    placeholder="e.g., Front Door, Lobby"
+                    placeholder={t('addCameraDialog.namePlaceholderDiscovered')}
                     autoFocus
                     value={cameraName}
                     onChange={(e) => setCameraName(e.target.value)}
@@ -1596,9 +1594,9 @@ export function AddCameraDialog({
           <div className="flex flex-col gap-4">
             <Tabs
               tabs={[
-                { key: 'ip', label: <span className="inline-flex items-center gap-1.5"><Video size={14} /> IP camera</span> },
-                { key: 'browser', label: <span className="inline-flex items-center gap-1.5"><Monitor size={14} /> Browser webcam</span> },
-                { key: 'server', label: <span className="inline-flex items-center gap-1.5"><Server size={14} /> Server webcam</span> },
+                { key: 'ip', label: <span className="inline-flex items-center gap-1.5"><Video size={14} /> {t('addCameraDialog.ipCamera')}</span> },
+                { key: 'browser', label: <span className="inline-flex items-center gap-1.5"><Monitor size={14} /> {t('addCameraDialog.browserWebcam')}</span> },
+                { key: 'server', label: <span className="inline-flex items-center gap-1.5"><Server size={14} /> {t('addCameraDialog.serverWebcam')}</span> },
               ]}
               active={manualKind}
               onChange={(k) => { setManualKind(k as 'ip' | 'browser' | 'server'); setError(null) }}
@@ -1614,7 +1612,7 @@ export function AddCameraDialog({
                   error={form.name.trim() && !validManualCameraName ? t('cameraDialog.invalidName') : undefined}
                 >
                   <Input
-                    placeholder="e.g., Front Door"
+                    placeholder={t('addCameraDialog.namePlaceholder')}
                     value={form.name}
                     onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))}
                   />
@@ -1642,7 +1640,7 @@ export function AddCameraDialog({
                 </Field>
                 <Field label={t('cameraDialog.username')} className="col-span-3">
                   <Input
-                    placeholder="admin"
+                    placeholder="admin" // i18n-ignore: example value
                     autoComplete="off"
                     value={form.username}
                     onChange={(e) => setForm(f => ({ ...f, username: e.target.value }))}
@@ -1659,8 +1657,8 @@ export function AddCameraDialog({
                   />
                 </Field>
                 <Field
-                  label={`${t('cameraDialog.rtspUrl')} (optional)`}
-                  hint="Left blank, it is found from the IP address and login. The login is added to it for you."
+                  label={t('addCameraDialog.optionalField', { field: t('cameraDialog.rtspUrl') })}
+                  hint={t('addCameraDialog.rtspHint')}
                   className="col-span-6"
                 >
                   {(id, describedBy) => (
@@ -1674,15 +1672,15 @@ export function AddCameraDialog({
                         onChange={(e) => setForm(f => ({ ...f, rtsp_url: e.target.value }))}
                         onBlur={() => syncIdentity('rtsp_url')}
                       />
-                      <Button variant="outline" onClick={() => setScanQr(true)} title="Scan the QR from the OpenNVR Cam app">
-                        Scan QR
+                      <Button variant="outline" onClick={() => setScanQr(true)} title={t('addCameraDialog.scanQrTitle')}>
+                        {t('cameraDialog.scanQr')}
                       </Button>
                     </div>
                   )}
                 </Field>
                 <Field
-                  label={`${t('cameraDialog.substreamUrl')} (optional)`}
-                  hint="The camera's low-res second stream. Detection runs on it instead of decoding the full picture, around 5x less CPU per camera, while recording, live view and evidence keep the main stream. Found by itself on ONVIF cameras; for a relay or a camera without ONVIF, type it (often the main path with -sub)."
+                  label={t('addCameraDialog.optionalField', { field: t('cameraDialog.substreamUrl') })}
+                  hint={t('addCameraDialog.substreamHint')}
                   className="col-span-6"
                 >
                   {(id, describedBy) => (
@@ -1719,8 +1717,8 @@ export function AddCameraDialog({
               {filteredCameras.length === 0 ? (
                 <div className="text-center text-sm text-[var(--text-dim)] py-8">
                   {existingCameras.length === 0
-                    ? 'No cameras available. Add a new camera first.'
-                    : 'No cameras match your search.'}
+                    ? t('addCameraDialog.noExisting')
+                    : t('addCameraDialog.noMatch')}
                 </div>
               ) : (
                 filteredCameras.map(camera => (
@@ -1734,7 +1732,7 @@ export function AddCameraDialog({
                     </div>
                     <div>
                       <div className="text-sm font-medium">{camera.name}</div>
-                      <div className="text-xs text-[var(--text-dim)]">Camera ID: {camera.id}</div>
+                      <div className="text-xs text-[var(--text-dim)]">{t('addCameraDialog.cameraId', { id: camera.id })}</div>
                     </div>
                   </button>
                 ))
@@ -1746,13 +1744,13 @@ export function AddCameraDialog({
 
       {scanQr && (
         <QrScanner
-          title="Scan the QR from the OpenNVR Cam app"
+          title={t('addCameraDialog.scanQrTitle')}
           onResult={(text) => {
             // The QR's rtsp:// URL already holds the host, port and any
             // credentials, so fill those fields too rather than making the
             // operator retype what they just scanned. The suggested name
             // only lands in an empty box — never over one already typed.
-            const scanned = parseCameraQr(text)
+            const scanned = parseCameraQr(t, text)
             setForm(f => ({
               ...f,
               ...scanned,

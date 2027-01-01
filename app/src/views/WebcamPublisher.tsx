@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AlertTriangle, Camera as CameraIcon, Loader2, Mic, MicOff, Play, Square } from 'lucide-react'
 import { apiService } from '../lib/apiService'
+import { useTranslation, type Translate } from '../i18n'
 import { extractApiError } from '../lib/apiError'
 import type { PublisherState } from '../lib/whipPublisher'
 import { sessionOnDevice, startSession, stopSession, streamDevice, useWebcamSessions } from '../lib/webcamSessions'
@@ -32,22 +33,23 @@ const RESOLUTIONS = [
 // the upload and the disk at sub-stream levels.
 const FPS = 15
 
-function stateBadge(s: PublisherState) {
+function stateBadge(s: PublisherState, t: Translate) {
   switch (s.kind) {
     case 'live':
-      return <Badge variant="success">Publishing</Badge>
+      return <Badge variant="success">{t('webcamPublisher.state.live')}</Badge>
     case 'connecting':
-      return <Badge variant="info">Connecting…</Badge>
+      return <Badge variant="info">{t('webcamPublisher.state.connecting')}</Badge>
     case 'retrying':
-      return <Badge variant="warning">Reconnecting in {s.inSeconds}s</Badge>
+      return <Badge variant="warning">{t('webcamPublisher.state.retrying', { seconds: s.inSeconds })}</Badge>
     case 'error':
-      return <Badge variant="destructive">Stopped</Badge>
+      return <Badge variant="destructive">{t('webcamPublisher.state.stopped')}</Badge>
     default:
-      return <Badge variant="neutral">Not publishing</Badge>
+      return <Badge variant="neutral">{t('webcamPublisher.state.idle')}</Badge>
   }
 }
 
 export function WebcamPublisher() {
+  const { t } = useTranslation()
   const { cameraId: idParam } = useParams()
   const cameraId = Number(idParam)
   const [camera, setCamera] = useState<{ name: string; source_type?: string } | null>(null)
@@ -85,10 +87,10 @@ export function WebcamPublisher() {
     let cancelled = false
     apiService.getCamera(cameraId).then(
       (res: any) => { if (!cancelled) setCamera(res?.data ?? null) },
-      (e: any) => { if (!cancelled) setLoadError(extractApiError(e, 'Could not load the camera')) },
+      (e: any) => { if (!cancelled) setLoadError(extractApiError(e, t('webcamPublisher.loadFailed'))) },
     )
     return () => { cancelled = true }
-  }, [cameraId])
+  }, [cameraId, t])
 
   const show = (stream: MediaStream | null) => {
     setHasPicture(!!stream)
@@ -125,14 +127,14 @@ export function WebcamPublisher() {
     } catch (e: any) {
       setMediaError(
         e?.name === 'NotAllowedError'
-          ? 'Camera access was blocked. Allow it in the browser’s site settings and try again.'
+          ? t('webcamPublisher.accessBlocked')
           : e?.name === 'NotReadableError'
-          ? 'The camera is in use by another app (a video call?). Close it and try again.'
-          : e?.message || 'Could not open the camera',
+          ? t('webcamPublisher.inUse')
+          : e?.message || t('webcamPublisher.openFailed'),
       )
       return null
     }
-  }, [deviceId, resolution, audio])
+  }, [deviceId, resolution, audio, t])
 
   // The picture: the running session's stream, or the page's own preview.
   // A settings change re-opens the camera; while publishing, the session
@@ -154,7 +156,7 @@ export function WebcamPublisher() {
       }
       const live = sessionRef.current
       if (live) {
-        startSession(cameraId, live.cameraName, stream, { deviceId, resolution, audio })
+        startSession(cameraId, live.cameraName, stream, { deviceId, resolution, audio }, t)
       } else {
         stopPreview()
         previewRef.current = stream
@@ -169,7 +171,7 @@ export function WebcamPublisher() {
     const stream = previewRef.current ?? (await openCamera())
     if (!stream) return
     previewRef.current = null // the session owns it now
-    startSession(cameraId, camera?.name ?? `Camera ${cameraId}`, stream, { deviceId, resolution, audio })
+    startSession(cameraId, camera?.name ?? t('common.cameraN', { id: cameraId }), stream, { deviceId, resolution, audio }, t)
     show(stream)
   }
 
@@ -189,10 +191,10 @@ export function WebcamPublisher() {
 
   const header = (
     <PageHeader
-      breadcrumb={<Link to="/cameras" className="hover:underline">Cameras</Link>}
-      title={<span className="inline-flex items-center gap-2"><CameraIcon size={18} /> {camera?.name ?? 'Webcam'}</span>}
-      description="Use this device’s camera as an OpenNVR camera. It is recorded and shown in Live View like any other."
-      actions={stateBadge(state)}
+      breadcrumb={<Link to="/cameras" className="hover:underline">{t('common.cameras')}</Link>}
+      title={<span className="inline-flex items-center gap-2"><CameraIcon size={18} /> {camera?.name ?? t('webcamPublisher.webcam')}</span>}
+      description={t('webcamPublisher.description')}
+      actions={stateBadge(state, t)}
     />
   )
 
@@ -205,8 +207,8 @@ export function WebcamPublisher() {
         {header}
         <EmptyState
           icon={<AlertTriangle size={28} />}
-          title="This is not a webcam camera"
-          description="Only a camera added as a webcam can be fed from a browser."
+          title={t('webcamPublisher.notWebcamTitle')}
+          description={t('webcamPublisher.notWebcamBody')}
         />
       </div>
     )
@@ -217,8 +219,8 @@ export function WebcamPublisher() {
         {header}
         <EmptyState
           icon={<AlertTriangle size={28} />}
-          title="The browser won’t open the camera on this connection"
-          description="Camera access needs HTTPS. Open OpenNVR at its https:// address (accept the certificate warning once), then come back to this page."
+          title={t('webcamPublisher.insecureTitle')}
+          description={t('webcamPublisher.insecureBody')}
         />
       </div>
     )
@@ -231,12 +233,7 @@ export function WebcamPublisher() {
       <div className="p-2 text-sm border border-[var(--warn)] bg-[color-mix(in_oklab,var(--warn)_12%,transparent)] flex items-start gap-2">
         <AlertTriangle size={16} className="shrink-0 mt-0.5 text-[var(--warn)]" />
         <span>
-          Recording runs while this tab is open and publishing. You can use the
-          rest of OpenNVR in this tab meanwhile (the header shows it is
-          publishing), but closing or reloading the tab stops it. Keep the
-          device awake and plugged in. For a camera that records around the
-          clock, plug a USB webcam into the OpenNVR server and add it under
-          Cameras → Add Camera → Manual → Webcam.
+          {t('webcamPublisher.tabWarning')}
         </span>
       </div>
 
@@ -256,8 +253,7 @@ export function WebcamPublisher() {
             <div className="flex items-start gap-2 text-sm text-[var(--warn)]">
               <AlertTriangle size={16} className="shrink-0 mt-0.5" />
               <span>
-                This tab already streams this camera to “{takenBy.cameraName}”. A webcam can feed one
-                camera: pick another one, or stop “{takenBy.cameraName}” first.
+                {t('webcamPublisher.takenBy', { name: takenBy.cameraName })}
               </span>
             </div>
           )}
@@ -268,19 +264,20 @@ export function WebcamPublisher() {
 
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
-              Camera
+              {t('common.camera')}
               <select
                 className="bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1.5 text-sm text-[var(--text)] min-w-[12rem]"
                 value={deviceId}
                 onChange={(e) => setDeviceId(e.target.value)}
               >
-                <option value="">Default camera</option>
+                <option value="">{t('webcamPublisher.defaultCamera')}</option>
                 {devices.map((d, i) => (
                   (() => {
                     const other = sessionOnDevice(sessions, d.deviceId, cameraId)
+                    const label = webcamLabel(d.label) || t('common.cameraN', { id: i + 1 })
                     return (
                       <option key={d.deviceId || i} value={d.deviceId} disabled={!!other}>
-                        {webcamLabel(d.label) || `Camera ${i + 1}`}{other ? ` (in use · ${other.cameraName})` : ''}
+                        {other ? t('webcamPublisher.deviceInUse', { label, camera: other.cameraName }) : label}
                       </option>
                     )
                   })()
@@ -288,36 +285,36 @@ export function WebcamPublisher() {
               </select>
             </label>
             <label className="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
-              Quality
+              {t('webcamPublisher.quality')}
               <select
                 className="bg-[var(--bg-2)] border border-[var(--border)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={resolution}
                 onChange={(e) => setResolution(e.target.value)}
               >
+                {/* i18n-ignore */}
                 {RESOLUTIONS.map((r) => <option key={r.label} value={r.label}>{r.label} · {FPS} fps</option>)}
               </select>
             </label>
             <Button
               onClick={() => setAudio((a) => !a)}
-              title={audio ? 'Microphone is recorded' : 'Microphone is off'}
+              title={audio ? t('webcamPublisher.micRecorded') : t('webcamPublisher.micOff')}
               aria-pressed={audio}
             >
-              {audio ? <Mic size={14} /> : <MicOff size={14} />} {audio ? 'Sound on' : 'Sound off'}
+              {audio ? <Mic size={14} /> : <MicOff size={14} />} {audio ? t('webcamPublisher.soundOn') : t('webcamPublisher.soundOff')}
             </Button>
             <div className="ml-auto">
               {running ? (
-                <Button variant="danger" onClick={() => void stop()}><Square size={14} /> Stop</Button>
+                <Button variant="danger" onClick={() => void stop()}><Square size={14} /> {t('common.stop')}</Button>
               ) : (
                 <Button variant="primary" onClick={() => void start()} disabled={(!!mediaError && !hasPicture) || !!takenBy}>
-                  <Play size={14} /> Start publishing
+                  <Play size={14} /> {t('webcamPublisher.startPublishing')}
                 </Button>
               )}
             </div>
           </div>
           {audio && (
             <div className="text-xs text-[var(--text-dim)]">
-              Sound is recorded with the video. Recording people’s conversations
-              may need their consent where you are.
+              {t('webcamPublisher.soundConsent')}
             </div>
           )}
         </CardContent>

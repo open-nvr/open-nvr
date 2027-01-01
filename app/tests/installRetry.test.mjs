@@ -4,6 +4,7 @@ import {
   nextInstallPoll, lastAttemptText,
   PENDING_WATCH_MAX_MS, RETRY_WATCH_MAX_MS, PENDING_POLL_MS, RETRY_POLL_MS,
 } from '../src/lib/installRetry.ts'
+import { t } from './english.mjs'
 
 test('a failed attempt is not the end: the page keeps checking while the installer retries', () => {
   assert.equal(nextInstallPoll('failed', 0), RETRY_POLL_MS)
@@ -31,7 +32,7 @@ test('a failing request is followed longer than a silent one', () => {
 test('the last attempt is shown from updated_at in the operator\'s format, and nothing for junk', () => {
   // The operator's formatters (useDateFormat), never the browser's.
   const fmt = { time: (v) => `T(${new Date(v).toISOString().slice(11, 19)})` }
-  assert.equal(lastAttemptText('2026-12-02T02:21:09Z', fmt), 'Last attempt T(02:21:09)')
-  assert.equal(lastAttemptText(null, fmt), '')
-  assert.equal(lastAttemptText('not a date', fmt), '')
+  assert.equal(lastAttemptText('2026-12-02T02:21:09Z', fmt, t), 'Last attempt T(02:21:09)')
+  assert.equal(lastAttemptText(null, fmt, t), '')
+  assert.equal(lastAttemptText('not a date', fmt, t), '')
 })

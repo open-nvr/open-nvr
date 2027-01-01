@@ -385,6 +385,7 @@ export function CameraDetectionSettings() {
                     {form.filters.map((r, i) => (
                       <tr key={i} data-testid="filter-row">
                         <td className="pr-2 py-1">
+                          {/* i18n-ignore */}
                           <input className={cellCls} value={r.label} placeholder="person" disabled={!canEdit}
                                  onChange={(e) => setRow(i, { label: e.target.value })} />
                         </td>

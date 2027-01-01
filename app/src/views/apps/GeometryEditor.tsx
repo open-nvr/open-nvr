@@ -22,6 +22,7 @@ import { displayAspect } from '../../lib/aspect'
 import type { AspectOverride } from '../../lib/aspect'
 import { Button } from '../../components/ui'
 import { cameraLabel, usePickedCameraIds } from './CameraPicker'
+import { useTranslation } from '../../i18n'
 
 type Pt = [number, number]
 type Dir = 'both' | 'a_to_b' | 'b_to_a'
@@ -129,6 +130,7 @@ export function GeometryEditor({
    *  no scrolling — for the setup dialog. The parent must give a height. */
   fit?: boolean
 }) {
+  const { t } = useTranslation()
   const fixed = cameraId != null
   const perCam = useMemo(() => parseValue(value), [value])
   const camerasQuery = useQuery({
@@ -248,13 +250,13 @@ export function GeometryEditor({
       {/* Camera selector (per-camera geometry) — absent when the editor
           was opened on one camera. */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
-        {!fixed && <span className="text-[var(--text-dim)]">Camera:</span>}
+        {!fixed && <span className="text-[var(--text-dim)]">{t('geometryEditor.cameraLabel')}</span>}
         {fixed ? null : nothingPicked ? (
-          <span className="text-[var(--text-dim)]">Select a camera for this app first — Cameras, above.</span>
+          <span className="text-[var(--text-dim)]">{t('geometryEditor.selectCameraFirst')}</span>
         ) : cameras.length === 0 ? (
           <input
             className="px-2 py-1 border border-[var(--border)] bg-[var(--bg-2)] w-24"
-            placeholder="camera id"
+            placeholder={t('geometryEditor.cameraIdPlaceholder')}
             value={cam}
             onChange={(e) => setCam(e.target.value)}
           />
@@ -266,7 +268,7 @@ export function GeometryEditor({
           >
             {cameras.map((c) => (
               <option key={String(c.id)} value={String(c.id)}>
-                {cameraLabel(c, cameras)}
+                {cameraLabel(c, cameras, t)}
                 {perCam[String(c.id)] ? ' ✓' : ''}
               </option>
             ))}
@@ -274,13 +276,13 @@ export function GeometryEditor({
         )}
         <span className="ml-auto text-[var(--text-dim)]">
           {kind === 'polygon'
-            ? `${poly.length} point${poly.length === 1 ? '' : 's'}`
+            ? t(poly.length === 1 ? 'geometryEditor.points.one' : 'geometryEditor.points.other', { count: poly.length })
             : wire
-              ? 'tripwire set'
-              : 'no tripwire'}
+              ? t('geometryEditor.tripwireSet')
+              : t('geometryEditor.noTripwire')}
         </span>
         <Button variant="ghost" className="text-xs px-2 py-0.5" onClick={clearCam} disabled={!current || readOnly}>
-          Clear
+          {t('common.clear')}
         </Button>
       </div>
 
@@ -299,7 +301,7 @@ export function GeometryEditor({
              operator would then be unable to draw on (and would mis-map). */
           <img
             src={snap.data}
-            alt="camera still"
+            alt={t('geometryEditor.cameraStill')}
             className="absolute inset-0 w-full h-full object-fill"
             draggable={false}
             onLoad={(e) =>
@@ -407,13 +409,13 @@ export function GeometryEditor({
       {/* Hints + tripwire direction control */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-[var(--text-dim)]">
         {readOnly ? (
-          <span>You can&apos;t manage this camera, so its shapes are shown read-only.</span>
+          <span>{t('geometryEditor.readOnly')}</span>
         ) : kind === 'polygon' ? (
-          <span>Click to add points · drag a point to move · double-click a point to delete{poly.length > 0 && poly.length < 3 ? ' · need at least 3' : ''}</span>
+          <span>{poly.length > 0 && poly.length < 3 ? t('geometryEditor.polygonHintNeed3') : t('geometryEditor.polygonHint')}</span>
         ) : (
           <>
-            <span>Click to set the line, drag the endpoints ·</span>
-            <span>count:</span>
+            <span>{t('geometryEditor.tripwireHint')}</span>
+            <span>{t('geometryEditor.countLabel')}</span>
             {(['both', 'a_to_b', 'b_to_a'] as Dir[]).map((d) => (
               <button
                 key={d}
@@ -421,12 +423,12 @@ export function GeometryEditor({
                 className={`px-2 py-0.5  border text-xs ${wire && wire.count_direction === d ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border)]'}`}
                 onClick={() => wire && write({ ...perCam, [cam]: { ...wire, count_direction: d } })}
               >
-                {d === 'both' ? 'both ways' : d === 'a_to_b' ? 'A→B' : 'B→A'}
+                {d === 'both' ? t('geometryEditor.bothWays') : d === 'a_to_b' ? 'A→B' : 'B→A'}
               </button>
             ))}
           </>
         )}
-        {snap.isError && <span className="text-[var(--warn)]">(camera offline — drawing on a grid)</span>}
+        {snap.isError && <span className="text-[var(--warn)]">{t('geometryEditor.offlineGrid')}</span>}
       </div>
     </div>
   )

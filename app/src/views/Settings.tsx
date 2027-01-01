@@ -43,7 +43,7 @@ import { Plugins } from './settings/Plugins'
 import { SystemHealthSettings } from './settings/SystemHealthSettings'
 import { useTranslation } from '../i18n'
 
-// Single settings registry: each tab owns its label and its subviews, and
+// Single settings registry: each tab owns its label (a translation key) and its subviews, and
 // each subview owns its slug, label, and panel. Tabs without subviews render
 // their own panel. The URL scheme is /settings/:tab[/:sub].
 type SubEntry = { slug: string; label: string; panel: () => React.ReactElement }
@@ -55,28 +55,28 @@ const SETTINGS_REGISTRY: TabEntry[] = [
   // inside Camera-Config rather than next to the NVR firewall.
   {
     key: 'camera-config',
-    label: 'Camera-Config',
+    label: 'settings.cameraConfig',
     panel: () => <CameraDeviceConfig />,
     submenu: [
-      { slug: 'device', label: 'Device Settings', panel: () => <CameraDeviceConfig /> },
-      { slug: 'streaming', label: 'Streaming & Recording', panel: () => <CameraConfigManager /> },
-      { slug: 'zones', label: 'Zones', panel: () => <CameraZones /> },
-      { slug: 'masks', label: 'Masks', panel: () => <CameraMasks /> },
-      { slug: 'detection', label: 'Detection', panel: () => <CameraDetectionSettings /> },
+      { slug: 'device', label: 'settings.deviceSettings', panel: () => <CameraDeviceConfig /> },
+      { slug: 'streaming', label: 'settings.streamingRecording', panel: () => <CameraConfigManager /> },
+      { slug: 'zones', label: 'settings.zones', panel: () => <CameraZones /> },
+      { slug: 'masks', label: 'settings.masks', panel: () => <CameraMasks /> },
+      { slug: 'detection', label: 'settings.detection', panel: () => <CameraDetectionSettings /> },
     ],
   },
-  { key: 'recording', label: 'Recording', panel: () => <RecordingSettings />, submenu: [] },
+  { key: 'recording', label: 'settings.recording', panel: () => <RecordingSettings />, submenu: [] },
   // The bin: irreversibly soft-deleted cameras, their recordings, and the
   // superuser-only permanent purge.
-  { key: 'deleted-cameras', label: 'Deleted Cameras', panel: () => <DeletedCameras />, submenu: [] },
+  { key: 'deleted-cameras', label: 'settings.deletedCameras', panel: () => <DeletedCameras />, submenu: [] },
   {
     key: 'media-source',
-    label: 'Media-Source',
+    label: 'settings.mediaSource',
     // No-sub URL keeps rendering the first subview (legacy behavior).
     panel: () => <MediaSourceSettings />,
     submenu: [
-      { slug: 'settings', label: 'Settings', panel: () => <MediaSourceSettings /> },
-      { slug: 'media-server-manager', label: 'Media Server Manager', panel: () => <MediaServerManager /> },
+      { slug: 'settings', label: 'settings.settings', panel: () => <MediaSourceSettings /> },
+      { slug: 'media-server-manager', label: 'settings.mediaServerManager', panel: () => <MediaServerManager /> },
     ],
   },
   {
@@ -84,30 +84,30 @@ const SETTINGS_REGISTRY: TabEntry[] = [
     // camera's access control (that is under Camera-Config > (camera) >
     // Security).
     key: 'firewall',
-    label: 'Firewall',
+    label: 'settings.firewall',
     panel: () => <DeviceFirewall />,
     submenu: [],
   },
   // Long-lived tokens for Home Assistant and other API clients.
-  { key: 'api-tokens', label: 'API Tokens', panel: () => <ApiTokens />, submenu: [] },
+  { key: 'api-tokens', label: 'settings.apiTokens', panel: () => <ApiTokens />, submenu: [] },
   // Your own name, e-mail address and password.
-  { key: 'account', label: 'My account', panel: () => <MyAccount />, submenu: [] },
+  { key: 'account', label: 'settings.myAccount', panel: () => <MyAccount />, submenu: [] },
   // Your own authenticator apps: add a new phone, retire an old one.
-  { key: 'two-factor', label: 'Two-factor sign-in', panel: () => <TwoFactorSettings />, submenu: [] },
+  { key: 'two-factor', label: 'settings.twoFactor', panel: () => <TwoFactorSettings />, submenu: [] },
   // Updates to OpenNVR itself (not the host OS: that is Firmware).
-  { key: 'updates', label: 'OpenNVR Updates', panel: () => <OpenNvrUpdates />, submenu: [] },
+  { key: 'updates', label: 'settings.updates', panel: () => <OpenNvrUpdates />, submenu: [] },
   // Features a separately installed plugin provides (Remote sites): not
   // apps, so not in the App Catalog.
-  { key: 'plugins', label: 'Plugins', panel: () => <Plugins />, submenu: [] },
+  { key: 'plugins', label: 'settings.plugins', panel: () => <Plugins />, submenu: [] },
   {
     key: 'more-settings',
-    label: 'More Settings',
+    label: 'settings.moreSettings',
     submenu: [
-      { slug: 'webrtc', label: 'WebRTC', panel: () => <WebRTCSettings /> },
-      { slug: 'window-settings', label: 'Window Settings', panel: () => <WindowSettings /> },
-      { slug: 'camera-tours', label: 'Camera Tours', panel: () => <CameraTours /> },
-      { slug: 'uplink', label: 'Uplink', panel: () => <MoreUplink /> },
-      { slug: 'system-health', label: 'System Health', panel: () => <SystemHealthSettings /> },
+      { slug: 'webrtc', label: 'settings.webrtc', panel: () => <WebRTCSettings /> },
+      { slug: 'window-settings', label: 'settings.windowSettings', panel: () => <WindowSettings /> },
+      { slug: 'camera-tours', label: 'settings.cameraTours', panel: () => <CameraTours /> },
+      { slug: 'uplink', label: 'settings.uplink', panel: () => <MoreUplink /> },
+      { slug: 'system-health', label: 'settings.systemHealth', panel: () => <SystemHealthSettings /> },
     ],
   },
 ]
@@ -116,15 +116,6 @@ const SETTINGS_REGISTRY: TabEntry[] = [
 const SETTINGS_REDIRECTS: Record<string, string> = {
   'manage-cameras': '/cameras',
   'more-settings/certificates': '/byok',
-}
-
-const SETTINGS_LABEL_KEYS: Record<string, string> = {
-  'Camera-Config': 'settings.cameraConfig', 'Device Settings': 'settings.deviceSettings', 'Streaming & Recording': 'settings.streamingRecording', Zones: 'settings.zones',
-  Masks: 'settings.masks', Detection: 'settings.detection',
-  Recording: 'settings.recording', 'Deleted Cameras': 'settings.deletedCameras', 'Media-Source': 'settings.mediaSource',
-  Settings: 'settings.settings', 'Media Server Manager': 'settings.mediaServerManager', Firewall: 'settings.firewall', 'API Tokens': 'settings.apiTokens', 'My account': 'settings.myAccount', 'Two-factor sign-in': 'settings.twoFactor', 'OpenNVR Updates': 'settings.updates', Plugins: 'settings.plugins',
-  'More Settings': 'settings.moreSettings', WebRTC: 'settings.webrtc', 'Window Settings': 'settings.windowSettings', 'Camera Tours': 'settings.cameraTours',
-  Uplink: 'settings.uplink', 'System Health': 'settings.systemHealth', Configuration: 'settings.breadcrumb',
 }
 
 export function Settings() {
@@ -169,7 +160,7 @@ export function Settings() {
               to={tab.submenu.length === 0 ? `/settings/${tab.key}` : `/settings/${tab.key}/${tab.submenu[0].slug}`}
               className={() => `px-2 py-1  whitespace-nowrap ${location.pathname.startsWith(`/settings/${tab.key}`) ? 'bg-white/15' : 'opacity-90 hover:opacity-100'}`}
             >
-              {t(SETTINGS_LABEL_KEYS[tab.label] ?? tab.label)}
+              {t(tab.label)}
             </NavLink>
           ))}
         </div>
@@ -187,7 +178,7 @@ export function Settings() {
                   to={`/settings/${tabDef.key}/${s.slug}`}
                   className={`block px-2 py-2  ${active ? 'bg-[var(--panel-2)] text-[var(--text)]' : 'text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--panel-2)]'}`}
                 >
-                  {t(SETTINGS_LABEL_KEYS[s.label] ?? s.label)}
+                  {t(s.label)}
                 </NavLink>
               )
             })}
@@ -196,12 +187,12 @@ export function Settings() {
 
         {/* Content Area */}
         <div className="p-3 sm:p-4 bg-[var(--panel)] flex-1 min-w-0">
-          <nav aria-label="Breadcrumb" className="text-xs text-[var(--text-dim)] mb-3">
-            {t('settings.breadcrumb')} <span className="mx-1">/</span> {t(SETTINGS_LABEL_KEYS[tabDef.label] ?? tabDef.label)}
+          <nav aria-label={t('settings.breadcrumbNav')} className="text-xs text-[var(--text-dim)] mb-3">
+            {t('settings.breadcrumb')} <span className="mx-1">/</span> {t(tabDef.label)}
             {activeSubKey && (
               <>
                 <span className="mx-1">/</span>
-                {activeSub ? t(SETTINGS_LABEL_KEYS[activeSub.label] ?? activeSub.label) : activeSubKey}
+                {activeSub ? t(activeSub.label) : activeSubKey}
               </>
             )}
           </nav>
@@ -210,7 +201,7 @@ export function Settings() {
           ) : panel ? (
             panel()
           ) : (
-            <Placeholder title={`${t(SETTINGS_LABEL_KEYS[tabDef.label] ?? tabDef.label)}${activeSubKey ? ` · ${activeSubKey}` : ''}`} emptyMessage={t('settings.optionsWillAppear')} />
+            <Placeholder title={`${t(tabDef.label)}${activeSubKey ? ` · ${activeSubKey}` : ''}`} emptyMessage={t('settings.optionsWillAppear')} />
           )}
         </div>
       </div>

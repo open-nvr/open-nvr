@@ -22,23 +22,23 @@ import { usePermissions } from '../hooks/usePermissions'
 import { useSnackbar } from '../components/Snackbar'
 import { Modal } from '../components/Modal'
 import { Plus, Trash, Settings, Activity, CheckCircle, AlertCircle, Play, Plug } from 'lucide-react'
-import { useTranslation } from '../i18n'
+import { useTranslation, type Translate } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { PageHeader } from '../components/ui'
 
 type IntegrationType = 'webhook' | 'slack' | 'teams' | 'email' | 'mqtt' | 's3' | 'syslog' | 'prometheus' | 'home_assistant' | 'telegram'
 
-const INTEGRATION_TYPES: { value: IntegrationType; label: string }[] = [
-  { value: 'webhook', label: 'Webhook' },
-  { value: 'slack', label: 'Slack' },
-  { value: 'teams', label: 'Microsoft Teams' },
-  { value: 'email', label: 'Email (SMTP)' },
-  { value: 'mqtt', label: 'MQTT' },
-  { value: 's3', label: 'S3 Storage' },
-  { value: 'syslog', label: 'Syslog / SIEM' },
-  { value: 'prometheus', label: 'Prometheus' },
-  { value: 'home_assistant', label: 'Home Assistant' },
-  { value: 'telegram', label: 'Telegram' },
+const INTEGRATION_TYPES: { value: IntegrationType; labelKey: string }[] = [
+  { value: 'webhook', labelKey: 'integrations.type.webhook' },
+  { value: 'slack', labelKey: 'integrations.type.slack' },
+  { value: 'teams', labelKey: 'integrations.type.teams' },
+  { value: 'email', labelKey: 'integrations.type.email' },
+  { value: 'mqtt', labelKey: 'integrations.type.mqtt' },
+  { value: 's3', labelKey: 'integrations.type.s3' },
+  { value: 'syslog', labelKey: 'integrations.type.syslog' },
+  { value: 'prometheus', labelKey: 'integrations.type.prometheus' },
+  { value: 'home_assistant', labelKey: 'integrations.type.homeAssistant' },
+  { value: 'telegram', labelKey: 'integrations.type.telegram' },
 ]
 
 /** A random signing secret: 32 bytes from the browser's CSPRNG, base64url. */
@@ -116,13 +116,13 @@ export function Integrations() {
   }
 
   const handleDelete = async (id: number) => {
-    if (!(await confirm({ title: 'Are you sure you want to delete this integration?', danger: true }))) return
+    if (!(await confirm({ title: t('integrations.confirmDelete'), danger: true }))) return
     try {
       await apiService.deleteIntegration(id)
-      showSuccess('Integration deleted')
+      showSuccess(t('integrations.deleted'))
       fetchIntegrations()
     } catch (e: any) {
-      showError(e.response?.data?.detail || 'Failed to delete integration')
+      showError(e.response?.data?.detail || t('integrations.failedDelete'))
     }
   }
 
@@ -130,9 +130,9 @@ export function Integrations() {
     try {
       setTestingId(id)
       const { data } = await apiService.testIntegration(id)
-      showSuccess(data.message || 'Test successful')
+      showSuccess(data.message || t('integrations.testOk'))
     } catch (e: any) {
-      showError(e.response?.data?.detail || 'Test failed')
+      showError(e.response?.data?.detail || t('integrations.testFailed'))
     } finally {
       setTestingId(null)
     }
@@ -151,15 +151,15 @@ export function Integrations() {
 
       if (editingId) {
         await apiService.updateIntegration(editingId, payload)
-        showSuccess('Integration updated')
+        showSuccess(t('integrations.updated'))
       } else {
         await apiService.createIntegration(payload)
-        showSuccess('Integration created')
+        showSuccess(t('integrations.created'))
       }
       setShowModal(false)
       fetchIntegrations()
     } catch (e: any) {
-      showError(e.response?.data?.detail || 'Failed to save integration')
+      showError(e.response?.data?.detail || t('integrations.failedSave'))
     } finally {
       setLoading(false)
     }
@@ -171,22 +171,22 @@ export function Integrations() {
       case 'webhook':
         return (
           <>
-            <Field label="Target URL">
+            <Field label={t('integrations.targetUrl')}>
               <input className="input" value={config.url || ''} onChange={e => setConfig({...config, url: e.target.value})} placeholder="https://api.example.com/hook" required />
             </Field>
-            <Field label="Secret Token (Optional)">
-              <input className="input" value={config.secret || ''} onChange={e => setConfig({...config, secret: e.target.value})} placeholder="x-auth-token" />
+            <Field label={t('integrations.secretToken')}>
+              <input className="input" value={config.secret || ''} onChange={e => setConfig({...config, secret: e.target.value})} placeholder="x-auth-token" /* i18n-ignore */ />
             </Field>
-            <Field label="Signing secret (Optional, recommended)">
+            <Field label={t('integrations.signingSecret')}>
               <div className="flex gap-2">
-                <input type="password" className="input flex-1" value={config.webhook_secret || ''} onChange={e => setConfig({...config, webhook_secret: e.target.value})} placeholder="Signs every delivery (HMAC-SHA256)" autoComplete="off" />
-                <button type="button" className="btn" onClick={() => setConfig({...config, webhook_secret: generateSigningSecret()})}>Generate</button>
+                <input type="password" className="input flex-1" value={config.webhook_secret || ''} onChange={e => setConfig({...config, webhook_secret: e.target.value})} placeholder={t('integrations.signingSecretPlaceholder')} autoComplete="off" />
+                <button type="button" className="btn" onClick={() => setConfig({...config, webhook_secret: generateSigningSecret()})}>{t('integrations.generate')}</button>
               </div>
             </Field>
             <p className="text-xs text-[var(--text-dim)]">
-              With a signing secret, each delivery carries X-OpenNVR-Signature and X-OpenNVR-Timestamp, so the receiver can check it came from this OpenNVR, unchanged and recent (docs/WEBHOOKS.md). Copy the secret to the receiver before saving: it is masked afterwards.
+              {t('integrations.signingSecretHelp')}
             </p>
-            <Field label="Events">
+            <Field label={t('common.events')}>
               <EventsMatrix value={config.events || {}} onChange={v => setConfig({...config, events: v})} />
             </Field>
           </>
@@ -194,38 +194,36 @@ export function Integrations() {
       case 'home_assistant':
         return (
           <>
-            <Field label="Home Assistant URL">
+            <Field label={t('integrations.haUrl')}>
               <input className="input" value={config.url || ''} onChange={e => setConfig({...config, url: e.target.value})} placeholder="http://homeassistant.local:8123" required />
             </Field>
-            <Field label="Long-lived access token">
-              <input type="password" className="input" value={config.token || ''} onChange={e => setConfig({...config, token: e.target.value})} placeholder="From your Home Assistant profile, Security tab" required />
+            <Field label={t('integrations.haToken')}>
+              <input type="password" className="input" value={config.token || ''} onChange={e => setConfig({...config, token: e.target.value})} placeholder={t('integrations.haTokenPlaceholder')} required />
             </Field>
             <p className="text-xs text-[var(--text-dim)]">
-              Workflows call Home Assistant services through this (the home_assistant action).
-              The token acts as its Home Assistant user, so give it a user that may do only that.
+              {t('integrations.haHelp')}
             </p>
           </>
         )
       case 'telegram':
         return (
           <>
-            <Field label="Bot token">
-              <input type="password" className="input" value={config.token || ''} onChange={e => setConfig({...config, token: e.target.value})} placeholder="From @BotFather: 123456:ABC-..." required />
+            <Field label={t('integrations.botToken')}>
+              <input type="password" className="input" value={config.token || ''} onChange={e => setConfig({...config, token: e.target.value})} placeholder={t('integrations.botTokenPlaceholder')} required />
             </Field>
-            <Field label="Chat ID">
-              <input className="input" value={config.chat_id || ''} onChange={e => setConfig({...config, chat_id: e.target.value})} placeholder="-1001234567890 for a group, or a user's id" required />
+            <Field label={t('integrations.chatId')}>
+              <input className="input" value={config.chat_id || ''} onChange={e => setConfig({...config, chat_id: e.target.value})} placeholder={t('integrations.chatIdPlaceholder')} required />
             </Field>
             <p className="text-xs text-[var(--text-dim)]">
-              Add the bot to the chat first. Alerts and workflow messages (webhook: to this name) are sent here.
-              Test checks the bot can post to the chat without sending anything.
+              {t('integrations.telegramHelp')}
             </p>
             <label className="flex items-center gap-2">
               <input type="checkbox" className="accent-[var(--accent)]" checked={!!config.approvals} onChange={e => setConfig({...config, approvals: e.target.checked})} />
-              Ask a person here (workflow questions come with reply buttons)
+              {t('integrations.telegramApprovals')}
             </label>
             {config.approvals && (
-              <Field label="Who may answer (Telegram user id = OpenNVR username, one per line)">
-                <textarea className="input" rows={3} value={typeof config.approvers === 'string' ? config.approvers : Object.entries(config.approvers || {}).map(([k, v]) => `${k} = ${v}`).join('\n')} onChange={e => setConfig({...config, approvers: e.target.value})} placeholder={'123456789 = guard1'} />
+              <Field label={t('integrations.telegramApprovers')}>
+                <textarea className="input" rows={3} value={typeof config.approvers === 'string' ? config.approvers : Object.entries(config.approvers || {}).map(([k, v]) => `${k} = ${v}`).join('\n')} onChange={e => setConfig({...config, approvers: e.target.value})} placeholder={'123456789 = guard1' /* i18n-ignore */} />
               </Field>
             )}
           </>
@@ -233,18 +231,18 @@ export function Integrations() {
       case 'slack':
         return (
           <>
-            <Field label="Webhook URL">
+            <Field label={t('integrations.webhookUrl')}>
               <input className="input" value={config.webhook_url || ''} onChange={e => setConfig({...config, webhook_url: e.target.value})} placeholder="https://hooks.slack.com/services/..." required />
             </Field>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Field label="Channel (Optional)">
+              <Field label={t('integrations.channel')}>
                 <input className="input" value={config.channel || ''} onChange={e => setConfig({...config, channel: e.target.value})} placeholder="#alerts" />
               </Field>
-              <Field label="Mention (Optional)">
-                <input className="input" value={config.mention || ''} onChange={e => setConfig({...config, mention: e.target.value})} placeholder="@user or @here" />
+              <Field label={t('integrations.mention')}>
+                <input className="input" value={config.mention || ''} onChange={e => setConfig({...config, mention: e.target.value})} placeholder={t('integrations.mentionPlaceholder')} />
               </Field>
             </div>
-            <Field label="Events">
+            <Field label={t('common.events')}>
               <EventsMatrix value={config.events || {}} onChange={v => setConfig({...config, events: v})} />
             </Field>
           </>
@@ -252,10 +250,10 @@ export function Integrations() {
       case 'teams':
         return (
           <>
-            <Field label="Webhook URL">
+            <Field label={t('integrations.webhookUrl')}>
               <input className="input" value={config.webhook_url || ''} onChange={e => setConfig({...config, webhook_url: e.target.value})} placeholder="https://outlook.office.com/webhook/..." required />
             </Field>
-            <Field label="Events">
+            <Field label={t('common.events')}>
               <EventsMatrix value={config.events || {}} onChange={v => setConfig({...config, events: v})} />
             </Field>
           </>
@@ -264,74 +262,74 @@ export function Integrations() {
         return (
           <div className="space-y-3">
              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="SMTP Host">
+                <Field label={t('integrations.smtpHost')}>
                   <input className="input" value={config.smtp_host || ''} onChange={e => setConfig({...config, smtp_host: e.target.value})} placeholder="smtp.gmail.com" required />
                 </Field>
-                <Field label="Port">
+                <Field label={t('integrations.port')}>
                   <input type="number" className="input" value={config.smtp_port || 587} onChange={e => setConfig({...config, smtp_port: parseInt(e.target.value)})} />
                 </Field>
-                <Field label="Username">
+                <Field label={t('common.username')}>
                   <input className="input" value={config.username || ''} onChange={e => setConfig({...config, username: e.target.value})} />
                 </Field>
-                <Field label="Password">
+                <Field label={t('common.password')}>
                   <input type="password" className="input" value={config.password || ''} onChange={e => setConfig({...config, password: e.target.value})} />
                 </Field>
              </div>
              <label className="flex items-center gap-2">
                <input type="checkbox" className="accent-[var(--accent)]" checked={config.use_tls !== false} onChange={e => setConfig({...config, use_tls: e.target.checked})} />
-               Use TLS/SSL
+               {t('integrations.useTls')}
              </label>
-             <Field label="From Address">
-               <input className="input" value={config.from_addr || ''} onChange={e => setConfig({...config, from_addr: e.target.value})} placeholder="nvr@example.com" required />
+             <Field label={t('integrations.fromAddress')}>
+               <input className="input" value={config.from_addr || ''} onChange={e => setConfig({...config, from_addr: e.target.value})} placeholder="nvr@example.com" /* i18n-ignore */ required />
              </Field>
-             <Field label="Recipients (comma separated)">
-               <input className="input" value={config.to_addrs || ''} onChange={e => setConfig({...config, to_addrs: e.target.value})} placeholder="admin@example.com, security@example.com" required />
+             <Field label={t('integrations.recipients')}>
+               <input className="input" value={config.to_addrs || ''} onChange={e => setConfig({...config, to_addrs: e.target.value})} placeholder="admin@example.com, security@example.com" /* i18n-ignore */ required />
              </Field>
           </div>
         )
       case 'mqtt':
         return (
           <div className="space-y-3">
-            <Field label="Broker URL">
-              <input className="input" value={config.broker_url || ''} onChange={e => setConfig({...config, broker_url: e.target.value})} placeholder="mqtt://localhost:1883" required />
+            <Field label={t('integrations.brokerUrl')}>
+              <input className="input" value={config.broker_url || ''} onChange={e => setConfig({...config, broker_url: e.target.value})} placeholder="mqtt://localhost:1883" /* i18n-ignore */ required />
             </Field>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Username">
+              <Field label={t('common.username')}>
                 <input className="input" value={config.username || ''} onChange={e => setConfig({...config, username: e.target.value})} />
               </Field>
-              <Field label="Password">
+              <Field label={t('common.password')}>
                  <input type="password" className="input" value={config.password || ''} onChange={e => setConfig({...config, password: e.target.value})} />
               </Field>
             </div>
-            <Field label="Topic Prefix">
+            <Field label={t('integrations.topicPrefix')}>
               <input className="input" value={config.topic_prefix || 'opennvr'} onChange={e => setConfig({...config, topic_prefix: e.target.value})} />
             </Field>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={config.ha_discovery !== false}
                 onChange={e => setConfig({...config, ha_discovery: e.target.checked})} />
-              Home Assistant discovery (devices and entities appear in Home Assistant's MQTT integration)
+              {t('integrations.haDiscovery')}
             </label>
             {config.ha_discovery !== false && (
               <>
-                <Field label="Act as API token">
+                <Field label={t('integrations.actAsToken')}>
                   <select className="input" value={config.api_token_id ?? ''} required
                     onChange={e => setConfig({...config, api_token_id: e.target.value ? Number(e.target.value) : undefined})}>
-                    <option value="">Choose a token…</option>
+                    <option value="">{t('integrations.chooseToken')}</option>
                     {tokens.map(tk => <option key={tk.id} value={tk.id}>{tk.name} ({tk.prefix})</option>)}
                   </select>
                   <p className="text-xs text-[var(--text-dim)] mt-1">
-                    Its scopes and cameras decide what is published and which commands Home Assistant may send. Create one under Settings &gt; API Tokens.
+                    {t('integrations.actAsTokenHelp')}
                   </p>
                 </Field>
-                <Field label="Discovery Prefix">
+                <Field label={t('integrations.discoveryPrefix')}>
                   <input className="input" value={config.discovery_prefix || 'homeassistant'} onChange={e => setConfig({...config, discovery_prefix: e.target.value})} />
                 </Field>
                 <p className="text-xs text-[var(--text-dim)]">
-                  Use either this or the native OpenNVR integration in Home Assistant, not both: every entity would appear twice.
+                  {t('integrations.discoveryWarning')}
                 </p>
               </>
             )}
-            <Field label="Events">
+            <Field label={t('common.events')}>
               <EventsMatrix value={config.events || {}} onChange={v => setConfig({...config, events: v})} />
             </Field>
           </div>
@@ -339,35 +337,35 @@ export function Integrations() {
        case 's3':
         return (
           <div className="space-y-3">
-             <Field label="Endpoint">
+             <Field label={t('integrations.endpoint')}>
                 <input className="input" value={config.endpoint || ''} onChange={e => setConfig({...config, endpoint: e.target.value})} placeholder="https://s3.amazonaws.com" required />
              </Field>
              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-               <Field label="Access Key">
+               <Field label={t('integrations.accessKey')}>
                  <input className="input" value={config.access_key || ''} onChange={e => setConfig({...config, access_key: e.target.value})} required />
                </Field>
-               <Field label="Secret Key">
+               <Field label={t('integrations.secretKey')}>
                  <input type="password" className="input" value={config.secret_key || ''} onChange={e => setConfig({...config, secret_key: e.target.value})} required />
                </Field>
-               <Field label="Bucket Name">
+               <Field label={t('integrations.bucketName')}>
                  <input className="input" value={config.bucket || ''} onChange={e => setConfig({...config, bucket: e.target.value})} required />
                </Field>
-               <Field label="Region">
+               <Field label={t('integrations.region')}>
                  <input className="input" value={config.region || 'auto'} onChange={e => setConfig({...config, region: e.target.value})} />
                </Field>
              </div>
              <label className="flex items-center gap-2">
                <input type="checkbox" className="accent-[var(--accent)]" checked={!!config.upload_recordings} onChange={e => setConfig({...config, upload_recordings: e.target.checked})} />
-               Upload Recordings
+               {t('integrations.uploadRecordings')}
              </label>
              <label className="flex items-center gap-2">
                <input type="checkbox" className="accent-[var(--accent)]" checked={!!config.upload_snapshots} onChange={e => setConfig({...config, upload_snapshots: e.target.checked})} />
-               Upload Snapshots
+               {t('integrations.uploadSnapshots')}
              </label>
           </div>
         )
       default:
-        return <div className="text-[var(--text-dim)] italic p-2">Configuration not available for this type yet.</div>
+        return <div className="text-[var(--text-dim)] italic p-2">{t('integrations.noConfig')}</div>
     }
   }
 
@@ -375,7 +373,7 @@ export function Integrations() {
     <div className="space-y-4 animate-in fade-in duration-300">
       <PageHeader
         title={<span className="flex items-center gap-2"><Plug /> {t('integrations.title')}</span>}
-        description="Connect third-party services for alerts, storage, and monitoring."
+        description={t('integrations.description')}
         actions={canAdmin && (
           <button className="btn btn-primary flex items-center gap-2" onClick={openCreate}>
             <Plus size={16} /> {t('integrations.add')}
@@ -394,13 +392,13 @@ export function Integrations() {
                  <div className="flex shrink-0 items-center gap-1 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                     {canAdmin && (
                        <>
-                         <button className="p-1.5 hover:bg-[var(--panel-2)]" onClick={() => handleTest(item.id)} title="Test Connection" disabled={testingId === item.id}>
+                         <button className="p-1.5 hover:bg-[var(--panel-2)]" onClick={() => handleTest(item.id)} title={t('integrations.testConnection')} disabled={testingId === item.id}>
                            {testingId === item.id ? <Activity size={16} className="animate-pulse" /> : <Play size={16} />}
                          </button>
-                         <button className="p-1.5 hover:bg-[var(--panel-2)]" onClick={() => openEdit(item)} title="Configure">
+                         <button className="p-1.5 hover:bg-[var(--panel-2)]" onClick={() => openEdit(item)} title={t('integrations.configure')}>
                            <Settings size={16} />
                          </button>
-                         <button className="p-1.5 hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]" onClick={() => handleDelete(item.id)} title="Delete">
+                         <button className="p-1.5 hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]" onClick={() => handleDelete(item.id)} title={t('integrations.delete')}>
                            <Trash size={16} />
                          </button>
                        </>
@@ -408,11 +406,11 @@ export function Integrations() {
                  </div>
               </div>
               <div className="text-sm text-[var(--text-dim)] capitalize mb-4">
-                 {INTEGRATION_TYPES.find(t => t.value === item.type)?.label || item.type}
+                 {(key => key ? t(key) : item.type)(INTEGRATION_TYPES.find(it => it.value === item.type)?.labelKey)}
               </div>
               {/* Mini status indicator configuration summary */}
               <div className="text-xs text-[var(--text-dim)] bg-[var(--bg)] p-2 truncate font-mono h-8 flex items-center">
-                {getSummary(item)}
+                {getSummary(item, t)}
               </div>
            </div>
         ))}
@@ -420,26 +418,26 @@ export function Integrations() {
         {integrations.length === 0 && !loading && (
            <div className="col-span-full py-12 text-center border-2 border-dashed border-[var(--border)] text-[var(--text-dim)]">
              <div className="flex justify-center mb-2"><Plug size={32} /></div>
-             <p>No integrations configured.</p>
-             {canAdmin && <button className="text-[var(--accent)] hover:underline mt-2" onClick={openCreate}>Add your first one</button>}
+             <p>{t('integrations.empty')}</p>
+             {canAdmin && <button className="text-[var(--accent)] hover:underline mt-2" onClick={openCreate}>{t('integrations.addFirst')}</button>}
            </div>
         )}
       </div>
 
       {/* Configuration Modal */}
       {showModal && (
-        <Modal open={showModal} title={editingId ? 'Edit Integration' : 'Add Integration'} onClose={() => setShowModal(false)}>
+        <Modal open={showModal} title={editingId ? t('integrations.edit') : t('integrations.add')} onClose={() => setShowModal(false)}>
            <form onSubmit={handleSubmit} className="space-y-4">
-              <Field label="Integration Type">
+              <Field label={t('integrations.typeLabel')}>
                  <select className="input" value={type} onChange={e => {setType(e.target.value as IntegrationType); setConfig({})}} disabled={!!editingId} >
-                    {INTEGRATION_TYPES.map(t => (
-                      <option key={t.value} value={t.value}>{t.label}</option>
+                    {INTEGRATION_TYPES.map(it => (
+                      <option key={it.value} value={it.value}>{t(it.labelKey)}</option>
                     ))}
                  </select>
               </Field>
               
-              <Field label="Name">
-                 <input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Ops Team Slack" required />
+              <Field label={t('common.name')}>
+                 <input className="input" value={name} onChange={e => setName(e.target.value)} placeholder={t('integrations.namePlaceholder')} required />
               </Field>
               
               <div className="p-4 bg-[var(--bg)] border border-[var(--border)] max-h-[50vh] overflow-y-auto">
@@ -448,13 +446,13 @@ export function Integrations() {
               
               <label className="flex items-center gap-2">
                  <input type="checkbox" className="accent-[var(--accent)]" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
-                 <span className={enabled ? 'text-[var(--ok)]' : 'text-[var(--text-dim)]'}>{enabled ? 'Enabled' : 'Disabled'}</span>
+                 <span className={enabled ? 'text-[var(--ok)]' : 'text-[var(--text-dim)]'}>{enabled ? t('integrations.enabled') : t('integrations.disabled')}</span>
               </label>
 
               <div className="flex justify-end gap-2 mt-6">
-                <button type="button" className="btn" onClick={() => setShowModal(false)}>Cancel</button>
+                <button type="button" className="btn" onClick={() => setShowModal(false)}>{t('integrations.cancel')}</button>
                 <button type="submit" className="btn btn-primary" disabled={loading}>
-                  {loading ? 'Saving...' : (editingId ? 'Save Changes' : 'Create Integration')}
+                  {loading ? t('integrations.saving') : (editingId ? t('integrations.save') : t('integrations.create'))}
                 </button>
               </div>
            </form>
@@ -480,7 +478,7 @@ function Field({ label, children }: { label: string, children: React.ReactNode }
 }
 
 // Helper for generating readable summary for the card
-function getSummary(item: any) {
+function getSummary(item: any, t: Translate) {
   const c = item.config
   switch (item.type) {
     case 'webhook': return c.url
@@ -490,7 +488,7 @@ function getSummary(item: any) {
     case 'mqtt': return `${c.broker_url} (${c.topic_prefix})`
     case 's3': return `s3://${c.bucket}`
     case 'home_assistant': return c.url
-    case 'telegram': return c.chat_id ? `chat ${c.chat_id}` : ''
+    case 'telegram': return c.chat_id ? t('integrations.chatSummary', { id: c.chat_id }) : ''
     default: return item.type
   }
 }

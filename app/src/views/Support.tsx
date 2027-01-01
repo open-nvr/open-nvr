@@ -71,30 +71,30 @@ export function Support() {
 
     // Health
     const kHealth = 'health'
-    upd(kHealth, { label: 'API health', status: 'running' })
+    upd(kHealth, { label: t('support.diag.health'), status: 'running' })
     try {
       const h = await apiService.getHealth()
       setHealth(h.data)
-      upd(kHealth, { status: 'ok', message: `Service: ${h.data?.service || '-'} v${h.data?.version || '?'}`, details: h.data })
+      upd(kHealth, { status: 'ok', message: t('support.diag.healthOk', { service: h.data?.service || '-', version: h.data?.version || '?' }), details: h.data })
     } catch (e: any) {
-      upd(kHealth, { status: 'error', message: e?.data?.detail || e?.message || 'Health check failed' })
+      upd(kHealth, { status: 'error', message: e?.data?.detail || e?.message || t('support.diag.healthFailed') })
     }
 
     // WebRTC client config
     const kRtc = 'rtc'
-    upd(kRtc, { label: 'WebRTC client configuration', status: 'running' })
+    upd(kRtc, { label: t('support.diag.rtc'), status: 'running' })
     try {
       const rtc = await apiService.getWebRTCClientConfig()
       setSettings((s) => ({ ...(s || {}), webrtc: rtc.data }))
-      upd(kRtc, { status: 'ok', message: 'Fetched RTC config', details: rtc.data })
+      upd(kRtc, { status: 'ok', message: t('support.diag.rtcOk'), details: rtc.data })
     } catch (e: any) {
-      upd(kRtc, { status: 'warn', message: e?.data?.detail || 'RTC config not available' })
+      upd(kRtc, { status: 'warn', message: e?.data?.detail || t('support.diag.rtcUnavailable') })
     }
 
     // Media Server (admin-only)
     if (canAdmin) {
       const kMtx = 'media_server'
-      upd(kMtx, { label: 'Media Server admin API', status: 'running' })
+      upd(kMtx, { label: t('support.diag.mediaServer'), status: 'running' })
       try {
         const [g, pd, pl] = await Promise.allSettled([
           apiService.mtxGlobalGet(),
@@ -106,25 +106,25 @@ export function Support() {
         if (pd.status === 'fulfilled') snap.pathdefaults = pd.value.data?.details ?? pd.value.data
         if (pl.status === 'fulfilled') snap.paths = pl.value.data?.details ?? pl.value.data
         setMtx(snap)
-        upd(kMtx, { status: 'ok', message: 'Media Server reachable', details: { keys: Object.keys(snap) } })
+        upd(kMtx, { status: 'ok', message: t('support.diag.mediaServerOk'), details: { keys: Object.keys(snap) } })
       } catch (e: any) {
-        upd(kMtx, { status: 'warn', message: e?.data?.detail || e?.message || 'Media Server admin not reachable' })
+        upd(kMtx, { status: 'warn', message: e?.data?.detail || e?.message || t('support.diag.mediaServerUnreachable') })
       }
 
       // Admin settings
       const kMs = 'media_source'
-      upd(kMs, { label: 'Media Source settings', status: 'running' })
+      upd(kMs, { label: t('support.diag.mediaSource'), status: 'running' })
       try {
         const ms = await apiService.getMediaSourceSettings()
         setSettings((s) => ({ ...(s || {}), media_source: ms.data }))
-        upd(kMs, { status: 'ok', message: 'Fetched media source settings', details: ms.data })
+        upd(kMs, { status: 'ok', message: t('support.diag.mediaSourceOk'), details: ms.data })
       } catch (e: any) {
-        upd(kMs, { status: 'warn', message: e?.data?.detail || 'Media source settings not available' })
+        upd(kMs, { status: 'warn', message: e?.data?.detail || t('support.diag.mediaSourceUnavailable') })
       }
     }
 
-    setNotice('Diagnostics completed')
-  }, [canAdmin, resetDiag])
+    setNotice(t('support.diag.completed'))
+  }, [canAdmin, resetDiag, t])
 
   const refreshMediaSnapshot = useCallback(async () => {
     setSnapshotRefreshing(true)
@@ -140,15 +140,15 @@ export function Support() {
       if (results[1].status === 'fulfilled') snapshot.pathdefaults = results[1].value.data?.details ?? results[1].value.data
       if (results[2].status === 'fulfilled') snapshot.paths = results[2].value.data?.details ?? results[2].value.data
       if (results.every((result) => result.status === 'rejected')) {
-        throw results[0].status === 'rejected' ? results[0].reason : new Error('Media Server snapshot unavailable')
+        throw results[0].status === 'rejected' ? results[0].reason : new Error(t('support.snapshotUnavailable'))
       }
       setMtx(snapshot)
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Media Server snapshot unavailable')
+      setError(e instanceof Error ? e.message : t('support.snapshotUnavailable'))
     } finally {
       setSnapshotRefreshing(false)
     }
-  }, [])
+  }, [t])
 
   const supportBundle = useMemo(() => {
     return {
@@ -179,28 +179,28 @@ export function Support() {
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      setNotice(`Downloaded ${name}`)
+      setNotice(t('support.downloaded', { name }))
     } catch (e: any) {
-      setError(e?.message || 'Failed to download support bundle')
+      setError(e?.message || t('support.downloadFailed'))
     }
-  }, [supportBundle])
+  }, [supportBundle, t])
 
   const copyLogInstructions = useCallback(async () => {
     const text = [
-      'Server logs are written to logs/server.log with rotation.',
-      'To summarize logs on the server host:',
+      t('support.logs.written'),
+      t('support.logs.summarize'),
       '  python server/logging_summary.py',
       '',
-      'You can also inspect JSON logs with jq:',
+      t('support.logs.jq'),
       '  jq \'select(.level == "ERROR")\' logs/server.log',
     ].join('\n')
     try {
       await navigator.clipboard.writeText(text)
-      setNotice('Copied log instructions to clipboard')
+      setNotice(t('support.logs.copied'))
     } catch {
-      setError('Failed to copy to clipboard')
+      setError(t('support.copyFailed'))
     }
-  }, [])
+  }, [t])
 
   const statusBadge = (s: DiagItem['status']) => {
     const map: Record<DiagItem['status'], string> = {
@@ -208,14 +208,14 @@ export function Support() {
       running: 'bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] border-[color-mix(in_oklab,var(--accent)_45%,var(--border))]',
       ok: 'bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] border-[color-mix(in_oklab,var(--ok)_45%,var(--border))]',
       warn: 'bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)] border-[color-mix(in_oklab,var(--warn)_45%,var(--border))]',
-      error: 'bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] border-[color-mix(in_oklab,var(--danger)_45%,var(--border))]',
+      error: 'bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] border-[color-mix(in_oklab,var(--danger)_45%,var(--border))]', // i18n-ignore
     }
     const label: Record<DiagItem['status'], string> = {
-      idle: 'idle',
-      running: 'running',
-      ok: 'ok',
-      warn: 'warn',
-      error: 'error',
+      idle: t('support.status.idle'),
+      running: t('support.status.running'),
+      ok: t('support.status.ok'),
+      warn: t('support.status.warn'),
+      error: t('support.status.error'),
     }
     return <span className={`px-2 py-0.5  text-xs border ${map[s]}`}>{label[s]}</span>
   }
@@ -225,7 +225,7 @@ export function Support() {
       <PageHeader
         title={t('support.title')}
         description={t('support.description')}
-        actions={<div className="text-xs text-[var(--text-dim)]">{health?.version ? <>API v{health.version}</> : '—'}</div>}
+        actions={<div className="text-xs text-[var(--text-dim)]">{health?.version ? <>{t('support.apiVersion', { version: health.version })}</> : '—'}</div>}
       />
 
       {!canAdmin && (
@@ -259,7 +259,7 @@ export function Support() {
           </div>
           <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.user')}</span>
-            <span className="font-mono text-xs">{user ? `${user.username} (${isAdmin ? 'admin' : 'user'})` : '-'}</span>
+            <span className="font-mono text-xs">{user ? `${user.username} (${isAdmin ? t('support.roleAdmin') : t('support.roleUser')})` : '-'}</span>
           </div>
           <div className="flex items-center justify-between gap-2 p-2 bg-[var(--bg)] border border-[var(--border)]">
             <span className="text-[var(--text-dim)]">{t('support.browser')}</span>
@@ -277,7 +277,7 @@ export function Support() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <h2 className="font-medium">{t('support.quickDiagnostics')}</h2>
           <div className="flex items-center gap-2">
-            <button className="btn" onClick={() => { setHealth(null); resetDiag() }}>Reset</button>
+            <button className="btn" onClick={() => { setHealth(null); resetDiag() }}>{t('common.reset')}</button>
             <button className="btn btn-primary" onClick={runDiagnostics}>{t('support.run')}</button>
           </div>
         </div>
@@ -306,15 +306,15 @@ export function Support() {
           </div>
           <div className="text-xs grid grid-cols-1 md:grid-cols-3 gap-2">
             <div className="p-2 bg-[var(--bg)] border border-[var(--border)]">
-              <div className="font-medium mb-1">Global</div>
+              <div className="font-medium mb-1">{t('support.snapshotGlobal')}</div>
               <pre className="overflow-auto max-h-48 whitespace-pre-wrap break-words">{mtx?.global ? JSON.stringify(mtx.global, null, 2) : '—'}</pre>
             </div>
             <div className="p-2 bg-[var(--bg)] border border-[var(--border)]">
-              <div className="font-medium mb-1">Path Defaults</div>
+              <div className="font-medium mb-1">{t('support.snapshotPathDefaults')}</div>
               <pre className="overflow-auto max-h-48 whitespace-pre-wrap break-words">{mtx?.pathdefaults ? JSON.stringify(mtx.pathdefaults, null, 2) : '—'}</pre>
             </div>
             <div className="p-2 bg-[var(--bg)] border border-[var(--border)]">
-              <div className="font-medium mb-1">Active Paths</div>
+              <div className="font-medium mb-1">{t('support.snapshotActivePaths')}</div>
               <pre className="overflow-auto max-h-48 whitespace-pre-wrap break-words">{mtx?.paths ? JSON.stringify(mtx.paths, null, 2) : '—'}</pre>
             </div>
           </div>
@@ -324,22 +324,22 @@ export function Support() {
       {/* Tools */}
   <div className="card">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <h2 className="font-medium">Tools</h2>
-          <button className="btn btn-primary" onClick={downloadBundle}>Export Support Bundle</button>
+          <h2 className="font-medium">{t('support.tools')}</h2>
+          <button className="btn btn-primary" onClick={downloadBundle}>{t('support.exportBundle')}</button>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
           <div className="p-2 bg-[var(--bg)] border border-[var(--border)]">
-            <div className="font-medium mb-1">Log collection</div>
-            <p className="text-[var(--text-dim)]">Server logs are stored on the backend host at logs/server.log with rotation. Use your preferred method to collect the file when opening a support ticket.</p>
+            <div className="font-medium mb-1">{t('support.logCollection')}</div>
+            <p className="text-[var(--text-dim)]">{t('support.logCollectionHelp')}</p>
             <div className="mt-2 flex gap-2">
-              <button className="btn" onClick={copyLogInstructions}>Copy instructions</button>
+              <button className="btn" onClick={copyLogInstructions}>{t('support.copyInstructions')}</button>
             </div>
           </div>
           <div className="p-2 bg-[var(--bg)] border border-[var(--border)]">
-            <div className="font-medium mb-1">Documentation</div>
+            <div className="font-medium mb-1">{t('support.documentation')}</div>
             <ul className="list-disc list-inside text-[var(--text-dim)]">
-              <li>Updates & Patching: see the Updates page for Media Server config</li>
-              <li>Health endpoint: GET /health</li>
+              <li>{t('support.docUpdates')}</li>
+              <li>{t('support.docHealth')}</li>
             </ul>
           </div>
         </div>

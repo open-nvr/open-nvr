@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useClickOutside } from '../../hooks/useClickOutside'
+import { useTranslation } from '../../i18n'
 
 export interface MoreMenuItem {
   key: string
@@ -21,7 +22,9 @@ export interface MoreMenuItem {
   title?: string
 }
 
-export function MoreMenu({ items, label = 'More actions' }: { items: MoreMenuItem[]; label?: string }) {
+export function MoreMenu({ items, label: labelProp }: { items: MoreMenuItem[]; label?: string }) {
+  const { t } = useTranslation()
+  const label = labelProp ?? t('moreMenu.moreActions')
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useClickOutside(ref, open, () => setOpen(false))

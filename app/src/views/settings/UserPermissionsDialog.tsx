@@ -17,7 +17,7 @@ import { extractApiError } from '../../lib/apiError'
 import { useTranslation } from '../../i18n'
 import { pendingChanges, type OverrideWord, type PermissionRow } from '../../lib/permissionOverrides'
 import { isShownPermission } from '../../lib/hiddenFeatures'
-import { groupPermissions } from '../../lib/permissionGroups'
+import { groupPermissions, permissionGroupLabel } from '../../lib/permissionGroups'
 import { SearchBox } from '../../components/ui/SearchBox'
 
 // The catalogue's group and readable label for each permission (GET
@@ -171,7 +171,7 @@ export function UserPermissionsDialog({ user, onClose, onChanged, ownOnly = fals
               return (
                 <fieldset key={group} className="border border-[var(--border)] p-2" data-testid={`user-perms-group-${group}`}>
                   <legend className="px-1 text-sm font-semibold">
-                    {group === 'Custom' ? t('admin.perm.customGroup') : group}
+                    {group === 'Custom' ? t('admin.perm.customGroup') : permissionGroupLabel(t, group)}
                     <span className="ml-2 font-normal text-xs text-[var(--text-dim)]">{t('admin.perm.heldCount', { held: allowed, total: perms.length })}</span>
                   </legend>
                   <div className="space-y-1">

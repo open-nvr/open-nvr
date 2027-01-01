@@ -200,12 +200,13 @@ const FEATURE_CAMERA_PAGES: Record<string, string> = { sites: '/sites' }
 
 /** Why a plugin's camera is not being carried right now, or null when it
  *  is: the plugin is stopped, turned off, unlicensed or gone. */
-function providerProblem(f: FeatureView | undefined): string | null {
-  if (!f || f.state === 'not_installed') return 'not installed'
-  if (f.state === 'disabled') return 'turned off'
-  if (f.state === 'unlicensed') return 'not licensed'
-  if (f.state === 'expired') return 'licence ended'
-  if (f.running === false) return 'not running'
+type ProviderProblem = 'notInstalled' | 'off' | 'unlicensed' | 'expired' | 'notRunning'
+function providerProblem(f: FeatureView | undefined): ProviderProblem | null {
+  if (!f || f.state === 'not_installed') return 'notInstalled'
+  if (f.state === 'disabled') return 'off'
+  if (f.state === 'unlicensed') return 'unlicensed'
+  if (f.state === 'expired') return 'expired'
+  if (f.running === false) return 'notRunning'
   return null
 }
 
@@ -312,7 +313,7 @@ export function Cameras() {
     refetchInterval: hasManaged ? 30_000 : false, enabled: hasManaged,
   })
   const providerOf = (appId: string) => featuresQuery.data?.find((f) => f.app_id === appId)
-  const providerNote = (appId: string): string | null =>
+  const providerNote = (appId: string): ProviderProblem | null =>
     featuresQuery.isSuccess ? providerProblem(providerOf(appId)) : null
   // USB webcams the host agent streams (Docker Desktop): its view names
   // their webcam and says how each stream is doing. Asked only when needed;
@@ -412,15 +413,15 @@ export function Cameras() {
   // dropped because nothing refetched it.
   const streamState = (c: Camera): { variant: BadgeVariant; label: string; title?: string; icon?: boolean } => {
     if (mediamtxAvailable === false) {
-      return { variant: 'warning', label: 'Disconnected', title: 'Media Server is not running', icon: true }
+      return { variant: 'warning', label: t('camera.disconnected'), title: t('cameras.mediaServerDown'), icon: true }
     }
     // A paused camera has no path at all, so it is neither live nor broken.
     // Checked before the unknown case below, which it would otherwise fall
     // into and sit on "Checking…" forever.
     if (!c.is_active) {
-      return { variant: 'neutral', label: '—', title: 'Camera is paused' }
+      return { variant: 'neutral', label: '—', title: t('cameras.cameraPaused') }
     }
-    if (c.live_online === true) return { variant: 'success', label: 'Online' }
+    if (c.live_online === true) return { variant: 'success', label: t('common.online') }
     if (c.live_online === false) {
       // A browser webcam has no source to dial: it is down because no tab is
       // sending it, or because a tab is and its video cannot get through.
@@ -428,25 +429,25 @@ export function Cameras() {
       if (c.source_type === 'publisher' && !c.source_device && !c.managed_by) {
         const mine = webcamSessions.find((s) => s.cameraId === c.id)
         if (mine && mine.state.kind !== 'live') {
-          const reason = mine.state.kind === 'retrying' || mine.state.kind === 'error' ? mine.state.reason : 'Connecting'
-          return { variant: 'warning', label: "Can't reach server", title: reason }
+          const reason = mine.state.kind === 'retrying' || mine.state.kind === 'error' ? mine.state.reason : t('cameras.connecting')
+          return { variant: 'warning', label: t('cameras.cantReachServer'), title: reason }
         }
         return {
           variant: 'warning',
-          label: 'Not publishing',
-          title: 'No browser is sending this webcam. Open its publish page on the device with the camera and press Start.',
+          label: t('cameras.notPublishing'),
+          title: t('cameras.notPublishingHint'),
         }
       }
-      return { variant: 'warning', label: 'Disconnected', title: 'Stream not receiving data' }
+      return { variant: 'warning', label: t('camera.disconnected'), title: t('cameras.streamNoData') }
     }
     // Unknown, NOT offline: the recorder keeps this state in memory and
     // re-seeds it a short while after starting. Claiming "Disconnected" here
     // would show the whole fleet as down every time the server restarts.
     if (c.mediamtx_provisioned === true) {
-      return { variant: 'neutral', label: 'Checking…', title: 'Live state not yet known' }
+      return { variant: 'neutral', label: t('common.checking'), title: t('cameras.liveUnknown') }
     }
-    if (c.mediamtx_provisioned === false) return { variant: 'destructive', label: 'Error' }
-    return { variant: 'neutral', label: 'Not configured' }
+    if (c.mediamtx_provisioned === false) return { variant: 'destructive', label: t('common.error') }
+    return { variant: 'neutral', label: t('camera.notConfigured') }
   }
 
   // Observed recording health, not the config flag. `recording_enabled` is
@@ -458,7 +459,7 @@ export function Cameras() {
   const recordingState = (c: Camera): { variant: BadgeVariant; label: string; title?: string } => {
     const at = c.last_recording_at ? new Date(c.last_recording_at) : null
     const agoSeconds = at ? Math.max(0, (Date.now() - at.getTime()) / 1000) : null
-    const seenAt = at ? `Last segment ${fmt.dateTime(at)}` : undefined
+    const seenAt = at ? fmt.dateTime(at) : undefined
 
     // Deliberately stopped: say so, and by whom, rather than a bare "Off".
     const pause = c.recording_pause
@@ -473,15 +474,15 @@ export function Cameras() {
 
     switch (c.recording_state) {
       case 'recording':
-        return { variant: 'success', label: 'Recording', title: seenAt }
+        return { variant: 'success', label: t('camera.recording'), title: seenAt ? t('cameras.lastSegment', { at: seenAt }) : undefined }
       case 'not_recording':
         // The source is down but the last segment is too recent for the
         // watchdog to call it stalled. Saying "Recording" here is what put
         // this badge in direct contradiction with a Disconnected stream.
         return {
           variant: 'warning',
-          label: 'Not recording',
-          title: seenAt ? `${seenAt} — stream is down, nothing is being written` : 'Stream is down, nothing is being written',
+          label: t('cameras.notRecording'),
+          title: seenAt ? t('cameras.notRecordingHintAt', { at: seenAt }) : t('cameras.notRecordingHint'),
         }
       case 'stalled': {
         // formatDuration never rolls up to days, so a multi-day stall would
@@ -490,8 +491,8 @@ export function Cameras() {
           agoSeconds === null ? null : agoSeconds >= 86400 ? '>24h' : formatDuration(agoSeconds)
         return {
           variant: 'warning',
-          label: age ? `Stalled ${age}` : 'Stalled',
-          title: seenAt ? `${seenAt} — nothing written since` : undefined,
+          label: age ? t('cameras.stalledFor', { age }) : t('cameras.stalled'),
+          title: seenAt ? t('cameras.stalledHintAt', { at: seenAt }) : undefined,
         }
       }
       case 'degraded':
@@ -501,19 +502,19 @@ export function Cameras() {
         // raised recording_degraded; this is that alarm on the badge.
         return {
           variant: 'destructive',
-          label: 'Degraded',
+          label: t('common.degraded'),
           title: seenAt
-            ? `${seenAt} — segments arrive but hold no playable video; restart the camera stream`
-            : 'Segments arrive but hold no playable video; restart the camera stream',
+            ? t('cameras.degradedHintAt', { at: seenAt })
+            : t('cameras.degradedHint'),
         }
       case 'never':
-        return { variant: 'warning', label: 'No data', title: 'No recording has ever been indexed for this camera' }
+        return { variant: 'warning', label: t('cameras.noData'), title: t('cameras.noDataHint') }
       case 'off':
-        return { variant: 'neutral', label: 'Off' }
+        return { variant: 'neutral', label: t('common.off') }
       default:
         // Endpoints that don't compute it leave this unset — say so rather
         // than implying recording is off.
-        return { variant: 'neutral', label: '—', title: 'Recording state unavailable' }
+        return { variant: 'neutral', label: '—', title: t('cameras.recordingUnavailable') }
     }
   }
 
@@ -524,8 +525,8 @@ export function Cameras() {
         <IconButton
           variant="outline"
           onClick={() => navigate(`/cameras/${c.id}/publish`)}
-          title="Publish a webcam to this camera"
-          label={`Publish a webcam to ${c.name}`}
+          title={t('cameras.publishWebcam')}
+          label={t('cameras.publishWebcamTo', { name: c.name })}
         >
           <Webcam size={15} />
         </IconButton>
@@ -568,7 +569,7 @@ export function Cameras() {
           className="!text-[var(--accent)] !border-[color-mix(in_oklab,var(--accent)_50%,var(--border))]"
           onClick={() => setPeek(c)}
           title={t('camera.viewLive')}
-          label={`View ${c.name} live`}
+          label={t('cameras.viewLiveNamed', { name: c.name })}
         >
           <Video size={15} />
         </IconButton>
@@ -579,7 +580,7 @@ export function Cameras() {
           className="hover:!text-[var(--danger)] hover:!border-[var(--danger)]"
           onClick={() => onDelete(c)}
           title={t('camera.delete')}
-          label={`Delete ${c.name}`}
+          label={t('cameras.deleteNamed', { name: c.name })}
         >
           <Trash2 size={15} />
         </IconButton>
@@ -769,7 +770,7 @@ export function Cameras() {
                   className="absolute inset-0 block cursor-pointer"
                   onClick={() => toggleSelected(c.id, !isSelected)}
                   aria-pressed={isSelected}
-                  aria-label={`Select ${c.name}`}
+                  aria-label={t('cameras.selectNamed', { name: c.name })}
                   data-testid={`camera-card-select-${c.id}`}
                 />
                 {c.is_active && c.mediamtx_provisioned === true ? (
@@ -779,7 +780,7 @@ export function Cameras() {
                       type="button"
                       onClick={() => setPeek(c)}
                       title={t('camera.viewLive')}
-                      aria-label={`View ${c.name} live`}
+                      aria-label={t('cameras.viewLiveNamed', { name: c.name })}
                       data-testid={`camera-card-live-${c.id}`}
                       className="absolute right-2 bottom-2 inline-flex items-center gap-1 bg-black/65 px-2 py-0.5 text-[11px] text-white hover:bg-[var(--accent)] focus-visible:bg-[var(--accent)]"
                     >
@@ -799,7 +800,7 @@ export function Cameras() {
                     className="accent-[var(--accent)]"
                     checked={isSelected}
                     onChange={(e) => toggleSelected(c.id, e.target.checked)}
-                    aria-label={`Select ${c.name}`}
+                    aria-label={t('cameras.selectNamed', { name: c.name })}
                   />
                 </label>
                 <div className="pointer-events-none absolute right-2 top-2 flex gap-1">
@@ -933,14 +934,14 @@ export function Cameras() {
       // either way. A failed re-point never gets here: it throws 409/502 and
       // nothing was written.
       if (data?.stream_warning) {
-        showWarning(`Camera saved, but ${data.stream_warning}`)
+        showWarning(t('cameras.savedWithWarning', { warning: data.stream_warning }))
       } else if (data?.stream_action && data.stream_action !== 'none') {
-        showSuccess('Camera updated — stream re-provisioned')
+        showSuccess(t('cameras.updatedReprovisioned'))
       } else {
-        showSuccess('Camera updated')
+        showSuccess(t('cameras.updated'))
       }
     } catch (e: any) {
-      showError(extractApiError(e, 'Failed to update camera'))
+      showError(extractApiError(e, t('cameras.failedUpdate')))
     } finally {
       setSaving(false)
     }
@@ -959,9 +960,9 @@ export function Cameras() {
       // A browser webcam this tab publishes: stop it and let the webcam go.
       stopSession(c.id)
       await refreshCameras()
-      showSuccess('Camera deleted')
+      showSuccess(t('cameras.deleted'))
     } catch (e: any) {
-      showError(extractApiError(e, 'Failed to delete camera'))
+      showError(extractApiError(e, t('cameras.failedDelete')))
     } finally {
       setMutating(false)
     }
@@ -987,9 +988,9 @@ export function Cameras() {
       await refreshCameras()
       clearSelection()
       if (failed) showError(t('camera.bulkPartial', { failed, total: ids.length }))
-      else showSuccess('Bulk delete completed')
+      else showSuccess(t('cameras.bulkDeleteDone'))
     } catch (e: any) {
-      showError(extractApiError(e, 'Bulk delete failed'))
+      showError(extractApiError(e, t('cameras.bulkDeleteFailed')))
     } finally {
       setMutating(false)
     }
@@ -998,6 +999,7 @@ export function Cameras() {
   const onResumeRecording = async (c: Camera) => {
     try {
       setMutating(true)
+      // The audit reason the server stores, not text on this page. i18n-ignore
       await apiService.setCameraRecording(c.id, { enabled: true, reason: 'resumed from Cameras' })
       await refreshCameras()
       showSuccess(t('recordingPause.resumedOk', { name: c.name }))
@@ -1105,6 +1107,7 @@ export function Cameras() {
       }
       case 'resume':
         return runBulk(
+          // i18n-ignore
           (c) => apiService.setCameraRecording(c.id, { enabled: true, reason: 'resumed from Cameras (bulk)' }),
           t('cameraBulk.resumeDone', { count }),
           (c) => !c.recording_pause,
@@ -1138,10 +1141,10 @@ export function Cameras() {
       setShowBulkAssign(false)
       clearSelection()
       if (failed) showError(t('camera.bulkPartial', { failed, total: ids.length }))
-      else showSuccess('Bulk assign completed')
+      else showSuccess(t('cameras.bulkAssignDone'))
       queryClient.invalidateQueries({ queryKey: ['camera-audio-access'] })
     } catch (e: any) {
-      showError(extractApiError(e, 'Bulk assign failed'))
+      showError(extractApiError(e, t('cameras.bulkAssignFailed')))
     } finally {
       setMutating(false)
     }
@@ -1207,7 +1210,7 @@ export function Cameras() {
               {!liveUpdates && (
                 <span
                   className="inline-flex items-center gap-1.5 text-[11px] text-[var(--warn)]"
-                  title="Reconnecting to the live event stream; status may lag by up to a minute"
+                  title={t('cameras.reconnectingHint')}
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--warn)] animate-pulse" aria-hidden="true" />
                   {t('dashboard.reconnecting')}
@@ -1353,7 +1356,7 @@ export function Cameras() {
       {/* Create Camera Dialog — shared with Live View (discover / manual) */}
       {canManageCameras && showCreateDialog && (
         <AddCameraDialog
-          title="Add New Camera"
+          title={t('cameras.addNew')}
           onClose={() => { setShowCreateDialog(false); resetForm() }}
           onCameraAdded={async () => { setShowCreateDialog(false); resetForm(); await refreshCameras() }}
         />
@@ -1451,9 +1454,9 @@ export function Cameras() {
                     {userQuery && bulkUserId === '' && (
                       <div className="absolute z-10 mt-1 w-full bg-[var(--panel)] border border-[var(--border)] max-h-56 overflow-auto">
                         {usersLoading ? (
-                          <div className="px-2 py-1 text-[var(--text-dim)]">Searching…</div>
+                          <div className="px-2 py-1 text-[var(--text-dim)]">{t('cameras.searching')}</div>
                         ) : userOptions.length === 0 ? (
-                          <div className="px-2 py-1 text-[var(--text-dim)]">No users</div>
+                          <div className="px-2 py-1 text-[var(--text-dim)]">{t('camera.noUsers')}</div>
                         ) : (
                           userOptions.map(u => (
                             <button
@@ -1483,7 +1486,7 @@ export function Cameras() {
                   variant="primary"
                   onClick={onBulkAssign}
                   disabled={mutating || bulkUserId === ''}
-                  title={bulkUserId === '' ? 'Pick a user first' : undefined}
+                  title={bulkUserId === '' ? t('cameras.pickUserFirst') : undefined}
                 >
                   {t('cameraBulk.applyTo', { count: selected.size })}
                 </Button>
@@ -1597,36 +1600,40 @@ export function Cameras() {
                   <TD className={COL_SITE}>{activeBadge(c)}</TD>
                   {c.source_type === 'publisher' ? (
                     c.managed_by ? (
-                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={
-                        `Provided by ${providerOf(c.managed_by)?.title || c.managed_by}`
-                        + (providerNote(c.managed_by) ? ` (${providerNote(c.managed_by)})` : '')
-                        + ': open where it is managed'}>
+                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={providerNote(c.managed_by)
+                        ? t('cameras.providedByProblem', {
+                            name: providerOf(c.managed_by)?.title || c.managed_by,
+                            problem: t(`cameras.providerProblem.${providerNote(c.managed_by)}`),
+                          })
+                        : t('cameras.providedBy', { name: providerOf(c.managed_by)?.title || c.managed_by })}>
                         <button type="button" onClick={() => navigate(featureCameraLink(c))}
                           className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
                           <Globe size={13} /> {c.external_label || c.managed_by}
                         </button>
                         {providerNote(c.managed_by) && (
                           <span className="ml-1 text-xs text-[var(--danger)]">
-                            · {providerOf(c.managed_by)?.title || c.managed_by} {providerNote(c.managed_by)}
+                            · {t(`cameras.providerNote.${providerNote(c.managed_by)}`, { name: providerOf(c.managed_by)?.title || c.managed_by })}
                           </span>
                         )}
                       </TD>
                     ) : c.source_device && isLocalDevice(c.source_device) ? (
-                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={`USB webcam on the OpenNVR server, captured by its media server (${localDeviceLabel(c.source_device)})`}>
-                        <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> Server · {localDeviceLabel(c.source_device)}</span>
+                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={t('cameras.usbWebcamLocal', { device: localDeviceLabel(c.source_device) })}>
+                        <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> {t('cameras.serverDevice', { name: localDeviceLabel(c.source_device) })}</span>
                       </TD>
                     ) : c.source_device ? (() => {
                       const cam = hostAgent?.webcams.find((w) => w.id === c.source_device)
                       const st = hostAgent?.connected ? hostAgent.streams.find((s) => s.camera_id === c.id) : undefined
-                      const label = hostAgent && !hostAgent.connected ? 'Host agent not running' : describeStream(st)
+                      const label = hostAgent && !hostAgent.connected ? t('cameras.hostAgentDown') : describeStream(st, t)
                       return (
-                        <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={`Webcam on the OpenNVR server${cam ? ` (${cam.name})` : ''}: ${label}`}>
-                          <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> Server · {cam?.name ?? 'webcam'}</span>
+                        <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={cam
+                          ? t('cameras.serverWebcamNamedState', { name: cam.name, state: label })
+                          : t('cameras.serverWebcamState', { state: label })}>
+                          <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> {t('cameras.serverDevice', { name: cam?.name ?? t('cameras.webcamNoun') })}</span>
                         </TD>
                       )
                     })() : (
-                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title="A webcam published from a browser tab">
-                        <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> Browser webcam</span>
+                      <TD className={`whitespace-nowrap truncate ${COL_ADDRESS}`} title={t('cameras.browserWebcamHint')}>
+                        <span className="inline-flex items-center gap-1 text-[var(--text-dim)]"><Webcam size={13} /> {t('cameras.browserWebcam')}</span>
                       </TD>
                     )
                   ) : (
@@ -1698,24 +1705,24 @@ export function Cameras() {
       {canManageCameras && showEditDialog && editing && (
         <Modal
           open={showEditDialog}
-          title={`Edit camera — ${editing.name}`}
+          title={t('cameras.editTitle', { name: editing.name })}
           onClose={closeEditDialog}
           widthClassName="w-[640px]"
         >
           <form onSubmit={onUpdate} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Name">
+              <Field label={t('common.name')}>
                 <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
               </Field>
               {editing.source_type !== 'publisher' && (<>
-              <Field label="IP address">
+              <Field label={t('cameras.ipAddress')}>
                 <Input value={form.ip_address} onChange={(e) => setForm({ ...form, ip_address: e.target.value })} onBlur={() => syncIdentity('ip_address')} required />
               </Field>
               {/* Editable again: a port typed here is no longer discarded — it
                   is written into the RTSP URL on blur, which is what MediaMTX
                   actually pulls. The URL still wins on save, so the two cannot
                   drift apart the way they used to. */}
-              <Field label="Port">
+              <Field label={t('cameras.port')}>
                 <Input
                   type="number"
                   value={form.port}
@@ -1723,23 +1730,24 @@ export function Cameras() {
                   onBlur={() => syncIdentity('port')}
                   min={1}
                   max={65535}
-                  title="Kept in step with the port in the RTSP URL below"
+                  title={t('cameras.portHint')}
                 />
               </Field>
-              <Field label="Username">
+              <Field label={t('common.username')}>
                 <Input value={form.username || ''} onChange={(e) => setForm({ ...form, username: e.target.value })} onBlur={() => syncIdentity('username')} />
               </Field>
-              <Field label="Password">
-                <Input type="password" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} onBlur={() => syncIdentity('password')} placeholder="Leave blank to keep existing" />
+              <Field label={t('common.password')}>
+                <Input type="password" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} onBlur={() => syncIdentity('password')} placeholder={t('cameras.keepPassword')} />
               </Field>
               </>)}
-              <Field label="Location">
+              <Field label={t('camera.location')}>
                 <Input value={form.location || ''} onChange={(e) => setForm({ ...form, location: e.target.value })} />
               </Field>
+              {/* i18n-ignore */}
               <Field label="VLAN">
                 <Input value={form.vlan || ''} onChange={(e) => setForm({ ...form, vlan: e.target.value })} />
               </Field>
-              <Field label="Description">
+              <Field label={t('common.description')}>
                 <Input value={form.description || ''} onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </Field>
             </div>
@@ -1747,17 +1755,15 @@ export function Cameras() {
             {editing.source_type === 'publisher' ? (
               editing.managed_by ? (
                 <p className="text-sm text-[var(--text-dim)]">
-                  Its video, address and password are managed where it was added
-                  ({editing.external_label || editing.managed_by}).
+                  {t('cameras.managedWhere', { where: editing.external_label || editing.managed_by })}
                   {providerNote(editing.managed_by) && (
                     <span className="text-[var(--danger)]">
-                      {' '}{providerOf(editing.managed_by)?.title || editing.managed_by} is {providerNote(editing.managed_by)}, so
-                      this camera is not sending video.
+                      {' '}{t(`cameras.providerDown.${providerNote(editing.managed_by)}`, { name: providerOf(editing.managed_by)?.title || editing.managed_by })}
                     </span>
                   )}
                 </p>
               ) : editing.source_device ? (
-                <Field label="Webcam on the OpenNVR server">
+                <Field label={t('cameras.webcamOnServer')}>
                   <ServerWebcamPicker
                     value={form.source_device || null}
                     ownCameraId={editing.id}
@@ -1767,9 +1773,7 @@ export function Cameras() {
               ) : (
                 <div className="space-y-2">
                   <p className="text-xs text-[var(--text-dim)]">
-                    A webcam has no address or stream URL: its video is published
-                    from a browser tab (the Webcam button on its row). To feed it
-                    from a USB webcam on the OpenNVR server instead, pick one:
+                    {t('cameras.browserWebcamHelp')}
                   </p>
                   <ServerWebcamPicker
                     value={form.source_device || null}
@@ -1779,11 +1783,11 @@ export function Cameras() {
                 </div>
               )
             ) : (<>
-            <Field label="RTSP URL">
+            <Field label={t('cameras.rtspUrl')}>
               {(id, describedBy) => (
                 <div className="flex gap-2">
                   <Input id={id} aria-describedby={describedBy} className="flex-1" value={form.rtsp_url || ''} onChange={(e) => setForm({ ...form, rtsp_url: e.target.value })} onBlur={() => syncIdentity('rtsp_url')} />
-                  <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setScanQr(true)} title="Scan the QR from the OpenNVR Cam app">Scan QR</Button>
+                  <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setScanQr(true)} title={t('cameras.scanQrTitle')}>{t('cameras.scanQr')}</Button>
                 </div>
               )}
             </Field>
@@ -1794,13 +1798,12 @@ export function Cameras() {
                 the wrong address, and silently "fixing" that would kill it. */}
             {urlHostMismatch && (
               <p className="text-xs text-[var(--warn)] -mt-2">
-                The IP address ({form.ip_address}) and the RTSP URL host ({urlHostMismatch}) disagree.
-                Editing either field updates the other — change the one that is wrong.
+                {t('cameras.hostMismatch', { ip: form.ip_address, host: urlHostMismatch })}
               </p>
             )}
             <Field
-              label="Substream URL"
-              hint="The camera's low-res second stream. Detection runs on it instead of decoding the full picture, around 5x less CPU per camera, while recording, live view and evidence keep the main stream. Found by itself on ONVIF cameras; for a relay or a camera without ONVIF, type it (often the main path with -sub)."
+              label={t('cameras.substreamUrl')}
+              hint={t('cameras.substreamHint')}
             >
               <Input value={form.substream_url || ''} onChange={(e) => setForm({ ...form, substream_url: e.target.value })} placeholder="rtsp://192.168.1.100:554/stream2" className="font-mono text-xs" />
             </Field>
@@ -1810,7 +1813,7 @@ export function Cameras() {
                 stream. Auto covers encoders that squash the picture and signal
                 no aspect ratio (Dahua/CP Plus "1080N" = 960x1080 for a 16:9
                 scene); Native is the escape hatch if detection guesses wrong. */}
-            <Field label="Display aspect ratio">
+            <Field label={t('cameras.displayAspect')}>
               {(id) => (
               <div className="space-y-1">
                 <Select
@@ -1819,7 +1822,7 @@ export function Cameras() {
                   onChange={(e) => setForm({ ...form, display_aspect_choice: e.target.value })}
                 >
                   {ASPECT_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
+                    <option key={o.value} value={o.value}>{t(o.label)}</option>
                   ))}
                 </Select>
                 {form.display_aspect_choice === 'custom' && (
@@ -1830,14 +1833,13 @@ export function Cameras() {
                   />
                 )}
                 <p className="text-xs text-[var(--muted)]">
-                  How OpenNVR shows this camera. Display only — recordings are
-                  stored exactly as the camera sends them.
+                  {t('cameras.displayAspectHint')}
                 </p>
               </div>
               )}
             </Field>
 
-            <Field label="Skills">
+            <Field label={t('cameras.skills')}>
               {() => (
               <div className="space-y-2">
                 {/* Skills follow apps: a camera carries exactly the model
@@ -1846,14 +1848,12 @@ export function Cameras() {
                     brings. To run a skill on this camera, select the camera
                     on the app's own page (Applications → the app → Configure). */}
                 <p className="text-xs text-[var(--muted)]">
-                  Skills come from apps. Select this camera in an app's
-                  page (Applications → the app → Configure → Cameras) to run
-                  that app's skills on it; disable the app to stop them.
+                  {t('cameras.skillsHint')}
                 </p>
                 <CameraUsedBy cameraId={editing.id} />
                 {(editing.assignments || []).length > 0 && (
                   <p className="text-xs text-[var(--muted)]">
-                    Currently: {(editing.assignments || []).map(a => a.skill).join(', ')}
+                    {t('cameras.currently', { skills: (editing.assignments || []).map(a => a.skill).join(', ') })}
                   </p>
                 )}
               </div>
@@ -1861,7 +1861,7 @@ export function Cameras() {
             </Field>
 
             <div className="flex flex-col gap-2">
-              <Checkbox label="Active" checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+              <Checkbox label={t('common.active')} checked={!!form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
               <Checkbox
                 label={t('cameras.detectionEnabled')}
                 hint={t('cameras.detectionOffHint')}
@@ -1871,20 +1871,20 @@ export function Cameras() {
             </div>
 
             <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-4">
-              <Button variant="outline" onClick={closeEditDialog}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Updating…' : 'Update camera'}</Button>
+              <Button variant="outline" onClick={closeEditDialog}>{t('common.cancel')}</Button>
+              <Button type="submit" variant="primary" disabled={saving}>{saving ? t('cameras.updating') : t('cameras.updateCamera')}</Button>
             </div>
           </form>
 
           {scanQr && (
             <QrScanner
-              title="Scan the QR from the OpenNVR Cam app"
+              title={t('cameras.scanQrTitle')}
               onResult={(text) => {
                 // Same unpacking as the add dialog: the scanned rtsp:// URL
                 // carries host, port and credentials, so fill those fields
                 // instead of leaving them for the operator to retype. The
                 // name of a camera being edited is never overwritten.
-                const scanned = parseCameraQr(text)
+                const scanned = parseCameraQr(t, text)
                 setForm(f => ({
                   ...f,
                   ...scanned,
@@ -1906,6 +1906,7 @@ export function Cameras() {
  *  app's own configuration; this answers "what is this camera used for"
  *  from the camera's side. */
 function CameraUsedBy({ cameraId }: { cameraId: number }) {
+  const { t } = useTranslation()
   const [apps, setApps] = useState<{ app_id: string; name: string }[] | null>(null)
   useEffect(() => {
     let alive = true
@@ -1917,10 +1918,9 @@ function CameraUsedBy({ cameraId }: { cameraId: number }) {
   if (apps === null) return null
   return (
     <p className="text-xs text-[var(--muted)]">
-      Used by:{' '}
       {apps.length === 0
-        ? 'no app yet'
-        : apps.map((a) => a.name).join(', ')}
+        ? t('cameras.usedByNone')
+        : t('cameras.usedBy', { apps: apps.map((a) => a.name).join(', ') })}
     </p>
   )
 }

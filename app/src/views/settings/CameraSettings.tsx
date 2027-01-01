@@ -30,7 +30,7 @@ import { ReadOnlyField } from '../../components/ui/ReadOnlyField'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Tabs } from '../../components/ui/Tabs'
 import { useCameraCapabilities } from '../../hooks/useCameraCapabilities'
-import { useTranslation, useDateFormat, type DateFormatters } from '../../i18n'
+import { rich, useTranslation, useDateFormat, type DateFormatters, type Translate } from '../../i18n'
 import { apiService } from '../../lib/apiService'
 import { extractApiError } from '../../lib/apiError'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
@@ -44,54 +44,55 @@ type CameraLite = { id: number; name: string }
  * reported by the camera's driver — a group with no supported members is hidden
  * entirely rather than shown empty, so what you see is what the device can do.
  */
+// `label` holds a translation key; the panel passes it through t().
 type TabDef = { key: string; label: string; area: string }
 type GroupDef = { key: string; label: string; tabs: TabDef[] }
 
 const GROUPS: GroupDef[] = [
   {
     key: 'general',
-    label: 'General',
+    label: 'cameraSettings.group.general',
     tabs: [
-      { key: 'info', label: 'Info', area: 'info' },
-      { key: 'image', label: 'Image', area: 'imaging' },
-      { key: 'video', label: 'Video', area: 'encoder' },
-      { key: 'osd', label: 'OSD', area: 'osd' },
-      { key: 'time', label: 'Time', area: 'time' },
+      { key: 'info', label: 'cameraSettings.tab.info', area: 'info' },
+      { key: 'image', label: 'cameraSettings.tab.image', area: 'imaging' },
+      { key: 'video', label: 'cameraSettings.tab.video', area: 'encoder' },
+      { key: 'osd', label: 'cameraSettings.tab.osd', area: 'osd' },
+      { key: 'time', label: 'cameraSettings.tab.time', area: 'time' },
     ],
   },
   {
     key: 'events',
-    label: 'Events & Detection',
+    label: 'cameraSettings.group.events',
     tabs: [
-      { key: 'motion', label: 'Motion', area: 'motion' },
-      { key: 'smart', label: 'Smart', area: 'smart' },
-      { key: 'events', label: 'Events', area: 'events' },
-      { key: 'ai', label: 'AI', area: 'ai' },
-      { key: 'ptz', label: 'PTZ', area: 'ptz' },
+      { key: 'motion', label: 'cameraSettings.tab.motion', area: 'motion' },
+      { key: 'smart', label: 'cameraSettings.tab.smart', area: 'smart' },
+      { key: 'events', label: 'cameraSettings.tab.events', area: 'events' },
+      { key: 'ai', label: 'cameraSettings.tab.ai', area: 'ai' },
+      { key: 'ptz', label: 'cameraSettings.tab.ptz', area: 'ptz' },
     ],
   },
   {
     key: 'network',
-    label: 'Network',
+    label: 'cameraSettings.group.network',
     tabs: [
-      { key: 'network', label: 'Network', area: 'network' },
-      { key: 'services', label: 'Services', area: 'services' },
+      { key: 'network', label: 'cameraSettings.tab.network', area: 'network' },
+      { key: 'services', label: 'cameraSettings.tab.services', area: 'services' },
     ],
   },
   {
     key: 'security',
-    label: 'Security',
+    label: 'cameraSettings.group.security',
     tabs: [
-      { key: 'security', label: 'Access Control', area: 'security' },
-      { key: 'users', label: 'Camera Users', area: 'users' },
+      { key: 'security', label: 'cameraSettings.tab.accessControl', area: 'security' },
+      { key: 'users', label: 'cameraSettings.tab.cameraUsers', area: 'users' },
     ],
   },
   {
     key: 'maintenance',
-    label: 'Storage & Maintenance',
+    label: 'cameraSettings.group.maintenance',
     tabs: [
-      { key: 'storage', label: 'Storage', area: 'storage' },
-      { key: 'maintenance', label: 'Maintenance', area: 'maintenance' },
+      { key: 'storage', label: 'cameraSettings.tab.storage', area: 'storage' },
+      { key: 'maintenance', label: 'cameraSettings.tab.maintenance', area: 'maintenance' },
     ],
   },
 ]
@@ -144,30 +145,30 @@ const encFormOf = (c: any): EncForm => ({
  * which vendors do a lot (Secureye alone reports 24).
  */
 const IMG_LABELS: Record<string, string> = {
-  ir_cut_filter: 'Day / Night (IR-cut)',
-  wdr: 'Wide Dynamic Range',
-  wdr_level: 'WDR level',
-  backlight: 'Backlight compensation',
-  noise_reduce_mode: 'Noise reduction mode',
-  noise_reduction: 'Noise reduction',
-  flip: 'Flip / rotate 180°',
-  white_balance: 'White balance',
-  wb_red: 'White balance — red',
-  wb_blue: 'White balance — blue',
-  ir_light_mode: 'IR light mode',
-  ir_brightness: 'IR brightness (day)',
-  ir_night_brightness: 'IR brightness (night)',
-  light_suppression: 'Light suppression',
-  light_suppression_strength: 'Light suppression strength',
-  defog_strength: 'Defog strength',
-  image_style: 'Image style',
-  scene_mode: 'Scene mode',
+  ir_cut_filter: 'cameraSettings.img.irCutFilter',
+  wdr: 'cameraSettings.img.wdr',
+  wdr_level: 'cameraSettings.img.wdrLevel',
+  backlight: 'cameraSettings.img.backlight',
+  noise_reduce_mode: 'cameraSettings.img.noiseReduceMode',
+  noise_reduction: 'cameraSettings.img.noiseReduction',
+  flip: 'cameraSettings.img.flip',
+  white_balance: 'cameraSettings.img.whiteBalance',
+  wb_red: 'cameraSettings.img.wbRed',
+  wb_blue: 'cameraSettings.img.wbBlue',
+  ir_light_mode: 'cameraSettings.img.irLightMode',
+  ir_brightness: 'cameraSettings.img.irBrightness',
+  ir_night_brightness: 'cameraSettings.img.irNightBrightness',
+  light_suppression: 'cameraSettings.img.lightSuppression',
+  light_suppression_strength: 'cameraSettings.img.lightSuppressionStrength',
+  defog_strength: 'cameraSettings.img.defogStrength',
+  image_style: 'cameraSettings.img.imageStyle',
+  scene_mode: 'cameraSettings.img.sceneMode',
 }
-function imgLabel(key: string): string {
-  return (
-    IMG_LABELS[key] ??
-    key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
-  )
+function imgLabel(key: string, t: Translate): string {
+  const labelKey = IMG_LABELS[key]
+  return labelKey
+    ? t(labelKey)
+    : key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
 }
 
 function probeBadge(result: string | undefined, t: (key: string) => string) {
@@ -179,14 +180,15 @@ function probeBadge(result: string | undefined, t: (key: string) => string) {
 
 /** Friendly label for the selected vendor driver shown in the header badge. */
 const DRIVER_LABELS: Record<string, string> = {
-  hikvision: 'Native: Hikvision ISAPI',
-  dahua: 'Native: Dahua CGI',
-  cpplus: 'Native: CP Plus (Dahua CGI)',
-  secureye: 'Native: Secureye CGI',
-  onvif: 'ONVIF baseline',
+  hikvision: 'cameraSettings.driver.hikvision',
+  dahua: 'cameraSettings.driver.dahua',
+  cpplus: 'cameraSettings.driver.cpplus',
+  secureye: 'cameraSettings.driver.secureye',
+  onvif: 'cameraSettings.driver.onvif',
 }
-function driverLabel(name: string): string {
-  return DRIVER_LABELS[name] ?? name
+function driverLabel(name: string, t: Translate): string {
+  const labelKey = DRIVER_LABELS[name]
+  return labelKey ? t(labelKey) : name
 }
 
 /** Small per-tab async loader (each tab reads live from the device). */
@@ -213,6 +215,7 @@ function useDeviceRead<T>(fn: () => Promise<{ data: T }>, deps: unknown[]) {
 }
 
 function InfoTab({ cameraId }: { cameraId: number }) {
+  const { t } = useTranslation()
   const { data, loading, error, reload } = useDeviceRead<any>(
     () => apiService.getCameraDeviceInfo(cameraId),
     [cameraId]
@@ -221,12 +224,12 @@ function InfoTab({ cameraId }: { cameraId: number }) {
   if (error) return <ErrorCard message={error} onRetry={reload} />
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <ReadOnlyField label="Manufacturer" value={data?.manufacturer} />
-      <ReadOnlyField label="Model" value={data?.model} />
-      <ReadOnlyField label="Firmware" value={data?.firmware_version} />
-      <ReadOnlyField label="Serial number" value={data?.serial_number} />
-      <ReadOnlyField label="Hardware ID" value={data?.hardware_id} />
-      <ReadOnlyField label="Driver" value={data?.driver_name} />
+      <ReadOnlyField label={t('cameraSettings.manufacturer')} value={data?.manufacturer} />
+      <ReadOnlyField label={t('common.model')} value={data?.model} />
+      <ReadOnlyField label={t('cameraSettings.firmware')} value={data?.firmware_version} />
+      <ReadOnlyField label={t('cameraSettings.serialNumber')} value={data?.serial_number} />
+      <ReadOnlyField label={t('cameraSettings.hardwareId')} value={data?.hardware_id} />
+      <ReadOnlyField label={t('cameraSettings.driver')} value={data?.driver_name} />
     </div>
   )
 }
@@ -244,21 +247,21 @@ function NetworkTab({ cameraId }: { cameraId: number }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <ReadOnlyField label="IP address" value={data.ip_address} />
-        <ReadOnlyField label="Subnet mask" value={data.subnet_mask} />
-        <ReadOnlyField label="Gateway" value={data.gateway} />
-        <ReadOnlyField label="Primary DNS" value={data.dns_primary} />
-        <ReadOnlyField label="Secondary DNS" value={data.dns_secondary} />
-        <ReadOnlyField label="MAC address" value={data.mac_address} />
+        <ReadOnlyField label={t('cameraSettings.ipAddress')} value={data.ip_address} />
+        <ReadOnlyField label={t('cameraSettings.subnetMask')} value={data.subnet_mask} />
+        <ReadOnlyField label={t('cameraSettings.gateway')} value={data.gateway} />
+        <ReadOnlyField label={t('cameraSettings.primaryDns')} value={data.dns_primary} />
+        <ReadOnlyField label={t('cameraSettings.secondaryDns')} value={data.dns_secondary} />
+        <ReadOnlyField label={t('cameraSettings.macAddress')} value={data.mac_address} />
         <ReadOnlyField
-          label="Addressing"
-          value={data.dhcp === null ? null : data.dhcp ? 'DHCP' : 'Static'}
+          label={t('cameraSettings.addressing')}
+          value={data.dhcp === null ? null : data.dhcp ? 'DHCP' : t('cameraSettings.static')}
         />
+        {/* i18n-ignore */}
         <ReadOnlyField label="MTU" value={data.mtu} />
       </div>
       <p className="text-xs text-[var(--text-dim)]">
-        Network settings are read-only. OpenNVR never changes a camera's IP — a
-        wrong change could put the camera out of reach.
+        {t('cameraSettings.networkReadOnly')}
       </p>
     </div>
   )
@@ -272,7 +275,7 @@ function UsersTab({ cameraId }: { cameraId: number }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
-  const [form, setForm] = useState({ username: '', password: '', level: 'Operator' })
+  const [form, setForm] = useState({ username: '', password: '', level: 'Operator' }) // i18n-ignore: the camera's own level name
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -295,8 +298,8 @@ function UsersTab({ cameraId }: { cameraId: number }) {
     setBusy('add')
     try {
       await apiService.createCameraUser(cameraId, form)
-      setForm({ username: '', password: '', level: 'Operator' })
-      showSuccess(`User "${form.username}" created`)
+      setForm({ username: '', password: '', level: 'Operator' }) // i18n-ignore
+      showSuccess(t('cameraSettings.userCreated', { name: form.username }))
       await load()
     } catch (e: any) {
       showError(extractApiError(e, t('device.createUserError')))
@@ -305,11 +308,11 @@ function UsersTab({ cameraId }: { cameraId: number }) {
     }
   }
   const remove = async (name: string) => {
-    if (!(await confirm({ title: `Delete camera user "${name}"?`, message: 'This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return
+    if (!(await confirm({ title: t('cameraSettings.deleteUserTitle', { name }), message: t('cameraSettings.cannotBeUndone'), confirmLabel: t('common.delete'), danger: true }))) return
     setBusy(name)
     try {
       await apiService.deleteCameraUser(cameraId, name)
-      showSuccess(`User "${name}" deleted`)
+      showSuccess(t('cameraSettings.userDeleted', { name }))
       await load()
     } catch (e: any) {
       showError(extractApiError(e, t('device.deleteUserError')))
@@ -320,16 +323,16 @@ function UsersTab({ cameraId }: { cameraId: number }) {
   const reboot = async () => {
     if (
       !(await confirm({
-        title: 'Reboot this camera?',
-        message: 'Live view and recording will drop for ~30–60 seconds. No settings are changed.',
-        confirmLabel: 'Reboot',
+        title: t('cameraSettings.rebootTitle'),
+        message: t('cameraSettings.rebootMessage'),
+        confirmLabel: t('cameraSettings.rebootConfirm'),
       }))
     )
       return
     setBusy('reboot')
     try {
       await apiService.rebootCamera(cameraId)
-      showSuccess('Reboot command sent')
+      showSuccess(t('cameraSettings.rebootSent'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.rebootError')))
     } finally {
@@ -353,14 +356,14 @@ function UsersTab({ cameraId }: { cameraId: number }) {
             <span className="font-medium flex-1">{u.name}</span>
             <Badge variant="neutral">{u.level}</Badge>
             {u.is_current ? (
-              <Badge variant="info">OpenNVR account</Badge>
+              <Badge variant="info">{t('cameraSettings.opennvrAccount')}</Badge>
             ) : (
               <Button
                 variant="danger"
                 onClick={() => remove(u.name)}
                 disabled={busy === u.name}
               >
-                {busy === u.name ? '…' : 'Delete'}
+                {busy === u.name ? '…' : t('common.delete')}
               </Button>
             )}
           </div>
@@ -372,14 +375,14 @@ function UsersTab({ cameraId }: { cameraId: number }) {
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
           <input
             className={INPUT_CLS}
-            placeholder="Username"
+            placeholder={t('common.username')}
             value={form.username}
             onChange={(e) => setForm({ ...form, username: e.target.value })}
           />
           <input
             className={INPUT_CLS}
             type="password"
-            placeholder="Password"
+            placeholder={t('common.password')}
             value={form.password}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
           />
@@ -397,17 +400,17 @@ function UsersTab({ cameraId }: { cameraId: number }) {
             onClick={add}
             disabled={busy === 'add' || !form.username || !form.password}
           >
-            {busy === 'add' ? 'Adding…' : 'Add user'}
+            {busy === 'add' ? t('cameraSettings.adding') : t('cameraSettings.addUser')}
           </Button>
         </div>
       </div>
 
       <div className="border-t border-[var(--border)] pt-4 flex items-center gap-3">
         <Button variant="danger" onClick={reboot} disabled={busy === 'reboot'}>
-          {busy === 'reboot' ? 'Sending…' : 'Reboot camera'}
+          {busy === 'reboot' ? t('cameraSettings.sending') : t('device.reboot')}
         </Button>
         <span className="text-xs text-[var(--text-dim)]">
-          OpenNVR never changes the camera's IP or factory-resets it.
+          {t('cameraSettings.neverChangesIp')}
         </span>
       </div>
     </div>
@@ -626,7 +629,7 @@ function AiTab({ cameraId }: { cameraId: number }) {
     setBusy(m.id)
     try {
       await apiService.stopInference(m.id)
-      showSuccess('Detector stopped')
+      showSuccess(t('cameraSettings.detectorStopped'))
       await load()
     } catch (e: any) {
       showError(extractApiError(e, t('device.detectorStopError')))
@@ -640,7 +643,7 @@ function AiTab({ cameraId }: { cameraId: number }) {
     return (
       <EmptyState
         title={t('device.noDetectors')}
-        description="Live detection runs continuously through the built-in Tier-0 detector. Give this camera a job in its edit dialog under Assignments (e.g. object_detection with the labels you care about)."
+        description={t('cameraSettings.tier0Description')}
       />
     )
   return (
@@ -657,18 +660,18 @@ function AiTab({ cameraId }: { cameraId: number }) {
             </div>
           </div>
           <Badge variant={running(m) ? 'success' : 'neutral'}>
-            {running(m) ? 'Running' : 'Stopped'}
+            {running(m) ? t('cameraSettings.running') : t('cameraSettings.stopped')}
           </Badge>
           {running(m) ? (
             <Button variant="danger" onClick={() => stop(m)} disabled={busy === m.id}>
-              {busy === m.id ? '…' : 'Stop'}
+              {busy === m.id ? '…' : t('common.stop')}
             </Button>
           ) : (
             <span
               className="text-xs text-[var(--text-dim)]"
-              title="Live detection runs continuously through the built-in Tier-0 detector. Give this camera a job in its edit dialog under Assignments."
+              title={t('cameraSettings.tier0Title')}
             >
-              via Tier-0 + assignments
+              {t('cameraSettings.viaTier0')}
             </span>
           )}
         </div>
@@ -713,7 +716,7 @@ function OsdTab({ cameraId }: { cameraId: number }) {
     try {
       const { data } = await apiService.setCameraOsd(cameraId, form)
       setData(data)
-      showSuccess('Overlay settings applied')
+      showSuccess(t('cameraSettings.osdApplied'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.osdSaveError')))
     } finally {
@@ -729,24 +732,24 @@ function OsdTab({ cameraId }: { cameraId: number }) {
   return (
     <div className="space-y-4">
       <Toggle
-        label="Show date &amp; time overlay"
+        label={t('cameraSettings.osdDateTime')}
         checked={form.datetime_enabled}
         onChange={(v) => setForm({ ...form, datetime_enabled: v })}
       />
       <Toggle
-        label="Show camera name overlay"
+        label={t('cameraSettings.osdCameraName')}
         checked={form.channel_name_enabled}
         onChange={(v) => setForm({ ...form, channel_name_enabled: v })}
       />
       <div className="border-t border-[var(--border)] pt-4 space-y-2">
         <Toggle
-          label="Show custom text overlay"
+          label={t('cameraSettings.osdCustomText')}
           checked={form.text_enabled}
           onChange={(v) => setForm({ ...form, text_enabled: v })}
         />
         <input
           className={`w-full ${INPUT_CLS}`}
-          placeholder="Custom text"
+          placeholder={t('cameraSettings.customText')}
           value={form.text}
           disabled={!form.text_enabled}
           onChange={(e) => setForm({ ...form, text: e.target.value })}
@@ -755,7 +758,7 @@ function OsdTab({ cameraId }: { cameraId: number }) {
       {(data.slots || []).filter((sl: any) => sl.id !== 1).length > 0 && (
         <div className="border-t border-[var(--border)] pt-4 space-y-2">
           <p className="text-xs text-[var(--text-dim)]">
-            Additional text overlays
+            {t('cameraSettings.additionalOverlays')}
           </p>
           {(data.slots || [])
             .filter((sl: any) => sl.id !== 1)
@@ -779,7 +782,7 @@ function OsdTab({ cameraId }: { cameraId: number }) {
                   />
                   <input
                     className={`flex-1 ${INPUT_CLS}`}
-                    placeholder={`Overlay ${sl.id} text`}
+                    placeholder={t('cameraSettings.overlayNText', { id: sl.id })}
                     value={text}
                     disabled={!enabled}
                     onChange={(e) => upd({ text: e.target.value })}
@@ -790,7 +793,7 @@ function OsdTab({ cameraId }: { cameraId: number }) {
         </div>
       )}
       <Button variant="primary" onClick={save} disabled={saving}>
-        {saving ? 'Applying…' : 'Apply changes'}
+        {saving ? t('common.applying') : t('cameraSettings.applyChanges')}
       </Button>
     </div>
   )
@@ -825,7 +828,7 @@ function ServicesTab({ cameraId }: { cameraId: number }) {
     try {
       const { data: res } = await apiService.setCameraService(cameraId, key, enabled)
       setData(res)
-      showSuccess('Service updated')
+      showSuccess(t('cameraSettings.serviceUpdated'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.serviceSaveError')))
     } finally {
@@ -841,8 +844,7 @@ function ServicesTab({ cameraId }: { cameraId: number }) {
   return (
     <div className="space-y-3">
       <p className="text-xs text-[var(--text-dim)]">
-        Network services running on the camera. Turning off the ones you don't
-        use reduces the camera's attack surface.
+        {t('cameraSettings.servicesIntro')}
       </p>
       {(data.services || []).map((s: any) => (
         <div
@@ -859,7 +861,7 @@ function ServicesTab({ cameraId }: { cameraId: number }) {
           </div>
           {!s.supported ? (
             <span className="text-xs text-[var(--text-dim)] shrink-0">
-              not supported
+              {t('cameraSettings.notSupported')}
             </span>
           ) : s.writable ? (
             <Toggle
@@ -869,7 +871,7 @@ function ServicesTab({ cameraId }: { cameraId: number }) {
             />
           ) : (
             <Badge variant={s.enabled ? 'info' : 'neutral'}>
-              {s.enabled == null ? 'unknown' : s.enabled ? 'on' : 'off'}
+              {s.enabled == null ? t('cameraSettings.unknown') : s.enabled ? t('cameraSettings.on') : t('cameraSettings.off')}
             </Badge>
           )}
         </div>
@@ -890,7 +892,7 @@ function MaintenanceTab({ cameraId }: { cameraId: number }) {
     try {
       await apiService.rebootCamera(cameraId)
       setConfirmReboot(false)
-      showSuccess('Reboot command sent — the camera will be offline briefly')
+      showSuccess(t('cameraSettings.rebootSentOffline'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.rebootError')))
     } finally {
@@ -908,7 +910,7 @@ function MaintenanceTab({ cameraId }: { cameraId: number }) {
       a.download = `camera-${cameraId}-config.bin`
       a.click()
       URL.revokeObjectURL(url)
-      showSuccess('Configuration downloaded')
+      showSuccess(t('cameraSettings.configDownloaded'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.exportError')))
     } finally {
@@ -921,45 +923,41 @@ function MaintenanceTab({ cameraId }: { cameraId: number }) {
       <div className="border border-[var(--border)] p-3 space-y-2">
         <div className="text-sm">{t('device.backup')}</div>
         <p className="text-xs text-[var(--text-dim)]">
-          Download the camera's full settings as a vendor backup file. Useful
-          before making changes, and for cloning setup to an identical camera.
+          {t('cameraSettings.backupIntro')}
         </p>
         <input
           className={`w-full ${INPUT_CLS}`}
-          placeholder="Encryption key for the backup"
+          placeholder={t('cameraSettings.backupKeyPlaceholder')}
           value={secretKey}
           onChange={(e) => setSecretKey(e.target.value)}
         />
         <p className="text-xs text-[var(--warn)]">
-          The camera encrypts the backup with this key and the same key is
-          required to restore it. Store it somewhere safe — without it the
-          backup is useless.
+          {t('cameraSettings.backupKeyWarning')}
         </p>
         <Button onClick={backup} disabled={busy === 'backup' || !secretKey.trim()}>
-          {busy === 'backup' ? 'Exporting…' : 'Download backup'}
+          {busy === 'backup' ? t('cameraIo.exporting') : t('cameraSettings.downloadBackup')}
         </Button>
       </div>
 
       <div className="border border-[var(--border)] p-3 space-y-2">
         <div className="text-sm">{t('device.reboot')}</div>
         <p className="text-xs text-[var(--text-dim)]">
-          The camera will drop its stream and recording for roughly a minute.
+          {t('cameraSettings.rebootHint')}
         </p>
         {!confirmReboot ? (
-          <Button onClick={() => setConfirmReboot(true)}>Reboot…</Button>
+          <Button onClick={() => setConfirmReboot(true)}>{t('cameraSettings.rebootEllipsis')}</Button>
         ) : (
           <div className="flex gap-2">
             <Button variant="primary" onClick={reboot} disabled={busy === 'reboot'}>
-              {busy === 'reboot' ? 'Rebooting…' : 'Confirm reboot'}
+              {busy === 'reboot' ? t('cameraSettings.rebooting') : t('cameraSettings.confirmReboot')}
             </Button>
-            <Button onClick={() => setConfirmReboot(false)}>Cancel</Button>
+            <Button onClick={() => setConfirmReboot(false)}>{t('common.cancel')}</Button>
           </div>
         )}
       </div>
 
       <p className="text-xs text-[var(--text-dim)]">
-        OpenNVR never factory-resets a camera and never changes its IP — those
-        stay on the camera's own web page by design.
+        {t('cameraSettings.neverFactoryResets')}
       </p>
     </div>
   )
@@ -1004,7 +1002,7 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
       })
       setData(res)
       setConfirmLock(false)
-      showSuccess(enabled ? 'Camera locked to OpenNVR' : 'IP filter disabled')
+      showSuccess(enabled ? t('cameraSettings.lockedToOpennvr') : t('cameraSettings.ipFilterDisabled'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.filterSaveError')))
     } finally {
@@ -1017,7 +1015,7 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
     try {
       const { data: res } = await apiService.setCameraCloud(cameraId, enabled)
       setData(res)
-      showSuccess(enabled ? 'Cloud enabled' : 'Vendor cloud disabled')
+      showSuccess(enabled ? t('cameraSettings.cloudEnabled') : t('cameraSettings.cloudDisabled'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.cloudSaveError')))
     } finally {
@@ -1037,45 +1035,48 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
       {/* --- IP allowlist (lockout-capable) --- */}
       <div className="border border-[var(--border)] p-3 space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-sm">Restrict access to OpenNVR only</span>
+          <span className="text-sm">{t('cameraSettings.restrictAccess')}</span>
           {locked ? (
-            <Badge variant="success">Locked</Badge>
+            <Badge variant="success">{t('cameraSettings.locked')}</Badge>
           ) : (
-            <Badge variant="neutral">Open</Badge>
+            <Badge variant="neutral">{t('cameraSettings.open')}</Badge>
           )}
         </div>
 
         {!data.ip_filter_supported ? (
           <p className="text-xs text-[var(--text-dim)]">
-            This camera does not support IP filtering.
+            {t('cameraSettings.ipFilterUnsupported')}
           </p>
         ) : locked ? (
           <>
             <p className="text-xs text-[var(--text-dim)]">
-              Only these addresses can reach this camera:{' '}
-              <span className="font-mono">
-                {(data.ip_filter_entries || []).join(', ')}
-              </span>
+              {rich(t('cameraSettings.onlyTheseAddresses'), {
+                list: () => (
+                  <span className="font-mono">
+                    {(data.ip_filter_entries || []).join(', ')}
+                  </span>
+                ),
+              })}
             </p>
             <Button onClick={() => applyFilter(false)} disabled={busy === 'filter'}>
-              {busy === 'filter' ? 'Working…' : 'Remove restriction'}
+              {busy === 'filter' ? t('common.working') : t('cameraSettings.removeRestriction')}
             </Button>
           </>
         ) : (
           <>
             <p className="text-xs text-[var(--text-dim)]">
-              The camera will accept connections only from OpenNVR (
-              <span className="font-mono">{data.server_ip || 'unknown'}</span>).
-              Everyone else is refused — even with the correct password.
+              {rich(t('cameraSettings.lockExplain'), {
+                ip: () => <span className="font-mono">{data.server_ip || t('cameraSettings.unknown')}</span>,
+              })}
             </p>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-[var(--text-dim)]">
-                Additional allowed addresses (optional, comma-separated)
+                {t('cameraSettings.additionalAddresses')}
               </span>
               <input
                 value={extra}
                 onChange={(e) => setExtra(e.target.value)}
-                placeholder="e.g. 192.168.1.20"
+                placeholder={t('cameraSettings.additionalAddressesPlaceholder')}
                 className="bg-[var(--panel-2)] border border-[var(--border)] px-3 py-2 text-sm font-mono"
               />
             </label>
@@ -1086,16 +1087,12 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
                 onClick={() => setConfirmLock(true)}
                 disabled={!data.server_ip}
               >
-                Lock camera to OpenNVR
+                {t('cameraSettings.lockCamera')}
               </Button>
             ) : (
               <div className="space-y-2 border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] p-3">
                 <p className="text-xs">
-                  <strong>Read this first.</strong> If OpenNVR's address changes
-                  later (for example on DHCP), it will no longer be able to reach
-                  this camera and the only way back is the camera's physical reset
-                  button. Give this server a static IP or DHCP reservation before
-                  continuing.
+                  {rich(t('cameraSettings.lockWarning'), { b: (c) => <strong>{c}</strong> })}
                 </p>
                 <div className="flex gap-2">
                   <Button
@@ -1103,9 +1100,9 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
                     onClick={() => applyFilter(true)}
                     disabled={busy === 'filter'}
                   >
-                    {busy === 'filter' ? 'Applying…' : 'I understand — lock it'}
+                    {busy === 'filter' ? t('common.applying') : t('cameraSettings.lockConfirm')}
                   </Button>
-                  <Button onClick={() => setConfirmLock(false)}>Cancel</Button>
+                  <Button onClick={() => setConfirmLock(false)}>{t('common.cancel')}</Button>
                 </div>
               </div>
             )}
@@ -1117,16 +1114,16 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
       {data.cloud_supported && (
         <div className="border border-[var(--border)] p-3 space-y-2">
           <Toggle
-            label="Vendor cloud (P2P)"
+            label={t('cameraSettings.vendorCloud')}
             checked={!!data.cloud_enabled}
             onChange={(v) => applyCloud(v)}
           />
           <p className="text-xs text-[var(--text-dim)]">
             {data.cloud_enabled
-              ? `This camera can reach the vendor cloud${
-                  data.cloud_host ? ` (${data.cloud_host})` : ''
-                }. Disable it to keep the camera fully offline.`
-              : 'Disabled — the camera is not phoning home to the vendor cloud.'}
+              ? data.cloud_host
+                ? t('cameraSettings.cloudReachableHost', { host: data.cloud_host })
+                : t('cameraSettings.cloudReachable')
+              : t('cameraSettings.cloudOff')}
           </p>
         </div>
       )}
@@ -1134,23 +1131,22 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
       {/* --- read-only posture --- */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <ReadOnlyField
-          label="Brute-force login lockout"
+          label={t('cameraSettings.loginLockout')}
           value={
             data.illegal_login_lock == null
               ? undefined
               : data.illegal_login_lock
-                ? 'Enabled'
-                : 'Disabled'
+                ? t('common.enabled')
+                : t('common.disabled')
           }
         />
-        <ReadOnlyField label="OpenNVR is seen as" value={data.server_ip} />
+        <ReadOnlyField label={t('cameraSettings.seenAs')} value={data.server_ip} />
       </div>
 
       {!!(data.protocols || []).length && (
         <div className="space-y-1">
           <p className="text-xs text-[var(--text-dim)]">
-            Open services (read-only — disabling the HTTP port here would cut
-            OpenNVR off from the camera)
+            {t('cameraSettings.openServices')}
           </p>
           <div className="flex flex-wrap gap-2">
             {data.protocols.map((p: any) => (
@@ -1162,7 +1158,7 @@ function SecurityTab({ cameraId }: { cameraId: number }) {
                 {/* Some services (e.g. the SDK port) expose no enable flag at
                     all — reporting that as "off" would understate what is
                     actually listening, so say the state is unknown. */}
-                {p.enabled == null ? '(no toggle)' : p.enabled ? 'on' : 'off'}
+                {p.enabled == null ? t('cameraSettings.noToggle') : p.enabled ? t('cameraSettings.on') : t('cameraSettings.off')}
               </Badge>
             ))}
           </div>
@@ -1201,7 +1197,7 @@ function SmartTab({ cameraId }: { cameraId: number }) {
     try {
       const { data } = await apiService.setCameraSmart(cameraId, key, patch)
       setData(data)
-      showSuccess('Detector updated')
+      showSuccess(t('cameraSettings.detectorUpdated'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.smartSaveError')))
     } finally {
@@ -1225,7 +1221,7 @@ function SmartTab({ cameraId }: { cameraId: number }) {
             <div className="flex items-center gap-2">
               <span className="text-sm">{d.label}</span>
               {d.configured === false && d.enabled && (
-                <Badge variant="warning">no region defined</Badge>
+                <Badge variant="warning">{t('cameraSettings.noRegion')}</Badge>
               )}
             </div>
             {d.supported ? (
@@ -1236,7 +1232,7 @@ function SmartTab({ cameraId }: { cameraId: number }) {
               />
             ) : (
               <span className="text-xs text-[var(--text-dim)]">
-                not supported by this model
+                {t('cameraSettings.notSupportedModel')}
               </span>
             )}
           </div>
@@ -1244,7 +1240,7 @@ function SmartTab({ cameraId }: { cameraId: number }) {
           {d.supported && d.sensitivity != null && (
             <div className="flex items-center gap-3">
               <label className="w-24 text-xs text-[var(--text-dim)]">
-                Sensitivity
+                {t('cameraSettings.sensitivity')}
               </label>
               <input
                 type="range"
@@ -1267,8 +1263,7 @@ function SmartTab({ cameraId }: { cameraId: number }) {
 
           {d.supported && d.configured === false && (
             <p className="text-xs text-[var(--text-dim)]">
-              This detector has no line or region drawn, so it will not trigger
-              even when enabled. Draw one in the camera's own web interface.
+              {t('cameraSettings.noRegionHint')}
             </p>
           )}
         </div>
@@ -1309,7 +1304,7 @@ function MotionTab({ cameraId }: { cameraId: number }) {
       const { data } = await apiService.setCameraMotion(cameraId, form)
       setData(data)
       setForm({ enabled: !!data.enabled, sensitivity: data.sensitivity ?? 50 })
-      showSuccess('Motion detection updated')
+      showSuccess(t('cameraSettings.motionUpdated'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.motionSaveError')))
     } finally {
@@ -1325,12 +1320,12 @@ function MotionTab({ cameraId }: { cameraId: number }) {
   return (
     <div className="space-y-5">
       <Toggle
-        label="Enable motion detection"
+        label={t('cameraSettings.enableMotion')}
         checked={form.enabled}
         onChange={(v) => setForm({ ...form, enabled: v })}
       />
       <div className="flex items-center gap-3">
-        <label className="w-28 text-sm text-[var(--text-dim)]">Sensitivity</label>
+        <label className="w-28 text-sm text-[var(--text-dim)]">{t('cameraSettings.sensitivity')}</label>
         <input
           type="range"
           min={0}
@@ -1343,7 +1338,7 @@ function MotionTab({ cameraId }: { cameraId: number }) {
         <span className="w-10 text-right text-sm font-mono">{form.sensitivity}</span>
       </div>
       <Button variant="primary" onClick={save} disabled={saving}>
-        {saving ? 'Applying…' : 'Apply changes'}
+        {saving ? t('common.applying') : t('cameraSettings.applyChanges')}
       </Button>
     </div>
   )
@@ -1387,8 +1382,8 @@ function VideoTab({ cameraId }: { cameraId: number }) {
       hydrate(data)
       showSuccess(
         data.reconcile?.reconciled
-          ? 'Encoder updated — live stream reconnected'
-          : 'Encoder updated'
+          ? t('cameraSettings.encoderUpdatedReconnected')
+          : t('cameraSettings.encoderUpdated')
       )
     } catch (e: any) {
       showError(extractApiError(e, t('device.encoderSaveError')))
@@ -1405,7 +1400,7 @@ function VideoTab({ cameraId }: { cameraId: number }) {
   return (
     <div className="space-y-4">
       <p className="text-xs text-[var(--text-dim)]">
-        Applying encoder changes briefly reconnects the live stream and recording.
+        {t('cameraSettings.encoderHint')}
       </p>
       {(data.configs || []).map((c: any) => {
         const f = forms[c.token] || {}
@@ -1420,7 +1415,7 @@ function VideoTab({ cameraId }: { cameraId: number }) {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <label className="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
-                Resolution
+                {t('cameraSettings.resolution')}
                 {opt.resolutions?.length ? (
                   <select
                     className={INPUT_CLS}
@@ -1443,7 +1438,7 @@ function VideoTab({ cameraId }: { cameraId: number }) {
                 )}
               </label>
               <label className="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
-                Frame rate (fps)
+                {t('cameraSettings.frameRate')}
                 <input
                   type="number"
                   className={INPUT_CLS}
@@ -1459,7 +1454,7 @@ function VideoTab({ cameraId }: { cameraId: number }) {
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
-                Bitrate (kbps)
+                {t('cameraSettings.bitrate')}
                 <input
                   type="number"
                   className={INPUT_CLS}
@@ -1474,7 +1469,7 @@ function VideoTab({ cameraId }: { cameraId: number }) {
               </label>
               {c.gov_length != null && (
                 <label className="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
-                  GOP length
+                  {t('cameraSettings.gopLength')}
                   <input
                     type="number"
                     className={INPUT_CLS}
@@ -1496,7 +1491,7 @@ function VideoTab({ cameraId }: { cameraId: number }) {
               onClick={() => apply(c.token)}
               disabled={saving === c.token || !dirty}
             >
-              {saving === c.token ? 'Applying…' : 'Apply'}
+              {saving === c.token ? t('common.applying') : t('common.apply')}
             </Button>
           </div>
         )
@@ -1537,7 +1532,7 @@ function ImageTab({ cameraId }: { cameraId: number }) {
       const { data } = await apiService.setCameraImaging(cameraId, form)
       setData(data)
       setForm({ ...data.settings })
-      showSuccess('Image settings applied')
+      showSuccess(t('cameraSettings.imageApplied'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.imageSaveError')))
     } finally {
@@ -1559,7 +1554,7 @@ function ImageTab({ cameraId }: { cameraId: number }) {
           .sort()
           .map((k) => {
           const r = data.ranges?.[k] || { min: 0, max: 100 }
-          const label = imgLabel(k)
+          const label = imgLabel(k, t)
           return (
             <div key={k} className="flex items-center gap-3">
               <label className="w-44 text-sm text-[var(--text-dim)]">{label}</label>
@@ -1583,7 +1578,7 @@ function ImageTab({ cameraId }: { cameraId: number }) {
           .sort()
           .map((k) => (
           <label key={k} className="flex flex-col gap-1">
-            <span className="text-xs text-[var(--text-dim)]">{imgLabel(k)}</span>
+            <span className="text-xs text-[var(--text-dim)]">{imgLabel(k, t)}</span>
             {data.ranges?.[k]?.options ? (
               <select
                 value={form[k] ?? ''}
@@ -1611,10 +1606,10 @@ function ImageTab({ cameraId }: { cameraId: number }) {
 
       <div className="flex items-center gap-3 border-t border-[var(--border)] pt-4">
         <Button variant="primary" onClick={save} disabled={saving || !dirty}>
-          {saving ? 'Applying…' : 'Apply changes'}
+          {saving ? t('common.applying') : t('cameraSettings.applyChanges')}
         </Button>
         <Button onClick={() => setForm({ ...data.settings })} disabled={saving || !dirty}>
-          Reset
+          {t('common.reset')}
         </Button>
       </div>
     </div>
@@ -1656,7 +1651,7 @@ function TimeTab({ cameraId }: { cameraId: number }) {
         timezone: tz.trim() || null,
       })
       setData(data)
-      showSuccess('Camera clock synced to server time')
+      showSuccess(t('cameraSettings.clockSynced'))
     } catch (e: any) {
       showError(extractApiError(e, t('device.clockSyncError')))
     } finally {
@@ -1671,7 +1666,7 @@ function TimeTab({ cameraId }: { cameraId: number }) {
         timezone: tz.trim() || null,
       })
       setData(data)
-      showSuccess(`Camera now syncing from ${ntp.trim()}`)
+      showSuccess(t('cameraSettings.ntpSyncing', { server: ntp.trim() }))
     } catch (e: any) {
       showError(extractApiError(e, t('device.ntpError')))
     } finally {
@@ -1687,40 +1682,40 @@ function TimeTab({ cameraId }: { cameraId: number }) {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <ReadOnlyField label="Camera UTC time" value={data?.utc_datetime} />
-        <ReadOnlyField label="Camera local time" value={data?.local_datetime} />
+        <ReadOnlyField label={t('cameraSettings.cameraUtcTime')} value={data?.utc_datetime} />
+        <ReadOnlyField label={t('cameraSettings.cameraLocalTime')} value={data?.local_datetime} />
         <ReadOnlyField
-          label="Mode"
-          value={data?.mode === 'ntp' ? 'NTP (automatic)' : 'Manual'}
+          label={t('cameraSettings.mode')}
+          value={data?.mode === 'ntp' ? t('cameraSettings.modeNtp') : t('cameraSettings.modeManual')}
           mono={false}
         />
-        <ReadOnlyField label="Timezone" value={data?.timezone} />
+        <ReadOnlyField label={t('cameraSettings.timezone')} value={data?.timezone} />
       </div>
 
       <div className="flex flex-col gap-1 border-t border-[var(--border)] pt-4">
         <label className="text-xs text-[var(--text-dim)]">
-          Timezone (POSIX format, e.g. IST-5:30:00 for India, CST-8:00:00 for China)
+          {t('cameraSettings.timezoneHint')}
         </label>
         <input
           className={`w-full ${inputCls}`}
           value={tz}
           onChange={(e) => setTz(e.target.value)}
-          placeholder="e.g. IST-5:30:00"
+          placeholder={t('cameraSettings.timezonePlaceholder')}
         />
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="primary" onClick={syncNow} disabled={!!busy}>
-          {busy === 'sync' ? 'Syncing…' : 'Sync clock to this server'}
+          {busy === 'sync' ? t('cameraSettings.syncing') : t('cameraSettings.syncClock')}
         </Button>
         <span className="text-xs text-[var(--text-dim)]">
-          Pushes this server's current UTC to the camera right now.
+          {t('cameraSettings.syncClockHint')}
         </span>
       </div>
 
       <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-4">
         <label className="text-xs text-[var(--text-dim)]">
-          NTP server — keep the camera in sync automatically
+          {t('cameraSettings.ntpLabel')}
         </label>
         <div className="flex flex-wrap gap-2">
           <input
@@ -1730,11 +1725,11 @@ function TimeTab({ cameraId }: { cameraId: number }) {
             placeholder="pool.ntp.org"
           />
           <Button onClick={useNtp} disabled={!!busy || !ntp.trim()}>
-            {busy === 'ntp' ? 'Applying…' : 'Use NTP'}
+            {busy === 'ntp' ? t('common.applying') : t('cameraSettings.useNtp')}
           </Button>
         </div>
         <p className="text-xs text-[var(--text-dim)]">
-          The camera must be able to reach this server over the network.
+          {t('cameraSettings.ntpHint')}
         </p>
       </div>
     </div>
@@ -1756,7 +1751,7 @@ function StorageTab({ cameraId }: { cameraId: number }) {
       {!data.present && (
         <EmptyState
           title={t('device.noDisk')}
-          description="This camera has no local storage inserted."
+          description={t('cameraSettings.noLocalStorage')}
         />
       )}
       {(data.slots || []).map((s: any, i: number) => (
@@ -1764,14 +1759,14 @@ function StorageTab({ cameraId }: { cameraId: number }) {
           key={i}
           className="grid grid-cols-2 sm:grid-cols-4 gap-4 border border-[var(--border)] p-3"
         >
-          <ReadOnlyField label="Name" value={s.name} />
-          <ReadOnlyField label="Status" value={s.status} />
+          <ReadOnlyField label={t('common.name')} value={s.name} />
+          <ReadOnlyField label={t('common.status')} value={s.status} />
           <ReadOnlyField
-            label="Capacity"
+            label={t('cameraSettings.capacity')}
             value={s.capacity_mb ? `${(s.capacity_mb / 1024).toFixed(1)} GB` : null}
           />
           <ReadOnlyField
-            label="Free"
+            label={t('cameraSettings.free')}
             value={s.free_mb ? `${(s.free_mb / 1024).toFixed(1)} GB` : null}
           />
         </div>
@@ -1780,14 +1775,17 @@ function StorageTab({ cameraId }: { cameraId: number }) {
       {data.nas_supported && (
         <div className="border-t border-[var(--border)] pt-3 space-y-2">
           <p className="text-xs text-[var(--text-dim)]">
-            Network storage — supported mount types:{' '}
-            <span className="font-mono">
-              {(data.nas_mount_types || []).join(', ') || 'unknown'}
-            </span>
+            {rich(t('cameraSettings.nasMountTypes'), {
+              types: () => (
+                <span className="font-mono">
+                  {(data.nas_mount_types || []).join(', ') || t('cameraSettings.unknown')}
+                </span>
+              ),
+            })}
           </p>
           {(data.nas_mounts || []).length === 0 ? (
             <p className="text-xs text-[var(--text-dim)]">
-              No network share is mounted on this camera.
+              {t('cameraSettings.noNasMount')}
             </p>
           ) : (
             data.nas_mounts.map((n: any, i: number) => (
@@ -1795,10 +1793,10 @@ function StorageTab({ cameraId }: { cameraId: number }) {
                 key={i}
                 className="grid grid-cols-2 sm:grid-cols-4 gap-4 border border-[var(--border)] p-3"
               >
-                <ReadOnlyField label="Address" value={n.address} />
-                <ReadOnlyField label="Path" value={n.path} />
-                <ReadOnlyField label="Type" value={n.type} />
-                <ReadOnlyField label="Status" value={n.status} />
+                <ReadOnlyField label={t('cameraSettings.address')} value={n.address} />
+                <ReadOnlyField label={t('cameraSettings.path')} value={n.path} />
+                <ReadOnlyField label={t('common.type')} value={n.type} />
+                <ReadOnlyField label={t('common.status')} value={n.status} />
               </div>
             ))
           )}
@@ -1840,9 +1838,10 @@ export function CameraSettingsPanel({
   // Keep only what this camera actually supports, then drop groups left empty.
   const groups = GROUPS.map((g) => ({
     ...g,
+    label: t(g.label),
     tabs: g.tabs.filter(
       (t) => ALWAYS_ON.has(t.area) || caps?.supported_areas?.[t.area]
-    ),
+    ).map((tab) => ({ ...tab, label: t(tab.label) })),
   })).filter((g) => g.tabs.length > 0)
 
   const activeGroup =
@@ -1854,7 +1853,7 @@ export function CameraSettingsPanel({
   // than as tabs that open onto nothing.
   const unavailable = GROUPS.flatMap((g) => g.tabs)
     .filter((t) => !ALWAYS_ON.has(t.area) && !caps?.supported_areas?.[t.area])
-    .map((t) => t.label)
+    .map((tab) => t(tab.label))
 
   return (
     <>
@@ -1863,19 +1862,19 @@ export function CameraSettingsPanel({
           <div className="flex flex-wrap items-center gap-2">
             {probeBadge(caps?.probe_result, t)}
             {caps?.driver_name && (
-              <Badge variant="info">{driverLabel(caps.driver_name)}</Badge>
+              <Badge variant="info">{driverLabel(caps.driver_name, t)}</Badge>
             )}
             {caps?.capabilities?.hardware_verified === false && (
               <span
                 className="text-xs text-[var(--warn)]"
-                title="This vendor driver's write paths have not yet been verified against real hardware."
+                title={t('cameraSettings.notVerifiedTitle')}
               >
-                not hardware-verified
+                {t('cameraSettings.notVerified')}
               </span>
             )}
             {caps?.probed_at && (
               <span className="text-xs text-[var(--text-dim)]">
-                Probed {fmt.dateTime(caps.probed_at)}
+                {t('cameraSettings.probedAt', { when: fmt.dateTime(caps.probed_at) })}
               </span>
             )}
             <div className="ml-auto">
@@ -1890,7 +1889,7 @@ export function CameraSettingsPanel({
           ) : caps?.probe_result === 'unreachable' ? (
             <ErrorCard
               title={t('device.cameraUnreachable')}
-              message={caps.probe_error || 'Could not reach the camera over ONVIF.'}
+              message={caps.probe_error || t('cameraSettings.onvifUnreachable')}
               onRetry={() => reload(true)}
             />
           ) : (
@@ -1918,9 +1917,7 @@ export function CameraSettingsPanel({
                   ))}
                   {unavailable.length > 0 && (
                     <p className="pt-3 text-xs text-[var(--text-dim)] leading-relaxed">
-                      Not supported by this camera:{' '}
-                      {unavailable.join(', ')}. Configure these on the camera's
-                      own web page (link above).
+                      {t('cameraSettings.unsupportedAreas', { areas: unavailable.join(', ') })}
                     </p>
                   )}
                 </nav>
@@ -1952,8 +1949,7 @@ export function CameraSettingsPanel({
                 </div>
               </div>
               <p className="text-xs text-[var(--text-dim)] border-t border-[var(--border)] pt-3">
-                OpenNVR never changes a camera's IP and never factory-resets it —
-                those actions stay on the camera's own web page by design.
+                {t('cameraSettings.neverChangesFooter')}
               </p>
             </>
           )}
