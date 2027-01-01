@@ -16,12 +16,10 @@
  * the viewer's network.
  */
 
-export function mediaPortHint(port?: number | null): string {
-  const p = port ? `port ${port}` : 'the media port'
-  return (
-    "Video isn't getting through to the OpenNVR server. The router or firewall in front of the server " +
-    `must let ${p} through (UDP, and TCP) to it, as well as 443. ` +
-    'Without that it may still work from some networks, such as home broadband, ' +
-    'but not from mobile data or a phone hotspot. Still trying.'
-  )
+import type { Translate } from '../locales/types'
+
+export function mediaPortHint(t: Translate, port?: number | null): string {
+  return port
+    ? t('publishHints.mediaPort', { port })
+    : t('publishHints.mediaPortUnknown')
 }

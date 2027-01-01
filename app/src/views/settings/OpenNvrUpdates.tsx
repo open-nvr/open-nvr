@@ -252,6 +252,7 @@ export function OpenNvrUpdates() {
             {t('upd.noRunner')}{' '}
             {/* not sudo: start.sh refuses it, and asks for sudo itself for the timer */}
             <code className="font-mono text-[11px]">./start.sh auto-update enable</code>{' · '}
+            {/* i18n-ignore */}
             <code className="font-mono text-[11px]">.\start.ps1 auto-update enable</code>
             {s.runner.last_seen && <> {t('upd.runnerLastSeen', { at: fmt.dateTime(s.runner.last_seen) })}</>}
           </span>

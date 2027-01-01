@@ -18,14 +18,15 @@ import { Badge, Button } from '../components/ui'
 import { Field, Input } from '../components/ui/form'
 import { Modal } from '../components/Modal'
 import { estimateKbps, siteService, siteUplinkKbps, type BulkCamera, type ProbeResult, type Site } from '../services/siteService'
+import { rich, useTranslation } from '../i18n'
 
 const SITES_KEY = ['sites']
 
 const STATUS: Record<ProbeResult['status'], { label: string; variant: 'success' | 'warning' | 'destructive' | 'neutral' }> = {
-  ok: { label: 'found', variant: 'success' },
-  wrong_password: { label: 'wrong password', variant: 'destructive' },
-  no_stream_found: { label: 'no stream found', variant: 'warning' },
-  unreachable: { label: 'not reachable', variant: 'neutral' },
+  ok: { label: 'siteAddCameras.statusFound', variant: 'success' },
+  wrong_password: { label: 'siteAddCameras.statusWrongPassword', variant: 'destructive' },
+  no_stream_found: { label: 'siteAddCameras.statusNoStream', variant: 'warning' },
+  unreachable: { label: 'siteAddCameras.statusUnreachable', variant: 'neutral' },
 }
 
 function lastOctet(ip: string): string {
@@ -38,6 +39,7 @@ type Pick = {
 }
 
 export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: number; onClose: () => void; onAddByUrl: () => void }) {
+  const { t } = useTranslation()
   const { showSuccess, showError } = useSnackbar()
   const { data: sites = [] } = useQuery({ queryKey: SITES_KEY, queryFn: siteService.list, refetchInterval: 2000 })
   const site: Site | undefined = sites.find((s) => s.id === siteId)
@@ -52,8 +54,8 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
 
   // New devices (a scan just finished) are ticked by default.
   useEffect(() => {
-    setTicked((t) => {
-      const next = { ...t }
+    setTicked((prev) => {
+      const next = { ...prev }
       for (const d of found) if (!(d.ip in next)) next[d.ip] = true
       return next
     })
@@ -68,7 +70,7 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
       await siteService.scan(site.id)
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
     } catch (e) {
-      showError(extractApiError(e, 'Could not start a scan'))
+      showError(extractApiError(e, t('siteAddCameras.scanFailed')))
     }
   }
 
@@ -83,11 +85,11 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
         const dev = found.find((d) => d.ip === r.ip)
         const chans = r.channels ?? []
         chans.forEach((c, i) => {
-          const base = dev?.name || r.model || 'Camera'
+          const base = dev?.name || r.model || t('common.camera')
           nextPicks.push({
             key: `${r.ip}#${c.index ?? i}`,
             ip: r.ip,
-            name: chans.length > 1 ? `${site.name} · ${base} · ${c.name || `Ch ${i + 1}`}` : `${site.name} · ${base} · .${lastOctet(r.ip)}`,
+            name: chans.length > 1 ? `${site.name} · ${base} · ${c.name || t('siteAddCameras.channelN', { n: i + 1 })}` : `${site.name} · ${base} · .${lastOctet(r.ip)}`,
             main_url: c.main_url,
             sub_url: c.sub_url,
             add: true,
@@ -99,7 +101,7 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
       setResults(byIp)
       setPicks(nextPicks)
     } catch (e) {
-      showError(extractApiError(e, 'Could not check the cameras'))
+      showError(extractApiError(e, t('siteAddCameras.checkFailed')))
     } finally {
       setChecking(false)
     }
@@ -119,7 +121,7 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
       await siteService.uplinkTest(site.id)
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
     } catch (e) {
-      showError(extractApiError(e, 'Could not start the uplink test'))
+      showError(extractApiError(e, t('siteAddCameras.uplinkTestFailed')))
     }
   }
   const useSubOnly = async () => {
@@ -127,7 +129,7 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
       await siteService.update(site.id, { live_policy: 'sub_only' })
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
     } catch (e) {
-      showError(extractApiError(e, 'Could not switch to sub streams'))
+      showError(extractApiError(e, t('siteAddCameras.subOnlyFailed')))
     }
   }
   const add = async () => {
@@ -135,27 +137,27 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
     try {
       const cams: BulkCamera[] = toAdd.map((p) => ({ name: p.name.trim(), main_url: p.main_url, sub_url: p.sub_url, control_host: p.ip }))
       const res = await siteService.bulkAdd(site.id, cams, username.trim(), password)
-      showSuccess(`${res.added.length} camera${res.added.length === 1 ? '' : 's'} added; the site's agent starts relaying them within seconds`)
+      showSuccess(t(res.added.length === 1 ? 'siteAddCameras.added.one' : 'siteAddCameras.added.other', { count: res.added.length }))
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
       void queryClient.invalidateQueries({ queryKey: ['cameras'] })
       onClose()
     } catch (e) {
-      showError(extractApiError(e, 'Could not add the cameras'))
+      showError(extractApiError(e, t('siteAddCameras.addFailed')))
     } finally {
       setAdding(false)
     }
   }
 
   return (
-    <Modal open title={`Add cameras at "${site.name}"`} onClose={onClose}
+    <Modal open title={t('siteAddCameras.title', { name: site.name })} onClose={onClose}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Button variant="ghost" onClick={onAddByUrl}>Add one by its stream URL</Button>
+          <Button variant="ghost" onClick={onAddByUrl}>{t('siteAddCameras.addByUrl')}</Button>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>Cancel</Button>
+            <Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
             <Button variant="primary" disabled={adding || toAdd.length === 0} onClick={add}>
               {adding ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-              Add {toAdd.length} camera{toAdd.length === 1 ? '' : 's'}
+              {t(toAdd.length === 1 ? 'siteAddCameras.addN.one' : 'siteAddCameras.addN.other', { count: toAdd.length })}
             </Button>
           </div>
         </div>
@@ -163,14 +165,14 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
       <div className="space-y-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[var(--text-dim)]">
-            {found.length === 0 ? 'The site\'s agent has not found a camera yet.' : `Found on the site's network: ${found.length}.`}
-            {site.scan?.subnets?.length ? ` Scanned ${site.scan.subnets.join(', ')}.` : ''}
+            {found.length === 0 ? t('siteAddCameras.noneFound') : t('siteAddCameras.foundCount', { count: found.length })}
+            {site.scan?.subnets?.length ? ` ${t('siteAddCameras.scanned', { subnets: site.scan.subnets.join(', ') })}` : ''}
           </span>
           <span className="flex-1" />
           <Button size="sm" variant="outline" disabled={scanning || !site.online} onClick={scan}
-            title="The site's agent looks for cameras on its networks (camera ports only)">
+            title={t('siteAddCameras.scanHint')}>
             {scanning ? <Loader2 size={14} className="animate-spin" /> : <Radar size={14} />}
-            {scanning ? 'Scanning…' : 'Scan the network'}
+            {scanning ? t('siteAddCameras.scanning') : t('siteAddCameras.scan')}
           </Button>
         </div>
         {site.scan?.note && <p className="text-xs text-[var(--text-dim)]">{site.scan.note}</p>}
@@ -182,13 +184,13 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
               const st = r ? STATUS[r.status] : null
               return (
                 <li key={d.ip} className="flex items-center gap-2 px-2 py-1.5">
-                  <input type="checkbox" checked={!!ticked[d.ip]} aria-label={`Check ${d.ip}`}
+                  <input type="checkbox" checked={!!ticked[d.ip]} aria-label={t('siteAddCameras.checkDevice', { ip: d.ip })}
                     onChange={(e) => setTicked({ ...ticked, [d.ip]: e.target.checked })} />
                   <span className="font-mono text-xs">{d.ip}</span>
                   <span>{d.name || r?.model || ''}</span>
-                  <span className="text-xs text-[var(--text-dim)]">{[d.hardware, d.onvif ? 'ONVIF' : 'RTSP only'].filter(Boolean).join(' · ')}</span>
+                  <span className="text-xs text-[var(--text-dim)]">{[d.hardware, d.onvif ? 'ONVIF' : t('siteAddCameras.rtspOnly')].filter(Boolean).join(' · ')}</span>
                   <span className="flex-1" />
-                  {st && <Badge variant={st.variant} title={r?.detail}>{st.label}</Badge>}
+                  {st && <Badge variant={st.variant} title={r?.detail}>{t(st.label)}</Badge>}
                 </li>
               )
             })}
@@ -196,41 +198,48 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
         )}
 
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Camera user (all of them)">
+          <Field label={t('siteAddCameras.cameraUser')}>
             <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
           </Field>
-          <Field label="Camera password">
+          <Field label={t('siteAddCameras.cameraPassword')}>
             <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
           </Field>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" disabled={checking || chosen.length === 0 || !site.online} onClick={check}>
             {checking ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
-            {checking ? 'Checking…' : `Check ${chosen.length} device${chosen.length === 1 ? '' : 's'}`}
+            {checking ? t('siteAddCameras.checking') : t(chosen.length === 1 ? 'siteAddCameras.checkN.one' : 'siteAddCameras.checkN.other', { count: chosen.length })}
           </Button>
           <span className="text-xs text-[var(--text-dim)]">
-            The password goes only to the devices ticked, through the site's agent.
+            {t('siteAddCameras.passwordNote')}
           </span>
         </div>
 
         {toAdd.length > 0 && (
           <div className={`flex flex-wrap items-center gap-2 border p-2 ${tight ? 'border-[var(--warn)]' : 'border-[var(--border)]'}`}>
             <span>
-              These {toAdd.length} camera{toAdd.length === 1 ? '' : 's'} need about <b>{(needKbps / 1000).toFixed(1)} Mbit/s</b> of upload
-              {subOnly ? ' (sub streams only)' : ''}
-              {freeKbps != null
-                ? <>; the site has <b>{(freeKbps / 1000).toFixed(1)} Mbit/s</b> free beside the {Math.round(siteUplinkKbps(site) / 100) / 10} Mbit/s it sends now.</>
-                : '.'}
-              {tight && !subOnly ? ' That is too much for full quality: sub streams only would fit far more.' : ''}
-              {tight && subOnly ? ' Even sub streams may not fit: add fewer, or raise the site\'s upload.' : ''}
+              {rich(t(freeKbps != null
+                ? (subOnly
+                  ? (toAdd.length === 1 ? 'siteAddCameras.uploadNeedFreeSub.one' : 'siteAddCameras.uploadNeedFreeSub.other')
+                  : (toAdd.length === 1 ? 'siteAddCameras.uploadNeedFree.one' : 'siteAddCameras.uploadNeedFree.other'))
+                : (subOnly
+                  ? (toAdd.length === 1 ? 'siteAddCameras.uploadNeedSub.one' : 'siteAddCameras.uploadNeedSub.other')
+                  : (toAdd.length === 1 ? 'siteAddCameras.uploadNeed.one' : 'siteAddCameras.uploadNeed.other')), {
+                count: toAdd.length,
+                need: (needKbps / 1000).toFixed(1),
+                free: ((freeKbps ?? 0) / 1000).toFixed(1),
+                sent: Math.round(siteUplinkKbps(site) / 100) / 10,
+              }), { b: (c) => <b>{c}</b> })}
+              {tight && !subOnly ? ` ${t('siteAddCameras.tightFull')}` : ''}
+              {tight && subOnly ? ` ${t('siteAddCameras.tightSub')}` : ''}
             </span>
             <span className="flex-1" />
             {freeKbps == null && (
               <Button size="sm" variant="outline" disabled={!!site.uplink_test?.pending || !site.online} onClick={testUplink}>
-                {site.uplink_test?.pending ? 'Testing…' : 'Test the uplink'}
+                {site.uplink_test?.pending ? t('siteAddCameras.testing') : t('siteAddCameras.testUplink')}
               </Button>
             )}
-            {tight && !subOnly && <Button size="sm" variant="primary" onClick={useSubOnly}>Use sub streams only</Button>}
+            {tight && !subOnly && <Button size="sm" variant="primary" onClick={useSubOnly}>{t('siteAddCameras.useSubOnly')}</Button>}
           </div>
         )}
         {picks.length > 0 && (
@@ -240,16 +249,16 @@ export function AddCamerasDialog({ siteId, onClose, onAddByUrl }: { siteId: numb
               const ch = (r?.channels ?? []).find((c, i) => `${p.ip}#${c.index ?? i}` === p.key)
               return (
                 <li key={p.key} className="flex items-start gap-2 border border-[var(--border)] p-2">
-                  <input type="checkbox" className="mt-2" checked={p.add} aria-label={`Add ${p.name}`}
+                  <input type="checkbox" className="mt-2" checked={p.add} aria-label={t('siteAddCameras.addCamera', { name: p.name })}
                     onChange={(e) => setPicks(picks.map((x) => (x.key === p.key ? { ...x, add: e.target.checked } : x)))} />
                   {ch?.snapshot_b64
                     ? <img src={`data:image/jpeg;base64,${ch.snapshot_b64}`} alt="" width={96} height={54} className="object-cover border border-[var(--border)]" />
-                    : <div className="w-24 h-[54px] grid place-items-center border border-[var(--border)] text-[10px] text-[var(--text-dim)]">no preview</div>}
+                    : <div className="w-24 h-[54px] grid place-items-center border border-[var(--border)] text-[10px] text-[var(--text-dim)]">{t('siteAddCameras.noPreview')}</div>}
                   <div className="flex-1 space-y-1">
-                    <Input value={p.name} aria-label="Camera name"
+                    <Input value={p.name} aria-label={t('siteAddCameras.cameraName')}
                       onChange={(e) => setPicks(picks.map((x) => (x.key === p.key ? { ...x, name: e.target.value } : x)))} />
                     <div className="text-xs text-[var(--text-dim)] break-all">
-                      {ch?.width ? `${ch.width}×${ch.height} · ` : ''}{p.sub_url ? 'with a sub stream · ' : 'no sub stream · '}{p.main_url}
+                      {ch?.width ? `${ch.width}×${ch.height} · ` : ''}{p.sub_url ? t('siteAddCameras.withSub') : t('siteAddCameras.noSub')}{' · '}{p.main_url}
                     </div>
                   </div>
                 </li>

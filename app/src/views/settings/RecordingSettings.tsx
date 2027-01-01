@@ -22,7 +22,7 @@ import { Save, FolderOpen, Clock, Shield, HardDrive, Archive, Link2, Trash2, Ref
 import { useSnackbar } from '../../components/Snackbar'
 import { UsageBar } from '../../components/ui/stats'
 import { RecordingPauseSetting } from './RecordingPauseSetting'
-import { useDateFormat, type DateFormatters } from '../../i18n'
+import { rich, useDateFormat, useTranslation, type DateFormatters } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { usePermissions } from '../../hooks/usePermissions'
 
@@ -87,6 +87,7 @@ function formatDay(iso: string | null | undefined, fmt: DateFormatters): string 
 }
 
 export function RecordingSettings() {
+    const { t } = useTranslation()
     const confirm = useConfirm()
     // Schedule, storage, retention and orphaned footage need recordings.manage;
     // purging orphaned footage stays superuser-only (RBAC P3, D10).
@@ -168,7 +169,7 @@ export function RecordingSettings() {
             setKeepBoxes(retention.keep_detection_boxes ?? true)
             setBoxesAllowed(retention.detection_boxes_allowed ?? true)
         } catch (e: any) {
-            showError(e?.message || 'Failed to load recording settings')
+            showError(e?.message || t('recordingSettings.loadFailed'))
         } finally {
             setLoading(false)
         }
@@ -198,14 +199,20 @@ export function RecordingSettings() {
     const handleAttach = async (orphan: OrphanTree) => {
         const camId = attachTarget[orphan.id]
         if (camId === '' || camId === undefined) {
-            showError('Pick a camera to attach this footage to')
+            showError(t('recordingSettings.pickCamera'))
             return
         }
         const cam = cameras.find((c) => c.id === camId)
         const ok = await confirm({
-            title: `Attach ${orphan.file_count} recording file(s) (${formatDay(orphan.earliest, fmt)} – ${formatDay(orphan.latest, fmt)}, ${formatBytes(orphan.total_bytes)}) to camera "${cam?.name || camId}"?`,
-            message: "The footage will appear in that camera's playback timeline.",
-            confirmLabel: 'Attach',
+            title: t('recordingSettings.attachConfirmTitle', {
+                count: orphan.file_count,
+                from: formatDay(orphan.earliest, fmt),
+                to: formatDay(orphan.latest, fmt),
+                size: formatBytes(orphan.total_bytes),
+                camera: cam?.name || camId,
+            }),
+            message: t('recordingSettings.attachConfirmMessage'),
+            confirmLabel: t('recordingSettings.attach'),
         })
         if (!ok) return
         try {
@@ -213,14 +220,14 @@ export function RecordingSettings() {
             const res = await apiService.attachRecordingOrphan(orphan.id, camId as number)
             if (res.data?.fully_merged === false) {
                 showSuccess(
-                    `Attached with ${res.data.skipped_files?.length ?? 0} file(s) skipped (name collisions) — the remainder stays listed`
+                    t('recordingSettings.attachedWithSkipped', { count: res.data.skipped_files?.length ?? 0 })
                 )
             } else {
-                showSuccess(`Footage attached (${res.data?.indexed_rows ?? 0} clips indexed)`)
+                showSuccess(t('recordingSettings.attached', { count: res.data?.indexed_rows ?? 0 }))
             }
             await loadOrphans()
         } catch (e: any) {
-            showError(e?.response?.data?.detail || e?.message || 'Attach failed')
+            showError(e?.response?.data?.detail || e?.message || t('recordingSettings.attachFailed'))
         } finally {
             setOrphanBusy(null)
         }
@@ -228,19 +235,23 @@ export function RecordingSettings() {
 
     const handleDeleteOrphan = async (orphan: OrphanTree) => {
         const ok = await confirm({
-            title: `Permanently delete ${orphan.file_count} recording file(s) (${formatBytes(orphan.total_bytes)}) from "${orphan.id}"?`,
-            message: 'This cannot be undone.',
-            confirmLabel: 'Delete',
+            title: t('recordingSettings.deleteConfirmTitle', {
+                count: orphan.file_count,
+                size: formatBytes(orphan.total_bytes),
+                id: orphan.id,
+            }),
+            message: t('recordingSettings.cannotUndo'),
+            confirmLabel: t('common.delete'),
             danger: true,
         })
         if (!ok) return
         try {
             setOrphanBusy(orphan.id)
             await apiService.deleteRecordingOrphan(orphan.id)
-            showSuccess('Orphaned footage deleted')
+            showSuccess(t('recordingSettings.orphanDeleted'))
             await loadOrphans()
         } catch (e: any) {
-            showError(e?.response?.data?.detail || e?.message || 'Delete failed')
+            showError(e?.response?.data?.detail || e?.message || t('recordingSettings.deleteFailed'))
         } finally {
             setOrphanBusy(null)
         }
@@ -251,10 +262,10 @@ export function RecordingSettings() {
             setOrphanBusy('__rescan__')
             const res = await apiService.rescanRecordingOrphans()
             const n = res.data?.quarantined ?? 0
-            showSuccess(n ? `Rescan quarantined ${n} tree(s)` : 'Rescan found nothing new')
+            showSuccess(n ? t('recordingSettings.rescanQuarantined', { count: n }) : t('recordingSettings.rescanNothing'))
             await loadOrphans()
         } catch (e: any) {
-            showError(e?.response?.data?.detail || e?.message || 'Rescan failed')
+            showError(e?.response?.data?.detail || e?.message || t('recordingSettings.rescanFailed'))
         } finally {
             setOrphanBusy(null)
         }
@@ -266,10 +277,10 @@ export function RecordingSettings() {
             setLoading(true)
             const res = await apiService.updateRecordingStorage({ recordings_base_path: path.trim() || null })
             if (res?.data?.warning) showWarning(res.data.warning)
-            else showSuccess('Storage settings saved successfully')
+            else showSuccess(t('recordingSettings.storageSaved'))
             await loadSettings()
         } catch (e: any) {
-            showError(apiErrorMessage(e, 'Failed to save storage settings'))
+            showError(apiErrorMessage(e, t('recordingSettings.storageSaveFailed')))
         } finally {
             setLoading(false)
         }
@@ -281,10 +292,10 @@ export function RecordingSettings() {
         try {
             setLoading(true)
             await apiService.updateRecordingStorage({ recordings_base_path: null })
-            showSuccess('Recording location reset to the default')
+            showSuccess(t('recordingSettings.locationReset'))
             await loadSettings()
         } catch (e: any) {
-            showError(apiErrorMessage(e, 'Failed to reset the recording location'))
+            showError(apiErrorMessage(e, t('recordingSettings.locationResetFailed')))
         } finally {
             setLoading(false)
         }
@@ -308,9 +319,9 @@ export function RecordingSettings() {
                 keep_detection_boxes: keepBoxes
             }
             await apiService.updateRecordingRetention(payload)
-            showSuccess('Retention settings saved successfully')
+            showSuccess(t('recordingSettings.retentionSaved'))
         } catch (e: any) {
-            showError(e?.message || 'Failed to save retention settings')
+            showError(e?.message || t('recordingSettings.retentionSaveFailed'))
         } finally {
             setLoading(false)
         }
@@ -321,10 +332,10 @@ export function RecordingSettings() {
             <div className="p-6 max-w-4xl">
                 <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
                     <FolderOpen className="text-[var(--accent)]" />
-                    Recording Settings
+                    {t('recordingSettings.title')}
                 </h2>
                 <p className="text-sm text-[var(--text-dim)]">
-                    Recording schedule, storage and retention need the <em>Recording schedule, storage and retention</em> permission.
+                    {rich(t('recordingSettings.needPermission'), { em: c => <em>{c}</em> })}
                 </p>
             </div>
         )
@@ -334,7 +345,7 @@ export function RecordingSettings() {
         <div className="p-6 max-w-4xl">
             <h2 className="text-xl font-semibold mb-6 flex items-center gap-2">
                 <FolderOpen className="text-[var(--accent)]" />
-                Recording Settings
+                {t('recordingSettings.title')}
             </h2>
 
             <RecordingPauseSetting />
@@ -344,26 +355,22 @@ export function RecordingSettings() {
                 <div className="bg-[var(--panel)] border border-[var(--border)] p-6">
                     <h3 className="text-lg font-medium mb-4 flex items-center gap-2">
                         <HardDrive size={20} />
-                        Storage Location
+                        {t('recordingSettings.storageLocation')}
                     </h3>
                     
                     {dockerManaged ? (
                         <div className="space-y-4 mb-4">
                             <div>
-                                <div className="text-sm font-medium mb-1">Recordings folder on this machine</div>
+                                <div className="text-sm font-medium mb-1">{t('recordingSettings.hostFolder')}</div>
                                 <code className="block w-full px-3 py-2 bg-[var(--bg-2)] border border-[var(--border)] break-all">
                                     {mount?.host_path}
                                 </code>
                                 {mount?.host_path?.startsWith('.') && (
-                                    <p className="text-xs text-[var(--text-dim)] mt-1">Relative to the OpenNVR folder (where .env is).</p>
+                                    <p className="text-xs text-[var(--text-dim)] mt-1">{t('recordingSettings.relativeToFolder')}</p>
                                 )}
                             </div>
                             <p className="text-sm text-[var(--text-dim)]">
-                                To store recordings on another folder or drive, set <code>RECORDINGS_PATH</code> in
-                                the <code>.env</code> file in your OpenNVR folder, then run <code>./start.sh up</code>
-                                {' '}(<code>.\start.ps1 up</code> on Windows). OpenNVR runs in Docker, so the folder
-                                is chosen there, not on this page. Existing recordings stay where they are; move them
-                                yourself if you want them in the new place.
+                                {rich(t('recordingSettings.dockerHint'), { code: c => <code>{c}</code> })}
                             </p>
 
                             {customPathOnDocker && mount?.path_status === 'container_layer' && (
@@ -371,9 +378,7 @@ export function RecordingSettings() {
                                     <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[var(--danger)]" />
                                     <div className="space-y-2">
                                         <div>
-                                            New recordings are going to <code>{mount.custom_path}</code>, a folder inside
-                                            the OpenNVR containers rather than on this machine's disk. They are lost when
-                                            the containers are recreated, for example on an update.
+                                            {rich(t('recordingSettings.containerLayerWarning'), { path: () => <code>{mount.custom_path}</code> })}
                                         </div>
                                         <button
                                             type="button"
@@ -381,7 +386,7 @@ export function RecordingSettings() {
                                             disabled={loading}
                                             className="px-3 py-1.5 border border-[var(--border)] bg-[var(--panel)] hover:border-[var(--accent)] disabled:opacity-50 flex items-center gap-2"
                                         >
-                                            <RotateCcw size={14} /> Record to {mount.host_path} instead
+                                            <RotateCcw size={14} /> {t('recordingSettings.recordToInstead', { path: mount.host_path ?? '' })}
                                         </button>
                                     </div>
                                 </div>
@@ -390,10 +395,12 @@ export function RecordingSettings() {
                                 <div className="flex gap-3 p-3 border border-[var(--border)] bg-[var(--bg-2)] text-sm">
                                     <div className="space-y-2">
                                         <div>
-                                            New recordings are going to <code>{mount?.custom_path}</code>
-                                            {mount?.path_status === 'other_mount'
-                                                ? ', a volume added to the containers outside RECORDINGS_PATH. MediaMTX needs the same volume at the same path.'
-                                                : ', a folder inside the RECORDINGS_PATH mount.'}
+                                            {rich(
+                                                t(mount?.path_status === 'other_mount'
+                                                    ? 'recordingSettings.otherMountNote'
+                                                    : 'recordingSettings.insideMountNote'),
+                                                { path: () => <code>{mount?.custom_path}</code> },
+                                            )}
                                         </div>
                                         <button
                                             type="button"
@@ -401,7 +408,7 @@ export function RecordingSettings() {
                                             disabled={loading}
                                             className="px-3 py-1.5 border border-[var(--border)] bg-[var(--panel)] hover:border-[var(--accent)] disabled:opacity-50 flex items-center gap-2"
                                         >
-                                            <RotateCcw size={14} /> Use the default location
+                                            <RotateCcw size={14} /> {t('recordingSettings.useDefault')}
                                         </button>
                                     </div>
                                 </div>
@@ -410,23 +417,21 @@ export function RecordingSettings() {
                     ) : (
                         <>
                             <p className="text-sm text-[var(--text-dim)] mb-6">
-                                Configure where camera recordings will be stored. Changing this affects new
-                                recordings; existing recordings stay in their original location.
+                                {t('recordingSettings.storageIntro')}
                             </p>
                             <div className="mb-4">
                                 <label className="block text-sm font-medium mb-1">
-                                    Recording Path <span className="text-[var(--text-dim)] text-xs">(leave empty for the default)</span>
+                                    {rich(t('recordingSettings.recordingPath'), { hint: c => <span className="text-[var(--text-dim)] text-xs">{c}</span> })}
                                 </label>
                                 <input
                                     type="text"
                                     value={path}
                                     onChange={(e) => setPath(e.target.value)}
                                     className="w-full px-3 py-2 bg-[var(--bg-2)] border border-[var(--border)] focus:border-[var(--accent)] focus:outline-none"
-                                    placeholder="./recordings"
+                                    placeholder="./recordings" // i18n-ignore
                                 />
                                 <p className="text-xs text-[var(--text-dim)] mt-1">
-                                    A folder on this machine, relative to the server folder (./recordings) or absolute
-                                    (/mnt/storage, D:/Recordings). It is created if missing.
+                                    {t('recordingSettings.pathHelp')}
                                 </p>
                             </div>
                         </>
@@ -436,9 +441,9 @@ export function RecordingSettings() {
                         {diskInfo && diskInfo.total > 0 && (
                             <div>
                                 <div className="flex items-baseline justify-between text-sm mb-1.5">
-                                    <span className="font-medium">Disk usage</span>
+                                    <span className="font-medium">{t('recordingSettings.diskUsage')}</span>
                                     <span className="text-[var(--text-dim)]">
-                                        {formatBytes(diskInfo.free)} free of {formatBytes(diskInfo.total)} ({Math.round((diskInfo.used / diskInfo.total) * 100)}% used)
+                                        {t('recordingSettings.diskFree', { free: formatBytes(diskInfo.free), total: formatBytes(diskInfo.total), percent: Math.round((diskInfo.used / diskInfo.total) * 100) })}
                                     </span>
                                 </div>
                                 <UsageBar
@@ -460,7 +465,7 @@ export function RecordingSettings() {
                             className="px-4 py-2 bg-[var(--accent)] text-white hover:bg-[var(--accent)]/90 disabled:opacity-50 flex items-center gap-2"
                         >
                             <Save size={16} />
-                            {loading ? 'Saving...' : 'Save Storage Settings'}
+                            {loading ? t('recordingSettings.saving') : t('recordingSettings.saveStorage')}
                         </button>
                     </div>
                 )}
@@ -471,16 +476,16 @@ export function RecordingSettings() {
                 <div className="bg-[var(--panel)] border border-[var(--border)] p-6">
                     <h3 className="text-lg font-medium mb-4 flex items-center gap-2">
                         <Clock size={20} />
-                        Retention Policy
+                        {t('recordingSettings.retentionPolicy')}
                     </h3>
                     <p className="text-sm text-[var(--text-dim)] mb-6">
-                        Configure how long recordings are kept before automatic cleanup.
+                        {t('recordingSettings.retentionIntro')}
                     </p>
 
                     <div className="space-y-6">
                         {/* Retention Days */}
                         <div>
-                            <label className="block text-sm font-medium mb-1">Retention Days</label>
+                            <label className="block text-sm font-medium mb-1">{t('recordingSettings.retentionDays')}</label>
                             <input
                                 type="number"
                                 min={0}
@@ -491,7 +496,7 @@ export function RecordingSettings() {
                                 placeholder="30"
                             />
                             <p className="text-xs text-[var(--text-dim)] mt-1">
-                                Recordings older than this will be deleted automatically. Set to 0 to keep all recordings.
+                                {t('recordingSettings.retentionDaysHelp')}
                             </p>
                         </div>
 
@@ -506,16 +511,16 @@ export function RecordingSettings() {
                             />
                             <label htmlFor="protect-flagged" className="text-sm font-medium flex items-center gap-2">
                                 <Shield size={16} className="text-[var(--accent)]" />
-                                Protect Flagged Recordings
+                                {t('recordingSettings.protectFlagged')}
                             </label>
                         </div>
                         <p className="text-xs text-[var(--text-dim)] ml-7">
-                            When enabled, flagged or bookmarked recordings will never be deleted automatically.
+                            {t('recordingSettings.protectFlaggedHelp')}
                         </p>
 
                         {/* Minimum Free Space */}
                         <div>
-                            <label className="block text-sm font-medium mb-1">Minimum Free Space (GB)</label>
+                            <label className="block text-sm font-medium mb-1">{t('recordingSettings.minFreeSpace')}</label>
                             <input
                                 type="number"
                                 min={0}
@@ -523,14 +528,12 @@ export function RecordingSettings() {
                                 value={minFreeSpace}
                                 onChange={(e) => setMinFreeSpace(e.target.value === '' ? '' : parseInt(e.target.value))}
                                 className="w-full px-3 py-2 bg-[var(--bg-2)] border border-[var(--border)] focus:border-[var(--accent)] focus:outline-none"
-                                placeholder={autoFreeSpace != null ? `Automatic: ${autoFreeSpace} GB` : 'Automatic'}
+                                placeholder={autoFreeSpace != null ? t('recordingSettings.automaticGb', { gb: autoFreeSpace }) : t('recordingSettings.automatic')}
                             />
                             <p className="text-xs text-[var(--text-dim)] mt-1">
-                                Below this much free space the oldest recordings are rotated out, oldest first, and recording
-                                continues. Leave empty for automatic: 5 % of the disk, at least 5 GB and at most 20 GB
-                                {autoFreeSpace != null ? ` (${autoFreeSpace} GB here)` : ''}. The floor is the room the
-                                system, its database and an update have on a shared disk. Photos of events are never
-                                deleted for space. Set 0 to turn rotation off.
+                                {autoFreeSpace != null
+                                    ? t('recordingSettings.minFreeSpaceHelpHere', { gb: autoFreeSpace })
+                                    : t('recordingSettings.minFreeSpaceHelp')}
                             </p>
                         </div>
 
@@ -545,13 +548,11 @@ export function RecordingSettings() {
                             />
                             <label htmlFor="purge-orphaned" className="text-sm font-medium flex items-center gap-2">
                                 <Archive size={16} className="text-[var(--accent)]" />
-                                Purge Quarantined Footage Under Disk Pressure
+                                {t('recordingSettings.purgeOrphaned')}
                             </label>
                         </div>
                         <p className="text-xs text-[var(--text-dim)] ml-7">
-                            When the free-space purge runs out of regular recordings, also delete quarantined
-                            footage from the orphaned/ folder (oldest first). Off by default — quarantined footage
-                            is normally kept recoverable.
+                            {t('recordingSettings.purgeOrphanedHelp')}
                         </p>
 
                         {/* Detection boxes kept for playback */}
@@ -566,23 +567,11 @@ export function RecordingSettings() {
                             />
                             <label htmlFor="keep-detection-boxes" className="text-sm font-medium flex items-center gap-2">
                                 <ScanEye size={16} className="text-[var(--accent)]" />
-                                Keep Detection Boxes for Playback
+                                {t('recordingSettings.keepBoxes')}
                             </label>
                         </div>
                         <p className="text-xs text-[var(--text-dim)] ml-7">
-                            {boxesAllowed ? (
-                                <>
-                                    Keep the boxes drawn on Live View so Playback can show what was detected, and
-                                    when, over the footage. About 15 MB a day for a camera with people in view all
-                                    day; deleted with the footage. A camera can opt out in its detection settings.
-                                    Turning this off stops keeping new boxes; boxes already kept stay until their
-                                    footage is deleted.
-                                </>
-                            ) : (
-                                <>
-                                    Turned off for this server by DETECTION_TRACKS_HISTORY_ENABLED=false in .env.
-                                </>
-                            )}
+                            {boxesAllowed ? t('recordingSettings.keepBoxesHelp') : t('recordingSettings.boxesOff')}
                         </p>
                     </div>
                 </div>
@@ -594,7 +583,7 @@ export function RecordingSettings() {
                         className="px-4 py-2 bg-[var(--accent)] text-white hover:bg-[var(--accent)]/90 disabled:opacity-50 flex items-center gap-2"
                     >
                         <Save size={16} />
-                        {loading ? 'Saving...' : 'Save Retention Settings'}
+                        {loading ? t('recordingSettings.saving') : t('recordingSettings.saveRetention')}
                     </button>
                 </div>
             </form>
@@ -607,7 +596,7 @@ export function RecordingSettings() {
                     <div className="flex items-center justify-between mb-4">
                         <h3 className="text-lg font-medium flex items-center gap-2">
                             <Archive size={20} className="text-[var(--warn)]" />
-                            Orphaned Recordings
+                            {t('recordingSettings.orphanedTitle')}
                         </h3>
                         <button
                             onClick={handleRescan}
@@ -615,23 +604,20 @@ export function RecordingSettings() {
                             className="px-3 py-1.5 text-sm border border-[var(--border)] hover:border-[var(--accent)] disabled:opacity-50 flex items-center gap-2"
                         >
                             <RefreshCw size={14} className={orphanBusy === '__rescan__' ? 'animate-spin' : ''} />
-                            Rescan
+                            {t('recordingSettings.rescan')}
                         </button>
                     </div>
                     <p className="text-sm text-[var(--text-dim)] mb-4">
-                        This footage was found on disk but could not be matched to a current camera
-                        (usually after the database was rebuilt and cameras were re-added). It is safe
-                        on disk and ages out with the normal retention policy. Attach each tree to the
-                        camera it belongs to, or delete it.
+                        {t('recordingSettings.orphanedIntro')}
                     </p>
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm">
                             <thead>
                                 <tr className="text-left text-[var(--text-dim)] border-b border-[var(--border)]">
-                                    <th className="py-2 pr-4">Previous identity</th>
-                                    <th className="py-2 pr-4">Footage</th>
-                                    <th className="py-2 pr-4">Reason</th>
-                                    <th className="py-2 pr-4">Attach to</th>
+                                    <th className="py-2 pr-4">{t('recordingSettings.colIdentity')}</th>
+                                    <th className="py-2 pr-4">{t('recordingSettings.colFootage')}</th>
+                                    <th className="py-2 pr-4">{t('recordingSettings.colReason')}</th>
+                                    <th className="py-2 pr-4">{t('recordingSettings.attachTo')}</th>
                                     <th className="py-2"></th>
                                 </tr>
                             </thead>
@@ -643,21 +629,22 @@ export function RecordingSettings() {
                                                 {o.identity?.camera_name || o.original_dir || o.id}
                                             </div>
                                             <div className="text-xs text-[var(--text-dim)]">
+                                                {/* i18n-ignore */}
                                                 {o.identity?.ip_address ? `IP ${o.identity.ip_address} · ` : ''}
                                                 {o.original_dir || o.id}
                                             </div>
                                         </td>
                                         <td className="py-3 pr-4 whitespace-nowrap">
-                                            <div>{o.file_count} files · {formatBytes(o.total_bytes)}</div>
+                                            <div>{t('recordingSettings.filesSize', { count: o.file_count, size: formatBytes(o.total_bytes) })}</div>
                                             <div className="text-xs text-[var(--text-dim)]">
                                                 {formatDay(o.earliest, fmt)} – {formatDay(o.latest, fmt)}
                                             </div>
                                         </td>
                                         <td className="py-3 pr-4 text-xs text-[var(--text-dim)] whitespace-nowrap">
-                                            {o.reason === 'no-owner' && 'No matching camera'}
-                                            {o.reason === 'uuid-mismatch' && 'Belonged to a different camera'}
-                                            {o.reason === 'predates-camera' && 'Predates the current camera'}
-                                            {!o.reason && 'Unknown'}
+                                            {o.reason === 'no-owner' && t('recordingSettings.reasonNoOwner')}
+                                            {o.reason === 'uuid-mismatch' && t('recordingSettings.reasonUuidMismatch')}
+                                            {o.reason === 'predates-camera' && t('recordingSettings.reasonPredates')}
+                                            {!o.reason && t('common.unknown')}
                                         </td>
                                         <td className="py-3 pr-4">
                                             <select
@@ -670,11 +657,12 @@ export function RecordingSettings() {
                                                 }
                                                 className="px-2 py-1.5 bg-[var(--bg-2)] border border-[var(--border)] focus:border-[var(--accent)] focus:outline-none"
                                             >
-                                                <option value="">Select camera…</option>
+                                                <option value="">{t('recordingSettings.selectCamera')}</option>
                                                 {cameras.map((c) => (
                                                     <option key={c.id} value={c.id}>
-                                                        {c.name || `Camera ${c.id}`}
-                                                        {c.id === o.suggested_camera_id ? ' (suggested)' : ''}
+                                                        {c.id === o.suggested_camera_id
+                                                            ? t('recordingSettings.cameraSuggested', { name: c.name || t('common.cameraN', { id: c.id }) })
+                                                            : c.name || t('common.cameraN', { id: c.id })}
                                                     </option>
                                                 ))}
                                             </select>
@@ -687,7 +675,7 @@ export function RecordingSettings() {
                                                     className="px-3 py-1.5 text-sm bg-[var(--accent)] text-white hover:bg-[var(--accent)]/90 disabled:opacity-50 flex items-center gap-1.5"
                                                 >
                                                     <Link2 size={14} />
-                                                    {orphanBusy === o.id ? 'Working…' : 'Attach'}
+                                                    {orphanBusy === o.id ? t('common.working') : t('recordingSettings.attach')}
                                                 </button>
                                                 {isAdmin && (
                                                 <button
@@ -696,7 +684,7 @@ export function RecordingSettings() {
                                                     className="px-3 py-1.5 text-sm border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] disabled:opacity-50 flex items-center gap-1.5"
                                                 >
                                                     <Trash2 size={14} />
-                                                    Delete
+                                                    {t('common.delete')}
                                                 </button>
                                                 )}
                                             </div>

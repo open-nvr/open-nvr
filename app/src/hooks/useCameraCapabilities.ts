@@ -16,8 +16,9 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiService } from '../lib/apiService'
+import { useTranslation } from '../i18n'
 
 export type CameraCapabilities = {
   camera_id: number
@@ -40,6 +41,11 @@ export function useCameraCapabilities(cameraId: number | null, open: boolean) {
   const [caps, setCaps] = useState<CameraCapabilities | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const { t } = useTranslation()
+  // Read through a ref: a language change must not re-probe the camera
+  // and rebuild the settings dialog around what is being edited.
+  const tRef = useRef(t)
+  tRef.current = t
 
   const load = useCallback(
     async (refresh = false) => {
@@ -52,7 +58,7 @@ export function useCameraCapabilities(cameraId: number | null, open: boolean) {
           : await apiService.getCameraCapabilities(cameraId)
         setCaps(res.data)
       } catch (e: any) {
-        setError(e?.data?.detail || e?.message || 'Failed to load camera capabilities')
+        setError(e?.data?.detail || e?.message || tRef.current('useCameraCapabilities.loadFailed'))
       } finally {
         setLoading(false)
       }

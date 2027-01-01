@@ -21,9 +21,11 @@ import { api } from '../../lib/api'
 import { useSnackbar } from '../../components/Snackbar'
 import { Link } from 'react-router-dom'
 import { usePermissions } from '../../hooks/usePermissions'
+import { rich, useTranslation } from '../../i18n'
 
 export function MediaServerManager() {
   const { isAdmin } = usePermissions()
+  const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [setupData, setSetupData] = useState<any>(null)
@@ -84,7 +86,7 @@ export function MediaServerManager() {
         }
       }
     } catch (e: any) {
-  setError(e?.data?.detail || e?.message || 'Failed to load media server data')
+  setError(e?.data?.detail || e?.message || t('mediaServerManager.failedLoad'))
     } finally {
       setLoading(false)
     }
@@ -101,26 +103,26 @@ export function MediaServerManager() {
         await loadData()
         return data
       } else {
-        throw new Error(data.message || 'Failed to push RTSP stream')
+        throw new Error(data.message || t('mediaServerManager.failedPush'))
       }
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to push RTSP stream')
+      setError(e?.data?.detail || e?.message || t('mediaServerManager.failedPush'))
       throw e
     }
   }
 
-  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">Admin only.</div>
+  if (!canAdmin) return <div className="text-sm text-[var(--warn)]">{t('common.adminOnly')}</div>
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-  <h2 className="text-lg font-semibold">Media Server Management</h2>
+  <h2 className="text-lg font-semibold">{t('mediaServerManager.title')}</h2>
         <button 
           className="px-3 py-1 bg-[var(--accent)] text-white text-sm" 
           onClick={loadData} 
           disabled={loading}
         >
-          {loading ? 'Loading...' : 'Refresh'}
+          {loading ? t('mediaServerManager.loading') : t('common.refresh')}
         </button>
       </div>
 
@@ -133,10 +135,10 @@ export function MediaServerManager() {
       {/* Tab Navigation */}
       <div className="flex border-b border-[var(--border)]">
         {[
-          { key: 'setup', label: 'Setup' },
-          { key: 'streams', label: 'Active Streams' },
-          { key: 'recordings', label: 'Recordings' },
-          { key: 'config', label: 'Configuration' },
+          { key: 'setup', label: t('mediaServerManager.tabSetup') },
+          { key: 'streams', label: t('mediaServerManager.tabStreams') },
+          { key: 'recordings', label: t('mediaServerManager.tabRecordings') },
+          { key: 'config', label: t('mediaServerManager.tabConfig') },
         ].map((tab) => (
           <button
             key={tab.key}
@@ -159,7 +161,9 @@ export function MediaServerManager() {
         {selectedTab === 'recordings' && <RecordingsTab recordings={recordings} />}
         {selectedTab === 'config' && (
           <p className="text-xs text-[var(--text-dim)] mb-3">
-            Read-only view. To change these settings, open <Link to="/updates" className="text-[var(--accent)] hover:underline">Media Server Config</Link>.
+            {rich(t('mediaServerManager.readOnly'), {
+              link: (c) => <Link to="/updates" className="text-[var(--accent)] hover:underline">{c}</Link>,
+            })}
           </p>
         )}
         {selectedTab === 'config' && <ConfigTab globalConfig={globalConfig} onReload={loadData} />}
@@ -170,12 +174,13 @@ export function MediaServerManager() {
 
 function SetupTab({ setupData }: { setupData: any }) {
   const { showSuccess, showError } = useSnackbar()
-  if (!setupData) return <div className="text-sm text-[var(--text-dim)]">Loading setup data...</div>
+  const { t } = useTranslation()
+  if (!setupData) return <div className="text-sm text-[var(--text-dim)]">{t('mediaServerManager.loadingSetup')}</div>
 
   return (
     <div className="space-y-4">
       <div className="bg-[var(--panel-2)] border border-[var(--border)] p-4">
-  <h3 className="text-base font-medium mb-3">Media Server Setup Instructions</h3>
+  <h3 className="text-base font-medium mb-3">{t('mediaServerManager.setupInstructions')}</h3>
         <div className="space-y-2 text-sm">
           {setupData.instructions?.map((instruction: string, index: number) => (
             <div key={index} className="flex items-start gap-2">
@@ -187,7 +192,7 @@ function SetupTab({ setupData }: { setupData: any }) {
       </div>
 
       <div className="bg-[var(--panel-2)] border border-[var(--border)] p-4">
-        <h3 className="text-base font-medium mb-3">Environment Variables</h3>
+        <h3 className="text-base font-medium mb-3">{t('mediaServerManager.envVars')}</h3>
         <div className="grid gap-2 text-sm font-mono">
           {Object.entries(setupData.environment_variables || {}).map(([key, value]) => (
             <div key={key} className="flex items-center justify-between bg-[var(--panel)] border border-[var(--border)] p-2">
@@ -199,7 +204,7 @@ function SetupTab({ setupData }: { setupData: any }) {
       </div>
 
       <div className="bg-[var(--panel-2)] border border-[var(--border)] p-4">
-  <h3 className="text-base font-medium mb-3">Media Server Configuration (YAML)</h3>
+  <h3 className="text-base font-medium mb-3">{t('mediaServerManager.configYaml')}</h3>
         <div className="bg-[var(--panel)] border border-[var(--border)] p-3">
           <pre className="text-xs overflow-x-auto text-[var(--text-dim)]">
             {setupData.configuration_yaml}
@@ -209,12 +214,12 @@ function SetupTab({ setupData }: { setupData: any }) {
           className="mt-2 px-3 py-1 bg-[var(--accent)] text-white text-sm"
           onClick={() => {
             navigator.clipboard.writeText(setupData.configuration_yaml).then(
-              () => showSuccess('Configuration copied to clipboard!'),
-              () => showError('Could not copy to the clipboard'),
+              () => showSuccess(t('mediaServerManager.copied')),
+              () => showError(t('mediaServerManager.copyFailed')),
             )
           }}
         >
-          Copy to Clipboard
+          {t('mediaServerManager.copyToClipboard')}
         </button>
       </div>
     </div>
@@ -229,6 +234,7 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
     enableRecording: false
   })
   const [pushing, setPushing] = useState(false)
+  const { t } = useTranslation()
 
   const handlePushStream = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -249,21 +255,21 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-base font-medium">Active Streams ({activePaths.length})</h3>
+        <h3 className="text-base font-medium">{t('mediaServerManager.activeStreamsCount', { count: activePaths.length })}</h3>
         <button
           className="px-3 py-1 bg-[var(--accent)] text-white text-sm"
           onClick={() => setShowPushForm(true)}
         >
-          Push RTSP Stream
+          {t('mediaServerManager.pushRtsp')}
         </button>
       </div>
 
       {showPushForm && (
         <form onSubmit={handlePushStream} className="bg-[var(--panel-2)] border border-[var(--border)] p-4 space-y-3">
-          <h4 className="font-medium">Push RTSP Stream to Media Server</h4>
+          <h4 className="font-medium">{t('mediaServerManager.pushRtspTitle')}</h4>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm text-[var(--text-dim)] mb-1">Camera ID</label>
+              <label className="block text-sm text-[var(--text-dim)] mb-1">{t('mediaServerManager.cameraId')}</label>
               <input
                 type="number"
                 required
@@ -274,7 +280,7 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
               />
             </div>
             <div>
-              <label className="block text-sm text-[var(--text-dim)] mb-1">RTSP URL</label>
+              <label className="block text-sm text-[var(--text-dim)] mb-1">{t('mediaServerManager.rtspUrl')}</label>
               <input
                 type="url"
                 required
@@ -293,7 +299,7 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
                 onChange={(e) => setPushForm({ ...pushForm, enableRecording: e.target.checked })}
                 className="accent-[var(--accent)]"
               />
-              <span className="text-sm">Enable Recording</span>
+              <span className="text-sm">{t('mediaServerManager.enableRecording')}</span>
             </label>
           </div>
           <div className="flex gap-2">
@@ -302,14 +308,14 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
               disabled={pushing}
               className="px-3 py-1 bg-[var(--accent)] text-white text-sm disabled:opacity-50"
             >
-              {pushing ? 'Pushing...' : 'Push Stream'}
+              {pushing ? t('mediaServerManager.pushing') : t('mediaServerManager.pushStream')}
             </button>
             <button
               type="button"
               onClick={() => setShowPushForm(false)}
               className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)] text-sm"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         </form>
@@ -317,37 +323,37 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
 
       {activePaths.length === 0 ? (
         <div className="bg-[var(--panel-2)] border border-[var(--border)] p-4 text-center text-[var(--text-dim)]">
-          No active streams found. Push an RTSP stream to get started.
+          {t('mediaServerManager.noStreams')}
         </div>
       ) : (
         <div className="bg-[var(--panel-2)] border border-[var(--border)] overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-[var(--panel)] border-b border-[var(--border)]">
               <tr>
-                <th className="text-left p-3">Path Name</th>
-                <th className="text-left p-3">Source</th>
-                <th className="text-left p-3">Ready</th>
-                <th className="text-left p-3">Readers</th>
-                <th className="text-left p-3">Recording</th>
+                <th className="text-left p-3">{t('mediaServerManager.colPathName')}</th>
+                <th className="text-left p-3">{t('mediaServerManager.colSource')}</th>
+                <th className="text-left p-3">{t('mediaServerManager.ready')}</th>
+                <th className="text-left p-3">{t('mediaServerManager.colReaders')}</th>
+                <th className="text-left p-3">{t('mediaServerManager.colRecording')}</th>
               </tr>
             </thead>
             <tbody>
               {activePaths.map((path: any, index: number) => (
                 <tr key={index} className="border-b border-[var(--border)] last:border-b-0">
                   <td className="p-3 font-mono text-[var(--accent)]">
-                    {typeof path.name === 'string' ? path.name : (path.name || 'Unknown')}
+                    {typeof path.name === 'string' ? path.name : (path.name || t('common.unknown'))}
                   </td>
                   <td className="p-3 text-[var(--text-dim)]">
                     {path.source && typeof path.source === 'object' 
-                      ? `${path.source.type || 'Unknown'} (${path.source.id || 'N/A'})`
-                      : path.source || 'N/A'
+                      ? `${path.source.type || t('common.unknown')} (${path.source.id || t('mediaServerManager.na')})`
+                      : path.source || t('mediaServerManager.na')
                     }
                   </td>
                   <td className="p-3">
                     <span className={`px-2 py-1 rounded text-xs ${
                       path.ready ? 'bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)]' : 'bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]'
                     }`}>
-                      {path.ready ? 'Ready' : 'Not Ready'}
+                      {path.ready ? t('mediaServerManager.ready') : t('mediaServerManager.notReady')}
                     </span>
                   </td>
                   <td className="p-3">{path.readerCount || 0}</td>
@@ -355,7 +361,7 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
                     <span className={`px-2 py-1 rounded text-xs ${
                       path.record ? 'bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]' : 'bg-[var(--badge-neutral-bg)] text-[var(--text-dim)]'
                     }`}>
-                      {path.record ? 'Enabled' : 'Disabled'}
+                      {path.record ? t('common.enabled') : t('common.disabled')}
                     </span>
                   </td>
                 </tr>
@@ -369,40 +375,41 @@ function StreamsTab({ activePaths, onPushStream }: { activePaths: any[]; onPushS
 }
 
 function RecordingsTab({ recordings }: { recordings: any[] }) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-4">
-  <h3 className="text-base font-medium">Media Server Recordings ({recordings.length})</h3>
+  <h3 className="text-base font-medium">{t('mediaServerManager.recordingsCount', { count: recordings.length })}</h3>
       
       {recordings.length === 0 ? (
         <div className="bg-[var(--panel-2)] border border-[var(--border)] p-4 text-center text-[var(--text-dim)]">
-          No recordings found via media server API.
+          {t('mediaServerManager.noRecordings')}
         </div>
       ) : (
         <div className="bg-[var(--panel-2)] border border-[var(--border)] overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-[var(--panel)] border-b border-[var(--border)]">
               <tr>
-                <th className="text-left p-3">Path</th>
-                <th className="text-left p-3">Segment</th>
-                <th className="text-left p-3">Duration</th>
-                <th className="text-left p-3">Size</th>
-                <th className="text-left p-3">Actions</th>
+                <th className="text-left p-3">{t('mediaServerManager.colPath')}</th>
+                <th className="text-left p-3">{t('mediaServerManager.colSegment')}</th>
+                <th className="text-left p-3">{t('mediaServerManager.colDuration')}</th>
+                <th className="text-left p-3">{t('mediaServerManager.colSize')}</th>
+                <th className="text-left p-3">{t('common.actions')}</th>
               </tr>
             </thead>
             <tbody>
               {recordings.map((recording: any, index: number) => (
                 <tr key={index} className="border-b border-[var(--border)] last:border-b-0">
                   <td className="p-3 font-mono text-[var(--accent)]">
-                    {typeof recording.path === 'string' ? recording.path : (recording.path || 'Unknown')}
+                    {typeof recording.path === 'string' ? recording.path : (recording.path || t('common.unknown'))}
                   </td>
                   <td className="p-3 text-[var(--text-dim)]">
-                    {typeof recording.segment === 'string' ? recording.segment : (recording.segment || 'Unknown')}
+                    {typeof recording.segment === 'string' ? recording.segment : (recording.segment || t('common.unknown'))}
                   </td>
-                  <td className="p-3">{recording.duration || 'N/A'}</td>
-                  <td className="p-3">{recording.size || 'N/A'}</td>
+                  <td className="p-3">{recording.duration || t('mediaServerManager.na')}</td>
+                  <td className="p-3">{recording.size || t('mediaServerManager.na')}</td>
                   <td className="p-3">
                     <button className="px-2 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] text-xs">
-                      Delete
+                      {t('common.delete')}
                     </button>
                   </td>
                 </tr>
@@ -416,20 +423,21 @@ function RecordingsTab({ recordings }: { recordings: any[] }) {
 }
 
 function ConfigTab({ globalConfig, onReload }: { globalConfig: any; onReload: () => void }) {
-  if (!globalConfig) return <div className="text-sm text-[var(--text-dim)]">Loading configuration...</div>
+  const { t } = useTranslation()
+  if (!globalConfig) return <div className="text-sm text-[var(--text-dim)]">{t('mediaServerManager.loadingConfig')}</div>
 
   if (globalConfig.status === 'not_configured') {
     return (
       <div className="bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] text-[var(--warn)] p-4">
-        <h3 className="font-medium mb-2">Media Server Not Configured</h3>
+        <h3 className="font-medium mb-2">{t('mediaServerManager.notConfiguredTitle')}</h3>
         <p className="text-sm mb-3">
-          Media server API is not accessible. Please check your environment variables and ensure the media server is running.
+          {t('mediaServerManager.notConfiguredBody')}
         </p>
         <button
           className="px-3 py-1 bg-[var(--accent)] text-white text-sm"
           onClick={onReload}
         >
-          Retry Connection
+          {t('mediaServerManager.retryConnection')}
         </button>
       </div>
     )
@@ -437,7 +445,7 @@ function ConfigTab({ globalConfig, onReload }: { globalConfig: any; onReload: ()
 
   return (
     <div className="space-y-4">
-  <h3 className="text-base font-medium">Media Server Global Configuration</h3>
+  <h3 className="text-base font-medium">{t('mediaServerManager.globalConfig')}</h3>
       
       <div className="bg-[var(--panel-2)] border border-[var(--border)] p-4">
         <div className="bg-[var(--panel)] border border-[var(--border)] p-3">

@@ -69,11 +69,15 @@ def describe(t: dict[str, Any]) -> str:
     if t["up"]:
         return f"{what} is running again."
     if t["kind"] == "periodic":
+        # "No completed run", not "stopped": a loop that is alive and fails
+        # on every pass (the database or the media server is away) reads the
+        # same here, and restarting core does not mend that.
         return (
-            f"{what} has stopped: no completed run for "
+            f"{what} has not completed a run for "
             f"{_duration(t['stalled_for_s'] or 0)} (it normally runs every "
-            f"{_duration(t['interval_s'] or 0)}). Check core's log; "
-            f"restarting core recovers it."
+            f"{_duration(t['interval_s'] or 0)}). Check core's log for its "
+            f"error; if there is none, the task has stopped and restarting "
+            f"core brings it back."
         )
     return (
         f"{what} keeps crashing: restarted {t['recent_restarts']} times in "

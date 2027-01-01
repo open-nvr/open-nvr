@@ -627,7 +627,13 @@ async def lifespan(app: FastAPI):
             from services.event_bus_service import publish_system_alert
             from services.retention_service import retention_service
 
-            register_periodic("disk-pressure", 5 * 60, first_due_s=120)
+            # One pass purges until the disk is back under its limit: up to
+            # 200 batches of 500 files, which on a slow or network disk can
+            # run far past three 5-minute intervals. Two hours, so a purge
+            # that is working is not reported as a loop that stopped, at the
+            # moment the disk is full and the alert would mislead most.
+            register_periodic("disk-pressure", 5 * 60, first_due_s=120,
+                              stale_after_s=2 * 3600)
             await asyncio.sleep(120)
             while True:
                 try:

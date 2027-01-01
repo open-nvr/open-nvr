@@ -14,6 +14,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
+import { useTranslation } from '../../i18n'
 
 export function StackedDialog({
   title, subtitle, onClose, footer, children, widthClassName = 'w-[880px]', fullHeight = false,
@@ -28,6 +29,7 @@ export function StackedDialog({
    *  (a picture scaled to fit) has a height to fill. */
   fullHeight?: boolean
 }) {
+  const { t } = useTranslation()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -48,7 +50,7 @@ export function StackedDialog({
             <h2 className="truncate text-sm font-semibold">{title}</h2>
             {subtitle && <div className="truncate text-xs text-[var(--text-dim)]">{subtitle}</div>}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close"
+          <button type="button" onClick={onClose} aria-label={t('common.close')}
                   className="ml-auto p-1 text-[var(--text-dim)] hover:text-[var(--text)]">
             <X size={16} />
           </button>

@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { Info } from 'lucide-react'
+import { useTranslation } from '../../i18n'
 
 /** w-72 below. */
 const TIP_WIDTH_PX = 288
@@ -19,12 +20,13 @@ const TIP_WIDTH_PX = 288
  * tip past the edge would otherwise give the page a sideways scroll.
  */
 export function InfoTip({
-  children, label = 'More information',
+  children, label,
 }: {
   children: ReactNode
   /** Accessible name for the icon button. */
   label?: string
 }) {
+  const { t } = useTranslation()
   const id = useId()
   // Near the right of the window the tip opens leftwards instead of off-screen.
   const [flip, setFlip] = useState(false)
@@ -34,7 +36,7 @@ export function InfoTip({
     <span className="group relative inline-flex" onMouseEnter={place} onFocus={place}>
       <button
         type="button"
-        aria-label={label}
+        aria-label={label ?? t('infoTip.moreInformation')}
         aria-describedby={id}
         className="rounded-full text-[var(--text-dim)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
       >

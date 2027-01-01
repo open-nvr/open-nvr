@@ -51,6 +51,8 @@ export type BulkCameraRow = {
   firmware_version?: string
   serial_number?: string
   hardware_id?: string
+  /** Object detection on this channel; the server's default is on. */
+  detection_enabled?: boolean
 }
 
 /** More than one video source: the device is a recorder (or a multi-sensor camera). */

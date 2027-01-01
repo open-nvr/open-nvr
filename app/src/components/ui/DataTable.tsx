@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { clsx } from 'clsx'
 import { ErrorCard, Skeleton, TBody, TD, TH, THead, TR } from './index'
 import { extractApiError } from '../../lib/apiError'
+import { useTranslation } from '../../i18n'
 
 /**
  * A column, not a cell. Four things have to agree across the header and
@@ -267,12 +268,13 @@ function heightBelow(start: Element): number {
 export function DataTable<T>({
   columns, rows, rowKey, caption,
   isPending = false, isFetching = false, isError = false, error,
-  errorTitle = 'Could not load this list', errorMessage = 'Please try again.', onRetry,
+  errorTitle, errorMessage, onRetry,
   empty, skeletonRows = 8, striped = true, rowClassName, footer, toolbar,
   fillHeight = false, fillParent = false,
   minBodyHeight = 220, fixed = false, minWidth,
   onRowClick, dense = false,
 }: DataTableProps<T>) {
+  const { t } = useTranslation()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const footerRef = useRef<HTMLDivElement>(null)
   // Measuring is for fillHeight only: under fillParent the layout has
@@ -296,8 +298,8 @@ export function DataTable<T>({
   if (isError) {
     return (
       <ErrorCard
-        title={errorTitle}
-        message={extractApiError(error, errorMessage)}
+        title={errorTitle ?? t('dataTable.errorTitle')}
+        message={extractApiError(error, errorMessage ?? t('dataTable.errorMessage'))}
         onRetry={onRetry}
       />
     )

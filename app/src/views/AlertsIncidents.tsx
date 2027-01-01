@@ -16,7 +16,7 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { apiService } from '../lib/apiService'
@@ -202,7 +202,8 @@ export function AlertsIncidents() {
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-[var(--text-dim)]">
         <span>{t('alerts.showing', { count: items.length, suffix: items.length === 1 ? '' : 's' })}</span>
-        {(severity || category) && <span>Active filters: {severity ? `severity=${severity}` : ''} {category ? `category=${category}` : ''}</span>}
+        {/* i18n-ignore: the filters are shown as the query parameters they are */}
+        {(severity || category) && <span>{t('alertsIncidents.activeFilters', { filters: `${severity ? `severity=${severity}` : ''} ${category ? `category=${category}` : ''}` })}</span>}
       </div>
 
       {/* Keyed on the filters so a new filter starts back on page 1. */}
@@ -231,10 +232,10 @@ type SystemEventRow = {
   occurred_at: string | null
 }
 
-const SEVERITY_LABEL: Record<string, { text: string; className: string }> = {
-  critical: { text: 'Critical', className: 'text-[var(--danger)]' },
-  warning: { text: 'Warning', className: 'text-[var(--warn)]' },
-  info: { text: 'Info', className: 'text-[var(--text-dim)]' },
+const SEVERITY_LABEL: Record<string, { textKey: string; className: string }> = {
+  critical: { textKey: 'alertsIncidents.severity.critical', className: 'text-[var(--danger)]' },
+  warning: { textKey: 'alertsIncidents.severity.warning', className: 'text-[var(--warn)]' },
+  info: { textKey: 'alertsIncidents.severity.info', className: 'text-[var(--text-dim)]' },
 }
 
 const SYSTEM_SEVERITIES = ['critical', 'warning', 'info'] as const
@@ -296,8 +297,11 @@ function SystemAlertsView() {
   const [filters, setFilters] = useState<SystemAlertFilters>(NO_FILTERS)
   const set = <K extends keyof SystemAlertFilters>(key: K, value: SystemAlertFilters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }))
-  const { types, cameras } = useMemo(() => filterChoices(all), [all])
-  const shown = useMemo(() => filterSystemAlerts(all, filters), [all, filters])
+  // A camera with no name is "Camera 7" in the reader's language: in the
+  // column, in the dropdown and for the search alike.
+  const cameraN = useCallback((id: number) => t('common.cameraN', { id }), [t])
+  const { types, cameras } = useMemo(() => filterChoices(all, cameraN), [all, cameraN])
+  const shown = useMemo(() => filterSystemAlerts(all, filters, cameraN), [all, filters, cameraN])
   const filtered = anyFilter(filters)
 
   // Up to 500 rows of history: page them so the page stays short.
@@ -335,7 +339,7 @@ function SystemAlertsView() {
   ]
   const severityOptions: SegmentOption<string | null>[] = [
     { value: null, label: t('alerts.all') },
-    ...SYSTEM_SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABEL[s].text })),
+    ...SYSTEM_SEVERITIES.map((s) => ({ value: s, label: t(SEVERITY_LABEL[s].textKey) })),
   ]
 
   return (
@@ -404,13 +408,13 @@ function SystemAlertsView() {
               return (
                 <tr key={r.id} className={i % 2 === 0 ? 'bg-[var(--bg-2)]' : 'bg-[var(--panel)]'}>
                   <td className="px-2 py-1 whitespace-nowrap">{r.occurred_at ? fmt.dateTime(r.occurred_at) : '—'}</td>
-                  <td className={`px-2 py-1 ${sev.className}`}>{sev.text}</td>
+                  <td className={`px-2 py-1 ${sev.className}`}>{t(sev.textKey)}</td>
                   <td className="px-2 py-1 whitespace-nowrap capitalize">
                     {humanAlertType(r.event_type)}
-                    {r.event_state ? <span className="text-[var(--text-dim)]"> · {r.event_state === 'active' ? 'raised' : 'resolved'}</span> : null}
+                    {r.event_state ? <span className="text-[var(--text-dim)]"> · {r.event_state === 'active' ? t('alertsIncidents.raised') : t('alertsIncidents.resolved')}</span> : null}
                   </td>
                   <td className="px-2 py-1">{r.description || '—'}</td>
-                  <td className="px-2 py-1 whitespace-nowrap">{cameraLabel(r) || '—'}</td>
+                  <td className="px-2 py-1 whitespace-nowrap">{cameraLabel(r, cameraN) || '—'}</td>
                 </tr>
               )
             })}
@@ -457,7 +461,7 @@ function AlertTable({ items, loading, onCategoryClick }: { items: EveAlert[]; lo
                   <div className="p-2 whitespace-nowrap truncate">{e?.timestamp ? fmt.dateTime(String(e.timestamp).replace('+0000', '+00:00')) : '-'}</div>
                   <div className="p-2">
                     {typeof e?.alert?.severity !== 'undefined' ? (
-                      e.alert.severity === 1 ? 'High' : e.alert.severity === 2 ? 'Medium' : e.alert.severity === 3 ? 'Low' : String(e.alert.severity)
+                      e.alert.severity === 1 ? t('alerts.high') : e.alert.severity === 2 ? t('alerts.medium') : e.alert.severity === 3 ? t('alerts.low') : String(e.alert.severity)
                     ) : '-'}
                   </div>
                   <div className="p-2 truncate" title={e?.alert?.category || ''}>

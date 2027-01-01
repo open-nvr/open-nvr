@@ -33,6 +33,7 @@ import { Badge } from './ui'
 import { Input, Select } from './ui/form'
 import { Switch } from './ui/Switch'
 import { useCameraAudio } from '../lib/queries'
+import { rich, useTranslation } from '../i18n'
 
 const RESOLUTIONS = [
   { label: '480p', width: 854, height: 480 },
@@ -48,14 +49,14 @@ type Source = 'browser' | 'server'
 
 /** What each kind of webcam is, said once above the steps. */
 const SOURCE_TEXT: Record<Source, string> = {
-  browser: 'A camera on the device you are using now. It records while this browser tab is open.',
-  server: 'A USB webcam plugged into the OpenNVR server. It records around the clock.',
+  browser: 'webcamAddPanel.sourceBrowser',
+  server: 'webcamAddPanel.sourceServer',
 }
 
 /** What Add does, said next to the preview so nobody has to guess. */
 const AFTER_ADD: Record<Source, string> = {
-  browser: 'After you add it, this tab streams the webcam to OpenNVR, which records it. Keep the tab open; you can use the rest of OpenNVR meanwhile.',
-  server: 'After you add it, the server streams the webcam at 25 fps and records it around the clock, also after restarts and re-plugging.',
+  browser: 'webcamAddPanel.afterAddBrowser',
+  server: 'webcamAddPanel.afterAddServer',
 }
 
 /** A numbered step: what to do here, in a few words. */
@@ -116,6 +117,7 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
   /** The panel's Add / Done, for the dialog to show in its footer. */
   onAction: (action: WebcamAction | null) => void
 }) {
+  const { t } = useTranslation()
   const [name, setName] = useState('')
   const [nameTouched, setNameTouched] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -186,10 +188,10 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
       if (cancelled) return
       setMediaError(
         e?.name === 'NotAllowedError'
-          ? 'Camera access was blocked. Allow it in the browser’s site settings.'
+          ? t('webcamAddPanel.accessBlocked')
           : e?.name === 'NotReadableError'
-          ? 'The camera is in use by another app (a video call?).'
-          : e?.message || 'Could not open the camera',
+          ? t('webcamAddPanel.cameraInUse')
+          : e?.message || t('webcamAddPanel.couldNotOpen'),
       )
     })
     return () => { cancelled = true }
@@ -219,17 +221,17 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
         ...(source === 'server' ? { source_device: serverDevice } : {}),
       })
       const id = res?.data?.id as number | undefined
-      if (!id) throw new Error('The camera was not created')
+      if (!id) throw new Error(t('webcamAddPanel.notCreated'))
       if (res?.data?.mediamtx_provisioned !== true) {
         await apiService.provisionCameraMediaMTX(id, { enable_recording: true }).catch(() => {})
       }
       if (source === 'browser' && previewRef.current) {
         handedOver.current = true // the session owns the stream now
-        startSession(id, name.trim(), previewRef.current, { deviceId, resolution, audio })
+        startSession(id, name.trim(), previewRef.current, { deviceId, resolution, audio }, t)
       }
       setCreated({ id, source })
     } catch (e) {
-      onError(extractApiError(e, 'Failed to add the webcam'))
+      onError(extractApiError(e, t('webcamAddPanel.addFailed')))
     } finally {
       setBusy(false)
     }
@@ -250,7 +252,7 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
 
   const actionRef = useRef<() => void>(() => {})
   actionRef.current = created ? () => onDone(created.id) : () => void add()
-  const actionLabel = created ? 'Done' : busy ? 'Adding…' : 'Add webcam'
+  const actionLabel = created ? t('common.done') : busy ? t('cameraDialog.adding') : t('webcamAddPanel.addWebcam')
   const actionDisabled = created ? false : !canAdd
   useEffect(() => {
     onAction({ label: actionLabel, disabled: actionDisabled, onClick: () => actionRef.current() })
@@ -259,24 +261,27 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
 
   if (created) {
     const statusText = live
-      ? 'Live and recording.'
+      ? t('webcamAddPanel.liveAndRecording')
       : created.source === 'browser'
-        ? session?.state.kind === 'error' ? session.state.reason : 'Starting the stream from this browser…'
-        : local.available ? 'The OpenNVR server is starting the webcam — usually a few seconds; the preview shows it.'
-        : agent && !agent.connected ? 'The host agent on the OpenNVR server is not running.'
-        : agentStream ? `${describeStream(agentStream)} — usually a few seconds.` : 'The OpenNVR server is picking the webcam up — usually a few seconds.'
+        ? session?.state.kind === 'error' ? session.state.reason : t('webcamAddPanel.startingFromBrowser')
+        : local.available ? t('webcamAddPanel.serverStarting')
+        : agent && !agent.connected ? t('webcamAddPanel.agentNotRunning')
+        : agentStream ? t('webcamAddPanel.streamFewSeconds', { state: describeStream(agentStream, t) }) : t('webcamAddPanel.serverPickingUp')
     return (
       <div className="space-y-3">
         <div className={PREVIEW_BOX}>
-          <LivePreview cameraId={created.id} version={version} offlineLabel={live ? 'Connecting…' : 'Webcam starting…'} />
+          <LivePreview cameraId={created.id} version={version} offlineLabel={live ? t('video.connecting') : t('webcamAddPanel.webcamStarting')} />
         </div>
         <div className="flex items-center gap-2 text-sm">
           {live ? <CheckCircle size={16} className="text-[var(--ok)]" /> : <Loader2 size={16} className="animate-spin text-[var(--text-dim)]" />}
-          <span><span className="font-medium">{name}</span> added. {statusText}</span>
+          <span>{rich(t('webcamAddPanel.added'), {
+            name: () => <span className="font-medium">{name}</span>,
+            status: () => statusText,
+          })}</span>
         </div>
         {created.source === 'browser' && (
           <div className="text-xs text-[var(--text-dim)]">
-            It keeps streaming while you use OpenNVR in this tab (the header shows it). Closing or reloading the tab stops it.
+            {t('webcamAddPanel.keepsStreaming')}
           </div>
         )}
       </div>
@@ -287,18 +292,18 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
   // Three steps on the left (which webcam, its name, picture and sound),
   // the preview and what Add does on the right; the source on top says
   // which kind of webcam this is.
-  const browserRows = devices.length ? devices : [{ deviceId: '', label: 'Default camera' } as MediaDeviceInfo]
+  const browserRows = devices.length ? devices : [{ deviceId: '', label: t('webcamAddPanel.defaultCamera') } as MediaDeviceInfo]
   const shownDevice = deviceId || previewDevice
   return (
     <div className="space-y-3">
-      <p className="text-xs leading-snug text-[var(--text-dim)]">{SOURCE_TEXT[source]}</p>
+      <p className="text-xs leading-snug text-[var(--text-dim)]">{t(SOURCE_TEXT[source])}</p>
 
       <div className="grid sm:grid-cols-2 gap-4">
         <div className="space-y-3 min-w-0">
-          <Step n={1} title={source === 'browser' ? 'Pick a camera on this device' : 'Pick a webcam on the server'}>
+          <Step n={1} title={source === 'browser' ? t('webcamAddPanel.pickOnDevice') : t('webcamAddPanel.pickOnServer')}>
             {source === 'browser' ? (
               !secure || !hasMedia ? (
-                <div className="text-sm text-[var(--danger)]">The browser opens cameras only on a secure page: use OpenNVR’s https:// address.</div>
+                <div className="text-sm text-[var(--danger)]">{t('webcamAddPanel.secureOnly')}</div>
               ) : (
                 <WebcamList>
                   {browserRows.map((d, i) => {
@@ -307,8 +312,8 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
                       <WebcamOption
                         key={d.deviceId || i}
                         icon={<Webcam size={14} />}
-                        name={webcamLabel(d.label) || `Camera ${i + 1}`}
-                        subtitle="On this device"
+                        name={webcamLabel(d.label) || t('common.cameraN', { id: i + 1 })}
+                        subtitle={t('webcamAddPanel.onThisDevice')}
                         selected={shownDevice ? d.deviceId === shownDevice : i === 0}
                         takenBy={taken?.cameraName}
                         onSelect={() => setDeviceId(d.deviceId)}
@@ -318,7 +323,7 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
                 </WebcamList>
               )
             ) : local.loading ? (
-              <div className="text-sm text-[var(--text-dim)]">Looking for webcams on the server…</div>
+              <div className="text-sm text-[var(--text-dim)]">{t('webcamAddPanel.lookingForWebcams')}</div>
             ) : local.available ? (
               <LocalWebcamPicker webcams={local.webcams} value={serverDevice} onChange={(id, n) => { setServerDevice(id); suggestName(n) }} />
             ) : local.hostOs === 'linux' ? (
@@ -330,36 +335,35 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
               <div className="flex items-start gap-2 text-xs text-[var(--warn)]">
                 <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                 <span>
-                  This tab already streams this camera to “{browserTakenBy.cameraName}”. A webcam can feed one
-                  camera: pick another one, or use “{browserTakenBy.cameraName}”.
+                  {t('webcamAddPanel.alreadyStreams', { name: browserTakenBy.cameraName })}
                 </span>
               </div>
             )}
           </Step>
 
-          <Step n={2} title="Name the camera">
+          <Step n={2} title={t('webcamAddPanel.nameTheCamera')}>
             <Input
-              aria-label="Camera name"
-              placeholder="e.g., Reception desk"
+              aria-label={t('webcamAddPanel.cameraName')}
+              placeholder={t('webcamAddPanel.namePlaceholder')}
               value={name}
               onChange={(e) => { setName(e.target.value); setNameTouched(true) }}
             />
           </Step>
 
           {source === 'browser' && (
-            <Step n={3} title="Picture and sound">
+            <Step n={3} title={t('webcamAddPanel.pictureAndSound')}>
               <div className="flex items-center gap-4">
                 <Select
-                  aria-label="Picture quality"
+                  aria-label={t('webcamAddPanel.pictureQuality')}
                   className="!w-40 shrink-0"
                   value={resolution}
                   onChange={(e) => setResolution(e.target.value)}
                 >
-                  {RESOLUTIONS.map((r) => <option key={r.label} value={r.label}>{r.label} · {BROWSER_FPS} fps</option>)}
+                  {RESOLUTIONS.map((r) => <option key={r.label} value={r.label}>{t('webcamAddPanel.qualityOption', { label: r.label, fps: BROWSER_FPS })}</option>)}
                 </Select>
                 <label className="flex items-center gap-2 text-sm whitespace-nowrap">
-                  <Switch checked={audio} onChange={setAudio} label="Record sound" />
-                  Record sound
+                  <Switch checked={audio} onChange={setAudio} label={t('webcamAddPanel.recordSound')} />
+                  {t('webcamAddPanel.recordSound')}
                 </label>
               </div>
             </Step>
@@ -368,8 +372,8 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
 
         <div className="space-y-1.5 min-w-0">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-dim)]">
-            <span>Preview</span>
-            <Badge>Not recording yet</Badge>
+            <span>{t('webcamAddPanel.preview')}</span>
+            <Badge>{t('webcamAddPanel.notRecordingYet')}</Badge>
           </div>
           <div className={PREVIEW_BOX}>
             {source === 'browser' ? (
@@ -379,11 +383,11 @@ export function WebcamAddPanel({ source, onDone, onError, onAction }: {
               </>
             ) : (
               <div className="absolute inset-0 flex items-center justify-center p-3 text-center text-xs text-white/60">
-                The server webcam’s picture appears here once you add it.
+                {t('webcamAddPanel.serverPictureHere')}
               </div>
             )}
           </div>
-          <div className="text-xs text-[var(--text-dim)]">{AFTER_ADD[source]}</div>
+          <div className="text-xs text-[var(--text-dim)]">{t(AFTER_ADD[source])}</div>
         </div>
       </div>
     </div>

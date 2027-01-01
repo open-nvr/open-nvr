@@ -123,7 +123,7 @@ export function CameraZones() {
   }
 
   const remove = async (zone: Zone) => {
-    if (cameraId == null || !(await confirm({ title: t('zones.confirmDelete', { name: zone.name }), confirmLabel: 'Delete', danger: true }))) return
+    if (cameraId == null || !(await confirm({ title: t('zones.confirmDelete', { name: zone.name }), confirmLabel: t('common.delete'), danger: true }))) return
     setBusy(true)
     try {
       await apiService.deleteCameraZone(cameraId, zone.id)
@@ -205,6 +205,7 @@ export function CameraZones() {
                 </label>
                 <label className="block space-y-1">
                   <span className="text-sm">{t('zones.labels')}</span>
+                  {/* i18n-ignore: label values as the detector names them */}
                   <input className={inputCls} value={draft.labels} placeholder="person, car"
                          onChange={(e) => setDraft({ ...draft, labels: e.target.value })} />
                 </label>

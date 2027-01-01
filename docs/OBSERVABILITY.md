@@ -135,8 +135,11 @@ recovers. It shows where the other system alerts show: a toast in the open
 app (red when raised, green when resolved; a desktop notification too if
 the tab is in the background and notifications are allowed), and a row on
 **Alerts → System**, e.g. "Background Task Recording Watchdog · raised —
-Recording watchdog has stopped: no completed run for 3 h (it normally runs
-every 2 min)…". With **Send alerts to enabled integrations** on
+Recording watchdog has not completed a run for 3 h (it normally runs
+every 2 min)…". A loop that is alive and fails on every pass reads the same
+as one that died, so the message says to look at core's log first. The
+disk-pressure loop is given two hours instead of three intervals: one pass
+of a purge on a full, slow disk can honestly run that long. With **Send alerts to enabled integrations** on
 (Configuration → System Health), a task going down is also sent to email,
 webhook, Slack and Teams, at most once per task per re-notify cooldown;
 recoveries are not sent. While everything works nothing is shown. It costs a read

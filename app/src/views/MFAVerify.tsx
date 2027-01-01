@@ -133,6 +133,7 @@ export function MFAVerify() {
           autoFocus
           minLength={6}
           maxLength={useRecovery ? 24 : 8}
+          // i18n-ignore
           placeholder={useRecovery ? 'XXXX-XXXX-XXXX-XXXX' : '000000'}
           required
         />

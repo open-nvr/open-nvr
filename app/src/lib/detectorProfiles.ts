@@ -8,6 +8,8 @@
  * Pure, so it is tested without a browser (tests/detectorProfiles.test.mjs).
  */
 
+import type { Translate } from '../locales/types'
+
 export type DetectorMeasured = {
   people_found_pct: number
   vehicles_found_pct: number
@@ -99,11 +101,12 @@ export type DetectorDoc = {
 
 export const PROFILE_ORDER: DetectorProfileName[] = ['auto', 'accurate', 'fast', 'classic']
 
+/** Translation keys: the text is looked up where it is shown. */
 export const PROFILE_TEXT: Record<DetectorProfileName, { title: string; blurb: string }> = {
-  auto: { title: 'Auto', blurb: 'Picks the model for this box and the number of cameras it analyses.' },
-  accurate: { title: 'Accurate', blurb: 'The model that finds the most on this hardware.' },
-  fast: { title: 'Fast', blurb: 'The lightest model: more cameras on one box.' },
-  classic: { title: 'Classic', blurb: 'YOLO26n, the detector every earlier release shipped.' },
+  auto: { title: 'detectorProfiles.autoTitle', blurb: 'detectorProfiles.autoBlurb' },
+  accurate: { title: 'detectorProfiles.accurateTitle', blurb: 'detectorProfiles.accurateBlurb' },
+  fast: { title: 'detectorProfiles.fastTitle', blurb: 'detectorProfiles.fastBlurb' },
+  classic: { title: 'detectorProfiles.classicTitle', blurb: 'detectorProfiles.classicBlurb' },
 }
 
 export type ProfileCard = {
@@ -133,62 +136,67 @@ export function profileInEffect(doc: DetectorDoc): DetectorProfileName | null {
   return p
 }
 
-export function capacityText(entry: DetectorEntry | null, chip: string | null | undefined): string {
+export function capacityText(entry: DetectorEntry | null, chip: string | null | undefined, t: Translate): string {
   if (!entry) return ''
   if (entry.max_cameras != null && (!entry.chip || !chip || entry.chip === chip)) {
-    return `Measured to hold ${entry.max_cameras} busy cameras on this board`
+    return t('detectorProfiles.capacityMeasured', { count: entry.max_cameras })
   }
-  return 'Camera capacity not measured on this hardware'
+  return t('detectorProfiles.capacityNotMeasured')
 }
 
-export function speedText(entry: DetectorEntry | null, chip: string | null | undefined): string | null {
+export function speedText(entry: DetectorEntry | null, chip: string | null | undefined, t: Translate): string | null {
   const m = entry?.measured
   if (!m) return null
   // A time taken on another board says nothing about this one.
   if (!chip || !m.timed_on.includes(chip)) return null
   const [lo, hi] = m.ms_per_crop
-  return lo === hi ? `${lo} ms per crop` : `${lo}–${hi} ms per crop`
+  return lo === hi ? t('detectorProfiles.speedOne', { ms: lo }) : t('detectorProfiles.speedRange', { lo, hi })
 }
 
-export function profileCards(doc: DetectorDoc): ProfileCard[] {
+export function profileCards(doc: DetectorDoc, t: Translate): ProfileCard[] {
   const byId = new Map((doc.entries ?? []).map((e) => [e.id, e]))
   const inEffect = profileInEffect(doc)
   return PROFILE_ORDER.map((name) => {
     const entry = byId.get(doc.would_run?.[name] ?? '') ?? null
     let blocked: string | null = null
-    if (!entry) blocked = 'Not offered on this hardware'
-    else if (!entry.installed) blocked = 'The model file is not installed on this box'
+    if (!entry) blocked = t('detectorProfiles.blockedNotOffered')
+    else if (!entry.installed) blocked = t('detectorProfiles.blockedNotInstalled')
     else if (entry.problem) blocked = entry.problem
     return {
       name,
-      title: PROFILE_TEXT[name].title,
-      blurb: PROFILE_TEXT[name].blurb,
+      title: t(PROFILE_TEXT[name].title),
+      blurb: t(PROFILE_TEXT[name].blurb),
       entry,
       active: inEffect === name,
       afterRestart: inEffect === name && !!entry && !!doc.running && entry.id !== doc.running,
       chosen: doc.override === name,
       blocked,
-      capacity: capacityText(entry, doc.chip),
-      speed: speedText(entry, doc.chip),
+      capacity: capacityText(entry, doc.chip, t),
+      speed: speedText(entry, doc.chip, t),
     }
   })
 }
 
 /** One line on what runs and who chose it. */
-export function runningLine(doc: DetectorDoc): string {
+export function runningLine(doc: DetectorDoc, t: Translate): string {
   const entry = (doc.entries ?? []).find((e) => e.id === doc.running)
-  const what = entry ? entry.summary : (doc.running_model_id || 'the hand-set detector')
-  let who = 'the settings of this install'
+  const what = entry ? entry.summary : (doc.running_model_id || t('detectorProfiles.handSetDetector'))
+  let who = t('detectorProfiles.whoInstallSettings')
   const p = profileInEffect(doc)
-  if (doc.managed && p) who = `${PROFILE_TEXT[p].title}, chosen here`
-  else if (doc.managed === 'manual') who = 'hand settings, chosen here'
-  else if (p) who = doc.implicit ? `${PROFILE_TEXT[p].title}, the default for this hardware` : `${PROFILE_TEXT[p].title}, set in the install`
-  const cams = doc.cameras == null ? '' : ` · ${doc.cameras} camera${doc.cameras === 1 ? '' : 's'} analysed`
-  return `${what} (${who})${cams}`
+  if (doc.managed && p) who = t('detectorProfiles.whoChosenHere', { profile: t(PROFILE_TEXT[p].title) })
+  else if (doc.managed === 'manual') who = t('detectorProfiles.whoHandSettings')
+  else if (p) {
+    who = doc.implicit
+      ? t('detectorProfiles.whoHardwareDefault', { profile: t(PROFILE_TEXT[p].title) })
+      : t('detectorProfiles.whoSetInInstall', { profile: t(PROFILE_TEXT[p].title) })
+  }
+  if (doc.cameras == null) return t('detectorProfiles.running', { what, who })
+  return t(doc.cameras === 1 ? 'detectorProfiles.runningCameras.one' : 'detectorProfiles.runningCameras.other',
+    { what, who, count: doc.cameras })
 }
 
-function summaryOf(doc: DetectorDoc, id: string | null | undefined): string {
-  return (doc.entries ?? []).find((e) => e.id === id)?.summary ?? id ?? 'another model'
+function summaryOf(doc: DetectorDoc, id: string | null | undefined, t: Translate): string {
+  return (doc.entries ?? []).find((e) => e.id === id)?.summary ?? id ?? t('detectorProfiles.anotherModel')
 }
 
 export type OverloadNotice = {
@@ -198,84 +206,85 @@ export type OverloadNotice = {
 }
 
 /** What to say when the box has not kept up for some time, or null. */
-export function overloadNotice(doc: DetectorDoc): OverloadNotice | null {
+export function overloadNotice(doc: DetectorDoc, t: Translate): OverloadNotice | null {
   const o = doc.overload
   if (!o?.overloaded) return null
-  const shed = o.shed_pct ? ` and ${o.shed_pct}% were analysed only in part` : ''
-  const base = `This box is not keeping up: ${o.missed_pct ?? 0}% of frames were not analysed${shed} `
-    + `over the last ${o.window_minutes ?? 10} minutes.`
+  const figures = { missed: o.missed_pct ?? 0, shed: o.shed_pct ?? 0, minutes: o.window_minutes ?? 10 }
+  const base = o.shed_pct ? t('detectorProfiles.overloadBaseShed', figures) : t('detectorProfiles.overloadBase', figures)
   if (o.action === 'step_down') {
-    return { text: `${base} Auto is switching to ${summaryOf(doc, o.faster)}, which is faster.`, suggest: null }
+    return { text: `${base} ${t('detectorProfiles.overloadStepDown', { model: summaryOf(doc, o.faster, t) })}`, suggest: null }
   }
   if (o.action === 'suggest' && o.suggest_profile && PROFILE_ORDER.includes(o.suggest_profile as DetectorProfileName)) {
     const name = o.suggest_profile as DetectorProfileName
     return {
-      text: `${base} ${summaryOf(doc, o.faster)} is installed and measured faster. `
-        + `${PROFILE_TEXT[name].title} runs it; nothing is changed until you choose.`,
+      text: `${base} ${t('detectorProfiles.overloadSuggest', { model: summaryOf(doc, o.faster, t), profile: t(PROFILE_TEXT[name].title) })}`,
       suggest: name,
     }
   }
   if (o.reason === 'not_detector') {
     return {
-      text: `${base} The detection model is only ${o.detector_share_pct ?? 0}% of the time spent on each frame, `
-        + 'so a faster model would not fix it. Fewer cameras or a lower analysis rate would.',
+      text: `${base} ${t('detectorProfiles.overloadNotDetector', { share: o.detector_share_pct ?? 0 })}`,
       suggest: null,
     }
   }
   if (o.reason === 'manual') {
-    return { text: `${base} The detector runs on settings made by hand, so no other model is offered here.`, suggest: null }
+    return { text: `${base} ${t('detectorProfiles.overloadManual')}`, suggest: null }
   }
   return {
-    text: `${base} No installed model is measured faster than the one running. `
-      + 'Fewer cameras or a lower analysis rate would help.',
+    text: `${base} ${t('detectorProfiles.overloadFastest')}`,
     suggest: null,
   }
 }
 
 /** The line for a step down Auto made, or null when none is in effect. */
-export function stepNotice(doc: DetectorDoc): string | null {
+export function stepNotice(doc: DetectorDoc, t: Translate): string | null {
   const s = doc.stepped_down
   if (!s) return null
-  const when = s.at ? ` on ${s.at.slice(0, 10)}` : ''
   // Name what was really short: frames missed, frames analysed in part, or both.
-  const parts = [
-    s.missed_pct ? `${s.missed_pct}% of frames were not analysed` : '',
-    s.shed_pct ? `${s.shed_pct}% ${s.missed_pct ? '' : 'of frames '}were analysed only in part` : '',
-  ].filter(Boolean)
-  const cams = s.cameras != null ? ` with ${s.cameras} ${s.cameras === 1 ? 'camera' : 'cameras'}` : ''
-  const why = parts.length ? ` (${parts.join(' and ')}${cams})` : ''
-  return `Auto switched from ${summaryOf(doc, s.from)} to ${summaryOf(doc, s.to)}${when} because this box `
-    + `did not keep up${why}. It stays on the faster model until you take this back.`
+  const figures = { missed: s.missed_pct ?? 0, shed: s.shed_pct ?? 0 }
+  let why = ''
+  if (s.missed_pct && s.shed_pct) why = t('detectorProfiles.stepWhyBoth', figures)
+  else if (s.missed_pct) why = t('detectorProfiles.stepWhyMissed', figures)
+  else if (s.shed_pct) why = t('detectorProfiles.stepWhyShed', figures)
+  if (why && s.cameras != null) {
+    why = t(s.cameras === 1 ? 'detectorProfiles.stepWhyCameras.one' : 'detectorProfiles.stepWhyCameras.other',
+      { why, count: s.cameras })
+  }
+  const values = { from: summaryOf(doc, s.from, t), to: summaryOf(doc, s.to, t), date: s.at ? s.at.slice(0, 10) : '', why }
+  if (s.at) return t(why ? 'detectorProfiles.stepDateWhy' : 'detectorProfiles.stepDate', values)
+  return t(why ? 'detectorProfiles.stepWhy' : 'detectorProfiles.step', values)
 }
 
 /** What to say about extra models that are loaded and unused, or null. */
-export function idleModelsNotice(doc: DetectorDoc): string | null {
+export function idleModelsNotice(doc: DetectorDoc, t: Translate): string | null {
   const idle = doc.idle_models ?? []
   if (idle.length === 0) return null
   const names = idle.map((m) => m.summary).join('; ')
   return idle.length === 1
-    ? `Still loaded, though no camera runs it now: ${names}. It keeps its memory until the detector restarts.`
-    : `Still loaded, though no camera runs them now: ${names}. They keep their memory until the detector restarts.`
+    ? t('detectorProfiles.idleModels.one', { names })
+    : t('detectorProfiles.idleModels.other', { names })
 }
 
 export type CameraModelLine = { camera: string; text: string; warn: boolean }
 
 /** One line per camera that chose its own profile: what it runs, or why not. */
-export function cameraModelLines(doc: DetectorDoc): CameraModelLine[] {
+export function cameraModelLines(doc: DetectorDoc, t: Translate): CameraModelLine[] {
   return (doc.camera_models ?? []).map((c) => {
     const title = PROFILE_ORDER.includes(c.profile as DetectorProfileName)
-      ? PROFILE_TEXT[c.profile as DetectorProfileName].title : c.profile
+      ? t(PROFILE_TEXT[c.profile as DetectorProfileName].title) : c.profile
     if (!c.model) {
       return {
         camera: c.camera, warn: true,
-        text: `${title} was chosen but cannot run here (${c.problem ?? 'unknown reason'}); `
-          + 'this camera stays on the system model.',
+        text: t('detectorProfiles.cameraCannotRun', { profile: title, problem: c.problem ?? t('detectorProfiles.unknownReason') }),
       }
     }
     const same = c.model === doc.running
+    const model = summaryOf(doc, c.model, t)
     return {
       camera: c.camera, warn: false,
-      text: `${title}: ${summaryOf(doc, c.model)}${same ? ' (the model the system runs)' : ''}`,
+      text: same
+        ? t('detectorProfiles.cameraRunsSystem', { profile: title, model })
+        : t('detectorProfiles.cameraRuns', { profile: title, model }),
     }
   })
 }

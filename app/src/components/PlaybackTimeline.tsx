@@ -357,7 +357,7 @@ export function PlaybackTimeline({
             {b.width > 4 && (
               <span className="ml-1 flex items-center gap-1 text-[9px] font-semibold text-white/90 whitespace-nowrap">
                 <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                LIVE
+                {t('live.live')}
               </span>
             )}
           </div>

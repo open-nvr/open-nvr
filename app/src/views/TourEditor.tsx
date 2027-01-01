@@ -81,11 +81,11 @@ function toInput(d: Draft): TourInput {
   }
 }
 
-function fromTour(tour: Tour, copy = false): Draft {
+function fromTour(t: ReturnType<typeof useTranslation>['t'], tour: Tour, copy = false): Draft {
   return {
     id: copy ? null : tour.id,
     revision: copy ? undefined : tour.revision,
-    name: copy ? `${tour.name} (copy)` : tour.name,
+    name: copy ? t('tourEditor.copyName', { name: tour.name }) : tour.name,
     description: tour.description,
     enabled: tour.enabled,
     settings: { ...DEFAULT_TOUR_SETTINGS, ...tour.settings, alerts: { ...DEFAULT_TOUR_SETTINGS.alerts, ...tour.settings?.alerts } },
@@ -119,7 +119,7 @@ export function TourEditor() {
   if (sourceId != null && source.isError) {
     return <ErrorCard message={(source.error as any)?.message || t('tours.loadFailed')} onRetry={() => source.refetch()} />
   }
-  const initial = source.data ? fromTour(source.data, copyFrom != null) : blankDraft()
+  const initial = source.data ? fromTour(t, source.data, copyFrom != null) : blankDraft()
   return (
     <EditorBody
       key={`${sourceId ?? 'new'}:${source.data?.revision ?? 0}`}

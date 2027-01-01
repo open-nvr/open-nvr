@@ -26,6 +26,7 @@
 import type { ReactNode } from 'react'
 import { FileText } from 'lucide-react'
 import { Button } from './ui'
+import { useTranslation } from '../i18n'
 
 export type PrintSheetProps = {
   /** Rendered in the on-screen toolbar, left of the Print button —
@@ -38,6 +39,7 @@ export type PrintSheetProps = {
 }
 
 export function PrintSheet({ controls, ready = true, onClose, children }: PrintSheetProps) {
+  const { t } = useTranslation()
   return (
     <div
       className="fixed inset-0 z-50 overflow-y-auto bg-black/50 print:overflow-visible"
@@ -47,6 +49,7 @@ export function PrintSheet({ controls, ready = true, onClose, children }: PrintS
       tabIndex={-1}
       ref={(el) => el?.focus()}
     >
+      {/* i18n-ignore */}
       <style>{`
         @media print {
           body * { visibility: hidden !important; }
@@ -64,14 +67,14 @@ export function PrintSheet({ controls, ready = true, onClose, children }: PrintS
         <div className="no-print mb-6 flex items-center gap-2 border-b border-neutral-200 pb-4">
           {controls}
           <Button onClick={() => window.print()} disabled={!ready}>
-            <FileText size={14} /> Print / Save as PDF
+            <FileText size={14} /> {t('printSheet.print')}
           </Button>
           <button
             type="button"
             className="ml-auto text-sm text-neutral-500 hover:text-neutral-900"
             onClick={onClose}
           >
-            ✕ Close
+            {t('printSheet.close')}
           </button>
         </div>
         {children}

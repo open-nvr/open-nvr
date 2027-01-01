@@ -25,6 +25,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { useConfirm } from './ui/ConfirmDialog'
 import { useSnackbar } from './Snackbar'
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Skeleton } from './ui'
+import { useTranslation } from '../i18n'
 
 function useDetector() {
   return useQuery({
@@ -44,15 +45,16 @@ function useDetector() {
 }
 
 function Numbers({ card }: { card: ProfileCard }) {
+  const { t } = useTranslation()
   const m = card.entry?.measured
   if (!m) {
-    return <div className="text-xs text-[var(--text-dim)]">Not scored on our labelled footage yet.</div>
+    return <div className="text-xs text-[var(--text-dim)]">{t('detectorPanel.notScored')}</div>
   }
   return (
     <dl className="grid grid-cols-3 gap-2 text-xs">
-      <div><dt className="text-[var(--text-dim)]">People found</dt><dd className="text-sm font-medium">{m.people_found_pct}%</dd></div>
-      <div><dt className="text-[var(--text-dim)]">Vehicles found</dt><dd className="text-sm font-medium">{m.vehicles_found_pct}%</dd></div>
-      <div><dt className="text-[var(--text-dim)]">False alarms</dt><dd className="text-sm font-medium">{m.false_alarms}</dd></div>
+      <div><dt className="text-[var(--text-dim)]">{t('detectorPanel.peopleFound')}</dt><dd className="text-sm font-medium">{m.people_found_pct}%</dd></div>
+      <div><dt className="text-[var(--text-dim)]">{t('detectorPanel.vehiclesFound')}</dt><dd className="text-sm font-medium">{m.vehicles_found_pct}%</dd></div>
+      <div><dt className="text-[var(--text-dim)]">{t('detectorPanel.falseAlarms')}</dt><dd className="text-sm font-medium">{m.false_alarms}</dd></div>
     </dl>
   )
 }
@@ -64,6 +66,7 @@ function ProfileCardView({ card, canChoose, busy, otherChosen, onChoose }: {
   otherChosen: boolean
   onChoose: (name: DetectorProfileName) => void
 }) {
+  const { t } = useTranslation()
   const border = card.active
     ? 'border-[color-mix(in_oklab,var(--ok)_45%,var(--border))]'
     : 'border-[var(--border)]'
@@ -71,32 +74,32 @@ function ProfileCardView({ card, canChoose, busy, otherChosen, onChoose }: {
     <div className={`border ${border} bg-[var(--bg-2)] p-3 flex flex-col gap-2`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="font-medium">{card.title}</span>
-        {card.active && <Badge variant="success">In use</Badge>}
-        {card.chosen && !card.active && <Badge variant="info">Chosen, restarting</Badge>}
+        {card.active && <Badge variant="success">{t('detectorPanel.inUse')}</Badge>}
+        {card.chosen && !card.active && <Badge variant="info">{t('detectorPanel.chosenRestarting')}</Badge>}
       </div>
       <div className="text-xs text-[var(--text-dim)]">{card.blurb}</div>
       {card.entry && (
         <>
           <div className="text-sm">
-            {card.afterRestart && <span className="text-[var(--text-dim)]">After a restart: </span>}
+            {card.afterRestart && <span className="text-[var(--text-dim)]">{t('detectorPanel.afterRestart')} </span>}
             {card.entry.summary}
           </div>
           <Numbers card={card} />
           <div className="text-xs text-[var(--text-dim)] space-y-0.5">
             {card.speed && <div>{card.speed}</div>}
             <div>{card.capacity}</div>
-            <div>Model licence: {card.entry.licence}</div>
+            <div>{t('detectorPanel.modelLicence', { licence: card.entry.licence })}</div>
           </div>
         </>
       )}
       {card.blocked && <div className="text-xs text-[var(--warn,#d9a441)]">{card.blocked}</div>}
       <div className="mt-auto pt-1">
         {card.chosen || (card.active && !otherChosen) ? (
-          <span className="text-xs text-[var(--text-dim)] inline-flex items-center gap-1"><Check size={12} /> Selected</span>
+          <span className="text-xs text-[var(--text-dim)] inline-flex items-center gap-1"><Check size={12} /> {t('detectorPanel.selected')}</span>
         ) : (
           <Button size="sm" variant="outline" disabled={!canChoose || busy || !!card.blocked}
             onClick={() => onChoose(card.name)}>
-            Use {card.title}
+            {t('detectorPanel.useProfile', { title: card.title })}
           </Button>
         )}
       </div>
@@ -105,6 +108,7 @@ function ProfileCardView({ card, canChoose, busy, otherChosen, onChoose }: {
 }
 
 export function DetectorPanel() {
+  const { t } = useTranslation()
   const query = useDetector()
   const queryClient = useQueryClient()
   const confirm = useConfirm()
@@ -118,84 +122,79 @@ export function DetectorPanel() {
       return profile
     },
     onSuccess: () => {
-      showSuccess('Saved. The detector restarts within about a minute to load the model.')
+      showSuccess(t('detectorPanel.saved'))
       queryClient.invalidateQueries({ queryKey: ['detector'] })
     },
-    onError: (e) => showError(extractApiError(e, 'Failed to change the detection model')),
+    onError: (e) => showError(extractApiError(e, t('detectorPanel.changeFailed'))),
   })
 
   const takeBack = useMutation({
     mutationFn: async () => { await apiService.clearDetectorStepDown() },
     onSuccess: () => {
-      showSuccess('Taken back. The detector restarts within about a minute on the model Auto chooses.')
+      showSuccess(t('detectorPanel.takenBack'))
       queryClient.invalidateQueries({ queryKey: ['detector'] })
     },
-    onError: (e) => showError(extractApiError(e, 'Failed to take the switch back')),
+    onError: (e) => showError(extractApiError(e, t('detectorPanel.takeBackFailed'))),
   })
 
   const header = (badge?: ReactNode) => (
     <CardHeader className="flex-wrap">
       <ScanSearch size={16} className="text-[var(--text-dim)]" />
-      <CardTitle>Detection model</CardTitle>
+      <CardTitle>{t('detectorPanel.title')}</CardTitle>
       {badge && <div className="ml-auto">{badge}</div>}
     </CardHeader>
   )
 
   if (query.isError || (d && !d.available)) {
     const reason = d?.reason === 'disabled'
-      ? 'The detection pipeline is turned off on this install.'
+      ? t('detectorPanel.reasonDisabled')
       : d?.reason === 'unsupported'
-        ? 'The detection pipeline on this install is older than this page. Update it to choose a model here.'
-        : 'The detection pipeline is not answering. If the model was just changed it is restarting, and this panel fills in again by itself.'
+        ? t('detectorPanel.reasonUnsupported')
+        : t('detectorPanel.reasonNotAnswering')
     return (
       <Card>
-        {header(<Badge variant="neutral">Unavailable</Badge>)}
+        {header(<Badge variant="neutral">{t('detectorPanel.unavailable')}</Badge>)}
         <CardContent><div className="text-sm text-[var(--text-dim)]">{reason}</div></CardContent>
       </Card>
     )
   }
   if (query.isPending || !d) return <Skeleton className="h-40" />
 
-  const cards = profileCards(d)
+  const cards = profileCards(d, t)
   const ask = async (profile: DetectorProfileName | null) => {
     const card = cards.find((c) => c.name === profile)
     const ok = await confirm({
-      title: profile ? `Use ${card?.title}?` : "Go back to the install's setting?",
-      message: (profile && card?.entry
-        ? `The detector will run ${card.entry.summary}. `
-        : 'The detector will follow the setting of this install. ')
-        + 'It restarts to load the model, so detection pauses on every camera for up to a minute. '
-        + 'A different model finds different things: alerts may change.',
-      confirmLabel: profile ? `Use ${card?.title}` : 'Use the install setting',
+      title: profile ? t('detectorPanel.confirmUseTitle', { title: card?.title ?? '' }) : t('detectorPanel.confirmInstallTitle'),
+      message: profile && card?.entry
+        ? t('detectorPanel.confirmUseMessage', { summary: card.entry.summary })
+        : t('detectorPanel.confirmInstallMessage'),
+      confirmLabel: profile ? t('detectorPanel.useProfile', { title: card?.title ?? '' }) : t('detectorPanel.useInstallSetting'),
     })
     if (ok) choose.mutate(profile)
   }
 
-  const ownModels = cameraModelLines(d)
-  const idleModels = idleModelsNotice(d)
-  const overload = overloadNotice(d)
-  const stepped = stepNotice(d)
+  const ownModels = cameraModelLines(d, t)
+  const idleModels = idleModelsNotice(d, t)
+  const overload = overloadNotice(d, t)
+  const stepped = stepNotice(d, t)
   const askTakeBack = async () => {
     const ok = await confirm({
-      title: 'Go back to the more accurate model?',
-      message: 'The detector restarts on the model Auto chooses for the cameras analysed, so detection '
-        + 'pauses on every camera for up to a minute. If the box still does not keep up, Auto switches '
-        + 'to the faster model again after about ten minutes and says so here.',
-      confirmLabel: 'Go back',
+      title: t('detectorPanel.takeBackTitle'),
+      message: t('detectorPanel.takeBackMessage'),
+      confirmLabel: t('detectorPanel.goBack'),
     })
     if (ok) takeBack.mutate()
   }
 
   return (
     <Card>
-      {header(d.pending ? <Badge variant="info">Restarting to apply</Badge> : undefined)}
+      {header(d.pending ? <Badge variant="info">{t('detectorPanel.restartingToApply')}</Badge> : undefined)}
       <CardContent>
         <div className="space-y-3">
-          <div className="text-sm">Running: {runningLine(d)}</div>
+          <div className="text-sm">{t('detectorPanel.running', { line: runningLine(d, t) })}</div>
           {d.detection_off && (
             <div className="border border-[var(--danger,#e5484d)]/60 bg-[var(--danger,#e5484d)]/10 p-3 text-sm">
-              Detection is off: the model did not load, so nothing is being detected. Choose another
-              profile here, or check the detector's log.
+              {t('detectorPanel.detectionOff')}
             </div>
           )}
           {overload && !d.pending && (
@@ -204,7 +203,7 @@ export function DetectorPanel() {
               {overload.suggest && (
                 <Button size="sm" variant="outline" className="shrink-0"
                   disabled={!canChoose || choose.isPending} onClick={() => ask(overload.suggest)}>
-                  Use {cards.find((c) => c.name === overload.suggest)?.title}
+                  {t('detectorPanel.useProfile', { title: cards.find((c) => c.name === overload.suggest)?.title ?? '' })}
                 </Button>
               )}
             </div>
@@ -215,15 +214,14 @@ export function DetectorPanel() {
               {d.step_down && (
                 <Button size="sm" variant="outline" className="shrink-0"
                   disabled={!canChoose || takeBack.isPending} onClick={askTakeBack}>
-                  Go back to the more accurate model
+                  {t('detectorPanel.goBackAccurate')}
                 </Button>
               )}
             </div>
           )}
           {d.restart_would_switch && !d.pending && (
             <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 text-xs text-[var(--text-dim)]">
-              The number of cameras has changed since the detector started. Auto would now run another
-              model; it switches the next time the detector restarts, not on its own.
+              {t('detectorPanel.restartWouldSwitch')}
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -234,13 +232,13 @@ export function DetectorPanel() {
           </div>
           {ownModels.length > 0 && (
             <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3 text-xs space-y-1">
-              <div className="text-sm">Cameras with their own model</div>
+              <div className="text-sm">{t('detectorPanel.ownModels')}</div>
               {ownModels.map((c) => (
                 <div key={c.camera} className={c.warn ? 'text-[var(--warn,#d9a441)]' : 'text-[var(--text-dim)]'}>
                   {c.camera}: {c.text}
                 </div>
               ))}
-              <div className="text-[var(--text-dim)]">Set per camera under Settings, Detection.</div>
+              <div className="text-[var(--text-dim)]">{t('detectorPanel.ownModelsHint')}</div>
             </div>
           )}
           {idleModels && (
@@ -250,14 +248,13 @@ export function DetectorPanel() {
           )}
           <div className="flex items-center gap-3 flex-wrap text-xs text-[var(--text-dim)]">
             <span>
-              Found = share of labelled people and vehicles detected on our test footage. Capacity is with
-              every camera busy at once, so real sites usually fit more.
+              {t('detectorPanel.footnote')}
             </span>
-            {!canChoose && <span className="shrink-0">Changing the model needs the AI manage permission.</span>}
+            {!canChoose && <span className="shrink-0">{t('detectorPanel.needsPermission')}</span>}
             {d.override && (
               <Button size="sm" variant="ghost" className="ml-auto shrink-0"
                 disabled={!canChoose || choose.isPending} onClick={() => ask(null)}>
-                Use the install setting
+                {t('detectorPanel.useInstallSetting')}
               </Button>
             )}
           </div>

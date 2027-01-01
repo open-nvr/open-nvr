@@ -20,6 +20,7 @@
 
 import { resolveWhepSessionUrl, rebaseToCurrentOrigin } from './streamUrl'
 import { mediaPortHint } from './publishHints'
+import type { Translate } from '../locales/types'
 
 export type WhipSession = { whip_url: string; token: string }
 
@@ -31,11 +32,8 @@ export type PublisherState =
   | { kind: 'error'; reason: string }
 
 export class NoH264Error extends Error {
-  constructor() {
-    super(
-      'This browser cannot send H.264 video, which OpenNVR records. ' +
-        'Use a current Chrome, Edge, Firefox or Safari.',
-    )
+  constructor(t: Translate) {
+    super(t('whipPublisher.noH264'))
   }
 }
 
@@ -101,6 +99,7 @@ export class WhipPublisher {
     private readonly getSession: () => Promise<WhipSession>,
     private readonly getIceConfig: () => Promise<RTCConfiguration>,
     private readonly onState: (s: PublisherState) => void,
+    private readonly t: Translate,
     private readonly extras: PublisherExtras = {},
   ) {}
 
@@ -169,15 +168,15 @@ export class WhipPublisher {
     } catch (e: any) {
       if (e instanceof SessionExpiredError) {
         this.stopped = true
-        this.onState({ kind: 'error', reason: 'Sign in again to keep publishing.' })
+        this.onState({ kind: 'error', reason: this.t('whipPublisher.signInAgain') })
         return
       }
       if (e instanceof CameraGoneError) {
         this.stopped = true
-        this.onState({ kind: 'error', reason: 'This camera was deleted.' })
+        this.onState({ kind: 'error', reason: this.t('whipPublisher.cameraDeleted') })
         return
       }
-      this.scheduleRetry(e?.message || 'Could not reach OpenNVR')
+      this.scheduleRetry(e?.message || this.t('whipPublisher.unreachable'))
       return
     }
     if (this.stopped) return
@@ -193,7 +192,7 @@ export class WhipPublisher {
     if (!codecOk) {
       this.stopped = true
       this.teardown(false)
-      this.onState({ kind: 'error', reason: new NoH264Error().message })
+      this.onState({ kind: 'error', reason: new NoH264Error(this.t).message })
       return
     }
 
@@ -213,15 +212,15 @@ export class WhipPublisher {
         // exactly this, and "Connection lost" for ever explains nothing.
         if (++this.iceFailures >= ICE_FAILURES_BEFORE_NAMING_THE_PORT) {
           this.attempt = Math.max(this.attempt, BACKOFF_SECONDS.length - 1)
-          this.scheduleRetry(mediaPortHint(this.extras.mediaPort?.()))
+          this.scheduleRetry(mediaPortHint(this.t, this.extras.mediaPort?.()))
           return
         }
-        this.scheduleRetry('Connection lost')
+        this.scheduleRetry(this.t('whipPublisher.connectionLost'))
       } else if (pc.connectionState === 'disconnected') {
         // Often heals on its own; give ICE a moment before starting over.
         window.setTimeout(() => {
           if (this.pc === pc && pc.connectionState === 'disconnected') {
-            this.scheduleRetry('Connection lost')
+            this.scheduleRetry(this.t('whipPublisher.connectionLost'))
           }
         }, 5000)
       }
@@ -244,8 +243,8 @@ export class WhipPublisher {
         const text = (await resp.text().catch(() => '')).toLowerCase()
         // 400 right after a drop is MediaMTX still holding the old session.
         const reason = text.includes('already publishing') || text.includes('publisher')
-          ? 'Waiting for the previous connection to time out'
-          : `Server answered ${resp.status}`
+          ? this.t('whipPublisher.waitingPrevious')
+          : this.t('whipPublisher.serverAnswered', { status: resp.status })
         this.scheduleRetry(reason)
         return
       }
@@ -253,7 +252,7 @@ export class WhipPublisher {
       const answer = await resp.text()
       await pc.setRemoteDescription({ type: 'answer', sdp: this.extras.augmentAnswer?.(answer) ?? answer })
     } catch (e: any) {
-      if (this.pc === pc) this.scheduleRetry(e?.message || 'Connection failed')
+      if (this.pc === pc) this.scheduleRetry(e?.message || this.t('whipPublisher.connectionFailed'))
     }
   }
 }

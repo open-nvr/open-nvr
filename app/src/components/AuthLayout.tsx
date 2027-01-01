@@ -51,7 +51,7 @@ export const authLink = 'text-[#5eb3f6] hover:text-[#8ccaf9]'
 export function AuthAlert({ tone, icon, children }: { tone: 'warn' | 'error' | 'ok' | 'info'; icon: ReactNode; children: ReactNode }) {
   const styles = {
     warn: 'border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] text-[var(--warn)]',
-    error: 'border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]',
+    error: 'border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]', // i18n-ignore
     ok: 'border-[color-mix(in_oklab,var(--ok)_45%,var(--border))] bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)]',
     info: 'border-[color-mix(in_oklab,var(--accent)_45%,var(--border))] bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)]',
   }[tone]

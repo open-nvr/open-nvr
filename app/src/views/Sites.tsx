@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toDataURL } from 'qrcode'
 import { AlertTriangle, Check, CheckCircle2, Copy, Gauge, Globe, KeyRound, Link2, Loader2, Plus, RefreshCw, Settings, Share2, ShieldAlert, Stethoscope, Trash2, Unplug, Video, XCircle } from 'lucide-react'
-import { useDateFormat, useTranslation } from '../i18n'
+import { rich, useDateFormat, useTranslation } from '../i18n'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useSnackbar } from '../components/Snackbar'
 import { usePermissions } from '../hooks/usePermissions'
@@ -41,7 +41,7 @@ function CopyBox({ text, label }: { text: string; label: string }) {
       <Button
         size="sm"
         variant="outline"
-        title={`Copy ${label}`}
+        title={label}
         onClick={() => {
           void navigator.clipboard?.writeText(text).then(() => {
             setDone(true)
@@ -56,16 +56,27 @@ function CopyBox({ text, label }: { text: string; label: string }) {
 }
 
 const LINK_HOURS = [
-  { value: 1, label: '1 hour' },
-  { value: 24, label: '1 day' },
-  { value: 72, label: '3 days' },
-  { value: 168, label: '7 days' },
+  { value: 1, labelKey: 'sites.linkHours.1' },
+  { value: 24, labelKey: 'sites.linkHours.24' },
+  { value: 72, labelKey: 'sites.linkHours.72' },
+  { value: 168, labelKey: 'sites.linkHours.168' },
 ]
+
+/** What the agent reports for a camera's relay, as a translation key. */
+const RELAY_STATE_KEYS: Record<string, string> = {
+  starting: 'sites.relay.starting',
+  live: 'sites.relay.live',
+  error: 'sites.relay.error',
+  waiting: 'sites.relay.waiting',
+  uplink_cap: 'sites.relay.uplinkCap',
+  unknown: 'sites.relay.unknown',
+}
 
 /** The setup link: one link for the person at the site, instead of a code and
  *  a fingerprint (services/site_setup.py). Made when the dialog opens. */
 function SetupLinkPanel({ site }: { site: Site }) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const { showError } = useSnackbar()
   const { data: status } = useQuery({ queryKey: ['site-setup-status'], queryFn: () => siteService.setupStatus() })
   const [hours, setHours] = useState(72)
@@ -83,7 +94,7 @@ function SetupLinkPanel({ site }: { site: Site }) {
       setLink(fresh)
       void queryClient.invalidateQueries({ queryKey: ['site-setup-links', site.id] })
     } catch (e) {
-      showError(extractApiError(e, 'Could not make a setup link'))
+      showError(extractApiError(e, t('sites.setupLinkFailed')))
     }
   }
   useEffect(() => {
@@ -111,39 +122,37 @@ function SetupLinkPanel({ site }: { site: Site }) {
     return (
       <p className="text-[var(--text-dim)]">
         <Link2 size={13} className="inline mr-1" />
-        A setup link (one link instead of these commands) needs this server to have a public, trusted
-        certificate: {status.detail}
+        {t('sites.setupLinkNeedsCert', { detail: status.detail ?? '' })}
       </p>
     )
   }
-  if (!link?.url) return <p className="text-[var(--text-dim)]">Making a setup link…</p>
+  if (!link?.url) return <p className="text-[var(--text-dim)]">{t('sites.makingSetupLink')}</p>
   const share = typeof navigator.share === 'function'
   return (
     <div className="space-y-2 border border-[var(--border)] p-3 bg-[var(--panel-2)]">
-      <p className="font-medium">Send this link to the person at the site</p>
+      <p className="font-medium">{t('sites.sendLink')}</p>
       <p className="text-[var(--text-dim)]">
-        It opens a page that shows them what to download and run on a machine there. Nothing else to type.
+        {t('sites.sendLinkHint')}
       </p>
-      <CopyBox text={link.url} label="the setup link" />
+      <CopyBox text={link.url} label={t('sites.copySetupLink')} />
       <div className="flex flex-wrap items-center gap-3">
-        {qr && <img src={qr} alt="QR code of the setup link" width={120} height={120} />}
+        {qr && <img src={qr} alt={t('sites.setupLinkQr')} width={120} height={120} />}
         <div className="space-y-2">
           {share && (
             <Button size="sm" variant="outline"
-              onClick={() => { void navigator.share({ title: `Set up ${site.name}`, url: link.url }).catch(() => {}) }}>
-              <Share2 size={14} /> Share
+              onClick={() => { void navigator.share({ title: t('sites.shareTitle', { name: site.name }), url: link.url }).catch(() => {}) }}>
+              <Share2 size={14} /> {t('sites.share')}
             </Button>
           )}
           <div className="flex items-center gap-2 text-xs">
-            <span>Valid for</span>
+            <span>{t('sites.validFor')}</span>
             <Select value={String(hours)} onChange={(e) => { const h = Number(e.target.value); setHours(h); void make(h) }}
-              aria-label="How long the link works">
-              {LINK_HOURS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              aria-label={t('sites.validForLabel')}>
+              {LINK_HOURS.map((o) => <option key={o.value} value={o.value}>{t(o.labelKey)}</option>)}
             </Select>
           </div>
           <p className="text-xs text-[var(--text-dim)]">
-            Works once, until {fmt.dateTime(link.expires_at)}. Anyone with the link can set up
-            this site, so send it only to that person.
+            {t('sites.linkWorksOnce', { until: fmt.dateTime(link.expires_at) })}
           </p>
         </div>
       </div>
@@ -154,6 +163,7 @@ function SetupLinkPanel({ site }: { site: Site }) {
 /** Setup links of a site: who used one, and the ones still open. */
 function SetupLinks({ site }: { site: Site }) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const { showError } = useSnackbar()
   const { data: links = [] } = useQuery({
     queryKey: ['site-setup-links', site.id],
@@ -168,19 +178,21 @@ function SetupLinks({ site }: { site: Site }) {
         <li key={l.token_id} className="flex items-center gap-2">
           <Link2 size={12} />
           {l.state === 'used' ? (
-            <span>Setup link used {l.used_at ? fmt.dateTime(l.used_at) : ''}
-              {l.used_hostname ? ` by ${l.used_hostname}` : ''}{l.used_ip ? ` from ${l.used_ip}` : ''}</span>
+            <span>{t(l.used_hostname
+              ? (l.used_ip ? 'sites.linkUsedByFrom' : 'sites.linkUsedBy')
+              : (l.used_ip ? 'sites.linkUsedFrom' : 'sites.linkUsed'),
+              { at: l.used_at ? fmt.dateTime(l.used_at) : '', host: l.used_hostname ?? '', ip: l.used_ip ?? '' })}</span>
           ) : (
             <>
-              <span>Setup link open until {fmt.dateTime(l.expires_at)}</span>
-              <Button size="sm" variant="ghost" title="This link stops working"
+              <span>{t('sites.linkOpenUntil', { until: fmt.dateTime(l.expires_at) })}</span>
+              <Button size="sm" variant="ghost" title={t('sites.revokeLinkHint')}
                 onClick={async () => {
                   try {
                     await siteService.revokeSetupLink(site.id, l.token_id)
                     void queryClient.invalidateQueries({ queryKey: ['site-setup-links', site.id] })
-                  } catch (e) { showError(extractApiError(e, 'Could not revoke the link')) }
+                  } catch (e) { showError(extractApiError(e, t('sites.revokeLinkFailed'))) }
                 }}>
-                Revoke
+                {t('common.revoke')}
               </Button>
             </>
           )}
@@ -197,6 +209,7 @@ function shortVersion(v: string | null | undefined): string {
 
 function EnrolDialog({ site, code, onClose }: { site: Site; code: EnrolCode; onClose: () => void }) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const expires = new Date(code.enrol_expires_at)
   const setups = code.setup ?? []
   const [os, setOs] = useState<string>(() =>
@@ -205,52 +218,50 @@ function EnrolDialog({ site, code, onClose }: { site: Site; code: EnrolCode; onC
   // Same origin as this page: the SPA is served by the server it talks to.
   const base = '/api/v1/site-agent/download/'
   return (
-    <Modal open title={`Set up the agent at "${site.name}"`} onClose={onClose}>
+    <Modal open title={t('sites.enrolTitle', { name: site.name })} onClose={onClose}>
       <div className="space-y-3 text-sm">
         <SetupLinkPanel site={site} />
-        <p className="font-medium">Or set it up yourself, with a code</p>
+        <p className="font-medium">{t('sites.orWithCode')}</p>
         <p>
-          On a computer at the site, on the cameras' network, that stays switched on (a Raspberry Pi, a
-          small Linux box, a Windows PC):
+          {t('sites.onSiteComputer')}
         </p>
         {setup ? (
           <>
             <SegmentedControl
-              label="Operating system of the site machine"
+              label={t('sites.siteOs')}
               options={setups.map((s) => ({ value: s.os, label: s.label }))}
               value={setup.os}
               onChange={setOs}
             />
-            <p className="font-medium">1. Download the agent from this server</p>
-            <CopyBox text={setup.download} label="the download command" />
-            <p className="font-medium">2. Connect it to this server</p>
-            <CopyBox text={setup.enrol} label="the connect command" />
-            <p className="font-medium">3. {setup.os === 'linux' ? 'Install it as a service (it starts again after a reboot)'
-              : setup.os === 'windows' ? 'Install it as a service, in PowerShell opened with "Run as administrator" (it starts with Windows)'
-              : 'Start it'}</p>
-            <CopyBox text={setup.run} label="the start command" />
+            <p className="font-medium">{t('sites.step1Download')}</p>
+            <CopyBox text={setup.download} label={t('sites.copyDownloadCommand')} />
+            <p className="font-medium">{t('sites.step2Connect')}</p>
+            <CopyBox text={setup.enrol} label={t('sites.copyConnectCommand')} />
+            <p className="font-medium">{setup.os === 'linux' ? t('sites.step3Linux')
+              : setup.os === 'windows' ? t('sites.step3Windows')
+              : t('sites.step3Start')}</p>
+            <CopyBox text={setup.run} label={t('sites.copyStartCommand')} />
           </>
         ) : (
-          <CopyBox text={code.enrol_command} label="the connect command" />
+          <CopyBox text={code.enrol_command} label={t('sites.copyConnectCommand')} />
         )}
         <p className="text-[var(--text-dim)]">
-          The code <b>{code.enrol_code}</b> works once, until {fmt.time(expires)}. The agent only
-          connects out, on port {code.agent_port ?? 443}: nothing needs opening on the site's router.
+          {rich(t('sites.codeWorksOnce', { code: code.enrol_code, until: fmt.time(expires), port: code.agent_port ?? 443 }),
+            { b: (c) => <b>{c}</b> })}
         </p>
         <p className="text-[var(--text-dim)]">
-          Or download it here and copy it over:{' '}
-          {AGENT_DOWNLOADS.map((d, i) => (
-            <span key={d.platform}>
-              {i > 0 && ' · '}
-              <a className="underline" href={base + d.platform} download>{d.label}</a>
-            </span>
-          ))}
-          . Releases on GitHub carry the same builds.
+          {rich(t('sites.orDownloadHere'), {
+            links: () => AGENT_DOWNLOADS.map((d, i) => (
+              <span key={d.platform}>
+                {i > 0 && ' · '}
+                <a className="underline" href={base + d.platform} download>{d.label}</a>
+              </span>
+            )),
+          })}
         </p>
         {site.server_pin && (
           <p className="text-[var(--text-dim)]">
-            The <code>-pin</code> ({site.server_pin.slice(0, 18)}…) is this server's certificate fingerprint:
-            with it, the download and the agent trust this server even though its certificate is self-signed.
+            {rich(t('sites.pinHint', { pin: site.server_pin.slice(0, 18) }), { code: (c) => <code>{c}</code> })}
           </p>
         )}
       </div>
@@ -260,6 +271,7 @@ function EnrolDialog({ site, code, onClose }: { site: Site; code: EnrolCode; onC
 
 function AddCameraDialog({ site, device, onClose }: { site: Site; device: DiscoveredDevice | null; onClose: () => void }) {
   const { showSuccess, showError } = useSnackbar()
+  const { t } = useTranslation()
   const [name, setName] = useState(device?.name || '')
   const [mainUrl, setMainUrl] = useState(device ? suggestedRtspUrl(device) : 'rtsp://')
   const [subUrl, setSubUrl] = useState('')
@@ -278,12 +290,12 @@ function AddCameraDialog({ site, device, onClose }: { site: Site; device: Discov
         password: password || null,
         control_host: controlHost.trim() || null,
       })
-      showSuccess(`${name} added; the site's agent starts relaying it within seconds`)
+      showSuccess(t('sites.cameraAdded', { name }))
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
       void queryClient.invalidateQueries({ queryKey: ['cameras'] })
       onClose()
     } catch (e) {
-      showError(extractApiError(e, 'Could not add the camera'))
+      showError(extractApiError(e, t('sites.addCameraFailed')))
     } finally {
       setBusy(false)
     }
@@ -292,40 +304,39 @@ function AddCameraDialog({ site, device, onClose }: { site: Site; device: Discov
   return (
     <Modal
       open
-      title={`Add a camera at "${site.name}"`}
+      title={t('sites.addCameraTitle', { name: site.name })}
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={busy || !name.trim() || mainUrl.trim().length < 10} onClick={submit}>Add camera</Button>
+          <Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={busy || !name.trim() || mainUrl.trim().length < 10} onClick={submit}>{t('sites.addCamera')}</Button>
         </div>
       }
     >
       <div className="space-y-3">
         {device && (
           <p className="text-xs text-[var(--text-dim)]">
-            Found by the site's agent at {device.ip}{device.hardware ? ` (${device.hardware})` : ''}. Check the stream
-            path in the camera's manual or web page.
+            {t('sites.foundByAgent', { address: `${device.ip}${device.hardware ? ` (${device.hardware})` : ''}` })}
           </p>
         )}
-        <Field label="Name" required>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Gate" />
+        <Field label={t('common.name')} required>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('sites.namePlaceholder')} />
         </Field>
-        <Field label="Main stream URL on the site's network" hint="rtsp://… as the camera serves it at the site. No user or password in the URL: use the fields below." required>
+        <Field label={t('sites.mainUrl')} hint={t('sites.mainUrlHint')} required>
           <Input value={mainUrl} onChange={(e) => setMainUrl(e.target.value)} placeholder="rtsp://192.168.1.64:554/Streaming/Channels/101" />
         </Field>
-        <Field label="Sub stream URL (optional)" hint="A smaller stream, for the live grid and detection. Saves uplink.">
+        <Field label={t('sites.subUrl')} hint={t('sites.subUrlHint')}>
           <Input value={subUrl} onChange={(e) => setSubUrl(e.target.value)} placeholder="rtsp://192.168.1.64:554/Streaming/Channels/102" />
         </Field>
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Camera user">
+          <Field label={t('sites.cameraUser')}>
             <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
           </Field>
-          <Field label="Camera password" hint="Stored encrypted; sent only to this site's agent.">
+          <Field label={t('sites.cameraPasswordField')} hint={t('sites.cameraPasswordHint')}>
             <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
           </Field>
         </div>
-        <Field label="Control address (optional)" hint="Where the camera answers ONVIF and PTZ, if not the stream's address (an NVR channel, an encoder). Leave empty to use the stream's.">
+        <Field label={t('sites.controlHost')} hint={t('sites.controlHostHint')}>
           <Input value={controlHost} onChange={(e) => setControlHost(e.target.value)} placeholder="192.168.1.64" />
         </Field>
       </div>
@@ -335,6 +346,7 @@ function AddCameraDialog({ site, device, onClose }: { site: Site; device: Discov
 
 function UplinkDialog({ site, onClose }: { site: Site; onClose: () => void }) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const { showSuccess, showError } = useSnackbar()
   const [policy, setPolicy] = useState<'always' | 'sub_only'>(site.live_policy === 'sub_only' ? 'sub_only' : 'always')
   const [cap, setCap] = useState(site.uplink_cap_kbps ? String(site.uplink_cap_kbps) : '')
@@ -345,50 +357,51 @@ function UplinkDialog({ site, onClose }: { site: Site; onClose: () => void }) {
       await siteService.uplinkTest(site.id)
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
     } catch (e) {
-      showError(extractApiError(e, 'Could not start the test'))
+      showError(extractApiError(e, t('sites.uplinkTestFailed')))
     }
   }
   const save = async () => {
     try {
       await siteService.update(site.id, { live_policy: policy, uplink_cap_kbps: cap.trim() ? Number(cap) : null })
-      showSuccess('Uplink settings saved; the site follows within seconds')
+      showSuccess(t('sites.uplinkSaved'))
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
       onClose()
     } catch (e) {
-      showError(extractApiError(e, 'Could not save'))
+      showError(extractApiError(e, t('sites.saveFailed')))
     }
   }
   return (
-    <Modal open title={`Uplink for "${site.name}"`} onClose={onClose}
+    <Modal open title={t('sites.uplinkTitle', { name: site.name })} onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!!cap.trim() && !(Number(cap) >= 0)} onClick={save}>Save</Button>
+          <Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={!!cap.trim() && !(Number(cap) >= 0)} onClick={save}>{t('common.save')}</Button>
         </div>
       }>
       <div className="space-y-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <span>
-            Free upload: {test?.pending ? 'testing…' : test?.kbps != null
-              ? <b>{(test.kbps / 1000).toFixed(1)} Mbit/s</b> : 'not tested yet'}
+            {test?.pending ? t('sites.freeUploadTesting') : test?.kbps != null
+              ? rich(t('sites.freeUploadValue', { mbit: (test.kbps / 1000).toFixed(1) }), { b: (c) => <b>{c}</b> })
+              : t('sites.freeUploadNone')}
             {test?.at && !test.pending ? <span className="text-[var(--text-dim)]"> ({fmt.dateTime(test.at)})</span> : null}
           </span>
           <span className="flex-1" />
           <Button size="sm" variant="outline" disabled={!site.online || !!test?.pending} onClick={testUplink}
-            title="The site's agent uploads throwaway data for 5 seconds (at most 10 MB, once an hour)">
-            Test the uplink
+            title={t('sites.testUplinkHint')}>
+            {t('sites.testUplink')}
           </Button>
         </div>
-        <Field label="What the site sends" hint={policy === 'sub_only'
-          ? `Each camera's sub stream only, into its main path: live view and recording at sub-stream quality.${noSub ? ` ${noSub} camera(s) without a sub stream keep sending their main stream.` : ''}`
-          : "Each camera's main stream, and its sub stream when it has one."}>
+        <Field label={t('sites.whatSiteSends')} hint={policy === 'sub_only'
+          ? `${t('sites.policySubOnlyHint')}${noSub ? ` ${t(noSub === 1 ? 'sites.noSubKeepMain.one' : 'sites.noSubKeepMain.other', { count: noSub })}` : ''}`
+          : t('sites.policyAlwaysHint')}>
           <Select value={policy} onChange={(e) => setPolicy(e.target.value as 'always' | 'sub_only')}>
-            <option value="always">Main and sub streams (full quality)</option>
-            <option value="sub_only">Sub streams only (thin uplink)</option>
+            <option value="always">{t('sites.policyAlways')}</option>
+            <option value="sub_only">{t('sites.policySubOnly')}</option>
           </Select>
         </Field>
-        <Field label="Uplink cap (kbps, optional)" hint="Over this, the agent pauses main streams (newest camera first) and brings them back when there is room. Sub streams are never paused. Empty: no cap.">
-          <Input inputMode="numeric" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^0-9]/g, ''))} placeholder="e.g. 8000" />
+        <Field label={t('sites.uplinkCap')} hint={t('sites.uplinkCapHint')}>
+          <Input inputMode="numeric" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^0-9]/g, ''))} placeholder={t('sites.uplinkCapPlaceholder')} />
         </Field>
       </div>
     </Modal>
@@ -399,19 +412,20 @@ function UplinkDialog({ site, onClose }: { site: Site; onClose: () => void }) {
  *  video route and each camera, and the answers are shown as they come. */
 function ChecksDialog({ siteId, onClose }: { siteId: number; onClose: () => void }) {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const { data: sites = [] } = useQuery({ queryKey: SITES_KEY, queryFn: siteService.list, refetchInterval: 2000 })
   const site = sites.find((s) => s.id === siteId)
   const checks = site?.checks
   return (
-    <Modal open title={`Checks from "${site?.name ?? ''}"`} onClose={onClose}
-      footer={<div className="flex justify-end"><Button variant="outline" onClick={onClose}>Close</Button></div>}>
+    <Modal open title={t('sites.checksTitle', { name: site?.name ?? '' })} onClose={onClose}
+      footer={<div className="flex justify-end"><Button variant="outline" onClick={onClose}>{t('common.close')}</Button></div>}>
       <div className="space-y-2 text-sm">
         {site && !site.online && (!checks || checks.pending || checks.timed_out) ? (
-          <p>The site is offline: its agent runs the checks when it is connected again.</p>
+          <p>{t('sites.checksOffline')}</p>
         ) : checks?.timed_out ? (
-          <p>The site's agent did not answer. Try again in a minute.</p>
+          <p>{t('sites.checksTimedOut')}</p>
         ) : !checks || checks.pending ? (
-          <p className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> The site's agent is running the checks…</p>
+          <p className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> {t('sites.checksRunning')}</p>
         ) : (
           <>
             <ul className="divide-y divide-[var(--border)] border border-[var(--border)]">
@@ -422,11 +436,11 @@ function ChecksDialog({ siteId, onClose }: { siteId: number; onClose: () => void
                     <div className="font-medium">{it.name}</div>
                     {it.detail && <div className="text-xs text-[var(--text-dim)] break-all">{it.detail}</div>}
                   </div>
-                  {it.ms != null && <span className="text-xs text-[var(--text-dim)]">{it.ms} ms</span>}
+                  {it.ms != null && <span className="text-xs text-[var(--text-dim)]">{t('sites.ms', { ms: it.ms })}</span>}
                 </li>
               ))}
             </ul>
-            {checks.at && <p className="text-xs text-[var(--text-dim)]">Run {fmt.dateTime(checks.at * 1000)}.</p>}
+            {checks.at && <p className="text-xs text-[var(--text-dim)]">{t('sites.checksRunAt', { at: fmt.dateTime(checks.at * 1000) })}</p>}
           </>
         )}
       </div>
@@ -436,6 +450,7 @@ function ChecksDialog({ siteId, onClose }: { siteId: number; onClose: () => void
 
 /** Per-site switches: its alerts, and its agent's self-update. */
 function SiteSettingsDialog({ site, onClose }: { site: Site; onClose: () => void }) {
+  const { t } = useTranslation()
   const { showSuccess, showError } = useSnackbar()
   const [offline, setOffline] = useState(site.alert_offline !== false)
   const [down, setDown] = useState(site.alert_camera_down !== false)
@@ -443,11 +458,11 @@ function SiteSettingsDialog({ site, onClose }: { site: Site; onClose: () => void
   const save = async () => {
     try {
       await siteService.update(site.id, { alert_offline: offline, alert_camera_down: down, agent_updates: updates })
-      showSuccess('Saved')
+      showSuccess(t('sites.saved'))
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
       onClose()
     } catch (e) {
-      showError(extractApiError(e, 'Could not save'))
+      showError(extractApiError(e, t('sites.saveFailed')))
     }
   }
   const row = (checked: boolean, set: (v: boolean) => void, title: string, hint: string) => (
@@ -457,12 +472,12 @@ function SiteSettingsDialog({ site, onClose }: { site: Site; onClose: () => void
     </label>
   )
   return (
-    <Modal open title={`Settings for "${site.name}"`} onClose={onClose}
-      footer={<div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>}>
+    <Modal open title={t('sites.settingsTitle', { name: site.name })} onClose={onClose}
+      footer={<div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button><Button variant="primary" onClick={save}>{t('common.save')}</Button></div>}>
       <div className="space-y-3 text-sm">
-        {row(offline, setOffline, 'Alert when the site is offline', 'Its agent has not checked in for 5 minutes (power, internet or the machine is down).')}
-        {row(down, setDown, 'Alert when one of its cameras is down', 'A camera of this site has not been relayed for 10 minutes, with the reason.')}
-        {row(updates, setUpdates, 'Update the agent automatically', 'To builds the OpenNVR release signed, when this server ships a newer one. Off: the agent stays as it is until it is set up again.')}
+        {row(offline, setOffline, t('sites.alertOffline'), t('sites.alertOfflineHint'))}
+        {row(down, setDown, t('sites.alertCameraDown'), t('sites.alertCameraDownHint'))}
+        {row(updates, setUpdates, t('sites.agentUpdates'), t('sites.agentUpdatesHint'))}
       </div>
     </Modal>
   )
@@ -470,6 +485,7 @@ function SiteSettingsDialog({ site, onClose }: { site: Site; onClose: () => void
 
 /** A new user/password for the site's cameras, after it was changed on them. */
 function CameraPasswordDialog({ site, onClose }: { site: Site; onClose: () => void }) {
+  const { t } = useTranslation()
   const { showSuccess, showError } = useSnackbar()
   const [picked, setPicked] = useState<Record<number, boolean>>(() => Object.fromEntries(site.cameras.map((c) => [c.id, true])))
   const [username, setUsername] = useState('')
@@ -480,27 +496,26 @@ function CameraPasswordDialog({ site, onClose }: { site: Site; onClose: () => vo
       const res = await siteService.setCameraCredentials(site.id, {
         camera_ids: ids, username: username.trim() || null, password: password || null,
       })
-      showSuccess(`${res.changed.length} camera(s) updated; the site's agent reconnects them with the new password`)
+      showSuccess(t(res.changed.length === 1 ? 'sites.credentialsUpdated.one' : 'sites.credentialsUpdated.other', { count: res.changed.length }))
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
       onClose()
     } catch (e) {
-      showError(extractApiError(e, 'Could not save'))
+      showError(extractApiError(e, t('sites.saveFailed')))
     }
   }
   return (
-    <Modal open title={`Camera password at "${site.name}"`} onClose={onClose}
+    <Modal open title={t('sites.cameraPasswordTitle', { name: site.name })} onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={ids.length === 0 || (!username.trim() && !password)} onClick={save}>
-            Save for {ids.length} camera{ids.length === 1 ? '' : 's'}
+            {t(ids.length === 1 ? 'sites.saveForCameras.one' : 'sites.saveForCameras.other', { count: ids.length })}
           </Button>
         </div>
       }>
       <div className="space-y-3 text-sm">
         <p className="text-[var(--text-dim)]">
-          For after the password was changed on the cameras themselves: OpenNVR uses the new one from now on.
-          Leave the user empty to keep each camera's.
+          {t('sites.cameraPasswordIntro')}
         </p>
         <ul className="border border-[var(--border)] divide-y divide-[var(--border)] max-h-48 overflow-auto">
           {site.cameras.map((c) => (
@@ -513,8 +528,8 @@ function CameraPasswordDialog({ site, onClose }: { site: Site; onClose: () => vo
           ))}
         </ul>
         <div className="grid grid-cols-2 gap-2">
-          <Field label="User (optional)"><Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" /></Field>
-          <Field label="New password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></Field>
+          <Field label={t('sites.userOptional')}><Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" /></Field>
+          <Field label={t('sites.newPassword')}><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></Field>
         </div>
       </div>
     </Modal>
@@ -527,9 +542,10 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
   onCode: (site: Site, code: EnrolCode) => void
   onAddCameras: (site: Site) => void
 }) {
+  const { t } = useTranslation()
   const confirm = useConfirm()
   const { showSuccess, showError } = useSnackbar()
-  const status = siteStatus(site)
+  const status = siteStatus(site, t)
   const [uplinkOpen, setUplinkOpen] = useState(false)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [checksOpen, setChecksOpen] = useState(false)
@@ -560,8 +576,8 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
     if (!mine) return
     cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     setFlash(true)
-    const t = setTimeout(() => setFlash(false), 2500)
-    return () => clearTimeout(t)
+    const timer = setTimeout(() => setFlash(false), 2500)
+    return () => clearTimeout(timer)
   }, [site.id])
   return (
     <div id={`site-${site.id}`} ref={cardRef}
@@ -570,24 +586,24 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--border)] bg-[var(--panel-2)] text-sm">
           <ShieldAlert size={15} className="text-[var(--warning,orange)]" />
           <span>
-            A new agent took over this site
-            {site.pending_agent?.hostname ? <> on <b>{site.pending_agent.hostname}</b></> : null}
-            {site.pending_agent?.ip ? <> from {site.pending_agent.ip}</> : null}. It gets no cameras (and none of
-            their passwords) until you approve it.
+            {rich(t(site.pending_agent?.hostname
+              ? (site.pending_agent?.ip ? 'sites.pendingAgentOnFrom' : 'sites.pendingAgentOn')
+              : (site.pending_agent?.ip ? 'sites.pendingAgentFrom' : 'sites.pendingAgent'),
+              { host: site.pending_agent?.hostname ?? '', ip: site.pending_agent?.ip ?? '' }), { b: (c) => <b>{c}</b> })}
           </span>
           <span className="flex-1" />
           {canManage && (
             <>
               <Button size="sm" variant="primary"
-                onClick={() => act(() => siteService.approveAgent(site.id), 'Agent approved', 'Could not approve the agent')}>
-                Approve
+                onClick={() => act(() => siteService.approveAgent(site.id), t('sites.agentApproved'), t('sites.approveFailed'))}>
+                {t('sites.approve')}
               </Button>
               <Button size="sm" variant="danger"
                 onClick={async () => {
-                  if (!(await confirm({ title: `Revoke "${site.name}"?`, message: 'The new agent is cut off. Cameras and recordings stay.', confirmLabel: 'Revoke', danger: true }))) return
-                  await act(() => siteService.revoke(site.id), 'Site revoked', 'Could not revoke the site')
+                  if (!(await confirm({ title: t('sites.revokeConfirmTitle', { name: site.name }), message: t('sites.revokeNewAgentMessage'), confirmLabel: t('common.revoke'), danger: true }))) return
+                  await act(() => siteService.revoke(site.id), t('sites.siteRevoked'), t('sites.revokeFailed'))
                 }}>
-                Not mine: revoke
+                {t('sites.notMineRevoke')}
               </Button>
             </>
           )}
@@ -601,61 +617,63 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
           <span className="text-xs text-[var(--text-dim)]" title={site.agent_version ?? undefined}>{site.hostname} · {shortVersion(site.agent_version)}</span>
         )}
         {site.online && (
-          <span className="text-xs text-[var(--text-dim)]" title="What the site sends upstream now">
-            ↑ {Math.round(uplink)} kbps{site.uplink_cap_kbps ? ` / ${site.uplink_cap_kbps} cap` : ''}
-            {site.live_policy === 'sub_only' ? ' · sub streams only' : ''}
+          <span className="text-xs text-[var(--text-dim)]" title={t('sites.uplinkNowHint')}>
+            {site.uplink_cap_kbps
+              ? t('sites.uplinkRateCap', { kbps: Math.round(uplink), cap: site.uplink_cap_kbps })
+              : t('sites.uplinkRate', { kbps: Math.round(uplink) })}
+            {site.live_policy === 'sub_only' ? ` · ${t('sites.subStreamsOnly')}` : ''}
           </span>
         )}
         <span className="flex-1" />
         {canManage && (
           <>
-            <Button size="sm" variant="outline" title="A setup link (or a one-time code) to set up, or replace, this site's agent"
+            <Button size="sm" variant="outline" title={t('sites.setUpAgentHint')}
               onClick={async () => {
                 try { onCode(site, await siteService.newCode(site.id)); void refresh() }
-                catch (e) { showError(extractApiError(e, 'Could not make a code')) }
+                catch (e) { showError(extractApiError(e, t('sites.newCodeFailed'))) }
               }}>
-              <KeyRound size={14} /> Set up agent
+              <KeyRound size={14} /> {t('sites.setUpAgent')}
             </Button>
             <Button size="sm" variant="outline" disabled={!site.enrolled}
-              title="Find the site's cameras, check them with one password, add them in one go"
+              title={t('sites.addCamerasHint')}
               onClick={() => onAddCameras(site)}>
-              <Plus size={14} /> Add cameras
+              <Plus size={14} /> {t('sites.addCameras')}
             </Button>
-            <Button size="sm" variant="outline" title="What the site sends, an uplink cap, and an uplink test" onClick={() => setUplinkOpen(true)}>
-              <Gauge size={14} /> Uplink
+            <Button size="sm" variant="outline" title={t('sites.uplinkHint')} onClick={() => setUplinkOpen(true)}>
+              <Gauge size={14} /> {t('sites.uplink')}
             </Button>
             {site.enrolled && (
               <Button size="sm" variant="outline" disabled={!site.online}
-                title="The site's agent tests, from the site: this server, the video route and each camera"
+                title={t('sites.runChecksHint')}
                 onClick={async () => {
                   try { await siteService.runChecks(site.id); setChecksOpen(true); void refresh() }
-                  catch (e) { showError(extractApiError(e, 'Could not run the checks')) }
+                  catch (e) { showError(extractApiError(e, t('sites.runChecksFailed'))) }
                 }}>
-                <Stethoscope size={14} /> Run checks
+                <Stethoscope size={14} /> {t('sites.runChecks')}
               </Button>
             )}
-            <Button size="sm" variant="ghost" title="Alerts and automatic updates for this site" onClick={() => setSettingsOpen(true)}>
+            <Button size="sm" variant="ghost" title={t('sites.settingsHint')} onClick={() => setSettingsOpen(true)}>
               <Settings size={14} />
             </Button>
             {site.cameras.length > 0 && (
-              <Button size="sm" variant="outline" title="A new user/password for the site's cameras" onClick={() => setPasswordOpen(true)}>
-                <KeyRound size={14} /> Camera password
+              <Button size="sm" variant="outline" title={t('sites.cameraPasswordButtonHint')} onClick={() => setPasswordOpen(true)}>
+                <KeyRound size={14} /> {t('sites.cameraPassword')}
               </Button>
             )}
             {site.enrolled && (
-              <Button size="sm" variant="danger" title="Cut the agent off now; its streams stop, cameras and recordings stay"
+              <Button size="sm" variant="danger" title={t('sites.revokeHint')}
                 onClick={async () => {
-                  if (!(await confirm({ title: `Revoke "${site.name}"?`, message: 'Its agent is cut off at once and its live streams stop. Cameras and recordings stay; "Set up agent" lets an agent back.', confirmLabel: 'Revoke', danger: true }))) return
-                  await act(() => siteService.revoke(site.id), 'Site revoked', 'Could not revoke the site')
+                  if (!(await confirm({ title: t('sites.revokeConfirmTitle', { name: site.name }), message: t('sites.revokeMessage'), confirmLabel: t('common.revoke'), danger: true }))) return
+                  await act(() => siteService.revoke(site.id), t('sites.siteRevoked'), t('sites.revokeFailed'))
                 }}>
-                <Unplug size={14} /> Revoke
+                <Unplug size={14} /> {t('common.revoke')}
               </Button>
             )}
             {site.cameras.length === 0 && (
-              <Button size="sm" variant="ghost" title="Delete the site"
+              <Button size="sm" variant="ghost" title={t('sites.deleteSite')}
                 onClick={async () => {
-                  if (!(await confirm({ title: `Delete "${site.name}"?`, message: 'The site is removed, and its agent can no longer connect.', confirmLabel: 'Delete', danger: true }))) return
-                  await act(() => siteService.remove(site.id), 'Site deleted', 'Could not delete the site')
+                  if (!(await confirm({ title: t('sites.deleteConfirmTitle', { name: site.name }), message: t('sites.deleteMessage'), confirmLabel: t('common.delete'), danger: true }))) return
+                  await act(() => siteService.remove(site.id), t('sites.siteDeleted'), t('sites.deleteFailed'))
                 }}>
                 <Trash2 size={14} />
               </Button>
@@ -680,28 +698,28 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
       <div className="px-3 py-2 space-y-2 text-sm">
         {canManage && <SetupLinks site={site} />}
         {site.cameras.length === 0 ? (
-          <p className="text-[var(--text-dim)]">No cameras yet.</p>
+          <p className="text-[var(--text-dim)]">{t('sites.noCameras')}</p>
         ) : (
           <ul className="divide-y divide-[var(--border)]">
             {site.cameras.map((c) => {
               const st = cameraRelayState(site, c.id)
               const variant = st?.state === 'live' ? 'success' : st?.state === 'error' ? 'destructive' : st?.state === 'uplink_cap' ? 'warning' : 'neutral'
-              const label = st?.state === 'uplink_cap' ? 'paused (cap)' : st ? st.state : (site.online ? 'waiting' : '—')
+              const label = st ? (RELAY_STATE_KEYS[st.state] ? t(RELAY_STATE_KEYS[st.state]) : st.state) : (site.online ? t('sites.relay.waiting') : '—')
               return (
                 <li key={c.id} className="flex items-center gap-2 py-1.5">
                   <Video size={14} className="text-[var(--text-dim)]" />
                   <span className="font-medium">{c.name}</span>
                   <span className="text-xs text-[var(--text-dim)]">{c.lan_host}</span>
-                  <Badge variant={variant} title={[st?.detail, st?.relay === 'ffmpeg' ? 'relayed by ffmpeg (the built-in relay could not handle this camera)' : null].filter(Boolean).join(' · ') || undefined}>{label}</Badge>
+                  <Badge variant={variant} title={[st?.detail, st?.relay === 'ffmpeg' ? t('sites.relayedByFfmpeg') : null].filter(Boolean).join(' · ') || undefined}>{label}</Badge>
                   {st?.problem && st.state !== 'live' && <span className="text-xs text-[var(--warn)]">{st.problem.text}</span>}
-                  {st?.relay === 'ffmpeg' && <span className="text-xs text-[var(--text-dim)]">via ffmpeg</span>}
-                  {st?.kbps ? <span className="text-xs text-[var(--text-dim)]">{Math.round(st.kbps)} kbps</span> : null}
+                  {st?.relay === 'ffmpeg' && <span className="text-xs text-[var(--text-dim)]">{t('sites.viaFfmpeg')}</span>}
+                  {st?.kbps ? <span className="text-xs text-[var(--text-dim)]">{t('sites.kbps', { kbps: Math.round(st.kbps) })}</span> : null}
                   <span className="flex-1" />
                   {canManage && (
-                    <Button size="sm" variant="ghost" title="Stop relaying this camera from the site (the camera stays)"
+                    <Button size="sm" variant="ghost" title={t('sites.unlinkHint')}
                       onClick={async () => {
-                        if (!(await confirm({ title: `Unlink "${c.name}"?`, message: 'The site stops relaying it. The camera and its recordings stay.', confirmLabel: 'Unlink' }))) return
-                        await act(() => siteService.unlink(site.id, c.id), 'Camera unlinked', 'Could not unlink the camera')
+                        if (!(await confirm({ title: t('sites.unlinkConfirmTitle', { name: c.name }), message: t('sites.unlinkMessage'), confirmLabel: t('sites.unlink') }))) return
+                        await act(() => siteService.unlink(site.id, c.id), t('sites.cameraUnlinked'), t('sites.unlinkFailed'))
                       }}>
                       <Unplug size={14} />
                     </Button>
@@ -714,11 +732,11 @@ function SiteCard({ site, canManage, onCode, onAddCameras }: {
         {(site.found?.length ?? site.discovered.length) > 0 && (
           <div className="flex items-center gap-2">
             <span className="text-xs text-[var(--text-dim)]">
-              {site.found?.length ?? site.discovered.length} found on the site's network, not added yet.
+              {t('sites.foundNotAdded', { count: site.found?.length ?? site.discovered.length })}
             </span>
             {canManage && (
               <Button size="sm" variant="outline" onClick={() => onAddCameras(site)}>
-                <Plus size={13} /> Add them
+                <Plus size={13} /> {t('sites.addThem')}
               </Button>
             )}
           </div>
@@ -772,7 +790,7 @@ function SitesPage() {
       setEnrol({ site: made, code: made })
       void queryClient.invalidateQueries({ queryKey: SITES_KEY })
     } catch (e) {
-      showError(extractApiError(e, 'Could not create the site'))
+      showError(extractApiError(e, t('sites.createFailed')))
     }
   }
 
@@ -785,12 +803,12 @@ function SitesPage() {
           description={t('sites.description')}
           actions={
             <>
-              <Button size="sm" variant="ghost" onClick={() => refetch()} title="Refresh" disabled={isFetching}>
+              <Button size="sm" variant="ghost" onClick={() => refetch()} title={t('common.refresh')} disabled={isFetching}>
                 <RefreshCw size={14} />
               </Button>
               {canManage && (
                 <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-                  <Plus size={14} /> Add site
+                  <Plus size={14} /> {t('sites.addSite')}
                 </Button>
               )}
             </>
@@ -801,9 +819,9 @@ function SitesPage() {
       {!isLoading && sites.length === 0 ? (
         <EmptyState
           icon={<Globe size={28} />}
-          title="No sites yet"
-          description="A site is another place with cameras: a shop, a branch, a warehouse. A small program on a computer there sends its cameras here. You send one link to the person at the site; nothing needs opening on their router."
-          action={canManage ? <Button variant="primary" onClick={() => setCreating(true)}><Plus size={14} /> Add site</Button> : undefined}
+          title={t('sites.emptyTitle')}
+          description={t('sites.emptyDescription')}
+          action={canManage ? <Button variant="primary" onClick={() => setCreating(true)}><Plus size={14} /> {t('sites.addSite')}</Button> : undefined}
         />
       ) : (
         <div className="space-y-3">
@@ -816,15 +834,15 @@ function SitesPage() {
       )}
 
       {creating && (
-        <Modal open title="Add a site" onClose={() => setCreating(false)}
+        <Modal open title={t('sites.addSiteTitle')} onClose={() => setCreating(false)}
           footer={
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setCreating(false)}>Cancel</Button>
-              <Button variant="primary" disabled={!newName.trim()} onClick={create}>Create and get the setup link</Button>
+              <Button variant="outline" onClick={() => setCreating(false)}>{t('common.cancel')}</Button>
+              <Button variant="primary" disabled={!newName.trim()} onClick={create}>{t('sites.createAndGetLink')}</Button>
             </div>
           }>
-          <Field label="Site name" required>
-            <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Shop 12, MG Road" autoFocus
+          <Field label={t('sites.siteName')} required>
+            <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t('sites.siteNamePlaceholder')} autoFocus
               onKeyDown={(e) => { if (e.key === 'Enter' && newName.trim()) void create() }} />
           </Field>
         </Modal>

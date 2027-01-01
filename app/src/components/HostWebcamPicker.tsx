@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, Usb } from 'lucide-react'
 import { apiService } from '../lib/apiService'
-import { useDateFormat } from '../i18n'
+import { useDateFormat, useTranslation } from '../i18n'
 import { ffmpegInstallCommand, hostAgentInstallCommands, type HostAgentInfo } from '../lib/hostAgent'
 import { WebcamList, WebcamOption, webcamLabel } from './WebcamOption'
 
@@ -57,25 +57,26 @@ export function HostWebcamPicker({
   // Dates through the user's formatters, never toLocaleString directly
   // (tests/test_ui_date_localisation.py).
   const fmt = useDateFormat()
+  const { t } = useTranslation()
 
   if (!info && !error) {
-    return <div className="flex items-center gap-2 text-sm text-[var(--text-dim)]"><Loader2 size={14} className="animate-spin" /> Looking for the host agent…</div>
+    return <div className="flex items-center gap-2 text-sm text-[var(--text-dim)]"><Loader2 size={14} className="animate-spin" /> {t('hostWebcamPicker.looking')}</div>
   }
   if (error || !info) {
-    return <div className="text-sm text-[var(--danger)]">Could not ask OpenNVR about the host agent.</div>
+    return <div className="text-sm text-[var(--danger)]">{t('hostWebcamPicker.askFailed')}</div>
   }
   if (!info.connected) {
     return (
       <div className="p-3 border border-[var(--warn)] bg-[color-mix(in_oklab,var(--warn)_10%,transparent)] text-sm space-y-1">
         <div className="flex items-center gap-2 font-medium"><AlertTriangle size={14} className="text-[var(--warn)]" />
-          The host agent is not running on the OpenNVR server
+          {t('hostWebcamPicker.notRunning')}
         </div>
         <div className="text-[var(--text-dim)]">
-          It finds the webcams plugged into that machine and streams them. Install it once, in the OpenNVR folder there:
+          {t('hostWebcamPicker.installHint')}
         </div>
         {hostAgentInstallCommands(info.os).map((c) => <Code key={c}>{c}</Code>)}
         {info.installed && info.last_seen && (
-          <div className="text-xs text-[var(--text-dim)]">Last seen {fmt.dateTime(info.last_seen * 1000)}.</div>
+          <div className="text-xs text-[var(--text-dim)]">{t('hostWebcamPicker.lastSeen', { when: fmt.dateTime(info.last_seen * 1000) })}</div>
         )}
       </div>
     )
@@ -86,14 +87,14 @@ export function HostWebcamPicker({
       {!info.ffmpeg?.found && (
         <div className="p-2 border border-[var(--warn)] text-sm">
           <div className="flex items-center gap-2"><AlertTriangle size={14} className="text-[var(--warn)]" />
-            ffmpeg is not installed on the OpenNVR server, so webcams cannot stream yet. Install it there:
+            {t('hostWebcamPicker.ffmpegMissing')}
           </div>
           <Code>{ffmpegInstallCommand(info.os)}</Code>
         </div>
       )}
       {info.webcams.length === 0 ? (
         <div className="text-sm text-[var(--text-dim)] flex items-center gap-2">
-          <Usb size={14} /> No webcam is plugged into {info.hostname || 'the OpenNVR server'}. Plug one in; it appears here within a few seconds.
+          <Usb size={14} /> {t('hostWebcamPicker.noWebcam', { host: info.hostname || t('hostWebcamPicker.theServer') })}
         </div>
       ) : (
         <WebcamList>
@@ -102,17 +103,17 @@ export function HostWebcamPicker({
               key={w.id}
               icon={<Usb size={14} />}
               name={webcamLabel(w.name)}
-              subtitle={`USB · on ${info.hostname || 'the OpenNVR server'}`}
+              subtitle={t('hostWebcamPicker.usbOn', { host: info.hostname || t('hostWebcamPicker.theServer') })}
               selected={value === w.id}
               takenBy={w.assigned_camera_id !== null && w.assigned_camera_id !== ownCameraId
-                ? w.assigned_camera_name || `camera ${w.assigned_camera_id}` : null}
+                ? w.assigned_camera_name || t('hostWebcamPicker.cameraN', { id: w.assigned_camera_id }) : null}
               onSelect={() => onChange(w.id, webcamLabel(w.name))}
             />
           ))}
         </WebcamList>
       )}
       <div className="text-[11px] text-[var(--text-dim)]">
-        Plugged into {info.hostname || 'the OpenNVR server'}. A webcam plugged in now appears here within a few seconds.
+        {t('hostWebcamPicker.pluggedInto', { host: info.hostname || t('hostWebcamPicker.theServer') })}
       </div>
     </div>
   )

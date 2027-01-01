@@ -78,7 +78,7 @@ function useAppConfig(app: RegisteredApp | null | undefined, camera?: number | s
  *  to a camera with no zone: `camera` lands the form on that camera's
  *  Set up; `variant="link"` renders it inline in a sentence. */
 export function AppConfigureButton({
-  app, size, label = 'Configure', icon = 'settings', variant = 'outline', camera, className, title,
+  app, size, label: given, icon = 'settings', variant = 'outline', camera, className, title,
 }: {
   app: RegisteredApp | null | undefined
   size?: 'sm' | 'md'
@@ -91,6 +91,8 @@ export function AppConfigureButton({
   title?: string
 }) {
   const { isAdmin } = usePermissions()
+  const { t } = useTranslation()
+  const label = given ?? t('common.configure')
   const { openConfig, modal } = useAppConfig(app, camera)
   if (!app || !isAdmin) return null
   if (variant === 'link') {

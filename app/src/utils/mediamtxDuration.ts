@@ -1,3 +1,5 @@
+import type { Translate } from '../locales/types'
+
 const DURATION_UNITS_NS: Record<string, bigint> = {
   ns: 1n, us: 1_000n, '\u00b5s': 1_000n, ms: 1_000_000n,
   s: 1_000_000_000n, m: 60_000_000_000n, h: 3_600_000_000_000n,
@@ -8,9 +10,9 @@ const MIN_DURATION_NS = -(1n << 63n)
 // still truncate to nanoseconds using MediaMTX's duration semantics.
 const MAX_DURATION_FRACTION_DIGITS = 1_000
 
-export function durationFieldError(field: string, value: unknown): string | undefined {
+export function durationFieldError(field: string, value: unknown, t: Translate): string | undefined {
   if (value === null || value === undefined || value === '') return undefined
-  if (typeof value !== 'string') return `Invalid ${field}: must be a duration string.`
+  if (typeof value !== 'string') return t('mediamtxDuration.notString', { field })
 
   const day = /^(-?[0-9]+)d/.exec(value)
   let days = 0n
@@ -31,7 +33,7 @@ export function durationFieldError(field: string, value: unknown): string | unde
     rest = rest.slice(1)
   }
 
-  if (hadSign && rest === '') return `Invalid ${field}: use a MediaMTX duration such as 10s or 1h0m0s.`
+  if (hadSign && rest === '') return t('mediamtxDuration.format', { field })
   let durationNs = 0n
   if (rest !== '' && rest !== '0') {
     const part = /([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(ns|us|\u00b5s|ms|s|m|h)/gy
@@ -40,23 +42,23 @@ export function durationFieldError(field: string, value: unknown): string | unde
     while ((match = part.exec(rest)) !== null) {
       const [whole = '0', fraction = ''] = match[1].split('.')
       if (fraction.length > MAX_DURATION_FRACTION_DIGITS) {
-        return `Invalid ${field}: fraction exceeds ${MAX_DURATION_FRACTION_DIGITS} digits.`
+        return t('mediamtxDuration.fractionTooLong', { field, digits: MAX_DURATION_FRACTION_DIGITS })
       }
       const unit = DURATION_UNITS_NS[match[2]]
       const scale = 10n ** BigInt(fraction.length)
       durationNs += BigInt(whole || '0') * unit + (fraction ? BigInt(fraction) * unit / scale : 0n)
-      if (durationNs > MAX_DURATION_NS + (sign < 0n ? 1n : 0n)) return `Invalid ${field}: duration exceeds the supported range.`
+      if (durationNs > MAX_DURATION_NS + (sign < 0n ? 1n : 0n)) return t('mediamtxDuration.outOfRange', { field })
       position = part.lastIndex
     }
-    if (position !== rest.length) return `Invalid ${field}: use a MediaMTX duration such as 10s or 1h0m0s.`
+    if (position !== rest.length) return t('mediamtxDuration.format', { field })
     durationNs *= sign
   }
 
-  if (days * 86_400_000_000_000n > MAX_DURATION_NS) return `Invalid ${field}: duration exceeds the supported range.`
+  if (days * 86_400_000_000_000n > MAX_DURATION_NS) return t('mediamtxDuration.outOfRange', { field })
   durationNs = negativeDays ? -(days * 86_400_000_000_000n + durationNs) : durationNs + days * 86_400_000_000_000n
-  if (durationNs > MAX_DURATION_NS || durationNs < MIN_DURATION_NS) return `Invalid ${field}: duration exceeds the supported range.`
+  if (durationNs > MAX_DURATION_NS || durationNs < MIN_DURATION_NS) return t('mediamtxDuration.outOfRange', { field })
   if (durationNs > 86_400_000_000_000n && field === 'recordSegmentDuration') {
-    return 'Invalid recordSegmentDuration: maximum segment duration is 1 day.'
+    return t('mediamtxDuration.segmentTooLong', { field })
   }
   return undefined
 }

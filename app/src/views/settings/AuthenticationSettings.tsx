@@ -200,7 +200,7 @@ function OidcSection() {
           <div className="text-xs border border-[color-mix(in_oklab,var(--ok)_40%,var(--border))] bg-[color-mix(in_oklab,var(--ok)_8%,transparent)] rounded-[var(--radius-card)] p-3 space-y-2" data-testid="oidc-test-result">
             <div className="flex items-center gap-1.5 font-medium text-[var(--ok)]"><CheckCircle2 size={14} /> {t('authSettings.testOk')}: {test.issuer}</div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-              <dt className="text-[var(--text-dim)]">PKCE</dt><dd>{test.pkce ? 'S256' : '—'}</dd>
+              <dt className="text-[var(--text-dim)]">{/* i18n-ignore */}PKCE</dt><dd>{test.pkce ? 'S256' : '—'}</dd>
               <dt className="text-[var(--text-dim)]">{t('authSettings.testKeys')}</dt><dd>{test.keys}</dd>
               <dt className="text-[var(--text-dim)]">{t('authSettings.testUserinfo')}</dt><dd>{test.userinfo_endpoint ? t('common.yes') : t('common.no')}</dd>
               {Array.isArray(test.claims_supported) && (
@@ -226,7 +226,7 @@ function OidcSection() {
             <Input value={cfg.role_claim} onChange={(e) => set({ role_claim: e.target.value })} />
           </Field>
           <Field label={t('authSettings.roleMap')} hint={t('authSettings.roleMapHint')} className="md:col-span-2">
-            <Textarea className="font-mono" placeholder={'nvr-operators = operator\nnvr-viewers = viewer'}
+            <Textarea className="font-mono" /* i18n-ignore: example value */ placeholder={'nvr-operators = operator\nnvr-viewers = viewer'}
               value={cfg.roleMapText} onChange={(e) => set({ roleMapText: e.target.value })} />
           </Field>
         </div>
@@ -329,8 +329,8 @@ function MailSection() {
           </Field>
           <Field label={t('authSettings.smtpSecurity')}>
             <Select value={cfg.security} onChange={(e) => set({ security: e.target.value as MailSettings['security'] })}>
-              <option value="starttls">STARTTLS (587)</option>
-              <option value="tls">TLS (465)</option>
+              <option value="starttls">{/* i18n-ignore */}STARTTLS (587)</option>
+              <option value="tls">{/* i18n-ignore */}TLS (465)</option>
               <option value="none">{t('authSettings.smtpNone')}</option>
             </Select>
           </Field>
@@ -346,7 +346,7 @@ function MailSection() {
       <FormSection title={t('authSettings.groupSender')}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label={t('authSettings.fromAddress')}>
-            <Input type="email" placeholder="nvr@example.com" value={cfg.from_address} onChange={(e) => set({ from_address: e.target.value })} />
+            <Input type="email" /* i18n-ignore: example value */ placeholder="nvr@example.com" value={cfg.from_address} onChange={(e) => set({ from_address: e.target.value })} />
           </Field>
           <Field label={t('authSettings.fromName')}>
             <Input value={cfg.from_name} onChange={(e) => set({ from_name: e.target.value })} />

@@ -74,20 +74,20 @@ const AVAILABLE_MODELS = [
   // In governed mode the backend routes POST /api/v1/infer/{model_name}, so the
   // value MUST be the adapter slot name, not the model family. Label stays
   // "YOLOv8" for the operator; value is the slot the YOLOv8 adapter occupies.
-  { value: 'default', label: 'YOLOv8' },
-  { value: 'yolov11', label: 'YOLOv11' },
-  { value: 'blip', label: 'BLIP (Image Captioning)' },
-  { value: 'insightface', label: 'InsightFace (Face Recognition)' },
+  { value: 'default', labelKey: 'aIModelsBYOM.modelYolov8' },
+  { value: 'yolov11', labelKey: 'aIModelsBYOM.modelYolov11' },
+  { value: 'blip', labelKey: 'aIModelsBYOM.modelBlip' },
+  { value: 'insightface', labelKey: 'aIModelsBYOM.modelInsightface' },
 ]
 
 const AVAILABLE_TASKS = [
-  { value: 'person_detection', label: 'Person Detection' },
-  { value: 'person_counting', label: 'Person Counting' },
-  { value: 'scene_description', label: 'Scene Description' },
-  { value: 'face_detection', label: 'Face Detection' },
-  { value: 'face_recognition', label: 'Face Recognition' },
-  { value: 'face_verify', label: 'Face Verification' },
-  { value: 'watchlist_check', label: 'Watchlist Check' },
+  { value: 'person_detection', labelKey: 'aIModelsBYOM.taskPersonDetection' },
+  { value: 'person_counting', labelKey: 'aIModelsBYOM.taskPersonCounting' },
+  { value: 'scene_description', labelKey: 'aIModelsBYOM.taskSceneDescription' },
+  { value: 'face_detection', labelKey: 'aIModelsBYOM.taskFaceDetection' },
+  { value: 'face_recognition', labelKey: 'aIModelsBYOM.taskFaceRecognition' },
+  { value: 'face_verify', labelKey: 'aIModelsBYOM.taskFaceVerify' },
+  { value: 'watchlist_check', labelKey: 'aIModelsBYOM.taskWatchlistCheck' },
 ]
 
 export function AIModelsBYOM() {
@@ -201,13 +201,13 @@ export function AIModelsBYOM() {
             const configRes = await apiService.getCameraConfig(cam.id)
             return {
               id: cam.id,
-              name: cam.name || `Camera ${cam.id}`,
+              name: cam.name || t('common.cameraN', { id: cam.id }),
               source_url: configRes?.data?.source_url || null,
             }
           } catch {
             return {
               id: cam.id,
-              name: cam.name || `Camera ${cam.id}`,
+              name: cam.name || t('common.cameraN', { id: cam.id }),
               source_url: null,
             }
           }
@@ -240,7 +240,7 @@ export function AIModelsBYOM() {
       setNotice(res.data.message)
       await loadRunningInference() // Refresh status
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to stop inference'))
+      setError(extractApiError(e, t('aIModelsBYOM.stopFailed')))
     } finally {
       setInferenceLoading(prev => {
         const next = new Set(prev)
@@ -263,7 +263,7 @@ export function AIModelsBYOM() {
             return next;
           });
           clearInterval(interval);
-          setNotice('Recording analysis completed! Check AI Detection Results page.');
+          setNotice(t('aIModelsBYOM.analysisCompleted'));
         }
       } catch (e) {
         // If API fails, assume it's done
@@ -283,7 +283,7 @@ export function AIModelsBYOM() {
   // Analyze recording (one-time processing)
   async function analyzeRecording(model: AIModel) {
     if (!model.recording_path || !model.assigned_camera_id) {
-      setError('Recording path or camera ID is missing')
+      setError(t('aIModelsBYOM.recordingMissing'))
       return
     }
 
@@ -326,27 +326,28 @@ export function AIModelsBYOM() {
       // Add model to running state
       setRunningModels(prev => new Set(prev).add(model.id));
       
-      let message = `Recording analysis started! Analyzing ${data.frames_to_analyze} frames`;
-      
-      if (data.segments_count > 1) {
-        message += ` from ${data.segments_count} segments`;
-      }
-      
-      if (data.time_range?.start && data.time_range?.end) {
-        const start = fmt.time(data.time_range.start, {});
-        const end = fmt.time(data.time_range.end, {});
-        message += ` (${start} - ${end})`;
-      }
-      
-      message += `. Estimated time: ${Math.round(data.estimated_time_seconds / 60)} minutes. `;
-      message += `Results will appear in real-time on AI Detection Results page.`;
+      const manySegments = data.segments_count > 1;
+      const hasRange = Boolean(data.time_range?.start && data.time_range?.end);
+      const started = {
+        frames: data.frames_to_analyze,
+        segments: data.segments_count,
+        start: hasRange ? fmt.time(data.time_range.start, {}) : '',
+        end: hasRange ? fmt.time(data.time_range.end, {}) : '',
+      };
+      const message = [
+        manySegments
+          ? (hasRange ? t('aIModelsBYOM.analysisStartedSegmentsRange', started) : t('aIModelsBYOM.analysisStartedSegments', started))
+          : (hasRange ? t('aIModelsBYOM.analysisStartedRange', started) : t('aIModelsBYOM.analysisStarted', started)),
+        t('aIModelsBYOM.estimatedTime', { minutes: Math.round(data.estimated_time_seconds / 60) }),
+        t('aIModelsBYOM.resultsRealtime'),
+      ].join(' ');
       
       setNotice(message);
       
       // Poll for completion
       pollRecordingCompletion(model.id);
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to start recording analysis'))
+      setError(extractApiError(e, t('aIModelsBYOM.startAnalysisFailed')))
     } finally {
       setInferenceLoading(prev => {
         const next = new Set(prev)
@@ -379,7 +380,7 @@ export function AIModelsBYOM() {
         try {
           JSON.parse(formData.config)
         } catch {
-          setError('Invalid JSON in config field')
+          setError(t('aIModelsBYOM.invalidJson'))
           setLoading(false)
           return
         }
@@ -388,7 +389,7 @@ export function AIModelsBYOM() {
       // Validate recording source
       if (formData.source_type === 'recording') {
         if (!formData.recording_path || formData.recording_path.trim() === '') {
-          setError('Please select a valid recording file by clicking Browse. Empty or invalid recording paths are not allowed.')
+          setError(t('aIModelsBYOM.selectValidRecording'))
           setLoading(false)
           return
         }
@@ -397,12 +398,12 @@ export function AIModelsBYOM() {
       if (editingId) {
         // Update existing model
         await apiService.updateAIModel(editingId, formData)
-        setNotice('Model updated successfully')
+        setNotice(t('aIModelsBYOM.modelUpdated'))
         setEditingId(null)
       } else {
         // Create new model
         await apiService.createAIModel(formData)
-        setNotice('Model created successfully')
+        setNotice(t('aIModelsBYOM.modelCreated'))
       }
 
       // Reset form
@@ -421,7 +422,7 @@ export function AIModelsBYOM() {
       // Reload models
       await loadModels()
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to save model'))
+      setError(extractApiError(e, t('aIModelsBYOM.saveFailed')))
     } finally {
       setLoading(false)
     }
@@ -429,7 +430,7 @@ export function AIModelsBYOM() {
 
   async function handleDelete(id: number, name: string) {
     if (!canAdmin) return
-    if (!(await confirm({ title: `Are you sure you want to delete "${name}"?`, danger: true }))) return
+    if (!(await confirm({ title: t('aIModelsBYOM.confirmDelete', { name }), danger: true }))) return
 
     // Stop inference if running
     if (runningModels.has(id)) {
@@ -440,10 +441,10 @@ export function AIModelsBYOM() {
       setLoading(true)
       setError(null)
       await apiService.deleteAIModel(id)
-      setNotice(`Model "${name}" deleted successfully`)
+      setNotice(t('aIModelsBYOM.modelDeleted', { name }))
       await loadModels()
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to delete model'))
+      setError(extractApiError(e, t('aIModelsBYOM.deleteFailed')))
     } finally {
       setLoading(false)
     }
@@ -485,10 +486,10 @@ export function AIModelsBYOM() {
     if (!canAdmin) return
     try {
       await apiService.updateAIModel(id, { enabled: !currentState })
-      setNotice('Model status updated')
+      setNotice(t('aIModelsBYOM.statusUpdated'))
       await loadModels()
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to update model status'))
+      setError(extractApiError(e, t('aIModelsBYOM.statusUpdateFailed')))
     }
   }
 
@@ -499,7 +500,7 @@ export function AIModelsBYOM() {
       const { data } = await apiService.getCloudCredentials()
       setCloudCredentials(data)
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to load cloud credentials'))
+      setError(extractApiError(e, t('aIModelsBYOM.credentialsLoadFailed')))
     } finally {
       setCloudLoading(false)
     }
@@ -526,27 +527,27 @@ export function AIModelsBYOM() {
         token: newCredential.token,
         account_info: accountInfo
       })
-      setNotice('Cloud credential added successfully')
+      setNotice(t('aIModelsBYOM.credentialAdded'))
       setShowAddCredential(false)
       setNewCredential({ provider: 'huggingface', token: '', account_info: '' })
       loadCloudCredentials()
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to add credential'))
+      setError(extractApiError(e, t('aIModelsBYOM.credentialAddFailed')))
     } finally {
       setCloudLoading(false)
     }
   }
 
   async function deleteCloudCredential(id: string) {
-    if (!(await confirm({ title: 'Delete this credential? Associated models will also be deleted.', danger: true }))) return
+    if (!(await confirm({ title: t('aIModelsBYOM.confirmDeleteCredential'), danger: true }))) return
     try {
       setCloudLoading(true)
       await apiService.deleteCloudCredential(id)
-      setNotice('Credential deleted')
+      setNotice(t('aIModelsBYOM.credentialDeleted'))
       loadCloudCredentials()
       loadCloudModels()
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to delete credential'))
+      setError(extractApiError(e, t('aIModelsBYOM.credentialDeleteFailed')))
     } finally {
       setCloudLoading(false)
     }
@@ -564,26 +565,26 @@ export function AIModelsBYOM() {
         config: newCloudModel.config,
         enabled: newCloudModel.enabled
       })
-      setNotice('Cloud model configured successfully')
+      setNotice(t('aIModelsBYOM.cloudModelAdded'))
       setShowAddCloudModel(false)
       setNewCloudModel({ name: '', provider: 'huggingface', credential_id: '', model_id: '', task: 'image-to-text', config: '{}', enabled: true })
       loadCloudModels()
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to add cloud model'))
+      setError(extractApiError(e, t('aIModelsBYOM.cloudModelAddFailed')))
     } finally {
       setCloudLoading(false)
     }
   }
 
   async function deleteCloudModel(id: number) {
-    if (!(await confirm({ title: 'Delete this cloud model configuration?', danger: true }))) return
+    if (!(await confirm({ title: t('aIModelsBYOM.confirmDeleteCloudModel'), danger: true }))) return
     try {
       setCloudLoading(true)
       await apiService.deleteCloudModel(id)
-      setNotice('Cloud model deleted')
+      setNotice(t('aIModelsBYOM.cloudModelDeleted'))
       loadCloudModels()
     } catch (e: any) {
-      setError(extractApiError(e, 'Failed to delete cloud model'))
+      setError(extractApiError(e, t('aIModelsBYOM.cloudModelDeleteFailed')))
     } finally {
       setCloudLoading(false)
     }
@@ -605,7 +606,7 @@ export function AIModelsBYOM() {
             className="flex items-center gap-2 px-3 py-2 bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] border border-[color-mix(in_oklab,var(--accent)_45%,var(--border))] hover:bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-sm"
           >
             <Cloud size={16} />
-            Cloud AI
+            {t('aIModelsBYOM.cloudAi')}
           </button>
         }
       />
@@ -635,7 +636,7 @@ export function AIModelsBYOM() {
               <input
                 type="text"
                 className="input w-full"
-                placeholder="e.g., Person Detector 1"
+                placeholder={t('aIModelsBYOM.namePlaceholder')}
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 required
@@ -653,15 +654,15 @@ export function AIModelsBYOM() {
                 onChange={(e) => setFormData({ ...formData, model_name: e.target.value })}
                 disabled={!canAdmin || loading}
               >
-                <optgroup label="Local Models">
+                <optgroup label={t('aIModelsBYOM.localModels')}>
                   {AVAILABLE_MODELS.map((m) => (
                     <option key={m.value} value={m.value}>
-                      {m.label}
+                      {t(m.labelKey)}
                     </option>
                   ))}
                 </optgroup>
                 {cloudModels.length > 0 && (
-                  <optgroup label="☁️ Cloud Models">
+                  <optgroup label={t('aIModelsBYOM.cloudModels')}>
                     {cloudModels.filter(m => m.enabled).map((m) => (
                       <option key={`cloud-${m.id}`} value={`cloud:${m.id}`}>
                         ☁️ {m.name} ({m.task})
@@ -684,9 +685,9 @@ export function AIModelsBYOM() {
                 onChange={(e) => setFormData({ ...formData, task: e.target.value })}
                 disabled={!canAdmin || loading}
               >
-                {AVAILABLE_TASKS.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
+                {AVAILABLE_TASKS.map((task) => (
+                  <option key={task.value} value={task.value}>
+                    {t(task.labelKey)}
                   </option>
                 ))}
               </select>
@@ -749,7 +750,7 @@ export function AIModelsBYOM() {
                   <option value="">{t('models.selectCamera')}</option>
                 {cameras.map((cam) => (
                   <option key={cam.id} value={cam.id}>
-                    {cam.name} {cam.source_url ? '' : '(No RTSP URL)'}
+                    {cam.name} {cam.source_url ? '' : t('aIModelsBYOM.noRtspUrl')}
                   </option>
                 ))}
               </select>
@@ -790,7 +791,7 @@ export function AIModelsBYOM() {
                 <input
                   type="text"
                   className="input w-full"
-                  placeholder="Select a recording file..."
+                  placeholder={t('aIModelsBYOM.selectRecordingPlaceholder')}
                   value={formData.recording_path || ''}
                   readOnly
                   disabled={!canAdmin || loading}
@@ -808,7 +809,7 @@ export function AIModelsBYOM() {
               </div>
               {formData.recording_path && (
                 <div className="text-xs text-[var(--ok)] mt-1">
-                  ✓ Recording selected: {formData.recording_path}
+                  {t('aIModelsBYOM.recordingSelected', { path: formData.recording_path })}
                 </div>
               )}
             </div>
@@ -820,7 +821,7 @@ export function AIModelsBYOM() {
             </label>
             <textarea
               className="textarea w-full h-20"
-              placeholder='{"confidence": 0.5}'
+              placeholder='{"confidence": 0.5}' // i18n-ignore: example value
               value={formData.config}
               onChange={(e) => setFormData({ ...formData, config: e.target.value })}
               disabled={!canAdmin || loading}
@@ -844,7 +845,7 @@ export function AIModelsBYOM() {
                 onClick={handleCancelEdit}
                 className="px-4 py-2 bg-[var(--panel)] border border-[var(--border)]"
               >
-                Cancel
+                {t('models.cancel')}
               </button>
             )}
           </div>
@@ -895,20 +896,20 @@ export function AIModelsBYOM() {
                       {model.source_type === 'live' ? (
                         model.assigned_camera_id ? (
                           <div className="text-xs">
-                            <div className="text-[var(--accent)] font-medium">📹 Live</div>
+                            <div className="text-[var(--accent)] font-medium">{t('aIModelsBYOM.sourceLive')}</div>
                             <div className="text-[var(--text-dim)]">
                               {cameras.find((c) => c.id === model.assigned_camera_id)?.name ||
-                                `Camera ${model.assigned_camera_id}`}
+                                t('common.cameraN', { id: model.assigned_camera_id })}
                             </div>
                           </div>
                         ) : (
-                          <span className="text-xs text-[var(--text-dim)]">No camera</span>
+                          <span className="text-xs text-[var(--text-dim)]">{t('aIModelsBYOM.noCamera')}</span>
                         )
                       ) : (
                         <div className="text-xs">
-                          <div className="text-[var(--accent)] font-medium">🎬 Recording</div>
+                          <div className="text-[var(--accent)] font-medium">{t('aIModelsBYOM.sourceRecording')}</div>
                           <div className="text-[var(--text-dim)] truncate max-w-[150px]" title={model.recording_path || ''}>
-                            {model.recording_path ? model.recording_path.split('/').pop() : 'Not selected'}
+                            {model.recording_path ? model.recording_path.split('/').pop() : t('aIModelsBYOM.notSelected')}
                           </div>
                         </div>
                       )}
@@ -936,8 +937,8 @@ export function AIModelsBYOM() {
                         // the event bus. Point the capability at cameras via
                         // Cameras → edit → Assignments instead of a per-model
                         // Start button (docs/CAMERA_ASSIGNMENTS.md).
-                        <span className="text-xs text-[var(--text-dim)]" title="Live detection runs continuously through the built-in Tier-0 detector. Give the camera a job under Cameras → edit → Assignments.">
-                          via Tier-0 + assignments
+                        <span className="text-xs text-[var(--text-dim)]" title={t('aIModelsBYOM.tier0Hint')}>
+                          {t('aIModelsBYOM.viaTier0')}
                         </span>
                       ) : (
                         // Recording inference - shows running status like live
@@ -953,15 +954,15 @@ export function AIModelsBYOM() {
                               }`}
                             >
                               {inferenceLoading.has(model.id) ? (
-                                '⏳ Loading...'
+                                t('aIModelsBYOM.btnLoading')
                               ) : runningModels.has(model.id) ? (
-                                '⏹ Stop'
+                                t('aIModelsBYOM.btnStop')
                               ) : (
-                                '🎬 Analyze'
+                                t('aIModelsBYOM.btnAnalyze')
                               )}
                             </button>
                             {runningModels.has(model.id) && !inferenceLoading.has(model.id) && (
-                              <div className="text-[10px] text-[var(--accent)] mt-1">● Processing</div>
+                              <div className="text-[10px] text-[var(--accent)] mt-1">{t('aIModelsBYOM.processing')}</div>
                             )}
                           </>
                         ) : (
@@ -1019,11 +1020,11 @@ export function AIModelsBYOM() {
                 setShowRecordingBrowser(false);
               } else {
                 console.error('No valid segment paths in selected recording:', data);
-                setError('Selected recording has no valid file paths. The recording may be incomplete or corrupted. Please ensure the recording has finished and try another one.');
+                setError(t('aIModelsBYOM.noValidPaths'));
               }
             } else {
               console.error('No segments in selected recording:', data);
-              setError('Selected recording has no segments. Please choose another recording.');
+              setError(t('aIModelsBYOM.noSegments'));
             }
           }}
           onClose={() => setShowRecordingBrowser(false)}
@@ -1061,7 +1062,7 @@ export function AIModelsBYOM() {
                     : 'border-transparent text-[var(--text-dim)] hover:text-[var(--text)]'
                 }`}
               >
-                Models
+                {t('aIModelsBYOM.modelsTab')}
               </button>
             </div>
 
@@ -1086,12 +1087,13 @@ export function AIModelsBYOM() {
                       <h4 className="font-medium text-sm">{t('models.newCredential')}</h4>
                       <div className="space-y-3">
                         <div>
-                          <label className="block text-xs text-[var(--text-dim)] mb-1">Provider</label>
+                          <label className="block text-xs text-[var(--text-dim)] mb-1">{t('aIModelsBYOM.provider')}</label>
                           <select
                             className="select w-full"
                             value={newCredential.provider}
                             onChange={(e) => setNewCredential({ ...newCredential, provider: e.target.value })}
                           >
+                            {/* i18n-ignore: brand name */}
                             <option value="huggingface">Hugging Face</option>
                           </select>
                         </div>
@@ -1100,18 +1102,18 @@ export function AIModelsBYOM() {
                           <input
                             type="password"
                             className="input w-full"
-                            placeholder="hf_xxxxxxxxxxxxxxxxxxxx"
+                            placeholder="hf_xxxxxxxxxxxxxxxxxxxx" // i18n-ignore: example value
                             value={newCredential.token}
                             onChange={(e) => setNewCredential({ ...newCredential, token: e.target.value })}
                           />
                         </div>
                         <div>
                           <label className="block text-xs text-[var(--text-dim)] mb-1">
-                            Account Info (JSON, optional)
+                            {t('aIModelsBYOM.accountInfo')}
                           </label>
                           <textarea
                             className="textarea w-full h-16"
-                            placeholder='{"email": "user@example.com"}'
+                            placeholder='{"email": "user@example.com"}' // i18n-ignore: example value
                             value={newCredential.account_info}
                             onChange={(e) => setNewCredential({ ...newCredential, account_info: e.target.value })}
                           />
@@ -1122,7 +1124,7 @@ export function AIModelsBYOM() {
                             disabled={cloudLoading}
                             className="px-3 py-1.5 bg-[var(--accent)] text-white text-sm hover:opacity-90 disabled:opacity-50"
                           >
-                            {cloudLoading ? 'Adding...' : 'Add'}
+                            {cloudLoading ? t('aIModelsBYOM.adding') : t('common.add')}
                           </button>
                           <button
                             onClick={() => setShowAddCredential(false)}
@@ -1146,7 +1148,7 @@ export function AIModelsBYOM() {
                         <div>
                           <div className="font-medium text-sm capitalize">{cred.provider}</div>
                           <div className="text-xs text-[var(--text-dim)]">
-                            ID: {cred.id.slice(0, 8)}... • Created: {fmt.date(cred.created_at)}
+                            {t('aIModelsBYOM.credentialMeta', { id: cred.id.slice(0, 8), date: fmt.date(cred.created_at) })}
                           </div>
                           {cred.account_info && (
                             <div className="text-xs text-[var(--text-dim)] mt-1">
@@ -1184,16 +1186,16 @@ export function AIModelsBYOM() {
 
                   {showAddCloudModel && (
                     <div className="border border-[var(--border)] bg-[var(--panel-2)] p-4 space-y-3">
-                      <h4 className="font-medium text-sm">Configure Cloud Model</h4>
+                      <h4 className="font-medium text-sm">{t('aIModelsBYOM.configureCloudModel')}</h4>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs text-[var(--text-dim)] mb-1">Credential</label>
+                          <label className="block text-xs text-[var(--text-dim)] mb-1">{t('aIModelsBYOM.credential')}</label>
                           <select
                             className="select w-full"
                             value={newCloudModel.credential_id}
                             onChange={(e) => setNewCloudModel({ ...newCloudModel, credential_id: e.target.value })}
                           >
-                            <option value="">Select credential...</option>
+                            <option value="">{t('aIModelsBYOM.selectCredential')}</option>
                             {cloudCredentials.map((c) => (
                               <option key={c.id} value={c.id}>
                                 {c.provider} - {c.id.slice(0, 8)}...
@@ -1202,16 +1204,16 @@ export function AIModelsBYOM() {
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs text-[var(--text-dim)] mb-1">Model Name</label>
+                          <label className="block text-xs text-[var(--text-dim)] mb-1">{t('models.name')}</label>
                           <input
                             className="input w-full"
-                            placeholder="My BLIP Model"
+                            placeholder={t('aIModelsBYOM.cloudNamePlaceholder')}
                             value={newCloudModel.name}
                             onChange={(e) => setNewCloudModel({ ...newCloudModel, name: e.target.value })}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[var(--text-dim)] mb-1">Model ID</label>
+                          <label className="block text-xs text-[var(--text-dim)] mb-1">{t('aIModelsBYOM.modelId')}</label>
                           <input
                             className="input w-full"
                             placeholder="Salesforce/blip-image-captioning-base"
@@ -1220,25 +1222,25 @@ export function AIModelsBYOM() {
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[var(--text-dim)] mb-1">Task</label>
+                          <label className="block text-xs text-[var(--text-dim)] mb-1">{t('models.task')}</label>
                           <select
                             className="select w-full"
                             value={newCloudModel.task}
                             onChange={(e) => setNewCloudModel({ ...newCloudModel, task: e.target.value })}
                           >
-                            <option value="image-to-text">Image to Text</option>
-                            <option value="image-classification">Image Classification</option>
-                            <option value="object-detection">Object Detection</option>
-                            <option value="text-generation">Text Generation</option>
+                            <option value="image-to-text">{t('aIModelsBYOM.taskImageToText')}</option>
+                            <option value="image-classification">{t('aIModelsBYOM.taskImageClassification')}</option>
+                            <option value="object-detection">{t('aIModelsBYOM.taskObjectDetection')}</option>
+                            <option value="text-generation">{t('aIModelsBYOM.taskTextGeneration')}</option>
                           </select>
                         </div>
                         <div className="col-span-2">
                           <label className="block text-xs text-[var(--text-dim)] mb-1">
-                            Config (JSON)
+                            {t('aIModelsBYOM.configJson')}
                           </label>
                           <textarea
                             className="textarea w-full h-16"
-                            placeholder='{"num_beams": 5}'
+                            placeholder='{"num_beams": 5}' // i18n-ignore: example value
                             value={newCloudModel.config}
                             onChange={(e) => setNewCloudModel({ ...newCloudModel, config: e.target.value })}
                           />
@@ -1260,13 +1262,13 @@ export function AIModelsBYOM() {
                           disabled={cloudLoading}
                           className="px-3 py-1.5 bg-[var(--accent)] text-white text-sm hover:opacity-90 disabled:opacity-50"
                         >
-                          {cloudLoading ? 'Adding...' : 'Add'}
+                          {cloudLoading ? t('aIModelsBYOM.adding') : t('common.add')}
                         </button>
                         <button
                           onClick={() => setShowAddCloudModel(false)}
                           className="px-3 py-1.5 border border-[var(--border)] text-sm hover:bg-[var(--panel-2)]"
                         >
-                          Cancel
+                          {t('models.cancel')}
                         </button>
                       </div>
                     </div>
@@ -1277,7 +1279,7 @@ export function AIModelsBYOM() {
                       <div className="text-center py-8 text-sm text-[var(--text-dim)] border border-[var(--border)]">
                         {cloudCredentials.length === 0
                           ? t('models.addCredentialsFirst')
-                          : 'No models configured. Add your first cloud model.'}
+                          : t('aIModelsBYOM.noCloudModels')}
                       </div>
                     )}
                     {cloudModels.map((model) => (
@@ -1286,17 +1288,17 @@ export function AIModelsBYOM() {
                           <div className="flex-1">
                             <div className="font-medium text-sm">{model.name}</div>
                             <div className="text-xs text-[var(--text-dim)] mt-1">
-                              Model: {model.model_id}
+                              {t('aIModelsBYOM.cloudModelLine', { id: model.model_id })}
                             </div>
                             <div className="text-xs text-[var(--text-dim)]">
-                              Task: {model.task} • Provider: {model.provider}
+                              {t('aIModelsBYOM.cloudTaskProvider', { task: model.task, provider: model.provider })}
                             </div>
                           </div>
                           <button
                             onClick={() => deleteCloudModel(model.id)}
                             className="px-3 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-xs hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)]"
                           >
-                            Delete
+                            {t('models.delete')}
                           </button>
                         </div>
                       </div>

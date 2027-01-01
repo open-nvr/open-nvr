@@ -127,6 +127,24 @@ def test_periodic_loop_is_stale_after_three_missed_intervals(clock):
     assert "expected every 120 s" in h["reason"]
 
 
+def test_a_loop_whose_one_pass_runs_long_has_its_own_allowance(clock):
+    # A disk purge under pressure: one pass can outlast three intervals, and
+    # a pass in progress is not a loop that stopped.
+    bg.register_periodic("disk-pressure", 300, stale_after_s=2 * 3600)
+    bg.mark_success("disk-pressure")
+    clock[0] += 3 * 300 + 1  # the usual rule would call it stale here
+    assert _health("disk-pressure")["up"] is True
+    clock[0] += 2 * 3600 - 3 * 300 - 1  # exactly at the allowance: still fine
+    assert _health("disk-pressure")["up"] is True
+    clock[0] += 1
+    assert _health("disk-pressure")["up"] is False
+    # An allowance shorter than the usual rule never makes a loop stale sooner.
+    bg.register_periodic("quick", 600, stale_after_s=60)
+    bg.mark_success("quick")
+    clock[0] += 3 * 600
+    assert _health("quick")["up"] is True
+
+
 def test_a_short_loop_is_never_stale_before_five_minutes(clock):
     bg.register_periodic("system-monitor", 15)
     bg.mark_success("system-monitor")
@@ -160,8 +178,9 @@ def test_the_alert_reads_as_a_sentence():
         "recent_restarts": 0,
     }
     assert thw.describe(down) == (
-        "Recording watchdog has stopped: no completed run for 3 h (it normally "
-        "runs every 2 min). Check core's log; restarting core recovers it."
+        "Recording watchdog has not completed a run for 3 h (it normally runs "
+        "every 2 min). Check core's log for its error; if there is none, the "
+        "task has stopped and restarting core brings it back."
     )
     crashing = {
         "name": "Alerts inbox consumer",
@@ -337,7 +356,7 @@ def test_resources_lists_only_stopped_tasks(clock, session_factory, monkeypatch)
     stopped = c.get("/api/v1/system/resources").json()["background_tasks"]["stopped"]
     assert [s["name"] for s in stopped] == ["recording-watchdog"]
     assert stopped[0]["label"] == "Recording watchdog"
-    assert stopped[0]["description"].startswith("Recording watchdog has stopped")
+    assert stopped[0]["description"].startswith("Recording watchdog has not completed a run")
     db.close()
 
 
@@ -370,7 +389,7 @@ def _row(state="active", task="recording-watchdog"):
         "event_type": thw.event_type(task),
         "event_state": state,
         "severity": "critical",
-        "description": f"{thw.label(task)} has stopped: ...",
+        "description": f"{thw.label(task)} has not completed a run for ...",
         "data": {"task": task, "kind": "periodic", "restarts": 0},
     }
 
@@ -379,7 +398,7 @@ def test_a_stopped_task_goes_to_the_integrations(sent):
     assert asyncio.run(thw.notify_integrations(_row(), now=10_000.0)) is True
     (call,) = sent.calls
     assert call["subject"] == "OpenNVR system alert: Recording watchdog"
-    assert call["message"].startswith("Recording watchdog has stopped")
+    assert call["message"].startswith("Recording watchdog has not completed a run")
     assert call["payload"]["event"] == "system.background_task_recording_watchdog"
     assert call["payload"]["severity"] == "critical"
 

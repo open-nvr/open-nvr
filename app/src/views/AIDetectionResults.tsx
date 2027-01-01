@@ -20,8 +20,9 @@ import { useEffect, useRef, useState } from 'react'
 import { apiService } from '../lib/apiService'
 import { useAuth } from '../auth/AuthContext'
 import { usePermissions } from '../hooks/usePermissions'
-import { useTranslation, useDateFormat } from '../i18n'
+import { rich, useTranslation, useDateFormat } from '../i18n'
 import { extractApiError } from '../lib/apiError'
+import { detectionLabel } from '../lib/detectionLabels'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { Modal } from '../components/Modal'
 import { PageHeader } from '../components/ui'
@@ -363,23 +364,23 @@ export function AIDetectionResults() {
   }, [notice])
 
   async function handleDelete(id: number) {
-    if (!(await confirm({ title: 'Are you sure you want to delete this detection result?', danger: true }))) return
+    if (!(await confirm({ title: t('aIDetectionResults.confirmDelete'), danger: true }))) return
 
     try {
       setLoading(true)
       setError(null)
       await apiService.deleteDetectionResult(id)
-      setNotice('Detection result deleted successfully')
+      setNotice(t('aIDetectionResults.deleted'))
       await loadResults()
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to delete detection result')
+      setError(e?.data?.detail || e?.message || t('aIDetectionResults.deleteFailed'))
     } finally {
       setLoading(false)
     }
   }
 
   async function handleDeleteOld(days: number) {
-    if (!(await confirm({ title: `Are you sure you want to delete all results older than ${days} days?`, danger: true }))) return
+    if (!(await confirm({ title: t('aIDetectionResults.confirmDeleteOld', { days }), danger: true }))) return
 
     try {
       setLoading(true)
@@ -388,7 +389,7 @@ export function AIDetectionResults() {
       setNotice(res.data.message)
       await loadResults()
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to delete old results')
+      setError(e?.data?.detail || e?.message || t('aIDetectionResults.deleteOldFailed'))
     } finally {
       setLoading(false)
     }
@@ -474,7 +475,7 @@ export function AIDetectionResults() {
               onClick={() => handleDeleteOld(7)}
               className="px-3 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-sm"
             >
-              Delete Old (7d+)
+              {t('detection.deleteOld')}
             </button>
           )}
           </>
@@ -565,7 +566,7 @@ export function AIDetectionResults() {
         </div>
 
         {loading ? (
-          <div className="p-4 text-center text-sm text-[var(--text-dim)]">Loading...</div>
+          <div className="p-4 text-center text-sm text-[var(--text-dim)]">{t('detection.loading')}</div>
         ) : filteredResults.length === 0 ? (
           <div className="p-4 text-center text-sm text-[var(--text-dim)]">
             {t('detection.empty')}
@@ -575,16 +576,16 @@ export function AIDetectionResults() {
             <table className="w-full text-sm min-w-[900px]">
               <thead className="bg-[var(--panel)] text-[var(--text-dim)]">
                 <tr>
-                  <th className="text-left p-3">ID</th>
-                  <th className="text-left p-3">Model</th>
-                  <th className="text-left p-3">Task</th>
-                  <th className="text-left p-3">Label</th>
-                  <th className="text-left p-3">Confidence</th>
-                  <th className="text-left p-3">BBox</th>
-                  <th className="text-left p-3">Count</th>
-                  <th className="text-left p-3">Latency</th>
-                  <th className="text-left p-3">Timestamp</th>
-                  <th className="text-center p-3">Actions</th>
+                  <th className="text-left p-3">ID</th>{/* i18n-ignore */}
+                  <th className="text-left p-3">{t('detection.model')}</th>
+                  <th className="text-left p-3">{t('detection.task')}</th>
+                  <th className="text-left p-3">{t('detection.label')}</th>
+                  <th className="text-left p-3">{t('detection.confidence')}</th>
+                  <th className="text-left p-3">{t('aIDetectionResults.bbox')}</th>
+                  <th className="text-left p-3">{t('aIDetectionResults.count')}</th>
+                  <th className="text-left p-3">{t('detection.latency')}</th>
+                  <th className="text-left p-3">{t('detection.timestamp')}</th>
+                  <th className="text-center p-3">{t('detection.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -598,8 +599,8 @@ export function AIDetectionResults() {
                     </td>
                     <td className="p-3">
                       <div className="text-xs">
-                        <div className="font-medium">{result.model_name || `Model ${result.model_id}`}</div>
-                        <div className="text-[var(--text-dim)]">Cam {result.camera_id || 'N/A'}</div>
+                        <div className="font-medium">{result.model_name || t('aIDetectionResults.modelN', { id: result.model_id })}</div>
+                        <div className="text-[var(--text-dim)]">{t('aIDetectionResults.camN', { id: result.camera_id || t('aIDetectionResults.notAvailable') })}</div>
                       </div>
                     </td>
                     <td className="p-3">
@@ -610,7 +611,7 @@ export function AIDetectionResults() {
                     <td className="p-3">
                       {result.label ? (
                         <span className="text-xs bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] px-2 py-1">
-                          {result.label}
+                          {detectionLabel(t, result.label)}
                         </span>
                       ) : result.caption ? (
                         <div className="text-xs italic max-w-xs truncate" title={result.caption}>
@@ -636,7 +637,7 @@ export function AIDetectionResults() {
                           result.latency_ms < 500 ? 'text-[var(--warn)]' :
                           'text-[var(--warn)]'
                         }`}>
-                          {result.latency_ms}ms
+                          {result.latency_ms}ms{/* i18n-ignore */}
                         </span>
                       ) : (
                         <span className="text-[var(--text-dim)]">-</span>
@@ -651,7 +652,7 @@ export function AIDetectionResults() {
                           onClick={() => handleDelete(result.id)}
                           className="px-2 py-1 bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] border border-[color-mix(in_oklab,var(--danger)_45%,var(--border))] text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-xs"
                         >
-                          Delete
+                          {t('detection.delete')}
                         </button>
                       )}
                     </td>
@@ -682,7 +683,7 @@ export function AIDetectionResults() {
         >
           <div className="flex items-center justify-between">
             <span>{t('detection.allCameras')}</span>
-            <span className="text-xs opacity-75">{results.length} results</span>
+            <span className="text-xs opacity-75">{t('aIDetectionResults.resultsCount', { count: results.length })}</span>
           </div>
         </button>
       </div>
@@ -717,11 +718,11 @@ export function AIDetectionResults() {
                   </span>
                 </div>
                 <div className="text-xs text-[var(--text-dim)]">
-                  ID: {camera.id}
+                  ID: {camera.id}{/* i18n-ignore */}
                 </div>
                 {stats?.latest_detection && (
                   <div className="text-[10px] text-[var(--text-dim)] mt-1">
-                    Latest: {fmt.time(stats.latest_detection, {})}
+                    {t('aIDetectionResults.latest', { time: fmt.time(stats.latest_detection, {}) })}
                   </div>
                 )}
               </button>
@@ -735,7 +736,7 @@ export function AIDetectionResults() {
     {showCameraDialog && dialogCamera && (
       <Modal
         open
-        title="Camera Details"
+        title={t('aIDetectionResults.cameraDetails')}
         onClose={() => setShowCameraDialog(false)}
         widthClassName="w-[calc(100vw-2rem)] max-w-2xl"
         bodyClassName="p-0"
@@ -744,25 +745,25 @@ export function AIDetectionResults() {
           <div className="p-4 space-y-4 max-h-[70vh] overflow-auto">
             {/* Camera Info */}
             <div className="space-y-3">
-              <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">Camera Information</h3>
+              <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">{t('aIDetectionResults.cameraInformation')}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <div>
-                  <div className="text-xs text-[var(--text-dim)] mb-1">Name</div>
+                  <div className="text-xs text-[var(--text-dim)] mb-1">{t('common.name')}</div>
                   <div className="font-medium">{dialogCamera.name}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-[var(--text-dim)] mb-1">ID</div>
+                  <div className="text-xs text-[var(--text-dim)] mb-1">ID</div>{/* i18n-ignore */}
                   <div className="font-mono text-xs">{dialogCamera.id}</div>
                 </div>
                 {dialogCamera.ip_address && (
                   <div>
-                    <div className="text-xs text-[var(--text-dim)] mb-1">IP Address</div>
+                    <div className="text-xs text-[var(--text-dim)] mb-1">{t('aIDetectionResults.ipAddress')}</div>
                     <div className="font-mono text-xs">{dialogCamera.ip_address}:{dialogCamera.port || 554}</div>
                   </div>
                 )}
                 {dialogCamera.status && (
                   <div>
-                    <div className="text-xs text-[var(--text-dim)] mb-1">Status</div>
+                    <div className="text-xs text-[var(--text-dim)] mb-1">{t('common.status')}</div>
                     <div>
                       <span className={`inline-block px-2 py-0.5 rounded text-xs ${
                         dialogCamera.status === 'active' || dialogCamera.status === 'provisioned' 
@@ -776,57 +777,57 @@ export function AIDetectionResults() {
                 )}
                 {dialogCamera.manufacturer && (
                   <div>
-                    <div className="text-xs text-[var(--text-dim)] mb-1">Manufacturer</div>
+                    <div className="text-xs text-[var(--text-dim)] mb-1">{t('aIDetectionResults.manufacturer')}</div>
                     <div>{dialogCamera.manufacturer}</div>
                   </div>
                 )}
                 {dialogCamera.model && (
                   <div>
-                    <div className="text-xs text-[var(--text-dim)] mb-1">Model</div>
+                    <div className="text-xs text-[var(--text-dim)] mb-1">{t('detection.model')}</div>
                     <div>{dialogCamera.model}</div>
                   </div>
                 )}
                 {dialogCamera.location && (
                   <div>
-                    <div className="text-xs text-[var(--text-dim)] mb-1">Location</div>
+                    <div className="text-xs text-[var(--text-dim)] mb-1">{t('common.location')}</div>
                     <div>{dialogCamera.location}</div>
                   </div>
                 )}
                 <div>
-                  <div className="text-xs text-[var(--text-dim)] mb-1">Active</div>
-                  <div>{dialogCamera.is_active ? 'Yes' : 'No'}</div>
+                  <div className="text-xs text-[var(--text-dim)] mb-1">{t('aIDetectionResults.active')}</div>
+                  <div>{dialogCamera.is_active ? t('common.yes') : t('common.no')}</div>
                 </div>
               </div>
             </div>
 
             {/* Detection Statistics */}
             <div className="space-y-3">
-              <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">Detection Statistics</h3>
+              <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">{t('aIDetectionResults.detectionStatistics')}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-[var(--panel)] p-3 border border-[var(--border)]">
                   <div className="text-2xl font-bold text-[var(--ok)]">
                     {results.filter(r => r.camera_id === dialogCamera.id).length}
                   </div>
-                  <div className="text-xs text-[var(--text-dim)] mt-1">Total Detections</div>
+                  <div className="text-xs text-[var(--text-dim)] mt-1">{t('aIDetectionResults.totalDetections')}</div>
                 </div>
                 <div className="bg-[var(--panel)] p-3 border border-[var(--border)]">
                   <div className="text-2xl font-bold text-[var(--accent)]">
                     {new Set(results.filter(r => r.camera_id === dialogCamera.id).map(r => r.model_id)).size}
                   </div>
-                  <div className="text-xs text-[var(--text-dim)] mt-1">Models Used</div>
+                  <div className="text-xs text-[var(--text-dim)] mt-1">{t('aIDetectionResults.modelsUsed')}</div>
                 </div>
                 <div className="bg-[var(--panel)] p-3 border border-[var(--border)]">
                   <div className="text-2xl font-bold text-[var(--accent)]">
                     {new Set(results.filter(r => r.camera_id === dialogCamera.id).map(r => r.task)).size}
                   </div>
-                  <div className="text-xs text-[var(--text-dim)] mt-1">Task Types</div>
+                  <div className="text-xs text-[var(--text-dim)] mt-1">{t('aIDetectionResults.taskTypes')}</div>
                 </div>
               </div>
             </div>
 
             {/* Models Running on Camera */}
             <div className="space-y-3">
-              <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">Models & Tasks</h3>
+              <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">{t('aIDetectionResults.modelsAndTasks')}</h3>
               <div className="space-y-2">
                 {Array.from(new Set(results.filter(r => r.camera_id === dialogCamera.id).map(r => r.model_id))).map(modelId => {
                   const model = models.find(m => m.id === modelId)
@@ -838,7 +839,7 @@ export function AIDetectionResults() {
                     <div key={modelId} className="bg-[var(--panel)] p-3 border border-[var(--border)]">
                       <div className="flex items-start justify-between mb-2">
                         <div>
-                          <div className="font-medium text-sm">{model?.name || `Model ${modelId}`}</div>
+                          <div className="font-medium text-sm">{model?.name || t('aIDetectionResults.modelN', { id: modelId })}</div>
                           <div className="flex flex-wrap gap-1 mt-1">
                             {tasks.map(task => (
                               <span key={task} className="text-xs bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] px-2 py-0.5">
@@ -848,14 +849,18 @@ export function AIDetectionResults() {
                           </div>
                         </div>
                         <span className="text-xs bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] px-2 py-1">
-                          {modelResults.length} detections
+                          {t('aIDetectionResults.detectionsCount', { count: modelResults.length })}
                         </span>
                       </div>
                       {avgLatency > 0 && (
                         <div className="text-xs text-[var(--text-dim)]">
-                          Avg. Latency: <span className={avgLatency < 200 ? 'text-[var(--ok)]' : avgLatency < 500 ? 'text-[var(--warn)]' : 'text-[var(--warn)]'}>
-                            {avgLatency.toFixed(0)}ms
-                          </span>
+                          {rich(t('aIDetectionResults.avgLatency'), {
+                            v: () => (
+                              <span className={avgLatency < 200 ? 'text-[var(--ok)]' : avgLatency < 500 ? 'text-[var(--warn)]' : 'text-[var(--warn)]'}>
+                                {avgLatency.toFixed(0)}ms{/* i18n-ignore */}
+                              </span>
+                            ),
+                          })}
                         </div>
                       )}
                     </div>
@@ -863,7 +868,7 @@ export function AIDetectionResults() {
                 })}
                 {results.filter(r => r.camera_id === dialogCamera.id).length === 0 && (
                   <div className="text-sm text-[var(--text-dim)] text-center py-4">
-                    No detection results for this camera
+                    {t('aIDetectionResults.noResultsForCamera')}
                   </div>
                 )}
               </div>
@@ -872,21 +877,21 @@ export function AIDetectionResults() {
             {/* Recent Detections */}
             {results.filter(r => r.camera_id === dialogCamera.id).length > 0 && (
               <div className="space-y-3">
-                <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">Recent Detections</h3>
+                <h3 className="text-sm font-medium text-[var(--text-dim)] uppercase tracking-wide">{t('aIDetectionResults.recentDetections')}</h3>
                 <div className="space-y-2 max-h-48 overflow-auto">
                   {results.filter(r => r.camera_id === dialogCamera.id).slice(0, 5).map(result => (
                     <div key={result.id} className="bg-[var(--panel)] p-2 border border-[var(--border)] text-xs">
                       <div className="flex items-center justify-between mb-1">
-                        <span className="font-medium">{result.model_name || `Model ${result.model_id}`}</span>
+                        <span className="font-medium">{result.model_name || t('aIDetectionResults.modelN', { id: result.model_id })}</span>
                         <span className="text-[var(--text-dim)]">{fmt.dateTime(result.created_at)}</span>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <span className="bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-[var(--accent)] px-2 py-0.5">{result.task}</span>
                         {result.label && (
-                          <span className="bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] px-2 py-0.5">{result.label}</span>
+                          <span className="bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-[var(--ok)] px-2 py-0.5">{detectionLabel(t, result.label)}</span>
                         )}
                         {result.confidence && (
-                          <span className="text-[var(--text-dim)]">Confidence: {(result.confidence * 100).toFixed(1)}%</span>
+                          <span className="text-[var(--text-dim)]">{t('aIDetectionResults.confidencePct', { pct: (result.confidence * 100).toFixed(1) })}</span>
                         )}
                       </div>
                     </div>
@@ -901,7 +906,7 @@ export function AIDetectionResults() {
               onClick={() => setShowCameraDialog(false)}
               className="px-4 py-2 bg-[var(--panel)] border border-[var(--border)] hover:bg-[var(--bg-2)] transition-colors text-sm"
             >
-              Close
+              {t('common.close')}
             </button>
           </div>
       </Modal>

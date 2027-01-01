@@ -56,7 +56,7 @@ export type BadgeVariant = 'success' | 'warning' | 'destructive' | 'neutral' | '
 // tints with dark text — raw palette classes here would wash out on light.
 const BADGE_STYLES: Record<BadgeVariant, string> = {
   success: 'bg-[var(--badge-success-bg)] text-[var(--badge-success-text)]',
-  warning: 'bg-[var(--badge-warning-bg)] text-[var(--badge-warning-text)]',
+  warning: 'bg-[var(--badge-warning-bg)] text-[var(--badge-warning-text)]', // i18n-ignore (CSS)
   destructive: 'bg-[var(--badge-destructive-bg)] text-[var(--badge-destructive-text)]',
   neutral: 'bg-[var(--badge-neutral-bg)] text-[var(--badge-neutral-text)]',
   info: 'bg-[var(--badge-info-bg)] text-[var(--badge-info-text)]',
@@ -78,13 +78,14 @@ const SEVERITY_VARIANT: Record<string, BadgeVariant> = {
 }
 
 export function SeverityBadge({ severity, className = '' }: { severity?: string | null; className?: string }) {
+  const { t } = useTranslation()
   const key = (severity ?? '').toLowerCase()
   return (
     <Badge
       variant={SEVERITY_VARIANT[key] ?? 'neutral'}
       className={clsx('uppercase text-[10px] tracking-wide', className)}
     >
-      {severity || 'unknown'}
+      {severity || t('uiIndex.unknown')}
     </Badge>
   )
 }
@@ -153,7 +154,7 @@ const STATUS_STYLES: Record<Status, string> = {
   online: 'bg-[var(--ok)]',
   offline: 'bg-[var(--text-dim)]',
   degraded: 'bg-[var(--warn)]',
-  error: 'bg-[var(--danger)]',
+  error: 'bg-[var(--danger)]', // i18n-ignore (CSS)
 }
 
 export function StatusDot({ status }: { status: Status }) {
@@ -199,12 +200,13 @@ export function PageHeader({ title, description, actions, notice, breadcrumb, ta
    */
   sticky?: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <div className={sticky
       ? 'sticky top-12 z-30 -mx-4 mb-4 border-b border-[var(--border)] bg-[var(--panel)] px-4 pt-1 pb-3'
       : 'mb-4'}>
       {breadcrumb && (
-        <nav aria-label="Breadcrumb" className="mb-1 text-xs text-[var(--text-dim)]">{breadcrumb}</nav>
+        <nav aria-label={t('uiIndex.breadcrumb')} className="mb-1 text-xs text-[var(--text-dim)]">{breadcrumb}</nav>
       )}
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
@@ -235,13 +237,13 @@ export function EmptyState({ icon, title, description, action }: { icon?: ReactN
 
 /* -------------------------- ErrorCard --------------------------- */
 
-export function ErrorCard({ title = 'Error', message, onRetry }: { title?: string; message: string; onRetry?: () => void }) {
+export function ErrorCard({ title, message, onRetry }: { title?: string; message: string; onRetry?: () => void }) {
   const { t } = useTranslation()
   return (
     <Card className="border-[color-mix(in_oklab,var(--danger)_40%,var(--border))]">
       <CardHeader>
         <CircleAlert size={16} className="text-[var(--danger)]" />
-        <CardTitle>{title}</CardTitle>
+        <CardTitle>{title ?? t('common.error')}</CardTitle>
         {onRetry && (
           <div className="ml-auto">
             <Button onClick={onRetry}>

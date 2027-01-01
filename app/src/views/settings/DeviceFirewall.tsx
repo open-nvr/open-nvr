@@ -20,7 +20,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSnackbar } from '../../components/Snackbar'
 import { Badge, Button, ErrorCard, Skeleton } from '../../components/ui'
 import { apiService } from '../../lib/apiService'
-import { useDateFormat, useTranslation, type DateFormatters } from '../../i18n'
+import { rich, useDateFormat, useTranslation, type DateFormatters, type Translate } from '../../i18n'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { usePermissions } from '../../hooks/usePermissions'
 
@@ -36,15 +36,16 @@ type Device = {
 }
 
 /** Condense a user-agent into something an admin can recognise at a glance. */
-function describeAgent(ua: string | null): string {
-  if (!ua) return 'Unknown browser'
+function describeAgent(ua: string | null, t: Translate): string {
+  if (!ua) return t('deviceFirewall.unknownBrowser')
+  // i18n-ignore-start: browser and system names
   const browser =
     /Edg\//.test(ua) ? 'Edge'
     : /OPR\//.test(ua) ? 'Opera'
     : /Chrome\//.test(ua) ? 'Chrome'
     : /Firefox\//.test(ua) ? 'Firefox'
     : /Safari\//.test(ua) ? 'Safari'
-    : 'Browser'
+    : t('deviceFirewall.browser')
   const os =
     /Android/.test(ua) ? 'Android'
     : /iPhone|iPad|iOS/.test(ua) ? 'iOS'
@@ -52,7 +53,8 @@ function describeAgent(ua: string | null): string {
     : /Mac OS X/.test(ua) ? 'macOS'
     : /Linux/.test(ua) ? 'Linux'
     : ''
-  return os ? `${browser} on ${os}` : browser
+  // i18n-ignore-end
+  return os ? t('deviceFirewall.browserOnOs', { browser, os }) : browser
 }
 
 const STATUS_BADGE: Record<string, 'success' | 'warning' | 'destructive'> = {
@@ -95,11 +97,11 @@ export function DeviceFirewall() {
       setDevices(data.devices || [])
       setActive(!!data.enforcement_active)
     } catch (e: any) {
-      setError(e?.data?.detail || e?.message || 'Failed to load devices')
+      setError(e?.data?.detail || e?.message || t('deviceFirewall.loadFailed'))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [t])
   useEffect(() => {
     load()
   }, [load])
@@ -110,12 +112,12 @@ export function DeviceFirewall() {
       const { data } = await apiService.setFirewallEnforcement(v)
       setActive(!!data.enforcement_active)
       if (v && !data.enforcement_active) {
-        showError('Enforcement is forced off by the DEVICE_FIREWALL_KILL override')
+        showError(t('deviceFirewall.killOverride'))
       } else {
-        showSuccess(data.enforcement_active ? 'Firewall enabled' : 'Firewall disabled')
+        showSuccess(data.enforcement_active ? t('deviceFirewall.enabled') : t('deviceFirewall.disabled'))
       }
     } catch (e: any) {
-      showError(e?.data?.detail || e?.message || 'Failed to change enforcement')
+      showError(e?.data?.detail || e?.message || t('deviceFirewall.toggleFailed'))
     } finally {
       setBusy('')
     }
@@ -127,7 +129,7 @@ export function DeviceFirewall() {
       await fn()
       await load()
     } catch (e: any) {
-      showError(e?.data?.detail || e?.message || 'Action failed')
+      showError(e?.data?.detail || e?.message || t('deviceFirewall.actionFailed'))
     } finally {
       setBusy('')
     }
@@ -145,19 +147,15 @@ export function DeviceFirewall() {
       <div className="flex items-start justify-between gap-4 border border-[var(--border)] p-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">Restrict access to approved devices</span>
+            <span className="text-sm font-medium">{t('deviceFirewall.restrict')}</span>
             {active ? (
-              <Badge variant="success">On</Badge>
+              <Badge variant="success">{t('common.on')}</Badge>
             ) : (
-              <Badge variant="neutral">Off</Badge>
+              <Badge variant="neutral">{t('common.off')}</Badge>
             )}
           </div>
           <p className="text-xs text-[var(--text-dim)] mt-1 max-w-xl">
-            When on, only approved browsers can reach OpenNVR or its streams. The
-            first browser to log in was trusted automatically. Turning this on
-            with unapproved devices present will lock them out immediately. Each
-            browser profile counts separately — clearing cookies or using another
-            browser requires a fresh approval.
+            {t('deviceFirewall.restrictHelp')}
           </p>
         </div>
         <Button
@@ -165,21 +163,19 @@ export function DeviceFirewall() {
           disabled={!canManage || busy === 'toggle'}
           onClick={() => toggle(!active)}
         >
-          {busy === 'toggle' ? 'Working…' : active ? 'Disable' : 'Enable'}
+          {busy === 'toggle' ? t('common.working') : active ? t('common.disable') : t('common.enable')}
         </Button>
       </div>
 
       {active && approvedCount === 0 && (
         <div className="border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] px-3 py-2 text-xs text-[var(--warn)]">
-          Enforcement is on but no device is approved — you may lock yourself
-          out. Approve at least this device before relying on it.
+          {t('deviceFirewall.noneApproved')}
         </div>
       )}
 
       {pending.length > 0 && (
         <div className="border border-[color-mix(in_oklab,var(--warn)_45%,var(--border))] bg-[color-mix(in_oklab,var(--warn)_14%,transparent)] px-3 py-2 text-xs text-[var(--warn)]">
-          {pending.length} device{pending.length > 1 ? 's are' : ' is'} waiting
-          for approval.
+          {t(pending.length > 1 ? 'deviceFirewall.pending.other' : 'deviceFirewall.pending.one', { count: pending.length })}
         </div>
       )}
 
@@ -188,18 +184,18 @@ export function DeviceFirewall() {
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-[var(--text-dim)] border-b border-[var(--border)]">
-              <th className="px-3 py-2 font-medium">Browser</th>
-              <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium">Logins</th>
-              <th className="px-3 py-2 font-medium">Last activity</th>
-              <th className="px-3 py-2 font-medium text-right">Actions</th>
+              <th className="px-3 py-2 font-medium">{t('deviceFirewall.browser')}</th>
+              <th className="px-3 py-2 font-medium">{t('common.status')}</th>
+              <th className="px-3 py-2 font-medium">{t('deviceFirewall.logins')}</th>
+              <th className="px-3 py-2 font-medium">{t('deviceFirewall.lastActivity')}</th>
+              <th className="px-3 py-2 font-medium text-right">{t('common.actions')}</th>
             </tr>
           </thead>
           <tbody>
             {devices.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-3 py-6 text-center text-[var(--text-dim)]">
-                  No devices recorded yet.
+                  {t('deviceFirewall.empty')}
                 </td>
               </tr>
             )}
@@ -207,19 +203,19 @@ export function DeviceFirewall() {
               <tr key={d.id} className="border-b border-[var(--border)]/60">
                 <td className="px-3 py-2">
                   <div>
-                    {d.label || describeAgent(d.user_agent)}
+                    {d.label || describeAgent(d.user_agent, t)}
                     <span className="ml-1.5 text-xs text-[var(--text-dim)]">#{d.id}</span>
                   </div>
                   <div className="text-xs text-[var(--text-dim)] font-mono truncate max-w-[22rem]">
-                    last seen from {d.ip_address || 'unknown'}
+                    {t('deviceFirewall.lastSeenFrom', { ip: d.ip_address || t('deviceFirewall.unknownIp') })}
                   </div>
                 </td>
                 <td className="px-3 py-2">
                   <Badge variant={STATUS_BADGE[d.status || ''] ?? 'neutral'}>
-                    {d.status ?? 'unknown'}
+                    {t(`deviceFirewall.status.${d.status ?? 'unknown'}`)}
                   </Badge>
                   {d.auto_enrolled && (
-                    <span className="ml-1 text-xs text-[var(--text-dim)]">auto</span>
+                    <span className="ml-1 text-xs text-[var(--text-dim)]">{t('deviceFirewall.auto')}</span>
                   )}
                 </td>
                 <td className="px-3 py-2 text-[var(--text-dim)]">{d.attempt_count}×</td>
@@ -234,7 +230,7 @@ export function DeviceFirewall() {
                         disabled={!canManage || busy === String(d.id)}
                         onClick={() => act(() => apiService.approveDevice(d.id), String(d.id))}
                       >
-                        Approve
+                        {t('deviceFirewall.approve')}
                       </Button>
                     )}
                     {d.status !== 'blocked' && (
@@ -252,7 +248,7 @@ export function DeviceFirewall() {
                           if (ok) act(() => apiService.blockDevice(d.id), String(d.id))
                         }}
                       >
-                        Block
+                        {t('firewall.block')}
                       </Button>
                     )}
                     <Button
@@ -267,7 +263,7 @@ export function DeviceFirewall() {
                         if (ok) act(() => apiService.deleteDevice(d.id), String(d.id))
                       }}
                     >
-                      Forget
+                      {t('firewall.forget')}
                     </Button>
                   </div>
                 </td>
@@ -278,11 +274,11 @@ export function DeviceFirewall() {
       </div>
 
       <p className="text-xs text-[var(--text-dim)]">
-        Locked out? Set <span className="font-mono">DEVICE_FIREWALL_KILL=true</span>{' '}
-        and restart, or run{' '}
-        <span className="font-mono">python -m manage_devices list</span> then{' '}
-        <span className="font-mono">python -m manage_devices approve &lt;id&gt;</span>{' '}
-        inside the server container.
+        {rich(t('deviceFirewall.lockedOut'), {
+          kill: () => <span className="font-mono">DEVICE_FIREWALL_KILL=true</span>, // i18n-ignore
+          list: () => <span className="font-mono">python -m manage_devices list</span>, // i18n-ignore
+          approve: () => <span className="font-mono">python -m manage_devices approve &lt;id&gt;</span>, // i18n-ignore
+        })}
       </p>
     </div>
   )

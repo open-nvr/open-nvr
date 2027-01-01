@@ -136,7 +136,7 @@ export function CameraConfigManager() {
           extra_options: cfg.extra_options || null,
           // proxy fields removed
         })
-        setNotice('Configuration updated')
+        setNotice(t('cameraConfigManager.updated'))
       } else {
         await apiService.createCameraConfig({
           camera_id: selectedCamId,
@@ -150,7 +150,7 @@ export function CameraConfigManager() {
           extra_options: cfg.extra_options || null,
           // proxy fields removed
         })
-        setNotice('Configuration created')
+        setNotice(t('cameraConfigManager.created'))
       }
       await loadConfig(selectedCamId)
     } catch (e: any) {
@@ -167,7 +167,7 @@ export function CameraConfigManager() {
       setError(null)
       setNotice(null)
       const { data } = await apiService.provisionCameraPath(selectedCamId)
-      setNotice(`Provisioned: ${data?.status || ''}`)
+      setNotice(t('cameraConfigManager.provisioned', { status: data?.status || '' }))
     } catch (e: any) {
       setError(extractApiError(e, t('settings.provisionFailed')))
     } finally {
@@ -182,7 +182,7 @@ export function CameraConfigManager() {
       setError(null)
       setNotice(null)
       const { data } = await apiService.unprovisionCameraPath(selectedCamId)
-      setNotice(`Unprovisioned: ${data?.status || ''}`)
+      setNotice(t('cameraConfigManager.unprovisioned', { status: data?.status || '' }))
     } catch (e: any) {
       setError(extractApiError(e, t('settings.unprovisionFailed')))
     } finally {
@@ -199,7 +199,7 @@ export function CameraConfigManager() {
           placeholder={t('camera.search')} testId="camera-config-search" />
         <div className="ml-auto flex items-center gap-2 text-sm">
           <select className="bg-[var(--panel-2)] border border-[var(--border)] px-2 py-1" value={limit} onChange={(e) => { setPage(1); setLimit(Number(e.target.value)) }}>
-            {[10, 20, 50].map(n => <option key={n} value={n}>{n}/page</option>)}
+            {[10, 20, 50].map(n => <option key={n} value={n}>{t('cameraConfigManager.perPage', { n })}</option>)}
           </select>
         </div>
       </div>
@@ -232,7 +232,7 @@ export function CameraConfigManager() {
           </table>
           <div className="flex items-center gap-2 p-2 text-sm border-t border-[var(--border)]">
             <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>{t('camera.prev')}</button>
-            <span>Page {page}</span>
+            <span>{t('cameraConfigManager.pageN', { page })}</span>
             <button className="px-2 py-1 border border-[var(--border)] bg-[var(--panel-2)]" disabled={cameras.length < limit} onClick={() => setPage(p => p + 1)}>{t('camera.next')}</button>
           </div>
         </div>
@@ -245,28 +245,28 @@ export function CameraConfigManager() {
               <label className="flex flex-col gap-1">
                 <span className="text-[var(--text-dim)]">{t('settings.streamProtocol')}</span>
                 <select className="bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.stream_protocol as any} onChange={(e) => setCfg({ ...cfg, stream_protocol: e.target.value as any })}>
-                  <option value="rtsp">RTSP</option>
-                  <option value="rtmp">RTMP</option>
-                  <option value="webrtc">WebRTC</option>
+                  <option value="rtsp">RTSP</option>{/* i18n-ignore */}
+                  <option value="rtmp">RTMP</option>{/* i18n-ignore */}
+                  <option value="webrtc">WebRTC</option>{/* i18n-ignore */}
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-dim)]">RTSP Transport</span>
+                <span className="text-[var(--text-dim)]">{t('cameraConfigManager.rtspTransport')}</span>
                 <select className="bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={(cfg.rtsp_transport as any) || ''} onChange={(e) => setCfg({ ...cfg, rtsp_transport: (e.target.value || null) as any })}>
-                  <option value="">(auto)</option>
-                  <option value="udp">udp</option>
-                  <option value="tcp">tcp</option>
-                  <option value="auto">auto</option>
+                  <option value="">{t('cameraConfigManager.autoDefault')}</option>
+                  <option value="udp">udp</option>{/* i18n-ignore */}
+                  <option value="tcp">tcp</option>{/* i18n-ignore */}
+                  <option value="auto">auto</option>{/* i18n-ignore */}
                 </select>
               </label>
               <label className="flex flex-col gap-1 col-span-2">
-                <span className="text-[var(--text-dim)]">Source URL</span>
-                <input className="bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.source_url || ''} onChange={(e) => setCfg({ ...cfg, source_url: e.target.value })} placeholder="rtsp:// or webrtc:// or rtmp://" />
+                <span className="text-[var(--text-dim)]">{t('cameraConfigManager.sourceUrl')}</span>
+                <input className="bg-[var(--panel)] border border-[var(--border)] px-2 py-1" value={cfg.source_url || ''} onChange={(e) => setCfg({ ...cfg, source_url: e.target.value })} placeholder={t('cameraConfigManager.sourceUrlPlaceholder')} />
               </label>
               
               {/* Recording Configuration */}
               <div className="col-span-2 border-t border-[var(--border)] pt-3 mt-2">
-                <h4 className="text-[var(--text-dim)] font-medium mb-2">{t('dashboard.recordings')} — Settings</h4>
+                <h4 className="text-[var(--text-dim)] font-medium mb-2">{t('cameraConfigManager.recordingSettings')}</h4>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="flex items-center gap-2">
                     <input
@@ -276,7 +276,7 @@ export function CameraConfigManager() {
                       onChange={(e) => {
                         // NVR: recording can't be turned off from the UI.
                         if (!e.target.checked) {
-                          showError('Restricted action. Contact support.')
+                          showError(t('cameraConfigManager.restricted'))
                         }
                       }}
                     />
@@ -286,12 +286,12 @@ export function CameraConfigManager() {
                   {cfg.recording_enabled && (
                     <>
                       <label className="flex flex-col gap-1 col-span-2">
-                        <span className="text-[var(--text-dim)]">Recording Path (optional)</span>
+                        <span className="text-[var(--text-dim)]">{t('cameraConfigManager.recordingPath')}</span>
                         <input 
                           className="bg-[var(--panel)] border border-[var(--border)] px-2 py-1" 
                           value={cfg.recording_path || ''} 
                           onChange={(e) => setCfg({ ...cfg, recording_path: e.target.value || null })} 
-                          placeholder="Leave empty for default path"
+                          placeholder={t('cameraConfigManager.recordingPathPlaceholder')}
                         />
                       </label>
                     </>
@@ -305,11 +305,11 @@ export function CameraConfigManager() {
                 <div className="grid grid-cols-2 gap-3">
                   <label className="flex items-center gap-2">
                     <input type="checkbox" className="accent-[var(--accent)]" checked={!!cfg.webrtc_publisher} onChange={(e) => setCfg({ ...cfg, webrtc_publisher: e.target.checked })} /> 
-                    <span>WebRTC publisher</span>
+                    <span>{t('cameraConfigManager.webrtcPublisher')}</span>
                   </label>
                   <label className="flex items-center gap-2">
                     <input type="checkbox" className="accent-[var(--accent)]" checked={!!cfg.rtmp_publisher} onChange={(e) => setCfg({ ...cfg, rtmp_publisher: e.target.checked })} /> 
-                    <span>RTMP publisher</span>
+                    <span>{t('cameraConfigManager.rtmpPublisher')}</span>
                   </label>
                 </div>
               </div>
@@ -317,9 +317,9 @@ export function CameraConfigManager() {
               {/* RTSP Proxy controls removed */}
 
               <div className="col-span-2 flex items-center gap-2 mt-2">
-                <button className="px-3 py-1 bg-[var(--accent)] text-white" disabled={loading}>{(cfg as any).id ? 'Update' : 'Create'}</button>
-                <button type="button" className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)]" onClick={onProvision} disabled={loading}>Provision</button>
-                <button type="button" className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)]" onClick={onUnprovision} disabled={loading}>Unprovision</button>
+                <button className="px-3 py-1 bg-[var(--accent)] text-white" disabled={loading}>{(cfg as any).id ? t('common.update') : t('common.create')}</button>
+                <button type="button" className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)]" onClick={onProvision} disabled={loading}>{t('cameraConfigManager.provision')}</button>
+                <button type="button" className="px-3 py-1 bg-[var(--panel)] border border-[var(--border)]" onClick={onUnprovision} disabled={loading}>{t('cameraConfigManager.unprovision')}</button>
               </div>
             </form>
           )}

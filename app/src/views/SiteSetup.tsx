@@ -16,7 +16,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, Check, Copy, Download, Loader2, MonitorCog } from 'lucide-react'
 import { siteService, type SetupInfo } from '../services/siteService'
 import { AuthAlert, AuthLayout, authButton } from '../components/AuthLayout'
-import { useDateFormat } from '../i18n'
+import { useDateFormat, useTranslation } from '../i18n'
 
 const STORE = 'opennvr.site-setup'
 
@@ -39,7 +39,7 @@ function Copyable({ text, label }: { text: string; label: string }) {
   return (
     <div className="flex items-start gap-2">
       <code className="flex-1 break-all text-xs bg-[var(--bg)] border border-[var(--border)] px-2 py-1.5 font-mono">{text}</code>
-      <button type="button" className="border border-[var(--border)] px-2 py-1.5" title={`Copy ${label}`}
+      <button type="button" className="border border-[var(--border)] px-2 py-1.5" title={label}
         onClick={() => {
           void navigator.clipboard?.writeText(text).then(() => {
             setDone(true)
@@ -54,6 +54,7 @@ function Copyable({ text, label }: { text: string; label: string }) {
 
 export function SiteSetup() {
   const fmt = useDateFormat()
+  const { t } = useTranslation()
   const token = useMemo(readToken, [])
   const [info, setInfo] = useState<SetupInfo | null>(null)
   const [failed, setFailed] = useState(false)
@@ -81,31 +82,30 @@ export function SiteSetup() {
     return (
       <AuthLayout>
         <AuthAlert tone="error" icon={<AlertCircle size={16} />}>
-          This setup link has expired, was already used, or is incomplete. Ask whoever sent it for a new one.
+          {t('siteSetup.linkInvalid')}
         </AuthAlert>
       </AuthLayout>
     )
   }
   if (!info) {
-    return <AuthLayout><p className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin" /> Checking the link…</p></AuthLayout>
+    return <AuthLayout><p className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin" /> {t('siteSetup.checkingLink')}</p></AuthLayout>
   }
   return (
     <AuthLayout wide>
       <div className="space-y-4 text-sm">
         <div>
-          <h1 className="flex items-center gap-2 text-lg font-semibold"><MonitorCog size={18} /> Connect "{info.site_name}" to OpenNVR</h1>
+          <h1 className="flex items-center gap-2 text-lg font-semibold"><MonitorCog size={18} /> {t('siteSetup.title', { name: info.site_name })}</h1>
           <p className="text-[var(--text-dim)] mt-1">
-            Do this on a computer at this site that is on the same network as the cameras and stays switched
-            on: a small Linux box, a Raspberry Pi, or a Windows PC. It only connects out to {host}; nothing
-            needs opening on the router. This link works once, until {fmt.dateTime(info.expires_at)}.
+            {t('siteSetup.intro', { host, until: fmt.dateTime(info.expires_at) })}
           </p>
         </div>
 
-        <div className="flex gap-2" role="tablist" aria-label="The computer's system">
+        <div className="flex gap-2" role="tablist" aria-label={t('siteSetup.osTabs')}>
           {(['windows', 'linux', 'macos'] as Os[]).map((o) => (
             <button key={o} type="button" role="tab" aria-selected={os === o}
               className={`px-3 py-1.5 border border-[var(--border)] ${os === o ? 'bg-[var(--accent)] text-white' : ''}`}
               onClick={() => setOs(o)}>
+              {/* i18n-ignore */}
               {o === 'windows' ? 'Windows' : o === 'linux' ? 'Linux / Raspberry Pi' : 'macOS'}
             </button>
           ))}
@@ -115,63 +115,66 @@ export function SiteSetup() {
           <ol className="list-decimal pl-5 space-y-3">
             <li>
               <a className={`${authButton} !w-auto px-4 inline-flex`} href={dl('windows-amd64')} download>
-                <Download size={16} /> Download the OpenNVR agent
+                <Download size={16} /> {t('siteSetup.downloadAgent')}
               </a>
             </li>
             <li>
-              Open PowerShell in your Downloads folder and run:
-              <Copyable text={'.\\opennvr-host.exe setup'} label="the command" />
-              When it asks, paste the setup code (step 3).
+              {t('siteSetup.winRun')}
+              {/* i18n-ignore */}
+              <Copyable text={'.\\opennvr-host.exe setup'} label={t('siteSetup.copyCommand')} />
+              {t('siteSetup.pasteWhenAsked')}
             </li>
             <li>
-              Setup code:
-              <Copyable text={code} label="the setup code" />
+              {t('siteSetup.setupCode')}
+              <Copyable text={code} label={t('siteSetup.copySetupCode')} />
             </li>
             <li>
-              Then start it: <Copyable text={'.\\opennvr-host.exe site'} label="the command" />
+              {/* i18n-ignore */}
+              {t('siteSetup.thenStart')} <Copyable text={'.\\opennvr-host.exe site'} label={t('siteSetup.copyCommand')} />
             </li>
           </ol>
         )}
         {os === 'linux' && (
           <ol className="list-decimal pl-5 space-y-3">
             <li>
-              Copy the setup code:
-              <Copyable text={code} label="the setup code" />
+              {t('siteSetup.copyTheSetupCode')}
+              <Copyable text={code} label={t('siteSetup.copySetupCode')} />
             </li>
             <li>
-              In a terminal, run this, and paste the code when it asks:
-              <Copyable
+              {t('siteSetup.linuxRun')}
+              <Copyable // i18n-ignore
                 text={`curl -fsSLo opennvr-host "https://${host}/api/v1/site-agent/download/linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/;s/armv7l/arm/')" && chmod +x opennvr-host && sudo ./opennvr-host setup`}
-                label="the command" />
-              It installs the agent as a service (it starts again after a reboot) and says when it is done.
+                label={t('siteSetup.copyCommand')} />
+              {t('siteSetup.linuxInstalls')}
             </li>
           </ol>
         )}
         {os === 'macos' && (
           <ol className="list-decimal pl-5 space-y-3">
             <li>
-              In a terminal, download the agent:
-              <Copyable
+              {t('siteSetup.macDownload')}
+              <Copyable // i18n-ignore
                 text={`curl -fsSLo opennvr-host "https://${host}/api/v1/site-agent/download/darwin-$(uname -m | sed 's/x86_64/amd64/')" && chmod +x opennvr-host`}
-                label="the download command" />
+                label={t('siteSetup.copyDownloadCommand')} />
             </li>
             <li>
-              Set it up, and paste the setup code (step 3) when it asks:
-              <Copyable text="./opennvr-host setup" label="the command" />
+              {t('siteSetup.macSetup')}
+              {/* i18n-ignore */}
+              <Copyable text="./opennvr-host setup" label={t('siteSetup.copyCommand')} />
             </li>
             <li>
-              Setup code:
-              <Copyable text={code} label="the setup code" />
+              {t('siteSetup.setupCode')}
+              <Copyable text={code} label={t('siteSetup.copySetupCode')} />
             </li>
             <li>
-              Then start it (keep this window open): <Copyable text="./opennvr-host site" label="the command" />
+              {/* i18n-ignore */}
+              {t('siteSetup.macStart')} <Copyable text="./opennvr-host site" label={t('siteSetup.copyCommand')} />
             </li>
           </ol>
         )}
         <p className="text-xs text-[var(--text-dim)]">
-          Keep the setup code to yourself: it works once, and whoever uses it first connects this site. The agent
-          checks that it is talking to {host} before it sends the code.
-          {info.build ? ` Agent build ${info.build}.` : ''}
+          {t('siteSetup.keepSecret', { host })}
+          {info.build ? ` ${t('siteSetup.agentBuild', { build: info.build })}` : ''}
         </p>
       </div>
     </AuthLayout>

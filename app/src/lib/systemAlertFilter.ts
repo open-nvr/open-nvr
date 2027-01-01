@@ -41,9 +41,13 @@ export function titleAlertType(t: string): string {
   return humanAlertType(t).replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+/** The words for a camera that has no name ("Camera 7"), in the reader's
+ *  language: the caller's translation, since nothing here can call a hook. */
+export type CameraN = (id: number) => string
+
 /** What the Camera column shows; '' for a row with no camera. */
-export function cameraLabel(r: SystemAlertRow): string {
-  return r.camera_name || (r.camera_id != null ? `Camera ${r.camera_id}` : '')
+export function cameraLabel(r: SystemAlertRow, cameraN: CameraN): string {
+  return r.camera_name || (r.camera_id != null ? cameraN(r.camera_id) : '')
 }
 
 export function anyFilter(f: SystemAlertFilters): boolean {
@@ -51,17 +55,17 @@ export function anyFilter(f: SystemAlertFilters): boolean {
 }
 
 /** The distinct types and cameras in the rows, for the two dropdowns. */
-export function filterChoices(rows: SystemAlertRow[]): { types: string[]; cameras: string[] } {
+export function filterChoices(rows: SystemAlertRow[], cameraN: CameraN): { types: string[]; cameras: string[] } {
   return {
     types: [...new Set(rows.map((r) => r.event_type))].sort(),
-    cameras: [...new Set(rows.map(cameraLabel).filter(Boolean))].sort(),
+    cameras: [...new Set(rows.map((r) => cameraLabel(r, cameraN)).filter(Boolean))].sort(),
   }
 }
 
-export function filterSystemAlerts<T extends SystemAlertRow>(rows: T[], f: SystemAlertFilters): T[] {
+export function filterSystemAlerts<T extends SystemAlertRow>(rows: T[], f: SystemAlertFilters, cameraN: CameraN): T[] {
   const needle = f.search.trim().toLowerCase()
   return rows.filter((r) => {
-    const cam = cameraLabel(r)
+    const cam = cameraLabel(r, cameraN)
     if (f.status === 'active' && r.event_state !== 'active') return false
     if (f.status === 'resolved' && r.event_state !== 'inactive') return false
     if (f.severity && r.severity !== f.severity) return false

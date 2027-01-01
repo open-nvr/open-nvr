@@ -143,6 +143,9 @@ class TaskHealth:
     first_due_mono: float | None = None
     last_success_mono: float | None = None
     last_success_wall: float | None = None
+    #: A longer allowance than three intervals, for a loop whose one pass can
+    #: honestly run long (a purge of a full disk). None = the usual rule.
+    stale_after_s: float | None = None
     state: str = "running"  # consumer: running | crashed | disabled
     restarts: int = 0
     restart_times: deque = field(default_factory=lambda: deque(maxlen=16))
@@ -165,15 +168,21 @@ def _consumer(name: str) -> TaskHealth:
 
 
 def register_periodic(name: str, interval_s: float, *,
-                      first_due_s: float = 0.0) -> None:
+                      first_due_s: float = 0.0,
+                      stale_after_s: float | None = None) -> None:
     """Declare a loop that should finish a pass every ``interval_s``.
 
     ``first_due_s`` is its initial delay (many loops wait for startup), so
     staleness counts from when the first pass was due, not from boot.
+
+    ``stale_after_s`` is for a loop whose single pass can honestly take
+    longer than three of its intervals: it is stale only after this long.
+    A pass in progress has not failed, and an alert for it would be false.
     """
     _HEALTH[name] = TaskHealth(
         name=name, kind="periodic", interval_s=float(interval_s),
         first_due_mono=_monotonic() + float(first_due_s),
+        stale_after_s=None if stale_after_s is None else float(stale_after_s),
     )
 
 
@@ -197,7 +206,7 @@ def task_health(now_mono: float | None = None) -> list[dict]:
         if h.kind == "periodic":
             since = h.last_success_mono or h.first_due_mono or now
             limit = max(STALE_AFTER_INTERVALS * (h.interval_s or 0),
-                        STALE_FLOOR_SECONDS)
+                        STALE_FLOOR_SECONDS, h.stale_after_s or 0.0)
             if now - since > limit:
                 up = False
                 stalled_for = now - since

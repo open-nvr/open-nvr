@@ -19,6 +19,7 @@ export function Logo({ className, style, tight = false }: { className?: string; 
       viewBox={tight ? '18 14 136 36' : '0 0 200 60'}
       preserveAspectRatio={tight ? 'xMinYMid meet' : undefined}
       role="img"
+      // i18n-ignore: the product name
       aria-label="OpenNVR"
       className={className}
       // Inline SVG text inherits CSS text-transform, and the top bar is
@@ -26,7 +27,7 @@ export function Logo({ className, style, tight = false }: { className?: string; 
       style={{ textTransform: 'none', letterSpacing: 'normal', ...style }}
     >
       <text x="20" y="40" fontFamily="Arial, sans-serif" fontWeight="bold" fontSize="28" fill="currentColor">
-        Open<tspan fill="#3b8fe0">NVR</tspan>
+        Open<tspan fill="#3b8fe0">NVR</tspan>{/* i18n-ignore: the wordmark */}
       </text>
     </svg>
   )

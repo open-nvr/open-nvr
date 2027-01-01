@@ -9,7 +9,7 @@ const rows = [
   { id: 1, event_type: 'background_task_system_monitor', event_state: 'inactive', severity: 'info',
     description: 'System monitor is running again.', camera_id: null, camera_name: null },
   { id: 2, event_type: 'background_task_system_monitor', event_state: 'active', severity: 'critical',
-    description: 'System monitor has stopped: no completed run for 5 min', camera_id: null, camera_name: null },
+    description: 'System monitor has not completed a run for 5 min', camera_id: null, camera_name: null },
   { id: 3, event_type: 'recording_stalled', event_state: 'active', severity: 'warning',
     description: 'No new recording segment since never', camera_id: 7, camera_name: 'GScan' },
   { id: 4, event_type: 'recording_stalled', event_state: 'inactive', severity: 'info',
@@ -18,7 +18,10 @@ const rows = [
     description: 'Disk pressure purge deleted 12 files', camera_id: null, camera_name: null },
 ]
 
-const ids = (filters) => f.filterSystemAlerts(rows, { ...f.NO_FILTERS, ...filters }).map((r) => r.id)
+// The view passes its translation of "Camera 7"; the French one here, so a
+// test shows the words are the caller's and not this file's.
+const cameraN = (id) => `Caméra ${id}`
+const ids = (filters) => f.filterSystemAlerts(rows, { ...f.NO_FILTERS, ...filters }, cameraN).map((r) => r.id)
 
 test('no filter shows every row, in order', () => {
   assert.deepEqual(ids({}), [1, 2, 3, 4, 5])
@@ -42,11 +45,11 @@ test('type', () => {
 
 test('camera matches what the Camera column shows, name or "Camera <id>"', () => {
   assert.deepEqual(ids({ camera: 'GScan' }), [3])
-  assert.deepEqual(ids({ camera: 'Camera 8' }), [4])
+  assert.deepEqual(ids({ camera: 'Caméra 8' }), [4])
 })
 
 test('search is case-insensitive over message, type (as words) and camera', () => {
-  assert.deepEqual(ids({ search: 'STOPPED' }), [2])
+  assert.deepEqual(ids({ search: 'NOT COMPLETED' }), [2])
   assert.deepEqual(ids({ search: 'background task' }), [1, 2])
   assert.deepEqual(ids({ search: 'disk_pressure' }), [5])
   assert.deepEqual(ids({ search: 'gscan' }), [3])
@@ -62,9 +65,9 @@ test('filters combine', () => {
 })
 
 test('dropdown choices are the distinct types and cameras, sorted', () => {
-  assert.deepEqual(f.filterChoices(rows), {
+  assert.deepEqual(f.filterChoices(rows, cameraN), {
     types: ['background_task_system_monitor', 'disk_pressure_purge', 'recording_stalled'],
-    cameras: ['Camera 8', 'GScan'],
+    cameras: ['Caméra 8', 'GScan'],
   })
 })
 

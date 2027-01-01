@@ -25,6 +25,7 @@ import { useQuery } from '@tanstack/react-query'
 import { apiService } from '../../lib/apiService'
 import { cameraLabel, usePickedCameraIds } from './CameraPicker'
 import { containStyle } from './GeometryEditor'
+import { useTranslation } from '../../i18n'
 
 type Camera = { id: number; name: string }
 type Hsv = [number, number, number]
@@ -175,6 +176,7 @@ export function ColorRangeEditor({ value, onChange, cameraId, readOnly = false, 
   /** Fill the parent's height and scale the snapshot to fit it whole. */
   fit?: boolean
 }) {
+  const { t } = useTranslation()
   const fixed = cameraId != null
   const parsed = useMemo(() => parseJson(value), [value])
   const map: Record<string, unknown> = fixed && parsed && typeof parsed === 'object' && !Array.isArray(parsed)
@@ -312,24 +314,24 @@ export function ColorRangeEditor({ value, onChange, cameraId, readOnly = false, 
     <div className={fit ? 'flex h-full min-h-0 flex-col gap-2' : 'space-y-2'}>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {fixed ? null : nothingPicked ? (
-          <span className="text-xs text-[var(--text-dim)]">Select a camera for this app first — Cameras, above.</span>
+          <span className="text-xs text-[var(--text-dim)]">{t('colorRangeEditor.selectCameraFirst')}</span>
         ) : cameras.length === 0 ? (
           <input
             value={cam}
             onChange={(e) => setCam(e.target.value)}
-            placeholder="camera id"
-            aria-label="Camera id"
+            placeholder={t('colorRangeEditor.cameraIdPlaceholder')}
+            aria-label={t('colorRangeEditor.cameraId')}
             className="w-28 border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs"
           />
         ) : (
           <select
             value={cam}
             onChange={(e) => setCam(e.target.value)}
-            aria-label="Camera to sample the colour from"
+            aria-label={t('colorRangeEditor.cameraToSample')}
             className="border border-[var(--border)] bg-[var(--bg-2)] px-2 py-1 text-xs"
           >
             {cameras.map((c) => (
-              <option key={c.id} value={c.id}>{cameraLabel(c, cameras)}</option>
+              <option key={c.id} value={c.id}>{cameraLabel(c, cameras, t)}</option>
             ))}
           </select>
         )}
@@ -349,7 +351,7 @@ export function ColorRangeEditor({ value, onChange, cameraId, readOnly = false, 
             onClick={() => { emit(null); setMatch(null); setHueWraps(false) }}
             className="text-xs text-[var(--text-dim)] underline hover:text-[var(--text)]"
           >
-            Clear
+            {t('common.clear')}
           </button>
         )}
       </div>
@@ -394,8 +396,8 @@ export function ColorRangeEditor({ value, onChange, cameraId, readOnly = false, 
         ) : (
           <div className="flex h-full items-center justify-center text-xs text-[var(--text-dim)]">
             {snap.isPending && cam
-              ? 'Fetching a snapshot…'
-              : 'No snapshot — select a camera that is online to sample its colours.'}
+              ? t('colorRangeEditor.fetchingSnapshot')
+              : t('colorRangeEditor.noSnapshot')}
           </div>
         )}
         {drag && (
@@ -415,34 +417,28 @@ export function ColorRangeEditor({ value, onChange, cameraId, readOnly = false, 
 
       <div className="shrink-0 text-[11px] text-[var(--text-dim)]">
         {readOnly
-          ? "You can't manage this camera, so its colour is shown read-only."
-          : <>Drag a box over the guard&apos;s shirt. Pick a patch of the uniform only —
-            not the collar, the face or the background.</>}
+          ? t('colorRangeEditor.readOnly')
+          : t('colorRangeEditor.dragHint')}
       </div>
 
       {match && (
         <div className="shrink-0 text-[11px]">
           <span className="text-[var(--text-dim)]">
-            Matches {match.inside}% of what you picked, and {match.outside}% of the
-            rest of the picture.
+            {t('colorRangeEditor.matches', { inside: match.inside, outside: match.outside })}
           </span>{' '}
           {match.outside > 15 ? (
             <span style={{ color: 'var(--warn)' }}>
-              That is a lot of the room — try a patch that is only uniform, or a
-              camera where the guard is better lit.
+              {t('colorRangeEditor.tooMuch')}
             </span>
           ) : (
-            <span style={{ color: 'var(--ok)' }}>Good separation.</span>
+            <span style={{ color: 'var(--ok)' }}>{t('colorRangeEditor.goodSeparation')}</span>
           )}
         </div>
       )}
 
       {hueWraps && (
         <div className="shrink-0 text-[11px]" style={{ color: 'var(--warn)' }}>
-          This colour sits at both ends of the hue scale — reds usually do — and a
-          single range cannot express that, so it will match far less than you
-          picked. Sample a different garment, or leave this unset and let the scan
-          zone identify the guard.
+          {t('colorRangeEditor.hueWraps')}
         </div>
       )}
     </div>

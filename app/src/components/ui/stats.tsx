@@ -68,11 +68,12 @@ export function SparkRow({ label, points, latest, labelClass = 'w-14' }: { label
 }
 
 export function MetricPanel({ title, decision, children }: { title: string; decision: string; children: ReactNode }) {
+  const { t } = useTranslation()
   return (
     <div className="border border-[var(--border)] bg-[var(--bg-2)] p-3">
       <div className="text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-2 font-mono">{title}</div>
       {children}
-      <div className="mt-2 text-[11px] text-[var(--text-dim)]">Decision: {decision}</div>
+      <div className="mt-2 text-[11px] text-[var(--text-dim)]">{t('stats.decision', { decision })}</div>
     </div>
   )
 }
