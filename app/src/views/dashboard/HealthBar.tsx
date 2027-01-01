@@ -9,6 +9,7 @@ import {
   Brain,
   CircleDot,
   Clock,
+  Cog,
   GripVertical,
   HardDrive,
   ScanEye,
@@ -286,6 +287,10 @@ function useServiceHealth() {
   if (resourceAlerts > 0) warnings.push(t('dashboard.health.resources'))
   if (!socketUp) warnings.push(t('dashboard.health.liveEvents'))
   if (clockLevel === 'warn') warnings.push(`${t('dashboard.health.clock')}: ${clockValue}`)
+  // A background loop (recording watchdog, retention, status checks…) that
+  // stopped. Nothing is drawn while all run, as with the clock.
+  const stoppedTasks = res.data?.background_tasks?.stopped ?? []
+  if (stoppedTasks.length) warnings.push(t('dashboard.health.background'))
 
   const overall: Level = problems.length ? 'crit' : warnings.length ? 'warn' : coreLevel === 'unknown' ? 'unknown' : 'ok'
   const verdict =
@@ -366,6 +371,18 @@ function useServiceHealth() {
   const shown = aiHidden ? chips.filter((c) => c.key !== 'ai' && c.key !== 'detection') : chips
   if (showClock) {
     shown.push({ key: 'clock', level: clockLevel, icon: Clock, short: t('dashboard.health.short.clock'), label: t('dashboard.health.clock'), value: clockValue, title: clockTitle })
+  }
+  if (stoppedTasks.length) {
+    shown.push({
+      key: 'background',
+      level: 'warn',
+      icon: Cog,
+      short: t('dashboard.health.short.background'),
+      label: t('dashboard.health.background'),
+      value: t('dashboard.health.tasksStopped', { n: stoppedTasks.length }),
+      title: stoppedTasks.map((s) => s.description).join('\n\n'),
+      to: '/alerts-incidents?source=system',
+    })
   }
 
   return { overall, verdict, detail, chips: shown }

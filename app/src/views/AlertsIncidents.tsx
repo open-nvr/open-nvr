@@ -16,14 +16,20 @@
  * along with OpenNVR.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { Search } from 'lucide-react'
 import { apiService } from '../lib/apiService'
 import { useSystemAlerts, type SystemAlertEvent } from '../hooks/useCameraStatus'
 import { useTranslation, useDateFormat, type DateFormatters } from '../i18n'
 import { Alarms } from './Alarms'
 import { PageHeader } from '../components/ui'
 import { Tabs } from '../components/ui/Tabs'
+import { SegmentedControl, type SegmentOption } from '../components/ui/SegmentedControl'
+import {
+  NO_FILTERS, anyFilter, cameraLabel, filterChoices, filterSystemAlerts, humanAlertType, titleAlertType,
+  type SystemAlertFilters, type SystemStatus,
+} from '../lib/systemAlertFilter'
 import { Pagination } from '../components/ui/Pagination'
 import { useClientPager } from '../hooks/useClientPager'
 import { extractApiError } from '../lib/apiError'
@@ -232,9 +238,9 @@ const SEVERITY_LABEL: Record<string, { textKey: string; className: string }> = {
   info: { textKey: 'alertsIncidents.severity.info', className: 'text-[var(--text-dim)]' },
 }
 
-function humanAlertType(t: string): string {
-  return t.replace(/_/g, ' ')
-}
+const SYSTEM_SEVERITIES = ['critical', 'warning', 'info'] as const
+
+const selectClass = 'w-36 border border-[var(--border)] bg-[var(--bg-2)] px-1.5 py-1 text-xs text-[var(--text)]'
 
 /**
  * Host + recording alert history (disk pressure, purge outcomes, CPU/RAM,
@@ -283,48 +289,142 @@ function SystemAlertsView() {
     [recentAlerts])
 
   const all = useMemo(() => [...liveRows, ...rows], [liveRows, rows])
+
+  // The same filter row as the Alarms tab, plus a text search. Applied in
+  // the browser to the rows already loaded (system alerts are written
+  // only when something changes, so this is a short list): no extra
+  // request, nothing added on the server.
+  const [filters, setFilters] = useState<SystemAlertFilters>(NO_FILTERS)
+  const set = <K extends keyof SystemAlertFilters>(key: K, value: SystemAlertFilters[K]) =>
+    setFilters((f) => ({ ...f, [key]: value }))
+  // A camera with no name is "Camera 7" in the reader's language: in the
+  // column, in the dropdown and for the search alike.
+  const cameraN = useCallback((id: number) => t('common.cameraN', { id }), [t])
+  const { types, cameras } = useMemo(() => filterChoices(all, cameraN), [all, cameraN])
+  const shown = useMemo(() => filterSystemAlerts(all, filters, cameraN), [all, filters, cameraN])
+  const filtered = anyFilter(filters)
+
   // Up to 500 rows of history: page them so the page stays short.
-  const pager = useClientPager(all, 50)
+  const pager = useClientPager(shown, 50)
+  // A new filter starts back on page 1.
+  const resetPage = pager.reset
+  useEffect(() => { resetPage() }, [filters]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The table takes the room left on screen and scrolls inside itself, so
+  // the page has no scrollbar of its own and the filters and the pager
+  // stay in view. Measured on load and on every window resize.
+  const boxRef = useRef<HTMLDivElement>(null)
+  const pagerRef = useRef<HTMLDivElement>(null)
+  const [boxHeight, setBoxHeight] = useState<number | null>(null)
+  const hasPager = shown.length > 0
+  useLayoutEffect(() => {
+    const fit = () => {
+      const box = boxRef.current
+      if (!box) return
+      const top = box.getBoundingClientRect().top + window.scrollY
+      // Below the table: the gap and the pager, then the page's bottom
+      // padding (1 rem) and its border.
+      const below = (pagerRef.current ? pagerRef.current.offsetHeight + 8 : 0) + 16 + 2
+      setBoxHeight(Math.max(200, Math.floor(window.innerHeight - top - below)))
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [hasPager, loading, error])
+
+  const statusOptions: SegmentOption<SystemStatus>[] = [
+    { value: 'all', label: t('alerts.all') },
+    { value: 'active', label: t('alerts.raised') },
+    { value: 'resolved', label: t('alerts.resolved') },
+  ]
+  const severityOptions: SegmentOption<string | null>[] = [
+    { value: null, label: t('alerts.all') },
+    ...SYSTEM_SEVERITIES.map((s) => ({ value: s, label: t(SEVERITY_LABEL[s].textKey) })),
+  ]
 
   return (
     <div className="space-y-2">
-      <div className="text-xs text-[var(--text-dim)]">
-        {loading ? t('alerts.loading') : error ? <span className="text-[var(--danger)]">{error}</span> : t('alerts.showingSystem', { count: all.length, suffix: all.length === 1 ? '' : 's' })}
+      {/* One line on a normal screen; wraps only when the window is narrow. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="relative flex-1 min-w-[9rem] max-w-[15rem]">
+          <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-dim)] pointer-events-none" />
+          <input
+            type="search"
+            value={filters.search}
+            onChange={(e) => set('search', e.target.value)}
+            placeholder={t('alerts.searchSystem')}
+            aria-label={t('alerts.searchSystem')}
+            className="w-full pl-7 pr-2 py-1 text-xs border border-[var(--border)] bg-[var(--bg-2)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+        <SegmentedControl label={t('alerts.status')} showLabel options={statusOptions} value={filters.status} onChange={(v) => set('status', v)} />
+        <SegmentedControl label={t('alerts.severity')} showLabel options={severityOptions} value={filters.severity} onChange={(v) => set('severity', v)} />
+        {types.length > 0 && (
+          <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
+            {t('alerts.type')}
+            <select value={filters.type ?? ''} onChange={(e) => set('type', e.target.value || null)}
+              aria-label={t('alerts.filterType')} className={selectClass}>
+              <option value="">{t('alerts.allTypes')}</option>
+              {types.map((v) => <option key={v} value={v}>{titleAlertType(v)}</option>)}
+            </select>
+          </label>
+        )}
+        {cameras.length > 0 && (
+          <label className="flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
+            {t('alerts.camera')}
+            <select value={filters.camera ?? ''} onChange={(e) => set('camera', e.target.value || null)}
+              aria-label={t('alerts.filterCamera')} className={selectClass}>
+              <option value="">{t('alerts.allCameras')}</option>
+              {cameras.map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </label>
+        )}
+        <div className="ml-auto flex items-center gap-3 whitespace-nowrap text-xs text-[var(--text-dim)]">
+          {loading ? t('alerts.loading') : error ? <span className="text-[var(--danger)]">{error}</span> : t('alerts.showingSystem', { count: shown.length, suffix: shown.length === 1 ? '' : 's' })}
+          {filtered && (
+            <button type="button" className="underline hover:opacity-80" onClick={() => setFilters(NO_FILTERS)}>{t('events.clearFilters')}</button>
+          )}
+        </div>
       </div>
-      <div className="overflow-x-auto border border-[var(--border)] bg-[var(--panel-2)]">
-        <table className="w-full text-xs min-w-[760px]">
-          <thead>
+      {/* Scrolls inside its own box with the header pinned, so the filters
+          and the pager stay on screen. */}
+      <div ref={boxRef} style={{ maxHeight: boxHeight ?? '60vh' }}
+        className="overflow-auto border border-[var(--border)] bg-[var(--panel-2)]">
+        <table className="w-full text-xs leading-snug min-w-[760px]">
+          <thead className="sticky top-0 z-10">
             <tr className="text-left text-[var(--text-dim)] bg-[var(--bg-2)] border-b border-[var(--border)]">
-              <th className="p-2 font-medium">{t('alerts.time')}</th>
-              <th className="p-2 font-medium">{t('alerts.severity')}</th>
-              <th className="p-2 font-medium">{t('alerts.type')}</th>
-              <th className="p-2 font-medium">{t('alerts.message')}</th>
-              <th className="p-2 font-medium">{t('alerts.camera')}</th>
+              <th className="px-2 py-1.5 font-medium">{t('alerts.time')}</th>
+              <th className="px-2 py-1.5 font-medium">{t('alerts.severity')}</th>
+              <th className="px-2 py-1.5 font-medium">{t('alerts.type')}</th>
+              <th className="px-2 py-1.5 font-medium">{t('alerts.message')}</th>
+              <th className="px-2 py-1.5 font-medium">{t('alerts.camera')}</th>
             </tr>
           </thead>
           <tbody>
-            {all.length === 0 && !loading ? (
-              <tr><td colSpan={5} className="text-center text-[var(--text-dim)] py-6">{t('alerts.noSystemAlerts')}</td></tr>
+            {shown.length === 0 && !loading ? (
+              <tr><td colSpan={5} className="text-center text-[var(--text-dim)] py-6">{all.length > 0 ? t('alerts.noSystemMatch') : t('alerts.noSystemAlerts')}</td></tr>
             ) : pager.slice.map((r, i) => {
               const sev = SEVERITY_LABEL[r.severity] || SEVERITY_LABEL.info
               return (
                 <tr key={r.id} className={i % 2 === 0 ? 'bg-[var(--bg-2)]' : 'bg-[var(--panel)]'}>
-                  <td className="p-2 whitespace-nowrap">{r.occurred_at ? fmt.dateTime(r.occurred_at) : '—'}</td>
-                  <td className={`p-2 ${sev.className}`}>{t(sev.textKey)}</td>
-                  <td className="p-2 whitespace-nowrap capitalize">
+                  <td className="px-2 py-1 whitespace-nowrap">{r.occurred_at ? fmt.dateTime(r.occurred_at) : '—'}</td>
+                  <td className={`px-2 py-1 ${sev.className}`}>{t(sev.textKey)}</td>
+                  <td className="px-2 py-1 whitespace-nowrap capitalize">
                     {humanAlertType(r.event_type)}
                     {r.event_state ? <span className="text-[var(--text-dim)]"> · {r.event_state === 'active' ? t('alertsIncidents.raised') : t('alertsIncidents.resolved')}</span> : null}
                   </td>
-                  <td className="p-2">{r.description || '—'}</td>
-                  <td className="p-2 whitespace-nowrap">{r.camera_name || (r.camera_id != null ? t('common.cameraN', { id: r.camera_id }) : '—')}</td>
+                  <td className="px-2 py-1">{r.description || '—'}</td>
+                  <td className="px-2 py-1 whitespace-nowrap">{cameraLabel(r, cameraN) || '—'}</td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       </div>
-      {all.length > 0 && (
-        <Pagination {...pager.props} pageSizeOptions={[25, 50, 100]} label={t('pager.events')} />
+      {hasPager && (
+        <div ref={pagerRef}>
+          <Pagination {...pager.props} pageSizeOptions={[25, 50, 100]} label={t('pager.events')} />
+        </div>
       )}
     </div>
   )

@@ -305,6 +305,12 @@ async def run_reconciler_loop() -> None:
     Scheduled as an asyncio task from the app lifespan; every filesystem/DB
     pass runs in a worker thread so the event loop stays free.
     """
+    from core.background_tasks import mark_success, register_periodic
+
+    # The first pass is a full backfill of the archive: on a big site it can
+    # legitimately run for hours, and must not read as a dead loop.
+    register_periodic("recording-reconciler", _PERIODIC_INTERVAL_SECONDS,
+                      first_due_s=6 * 3600)
     # Give the app a moment to finish booting before the (possibly large)
     # first backfill.
     await asyncio.sleep(20)
@@ -313,6 +319,7 @@ async def run_reconciler_loop() -> None:
         recording_logger.info(
             f"Recording reconciler backfill: +{ins} rows, -{dele} stale rows"
         )
+        mark_success("recording-reconciler")
     except Exception as e:
         recording_logger.error(f"Reconciler backfill failed: {e}", exc_info=True)
 
@@ -321,6 +328,7 @@ async def run_reconciler_loop() -> None:
         try:
             window = datetime.now(UTC) - timedelta(hours=_PERIODIC_WINDOW_HOURS)
             ins, dele = await asyncio.to_thread(reconcile_all, window)
+            mark_success("recording-reconciler")
             if ins or dele:
                 recording_logger.info(
                     f"Recording reconciler pass: +{ins} rows, -{dele} stale rows"

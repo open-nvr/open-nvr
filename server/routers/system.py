@@ -256,6 +256,20 @@ async def get_system_resources(
             out["rotation"] = None
     except Exception:  # noqa: BLE001 - informational
         out["rotation"] = None
+    # Background loops that stopped (core/background_tasks.py): the health
+    # bar's "Background" chip, shown only while one is listed. Read from
+    # memory; the same state raises the background_task_* system alert.
+    try:
+        from core.background_tasks import task_health
+        from services import task_health_watch as thw
+
+        out["background_tasks"] = {"stopped": [
+            {"name": t["name"], "label": thw.label(t["name"]),
+             "description": thw.describe(t)}
+            for t in task_health() if not t["up"]
+        ]}
+    except Exception:  # informational: never costs the health card
+        out["background_tasks"] = None
     return out
 
 

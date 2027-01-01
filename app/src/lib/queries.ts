@@ -309,6 +309,9 @@ export type SystemResourcesResp = {
   memory?: { total: number; used: number; percent: number } | null
   disk?: { path: string; total: number; used: number; free: number; percent: number } | null
   disk_error?: string | null
+  /** Background loops (watchdog, retention, status checks…) that stopped.
+   *  Empty while all run; the health bar shows a chip only when not. */
+  background_tasks?: { stopped: { name: string; label: string; description: string }[] } | null
   /** Accelerators in use (NPU, GPU) and how busy each is: a share of the device's
    *  time spent computing, from the inference time the detector and the adapters
    *  report (no kernel counter on most boards). [] when nothing runs on one. */

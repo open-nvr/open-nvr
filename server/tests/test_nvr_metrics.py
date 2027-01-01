@@ -71,6 +71,7 @@ from routers import (  # noqa: E402
     cameras as cameras_router,
     internal_camera_agent as internal,
 )
+from services import nvr_metrics  # noqa: E402
 from services.app_keys import AppPrincipal  # noqa: E402
 from services.camera_status_service import CameraStatusService  # noqa: E402
 from services.tier0_metrics import parse_prometheus_text  # noqa: E402
@@ -113,6 +114,8 @@ def monitor(monkeypatch):
 
 @pytest.fixture
 def db(tracker, monitor):
+    # The footage sum is cached across scrapes; each test is a new database.
+    nvr_metrics.reset_for_tests()
     eng = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -367,6 +370,34 @@ def test_footage_counts_the_last_24_hours(client, db, now):
     # Recording nothing is a value, not an unknown.
     assert _value(s, "opennvr_camera_footage_last_24h_bytes", camera="cam2") == 0
     assert _value(s, "opennvr_camera_footage_last_24h_seconds", camera="cam2") == 0
+
+
+def test_footage_is_summed_at_most_every_five_minutes(client, db, now, monkeypatch):
+    """The day's footage sum is the one scrape cost that grows with
+    cameras x segments; a scrape inside the window serves the last sum, says
+    how old it is, and a camera added since is left out, not read as 0."""
+    clock = [1000.0]
+    monkeypatch.setattr(nvr_metrics, "_monotonic", lambda: clock[0])
+    _camera(db, 1, "Gate")
+    _segment(db, 1, now - timedelta(minutes=2), size=500, duration=60)
+
+    s = _scrape(client)
+    assert _value(s, "opennvr_camera_footage_last_24h_bytes", camera="cam1") == 500
+    assert _value(s, "opennvr_camera_footage_sample_age_seconds") == 0
+
+    _segment(db, 1, now - timedelta(minutes=1), size=700, duration=60)
+    _camera(db, 2, "Added since")
+    clock[0] += 60
+    s = _scrape(client)
+    assert _value(s, "opennvr_camera_footage_last_24h_bytes", camera="cam1") == 500
+    assert _value(s, "opennvr_camera_footage_last_24h_bytes", camera="cam2") is None
+    assert _value(s, "opennvr_camera_footage_sample_age_seconds") == 60
+
+    clock[0] += nvr_metrics.FOOTAGE_SAMPLE_SECONDS
+    s = _scrape(client)
+    assert _value(s, "opennvr_camera_footage_last_24h_bytes", camera="cam1") == 1200
+    assert _value(s, "opennvr_camera_footage_last_24h_bytes", camera="cam2") == 0
+    assert _value(s, "opennvr_camera_footage_sample_age_seconds") == 0
 
 
 def test_the_newest_segment_is_a_timestamp(client, db, now):

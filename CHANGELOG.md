@@ -8,6 +8,22 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **An alert when a background task stops.** If one of core's background
+  jobs (recording watchdog, retention, camera status, disk check and
+  others) stops running or keeps crashing, a critical system alert says
+  which one and since when: a toast, a row on Alerts → System and a
+  "Background tasks: N stopped" chip on the dashboard, shown only while
+  something is stopped. With *Send alerts to enabled integrations* on
+  (Configuration → System Health) it also goes to email, webhook, Slack
+  and Teams. It clears on its own when the job runs again. See
+  `docs/OBSERVABILITY.md`.
+- **Search and filters on Alerts → System.** Search, status, severity,
+  type and camera on one line; the table is more compact and scrolls on
+  its own, with the header kept in view.
+- **Less CPU spent on monitoring.** Core no longer writes two log lines
+  for every recording segment MediaMTX reports (failed calls are still
+  logged), and the footage figures on the metrics endpoint are summed at
+  most every 5 minutes instead of on every read.
 - **The web app in German.** Pick DE in the language switcher, or let a
   German browser choose it. Dates and numbers follow `de-DE`. German is
   maintained by the community: a string that has no German yet shows in

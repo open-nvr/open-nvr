@@ -41,7 +41,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
@@ -85,15 +88,152 @@ async def run_consumer_forever(
       slip past the keeper again) costs the site one minute of alarms,
       not the rest of the uptime.
     """
+    health = _consumer(name)
     while True:
+        health.state = "running"
         try:
             await loop_factory()
+            health.state = "disabled"
             return
         except asyncio.CancelledError:
             raise
         except Exception:
+            health.state = "crashed"
+            health.restarts += 1
+            health.restart_times.append(_monotonic())
             logger.error(
                 "%s crashed; restarting in %.0fs", name, restart_delay,
                 exc_info=True,
             )
             await asyncio.sleep(restart_delay)
+
+
+# ---------------------------------------------------------------------------
+# Task health: did a background loop silently stop?
+#
+# A supervised consumer that keeps crashing, or a periodic loop (watchdog,
+# retention, status reconcile...) that died or wedged, used to leave one log
+# line and nothing else. This is the in-memory record a cheap checker reads.
+# Every write is one attribute store; nothing here touches the database, the
+# event loop's timing, or a camera.
+# ---------------------------------------------------------------------------
+
+#: A periodic loop is stale when it has not finished a pass in this many of
+#: its own intervals: one late pass is load, three is a dead or wedged loop.
+STALE_AFTER_INTERVALS = 3
+
+#: ...and never sooner than this. A 15 s loop held up by a busy minute is
+#: not an incident, and an alert that raises and clears on its own is noise.
+STALE_FLOOR_SECONDS = 300.0
+
+#: A consumer is unhealthy when it restarted this often within
+#: RESTART_WINDOW_SECONDS. One crash is not: the supervisor restarts it a
+#: minute later, and an alert that resolves itself is noise.
+RESTART_ALARM_COUNT = 3
+RESTART_WINDOW_SECONDS = 3600.0
+
+
+@dataclass
+class TaskHealth:
+    name: str
+    kind: str  # "periodic" | "consumer"
+    interval_s: float | None = None
+    #: Monotonic time the first pass is due by (periodic), so a loop that
+    #: never completes a single pass is caught too.
+    first_due_mono: float | None = None
+    last_success_mono: float | None = None
+    last_success_wall: float | None = None
+    #: A longer allowance than three intervals, for a loop whose one pass can
+    #: honestly run long (a purge of a full disk). None = the usual rule.
+    stale_after_s: float | None = None
+    state: str = "running"  # consumer: running | crashed | disabled
+    restarts: int = 0
+    restart_times: deque = field(default_factory=lambda: deque(maxlen=16))
+
+
+_HEALTH: dict[str, TaskHealth] = {}
+
+
+def _monotonic() -> float:
+    # One seam for tests: patching it moves this module's clock only, never
+    # the process-wide time.monotonic the event loop runs on.
+    return time.monotonic()
+
+
+def _consumer(name: str) -> TaskHealth:
+    h = _HEALTH.get(name)
+    if h is None or h.kind != "consumer":
+        h = _HEALTH[name] = TaskHealth(name=name, kind="consumer")
+    return h
+
+
+def register_periodic(name: str, interval_s: float, *,
+                      first_due_s: float = 0.0,
+                      stale_after_s: float | None = None) -> None:
+    """Declare a loop that should finish a pass every ``interval_s``.
+
+    ``first_due_s`` is its initial delay (many loops wait for startup), so
+    staleness counts from when the first pass was due, not from boot.
+
+    ``stale_after_s`` is for a loop whose single pass can honestly take
+    longer than three of its intervals: it is stale only after this long.
+    A pass in progress has not failed, and an alert for it would be false.
+    """
+    _HEALTH[name] = TaskHealth(
+        name=name, kind="periodic", interval_s=float(interval_s),
+        first_due_mono=_monotonic() + float(first_due_s),
+        stale_after_s=None if stale_after_s is None else float(stale_after_s),
+    )
+
+
+def mark_success(name: str) -> None:
+    """Record a completed pass. Cheap enough to call every pass."""
+    h = _HEALTH.get(name)
+    if h is None:
+        return
+    h.last_success_mono = _monotonic()
+    h.last_success_wall = time.time()
+
+
+def task_health(now_mono: float | None = None) -> list[dict]:
+    """Every registered task, with ``up`` and, when down, why."""
+    now = _monotonic() if now_mono is None else now_mono
+    out = []
+    for h in sorted(_HEALTH.values(), key=lambda x: x.name):
+        up, reason = True, None
+        stalled_for = None
+        recent = 0
+        if h.kind == "periodic":
+            since = h.last_success_mono or h.first_due_mono or now
+            limit = max(STALE_AFTER_INTERVALS * (h.interval_s or 0),
+                        STALE_FLOOR_SECONDS, h.stale_after_s or 0.0)
+            if now - since > limit:
+                up = False
+                stalled_for = now - since
+                reason = (
+                    f"no completed pass for {int(stalled_for)} s "
+                    f"(expected every {int(h.interval_s or 0)} s)"
+                )
+        else:
+            recent = sum(1 for t in h.restart_times
+                         if now - t <= RESTART_WINDOW_SECONDS)
+            if recent >= RESTART_ALARM_COUNT:
+                up = False
+                reason = f"restarted {recent} times in the last hour"
+        out.append({
+            "name": h.name,
+            "kind": h.kind,
+            "up": up,
+            "reason": reason,
+            "state": h.state if h.kind == "consumer" else None,
+            "restarts": h.restarts,
+            "recent_restarts": recent,
+            "interval_s": h.interval_s,
+            "stalled_for_s": stalled_for,
+            "last_success": h.last_success_wall,
+        })
+    return out
+
+
+def reset_health_for_tests() -> None:
+    _HEALTH.clear()
