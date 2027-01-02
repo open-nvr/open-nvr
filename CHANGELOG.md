@@ -61,6 +61,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Cloud pushes end with the server.** A camera pushed to an RTMP, RTMPS
+  or SRT server (Cloud → Streaming) runs as an FFmpeg process beside the
+  server, and nothing stopped it when the server process stopped. After a
+  restart of the server alone, or a crash, the old push carried on where
+  the page could not stop it, and the server started a second one for the
+  same target. The server now stops its pushes when it shuts down, and a
+  push also ends if the server process is killed (#1468).
 - **Cloud pushes start again after a restart.** A camera being pushed
   to an RTMP, RTMPS or SRT server (Cloud → Streaming) stopped when the
   server restarted, after an update or a power cut, and stayed stopped
