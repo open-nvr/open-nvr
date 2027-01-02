@@ -66,6 +66,26 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server restarted, after an update or a power cut, and stayed stopped
   until someone pressed Start. Targets that were on now start again by
   themselves. Nothing starts in offline mode.
+- **A stream left running by a failed camera delete stops at the next core
+  restart.** The sweep for camera paths that no camera owns ran only when
+  the media server started, by which point it had already forgotten them.
+  Core now runs it at its own start too, so a restart or an update stops
+  the leftover stream and its recording, and frees a USB webcam for the
+  camera that replaces it (#926).
+- **Orphaned camera paths are swept on MediaMTX startup and failed camera
+  delete teardowns warn the user.** Deleting a camera still tombstones it if
+  MediaMTX cannot remove the path, but the response and Cameras UI now warn
+  that the stream may still be running until the next MediaMTX restart, and
+  startup provisioning removes configured camera-prefixed paths that no
+  active, undeleted camera owns (leaving manual non-prefixed paths alone)
+  (#926).
+- **The ROS 2 bridge publishes detections.** Its detections topic stayed
+  silent: it listened for `detection.observed.v1`, which nothing
+  publishes. It now reads the detector's own messages and sends the same
+  shape on the same topic, and `stamp` is when the frame was decoded, not
+  when the result was published. The event contracts say the event is not
+  published yet.
+
 - **The updater reads a comment after a pin in `.env` as a comment.** A
   line such as `CORE_TAG=0.1.14   # ours` was read with the comment as part
   of the tag, so the updater took the pin for one set by hand, left it out
@@ -116,6 +136,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on yes a simulated drone (ArduPilot or PX4) flies to them, live on the
   Missions page, comes home and leaves its mission report. `--down`
   removes it.
+- **An ROV's dive with one command.**
+  `python3 examples/seabed-survey/demo/dive.py`, beside a running OpenNVR:
+  a simulated ROV (ArduSub) dives and surveys the bottom while the seabed
+  model looks at a real ROV's footage; the finds show live on Missions with
+  their depth, and the mission report and the litter list are saved.
 
 ## [0.1.14] — 2026-12-25
 

@@ -123,6 +123,11 @@ therefore not held to the egress proxy. `server/tests/test_app_networks.py`
 fails if any other catalog app joins that network or publishes a port
 itself.
 
+`camera-push` (the camera-push plugin) is not an exception: it is on
+`opennvr_apps` only, and the one port it takes from outside (RTMP, 1935)
+reaches it through `camera-push-edge`, like an app's page. It makes no
+connection out, so it has no `network_egress`.
+
 ## What an app developer has to do
 
 For HTTP(S): **nothing**. Declare every host you talk to in the

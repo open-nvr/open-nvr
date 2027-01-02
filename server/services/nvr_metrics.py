@@ -313,6 +313,9 @@ def _cameras(db: Session, now: datetime) -> list[Gauge]:
         .filter(CameraConfig.camera_id.in_(camera_ids))
         .all()
     )
+    from services.recording_watchdog import stall_thresholds
+
+    stall_after = stall_thresholds(db, camera_ids)
     try:
         from services.segment_health import degraded_cameras
 
@@ -336,6 +339,7 @@ def _cameras(db: Session, now: datetime) -> list[Gauge]:
         state = _derive_recording_state(
             cam, bool(recording_enabled.get(cam.id, False)), newest, now,
             is_online, online_since.get(cam.id), degraded=cam.id in degraded,
+            stall_after=stall_after.get(cam.id),
         )
         for candidate in RECORDING_STATES:
             recording.set(1 if candidate == state else 0, {**handle, "state": candidate})

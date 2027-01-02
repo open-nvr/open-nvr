@@ -42,6 +42,7 @@ NOTE: All public methods are async — callers must await them.
 
 import asyncio
 import re
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -1821,6 +1822,90 @@ class MediaMtxAdminService:
         return None
 
     @staticmethod
+    async def _list_path_confs(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+        """Return every path configuration from MediaMTX across all pages."""
+        base = MediaMtxAdminService._base()
+        confs: list[dict[str, Any]] = []
+        for page in range(_PATHS_MAX_PAGES):
+            resp = await client.get(
+                base + "/config/paths/list",
+                headers=MediaMtxAdminService._headers(),
+                params={"itemsPerPage": _PATHS_PAGE_SIZE, "page": page},
+            )
+            resp.raise_for_status()
+            body = resp.json() or {}
+            confs.extend(i for i in body.get("items") or [] if isinstance(i, dict))
+            if page + 1 >= int(body.get("pageCount") or 1):
+                break
+        else:
+            mediamtx_logger.warning(
+                "MediaMTX /config/paths/list reached %d-page ceiling; later paths were skipped",
+                _PATHS_MAX_PAGES,
+            )
+        return confs
+
+    @staticmethod
+    async def delete_orphan_camera_paths(
+        keep_names: set[str],
+        *,
+        confirm_keep_names: Callable[[], set[str]] | None = None,
+    ) -> dict[str, list[str]]:
+        """Remove configured camera paths that no active camera owns (#926).
+
+        Only paths matching ``mediamtx_stream_prefix`` are considered, so
+        operator-defined paths outside the camera prefix are left untouched.
+        When ``confirm_keep_names`` is provided, it is consulted right after
+        listing paths so a camera added during the list request is spared.
+        """
+        done: dict[str, list[str]] = {"deleted": [], "failed": []}
+        prefix = settings.mediamtx_stream_prefix
+        if not MediaMtxAdminService.is_configured() or not prefix:
+            return done
+        base = MediaMtxAdminService._base()
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            confs = await MediaMtxAdminService._list_path_confs(client)
+            targets = [
+                name
+                for conf in confs
+                if (name := str(conf.get("name") or "")).startswith(prefix)
+                and name not in keep_names
+            ]
+            if targets and confirm_keep_names is not None:
+                fresh_keep = confirm_keep_names()
+                targets = [name for name in targets if name not in fresh_keep]
+            for name in targets:
+                try:
+                    resp = await client.delete(
+                        base + f"/config/paths/delete/{name}",
+                        headers=MediaMtxAdminService._headers(),
+                    )
+                    if resp.status_code == 404:
+                        continue
+                    if resp.is_success:
+                        done["deleted"].append(name)
+                    else:
+                        done["failed"].append(name)
+                        mediamtx_logger.warning(
+                            "orphan sweep: could not delete path %s: HTTP %s %s",
+                            name,
+                            resp.status_code,
+                            resp.text[:200],
+                        )
+                except httpx.HTTPError as exc:
+                    done["failed"].append(name)
+                    mediamtx_logger.warning(
+                        "orphan sweep: could not delete path %s: %s", name, exc
+                    )
+        if done["deleted"] or done["failed"]:
+            mediamtx_logger.info(
+                "Orphan camera path sweep finished: %d deleted, %d failed",
+                len(done["deleted"]),
+                len(done["failed"]),
+                extra={"action": "mediamtx.startup.orphan_sweep", **done},
+            )
+        return done
+
+    @staticmethod
     async def restart_recording_paths(
         *, pause_s: float = 1.0, add_attempts: int = 3
     ) -> dict[str, list[str]]:
@@ -1846,21 +1931,9 @@ class MediaMtxAdminService:
         if not MediaMtxAdminService.is_configured():
             return done
 
-        base = MediaMtxAdminService._base()
         prefix = settings.mediamtx_stream_prefix
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            confs: list[dict[str, Any]] = []
-            for page in range(_PATHS_MAX_PAGES):
-                resp = await client.get(
-                    base + "/config/paths/list",
-                    headers=MediaMtxAdminService._headers(),
-                    params={"itemsPerPage": _PATHS_PAGE_SIZE, "page": page},
-                )
-                resp.raise_for_status()
-                body = resp.json()
-                confs.extend(i for i in body.get("items") or [] if isinstance(i, dict))
-                if page + 1 >= int(body.get("pageCount") or 1):
-                    break
+            confs = await MediaMtxAdminService._list_path_confs(client)
 
             targets = [
                 c for c in confs

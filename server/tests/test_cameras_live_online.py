@@ -372,6 +372,40 @@ def test_offline_camera_past_threshold_is_still_stalled(env):
     assert rows[cam.id]["recording_state"] == "stalled"
 
 
+def _long_segment_camera(env, monkeypatch, last_start_age_s: int):
+    """A streaming camera cutting 10-minute segments whose newest indexed
+    segment started ``last_start_age_s`` ago."""
+    from datetime import UTC, datetime, timedelta
+
+    from core.config import settings
+    from models import CameraConfig
+
+    monkeypatch.setattr(settings, "recording_segment_seconds", 60)
+    cam = env.make_camera()
+    cam.created_at = datetime.now(UTC) - timedelta(days=1)
+    env.db.add(CameraConfig(camera_id=cam.id, recording_enabled=True,
+                            recording_segment_seconds=600))
+    env.db.commit()
+    _recent_recording(env, cam, seconds_ago=last_start_age_s)
+    env.tracker._status[cam.id] = True
+    return cam
+
+
+def test_long_segments_read_recording_between_closes(env, monkeypatch):
+    """#1443: a segment is indexed when it closes, so with 10-minute segments
+    the newest one started 10 to 20 minutes ago. That is recording, not a
+    stall, and the badge uses the threshold the watchdog uses."""
+    cam = _long_segment_camera(env, monkeypatch, last_start_age_s=19 * 60)
+
+    assert _rows(env, "admin")[cam.id]["recording_state"] == "recording"
+
+
+def test_long_segments_still_read_stalled_when_one_is_missing(env, monkeypatch):
+    cam = _long_segment_camera(env, monkeypatch, last_start_age_s=25 * 60)
+
+    assert _rows(env, "admin")[cam.id]["recording_state"] == "stalled"
+
+
 def test_brand_new_offline_camera_does_not_claim_recording(env):
     """The grace period exists so a just-added camera isn't libelled as dead.
 

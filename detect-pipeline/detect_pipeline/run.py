@@ -164,7 +164,7 @@ class ServiceConfig:
     evidence_match_min: float = 0.5
     # A sub stream shorter than this (px) cannot show the detector a person at
     # mid-distance: 'auto' cameras then detect on the main stream instead.
-    sub_min_height: int = 480
+    sub_min_height: int = 360
     # DETECT_EVIDENCE_DEBUG_DIR: write every evidence attempt (crops + numbers)
     # under this folder for tools/evidence_guard_report.py. Empty = off.
     evidence_debug_dir: str = ""
@@ -431,7 +431,7 @@ def config_from_env(env: dict, *, cameras: int | None = None) -> ServiceConfig:
         evidence_decode=_evidence_decode_from_env(env),
         evidence_nokey_max_gop_s=_env_float(env, "DETECT_EVIDENCE_NOKEY_MAX_GOP_S", 2.0),
         evidence_match_min=_env_float(env, "DETECT_EVIDENCE_MATCH_MIN", 0.5),
-        sub_min_height=int(_env_float(env, "DETECT_SUB_MIN_HEIGHT", 480)),
+        sub_min_height=int(_env_float(env, "DETECT_SUB_MIN_HEIGHT", 360)),
         evidence_debug_dir=(env.get("DETECT_EVIDENCE_DEBUG_DIR") or "").strip(),
         evidence_playback=_env_bool(env, "DETECT_EVIDENCE_PLAYBACK", True),
         evidence_hold_s=_env_float(env, "DETECT_EVIDENCE_HOLD_S", 6.0),

@@ -173,6 +173,17 @@ async def lifespan(app: FastAPI):
 
     # Startup
     main_logger.info("Starting up FastAPI application...")
+    # Which zone recording names are read in, and a loud line when TZ is not
+    # one MediaMTX can load: that shows otherwise only as empty playback.
+    try:
+        from services.recording_paths import recording_tz_report
+
+        tz_line, tz_problems = recording_tz_report()
+        main_logger.info(tz_line)
+        for tz_problem in tz_problems:
+            main_logger.error(tz_problem)
+    except Exception as exc:  # noqa: BLE001 - a log line never stops a start
+        main_logger.warning(f"Could not report the recording timezone: {exc}")
     # Every step below needs the database. One that is not reachable yet
     # (still starting, or this container not yet on its network) must not
     # leave core serving with no schema and no admin (#1090): wait, and if
@@ -416,6 +427,17 @@ async def lifespan(app: FastAPI):
 
                 await asyncio.sleep(2)
 
+                from services.mediamtx_startup_service import (
+                    MediaMtxStartupService as _MtxStartup,
+                )
+
+                # MediaMTX outlives a core restart or update, so a path
+                # whose delete failed is still pulling and recording here.
+                # Remove those before provisioning, so a deleted server
+                # webcam lets go of its device before a replacement starts
+                # (#926). Never raises; a failure is logged and skipped.
+                await _MtxStartup.sweep_orphan_paths()
+
                 db = SessionLocal()
                 try:
                     # Paused (is_active=False) and binned (deleted_at set)
@@ -431,10 +453,6 @@ async def lifespan(app: FastAPI):
                     )
                     provisioned_count = 0
                     failed_count = 0
-
-                    from services.mediamtx_startup_service import (
-                        MediaMtxStartupService as _MtxStartup,
-                    )
 
                     for cfg, cam in rows:
                         try:

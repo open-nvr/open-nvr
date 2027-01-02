@@ -146,6 +146,21 @@ load signals.
 
 1. Is a camera decoding its main stream? (`tier0_mainstream_fallback` on
    `/metrics`, or a startup warning) → store the substream URL.
+   A camera that HAS a substream can still be on its main stream: on
+   "Detect on: auto" a substream under `DETECT_SUB_MIN_HEIGHT` (360 px)
+   is judged too small to find a person at mid-distance, and the camera
+   detects on the main stream instead. 352x288 and 320x240 substreams
+   are under it; the common 640x360 and 768x432 are not. The log says
+   so per camera ("under the 360 px floor"), `tier0_detect_on_main{camera}`
+   is 4, and the AI Adapters page shows "detecting on main (sub too
+   small)". Each such camera decodes its main stream. In order of
+   preference: raise the substream in the camera; set the camera to
+   "Detect on: sub" (Settings → Camera-Config → Detection) to use the
+   small picture anyway; or change `DETECT_SUB_MIN_HEIGHT` in `.env` for
+   the whole site. The floor used to be 480, which sent every
+   360p and 432p camera to its main stream; set it back to 480 where
+   finding small, far objects matters more than the CPU. A smaller
+   picture finds fewer of them: that is the trade.
 2. Lower the substream's encode fps in the camera itself (5–10 fps), and
    give quiet cameras a lower analysis rate of their own (Settings →
    Camera-Config → Detection → frames analysed per second) instead of
@@ -157,4 +172,11 @@ load signals.
    and check `tier0_decode_idle` — a camera that never idles has perpetual
    motion (see 3) or a genuinely busy scene.
 5. `DETECT_DECODE_FAST=true` on CPU-only hosts.
-6. Attach a hardware decoder (`DETECT_HWACCEL`) — the structural fix.
+6. Is the evidence decode busy? While something is in front of a
+   camera, a second decoder runs on its MAIN stream so crops and plate
+   candidates are full resolution (`tier0_evidence_active{camera}` is 1).
+   A scene that is never quiet keeps it running, which roughly adds the
+   main stream's decode to the sub stream's. `DETECT_EVIDENCE_STREAM=detect`
+   turns it off: evidence pictures then come from the detect stream and
+   are smaller.
+7. Attach a hardware decoder (`DETECT_HWACCEL`) — the structural fix.

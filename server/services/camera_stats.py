@@ -78,6 +78,7 @@ def _pause_info(db: Session, camera_id: int) -> dict[str, Any] | None:
 def _recording_state(db: Session, camera: Camera, now: datetime) -> str:
     from routers.cameras import _derive_recording_state
     from services.camera_status_service import get_camera_status_service
+    from services.recording_watchdog import stall_thresholds
 
     latest = (
         db.query(func.max(Recording.start_time))
@@ -96,6 +97,7 @@ def _recording_state(db: Session, camera: Camera, now: datetime) -> str:
     return _derive_recording_state(
         camera, bool(enabled), latest, now, live,
         status.online_since([camera.id]).get(camera.id),
+        stall_after=stall_thresholds(db, [camera.id]).get(camera.id),
     )
 
 

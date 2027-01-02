@@ -321,6 +321,13 @@ class RecordingCreate(RecordingBase):
     camera_id: int
 
 
+#: The longest recording segment a camera may be given: MediaMTX's own
+#: limit for recordSegmentDuration. The stall threshold grows with this
+#: value (services.recording_watchdog), so a mistyped one would hold the
+#: recording_stalled alarm back for as long.
+MAX_RECORDING_SEGMENT_SECONDS = 86_400
+
+
 class CameraConfigBase(BaseModel):
     """Base config schema."""
 
@@ -351,6 +358,12 @@ class CameraConfigBase(BaseModel):
 
 class CameraConfigCreate(CameraConfigBase):
     camera_id: int
+    # Bounded on the way IN only: CameraConfigResponse shares the base, and
+    # a row written before the bound must still be readable.
+    recording_segment_seconds: int = Field(
+        default_factory=lambda: settings.recording_segment_seconds,
+        ge=1, le=MAX_RECORDING_SEGMENT_SECONDS,
+    )
 
 
 class CameraConfigUpdate(BaseModel):
@@ -358,7 +371,9 @@ class CameraConfigUpdate(BaseModel):
     source_url: str | None = None
     recording_enabled: bool | None = None
     recording_path: str | None = None
-    recording_segment_seconds: int | None = None
+    recording_segment_seconds: int | None = Field(
+        None, ge=1, le=MAX_RECORDING_SEGMENT_SECONDS
+    )
     webrtc_publisher: bool | None = None
     rtmp_publisher: bool | None = None
     rtsp_transport: str | None = Field(None, pattern="^(udp|tcp|auto)?$")

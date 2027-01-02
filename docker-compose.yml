@@ -134,6 +134,8 @@ services:
     # are >1024 and the config mounts are read-only, so nothing here needs
     # root. Pre-existing root-owned trees are migrated by opennvr-core's
     # entrypoint chown at its next start.
+    # Recordings on a NAS: the share must let uid 1000 write; do not switch
+    # this to root instead (DOCKER_QUICKSTART.md, "Recordings on a NAS (NFS)").
     user: "1000:1000"
     depends_on:
       db:
@@ -504,7 +506,7 @@ services:
       - DETECT_EVIDENCE_DECODE=${DETECT_EVIDENCE_DECODE:-nokey}
       - DETECT_EVIDENCE_NOKEY_MAX_GOP_S=${DETECT_EVIDENCE_NOKEY_MAX_GOP_S:-2.0}
       - DETECT_EVIDENCE_MATCH_MIN=${DETECT_EVIDENCE_MATCH_MIN:-0.5}
-      - DETECT_SUB_MIN_HEIGHT=${DETECT_SUB_MIN_HEIGHT:-480}
+      - DETECT_SUB_MIN_HEIGHT=${DETECT_SUB_MIN_HEIGHT:-360}
       - DETECT_EVIDENCE_DEBUG_DIR=${DETECT_EVIDENCE_DEBUG_DIR:-}
       - DETECT_EVIDENCE_PLAYBACK=${DETECT_EVIDENCE_PLAYBACK:-true}
       - DETECT_EVIDENCE_HOLD_S=${DETECT_EVIDENCE_HOLD_S:-6.0}
@@ -689,8 +691,12 @@ services:
       - ./data/plugin-keys:/app/plugin-keys
     environment:
       # Must match the mediamtx service's TZ — recording directories are
-      # named in local time and parsed with the same zone.
+      # named in local time and parsed with the same zone. An IANA name
+      # (Asia/Kolkata); MediaMTX falls back to UTC on anything else, and
+      # core then reads the names as UTC too and says so in its log.
       - TZ=${TZ:-UTC}
+      # Only when recordings on disk were named in another zone than TZ.
+      - RECORDING_TIMEZONE=${RECORDING_TIMEZONE:-}
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       - MEDIAMTX_BASE_URL=http://mediamtx:8889
       - MEDIAMTX_ADMIN_API=http://mediamtx:9997/v3
@@ -943,6 +949,10 @@ services:
       # AI steps answer "unsure" and rule-based workflows still run.
       - WORKFLOWS_LLM_URL=${WORKFLOWS_LLM_URL:-}
       - WORKFLOWS_LLM_MODEL=${WORKFLOWS_LLM_MODEL:-qwen3-vl:2b-instruct}
+      # ollama (default) or openai for an OpenAI-compatible server; the key
+      # is that server's, sent as a Bearer token when set.
+      - WORKFLOWS_LLM_API=${WORKFLOWS_LLM_API:-ollama}
+      - WORKFLOWS_LLM_API_KEY=${WORKFLOWS_LLM_API_KEY:-}
       - FRAMES_DIR=/app/AI-adapters/AIAdapters/frames
       - HOST=${HOST:-0.0.0.0}
       # Avoid inheriting a generic host DEBUG value (some shells/tools set

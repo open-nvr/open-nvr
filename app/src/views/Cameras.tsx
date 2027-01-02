@@ -196,7 +196,7 @@ type CameraForm = {
 
 /** Where a camera an installed plugin provides is managed (server:
  *  services/pro_features.py), opened at that camera. */
-const FEATURE_CAMERA_PAGES: Record<string, string> = { sites: '/sites' }
+const FEATURE_CAMERA_PAGES: Record<string, string> = { sites: '/sites', 'camera-push': '/camera-push' }
 
 /** Why a plugin's camera is not being carried right now, or null when it
  *  is: the plugin is stopped, turned off, unlicensed or gone. */
@@ -956,11 +956,15 @@ export function Cameras() {
     }))) return
     try {
       setMutating(true)
-      await apiService.deleteCamera(c.id)
+      const { data } = await apiService.deleteCamera(c.id)
       // A browser webcam this tab publishes: stop it and let the webcam go.
       stopSession(c.id)
       await refreshCameras()
-      showSuccess(t('cameras.deleted'))
+      if (data?.stream_warning) {
+        showWarning(t('cameras.deletedWithWarning', { warning: data.stream_warning }))
+      } else {
+        showSuccess(t('cameras.deleted'))
+      }
     } catch (e: any) {
       showError(extractApiError(e, t('cameras.failedDelete')))
     } finally {
@@ -982,12 +986,20 @@ export function Cameras() {
       // Per-camera failures used to be swallowed and the toast said
       // "completed" regardless; count them and say which way it went.
       let failed = 0
+      let warned = 0
       for (const id of ids) {
-        try { await apiService.deleteCamera(id); stopSession(id) } catch { failed++ }
+        try {
+          const { data } = await apiService.deleteCamera(id)
+          stopSession(id)
+          if (data?.stream_warning) warned++
+        } catch {
+          failed++
+        }
       }
       await refreshCameras()
       clearSelection()
       if (failed) showError(t('camera.bulkPartial', { failed, total: ids.length }))
+      else if (warned) showWarning(t('cameras.bulkDeleteWithWarning', { warned, total: ids.length }))
       else showSuccess(t('cameras.bulkDeleteDone'))
     } catch (e: any) {
       showError(extractApiError(e, t('cameras.bulkDeleteFailed')))

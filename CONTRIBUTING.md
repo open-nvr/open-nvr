@@ -351,6 +351,10 @@ Applicants to Google Summer of Code will find the projects we would mentor, and 
 
 We want this to stay a project people enjoy contributing to. The expectation is welcoming, inclusive language and respectful disagreement; personal attacks, harassment, doxxing, and inflammatory off-topic posting are not part of that. The full text is in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report violations to **contact@opennvr.org** — reports are confidential.
 
+## Governance
+
+Who decides what, how a decision is made and how a contributor becomes a maintainer are in [GOVERNANCE.md](GOVERNANCE.md).
+
 ## Getting help while you contribute
 
 For deeper reference reading, [`docs/AI_ADAPTER_CONTRACT.md`](docs/AI_ADAPTER_CONTRACT.md) covers the wire spec and [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md) covers the threat model. Open a [Discussion](https://github.com/open-nvr/open-nvr/discussions) for "is this the right approach?" questions before you start writing code, and an [Issue](https://github.com/open-nvr/open-nvr/issues) for "I think I found a bug" reports. For quick questions and a chat with other contributors, join us on [Discord](https://opennvr.org/discord).

@@ -95,6 +95,43 @@ docker compose -f docker-compose.yml -f docker-compose.apps.yml \
   --profile seabed-survey up -d seabed-survey
 ```
 
+## See a dive (one command)
+
+Beside a running OpenNVR (`./start.sh`), with Docker:
+
+```bash
+python3 examples/seabed-survey/demo/dive.py --install-model    # the first time
+python3 examples/seabed-survey/demo/dive.py                    # after that
+```
+
+A small ROV gets ready at the surface. Open **Missions** and press Enter in
+the terminal: it dives, surveys the bottom in four lines and comes up, about
+three minutes. The page shows its camera with what the model finds, its depth
+and its track. Then the mission report (HTML) and the litter list (CSV) are in
+`demo/out/`.
+
+| | |
+|---|---|
+| Real | The footage: an ROV over a harbour's floor in Marseille. What the `seabed` model finds in it, misses included: these recordings were kept out of its training. The autopilot: ArduSub, a BlueROV2's own |
+| Not real | The ROV, a simulator, so the picture does not follow its dive; the film plays at a third of its speed and starts again after a minute and a half, so the same tyre is found more than once. Its pilot, a program |
+| Not to expect from a small ROV | A position under water. It has none unless it carries an acoustic positioning system; the simulator stands in for one. Without it the finds still have their time, depth and picture |
+
+- `--install-model` puts the model (36 MB) in the detector's weights and
+  restarts OpenNVR's detector: a few seconds without detections on every
+  camera. Only the ROV's camera uses the model.
+- `--clip FILE` plays your own ROV's footage, `--depth 12` dives deeper,
+  `--yes` does not wait for Enter, `--down` removes what it added (the camera
+  stays, with its recordings).
+- The first run fetches the footage and builds two images. After that it
+  asks the internet for nothing.
+- It uses the app ids `mavlink-bridge` and `seabed-survey`. If your site runs
+  its own, it stops and says so; the drone demo's it takes over.
+
+Footage: *SeaClear Marine Debris Dataset*, Đuraš, Ilioudi, Wolf, Palunko and
+De Schutter, [doi:10.4121/4f1dff25-e157-4399-a5d4-478055461689](https://doi.org/10.4121/4f1dff25-e157-4399-a5d4-478055461689),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); its pictures joined
+into a film and slowed down.
+
 ## Standalone
 
 ```bash

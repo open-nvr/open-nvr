@@ -93,11 +93,52 @@ def test_an_event_goes_to_its_camera_topic_with_its_envelope():
 def test_the_stamp_says_which_time_it_is():
     b, pub = bridge()
     feed(b, "s", envelope(payload={"plate_text": "X", "observed_at": "2026-11-25T09:59:58Z"}))
-    feed(b, "s", envelope(schema="detection.observed.v1", payload={"tracks": []}))
-    (_, _, plate), (_, qos, det) = pub.sent
+    feed(b, "s", envelope(schema="occupancy.changed.v1", payload={"count": 2}))
+    (_, _, plate), (_, _, count) = pub.sent
     assert (plate["stamp"], plate["stamp_source"]) == ("2026-11-25T09:59:58Z", "observed_at")
-    assert (det["stamp"], det["stamp_source"]) == ("2026-11-25T10:00:01Z", "ts")
-    assert qos == FAST_QOS
+    assert (count["stamp"], count["stamp_source"]) == ("2026-11-25T10:00:01Z", "ts")
+
+
+TIER0 = "opennvr.inference.tier0.cam23.completed"
+
+
+def tier0_frame(**kw):
+    """What detect_pipeline/bus.py::build_payload puts on the bus."""
+    return {"schema": "opennvr.tier0.v1", "adapter": "tier0", "camera_id": "cam23",
+            "seq": 41, "ts": 1234.5, "wall_ts": 1755700000.0, "capture_wall_ts": 1755699999.71,
+            "frame": {"w": 1920, "h": 1080}, "calibrating": False,
+            "tracks": [{"id": 3, "label": "person", "score": 0.91,
+                        "box": [768, 432, 960, 540]}], **kw}
+
+
+def test_a_tier0_frame_goes_out_as_a_detection_stamped_when_it_was_decoded():
+    b, pub = bridge()
+    assert feed(b, TIER0, tier0_frame()) is True
+    ((topic, qos, body),) = pub.sent
+    assert (topic, qos) == ("/opennvr/dock_east/cam23/detection_observed_v1", FAST_QOS)
+    assert (body["schema"], body["camera_id"]) == ("detection.observed.v1", "cam23")
+    assert (body["stamp"], body["stamp_source"]) == ("2025-08-20T14:26:39.710+00:00", "observed_at")
+    assert body["ts"] == "2025-08-20T14:26:40.000+00:00"
+    assert body["payload"]["frame"] == {"w": 1920, "h": 1080}
+    assert body["payload"]["tracks"] == tier0_frame()["tracks"]
+
+
+def test_a_tier0_frame_without_a_decode_time_is_stamped_when_it_was_published():
+    b, pub = bridge()
+    feed(b, TIER0, tier0_frame(capture_wall_ts=None))
+    assert (pub.sent[0][2]["stamp"], pub.sent[0][2]["stamp_source"]) == (
+        "2025-08-20T14:26:40.000+00:00", "ts")
+
+
+def test_only_tier0_frames_are_detections():
+    b, pub = bridge(cameras=["cam5"])
+    gate = {"schema": "opennvr.tier0.gate.v1", "adapter": "tier0", "camera_id": "cam5",
+            "decisions": []}
+    assert feed(b, "opennvr.inference.tier0.cam5.gate", gate) is False
+    assert b._handle_raw(b"not json", subject=TIER0) is False
+    assert feed(b, TIER0, tier0_frame(camera_id=None)) is False
+    feed(b, TIER0, tier0_frame())                               # a camera not chosen
+    assert pub.sent == [] and b.counts["skipped_camera"] == 1
 
 
 def test_only_the_chosen_cameras_and_a_configured_frame():
@@ -136,8 +177,12 @@ def test_alerts_go_to_the_site_alert_topic():
 
 def test_subjects_follow_the_config():
     b, _ = bridge()
-    assert b._nats_subjects() == [f"opennvr.events.{s}.>" for s in DEFAULT_EVENTS] + [
-        "opennvr.alerts.>"]
+    # Detections are read where Tier-0 publishes them: nothing publishes
+    # detection.observed.v1, and a subscription to it hears nothing.
+    assert b._nats_subjects() == ["opennvr.inference.tier0.*.completed"] + [
+        f"opennvr.events.{s}.>" for s in DEFAULT_EVENTS[1:]] + ["opennvr.alerts.>"]
+    b, _ = bridge(events=["plate.recognized.v1"], alerts=False)
+    assert b._nats_subjects() == ["opennvr.events.plate.recognized.v1.>"]
     b, _ = bridge(events=[], alerts=True)
     assert b._nats_subjects() == ["opennvr.alerts.>"]
     b, _ = bridge(events=[], alerts=False)
@@ -145,9 +190,9 @@ def test_subjects_follow_the_config():
         b._nats_subjects()
 
 
-def test_the_manifest_asks_for_exactly_the_default_events_and_the_alerts():
-    assert MANIFEST.requires_scopes == ["events:detection.observed", "events:plate.recognized",
-                                        "events:visit.recorded", "events:occupancy.changed"]
+def test_the_manifest_asks_for_the_events_that_need_a_scope_and_the_alerts():
+    assert MANIFEST.requires_scopes == ["events:plate.recognized", "events:visit.recorded",
+                                        "events:occupancy.changed"]
     assert MANIFEST.subscribes == "opennvr.alerts.>"
 
 

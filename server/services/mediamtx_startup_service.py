@@ -36,6 +36,7 @@ from core.logging_config import mediamtx_logger
 from models import Camera, CameraConfig
 from services.mediamtx_admin_service import MediaMtxAdminService
 from services.storage_service import get_effective_recordings_base_path
+from services.stream_service import _build_stream_name, substream_name
 from services.transport_probe_service import TransportPolicyViolation
 
 
@@ -136,6 +137,10 @@ class MediaMtxStartupService:
         }
 
         try:
+            # Sweep orphaned camera paths before provisioning so a deleted
+            # server webcam releases its video device before a replacement starts (#926).
+            results["orphans"] = await MediaMtxStartupService.sweep_orphan_paths()
+
             with SessionLocal() as db:
                 # Get all active cameras that have configurations
                 cameras = MediaMtxStartupService._get_provisionable_cameras(db)
@@ -202,6 +207,57 @@ class MediaMtxStartupService:
             results["error"] = str(e)
 
         return results
+
+    @staticmethod
+    async def sweep_orphan_paths() -> dict[str, Any]:
+        """Delete camera paths MediaMTX still holds that no live camera owns (#926).
+
+        Called before provisioning by both entry points: MediaMTX's startup
+        hook and core's own boot loop. The second is the one that finds
+        something: MediaMTX forgets its paths when it restarts, but it
+        outlives a core restart or update, and a path whose delete failed
+        would otherwise keep pulling and recording until MediaMTX itself
+        restarted.
+
+        Never raises. If the live cameras cannot be read, nothing is
+        deleted: an empty keep-list would take every camera's path down.
+        DB sessions are short and closed across the MediaMTX calls, so a
+        slow reload cannot hit PostgreSQL's idle_in_transaction timeout.
+        """
+
+        def _load_active_names() -> set[str]:
+            with SessionLocal() as snap_db:
+                return MediaMtxStartupService._active_camera_path_names(snap_db)
+
+        try:
+            return await MediaMtxAdminService.delete_orphan_camera_paths(
+                _load_active_names(), confirm_keep_names=_load_active_names
+            )
+        except Exception as exc:
+            mediamtx_logger.warning(
+                f"Orphan camera path sweep failed: {exc!s}",
+                extra={"action": "mediamtx.startup.orphan_sweep_error"},
+                exc_info=True,
+            )
+            return {"deleted": [], "failed": [], "error": str(exc)}
+
+    @staticmethod
+    def _active_camera_path_names(db: Session) -> set[str]:
+        """Return main and substream path names owned by active, undeleted cameras."""
+        prefix = settings.mediamtx_stream_prefix
+        rows = (
+            db.query(Camera.id, Camera.ip_address)
+            # NULL is_active reads as active, matching the cameras list query.
+            .filter(Camera.is_active.isnot(False))
+            .filter(Camera.deleted_at.is_(None))
+            .all()
+        )
+        names: set[str] = set()
+        for camera_id, camera_ip in rows:
+            main = _build_stream_name(prefix, camera_id, camera_ip)
+            names.add(main)
+            names.add(substream_name(main))
+        return names
 
     @staticmethod
     def _get_provisionable_cameras(
