@@ -263,9 +263,12 @@ def default_client() -> LLMClient | None:
     url = (settings.workflows_llm_url or "").strip()
     if not url:
         return None
+    # The server's own key, sent as a Bearer token. Without it every AI step
+    # got 401 from a server that asks for one (#1442).
+    key = (settings.workflows_llm_api_key or "").strip() or None
     if settings.workflows_llm_api == "openai":
-        return OpenAIChat(url, model=settings.workflows_llm_model)
-    return OllamaChat(url, model=settings.workflows_llm_model, think=False)
+        return OpenAIChat(url, model=settings.workflows_llm_model, api_key=key)
+    return OllamaChat(url, model=settings.workflows_llm_model, token=key, think=False)
 
 
 def shrink_jpeg(data: bytes, max_side: int) -> bytes:

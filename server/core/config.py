@@ -764,6 +764,10 @@ class Settings(BaseSettings):
     workflows_llm_url: str = ""
     workflows_llm_model: str = "qwen3-vl:2b-instruct"
     workflows_llm_api: str = "ollama"  # ollama | openai (an OpenAI-compatible server)
+    #: Sent as the Bearer token when the server wants one (LiteLLM, vLLM
+    #: --api-key, a cloud provider, an Ollama behind a sign-in proxy).
+    #: Empty = no Authorization header (#1442).
+    workflows_llm_api_key: str = ""
     #: A Look step's picture is shrunk to this long side first: on CPU a
     #: 1080p picture alone used most of a step's 120 s (#741). 0 = as is.
     workflows_look_max_side: int = 768

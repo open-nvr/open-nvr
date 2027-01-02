@@ -943,6 +943,10 @@ services:
       # AI steps answer "unsure" and rule-based workflows still run.
       - WORKFLOWS_LLM_URL=${WORKFLOWS_LLM_URL:-}
       - WORKFLOWS_LLM_MODEL=${WORKFLOWS_LLM_MODEL:-qwen3-vl:2b-instruct}
+      # ollama (default) or openai for an OpenAI-compatible server; the key
+      # is that server's, sent as a Bearer token when set.
+      - WORKFLOWS_LLM_API=${WORKFLOWS_LLM_API:-ollama}
+      - WORKFLOWS_LLM_API_KEY=${WORKFLOWS_LLM_API_KEY:-}
       - FRAMES_DIR=/app/AI-adapters/AIAdapters/frames
       - HOST=${HOST:-0.0.0.0}
       # Avoid inheriting a generic host DEBUG value (some shells/tools set
