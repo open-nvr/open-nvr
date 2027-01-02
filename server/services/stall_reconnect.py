@@ -60,9 +60,9 @@ def stall_limit_seconds(segment_seconds: int) -> int:
     """How long without a closed segment means the recorder is stuck. A
     healthy one closes a segment every ``segment_seconds`` plus up to a
     keyframe interval."""
-    from services.recording_watchdog import STALL_THRESHOLD_SECONDS
+    from services.recording_watchdog import stall_threshold_seconds
 
-    return max(STALL_THRESHOLD_SECONDS, 2 * int(segment_seconds) + 120)
+    return stall_threshold_seconds(segment_seconds)
 
 
 async def _ready_since() -> dict[str, datetime]:

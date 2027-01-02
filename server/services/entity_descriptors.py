@@ -538,6 +538,9 @@ def resolve_states(db: Session, descriptors: list[Descriptor],
                       .filter(Recording.camera_id.in_(cam_ids))
                       .group_by(Recording.camera_id).all())
         pause = paused(db)
+        from services.recording_watchdog import stall_thresholds
+
+        stall_after = stall_thresholds(db, cam_ids)
         # One batched query per predicate for every camera, not two per
         # camera (see latest_events); skipped entirely when no caller wants
         # these keys.
@@ -564,7 +567,8 @@ def resolve_states(db: Session, descriptors: list[Descriptor],
             if last is not None and last.tzinfo is None:
                 last = last.replace(tzinfo=UTC)
             rstate = _derive_recording_state(cam, bool(rec_on.get(cid)), last, now,
-                                             online.get(cid), since.get(cid))
+                                             online.get(cid), since.get(cid),
+                                             stall_after=stall_after.get(cid))
             states[f"{k}.recording_problem"] = {"state": rstate in ("stalled", "never"),
                                                 "attributes": {"recording_state": rstate}}
             states[f"{k}.detection"] = {"state": cam.detection_enabled is not False,

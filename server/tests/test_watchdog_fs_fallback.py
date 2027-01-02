@@ -214,3 +214,128 @@ def test_rotation_of_old_footage_does_not_hide_a_real_stall(tmp_path, monkeypatc
     assert result["stalled"] == 1, "the camera stopped ten minutes ago: say so"
     assert [c["camera_id"] for c in result["stalled_cameras"]] == [1]
     rs.reset_purge_activity()
+
+
+# --- #1443: the stall threshold follows the camera's segment length ---------
+
+
+def test_the_threshold_grows_with_the_segment_length(monkeypatch):
+    from core.config import settings
+    from services import recording_watchdog as wd
+
+    monkeypatch.setattr(settings, "recording_segment_seconds", 60)
+    # The default length keeps the threshold it always had.
+    assert wd.stall_threshold_seconds() == wd.STALL_THRESHOLD_SECONDS
+    assert wd.stall_threshold_seconds(60) == wd.STALL_THRESHOLD_SECONDS
+    # Shorter segments never go under it.
+    assert wd.stall_threshold_seconds(10) == wd.STALL_THRESHOLD_SECONDS
+    # A closed segment started up to two lengths ago on a healthy camera.
+    assert wd.stall_threshold_seconds(600) > 2 * 600
+    assert wd.stall_threshold_seconds(3600) > 2 * 3600
+    # The recorder may run the global length (pause/resume writes it), so a
+    # longer global length counts for a camera configured shorter.
+    monkeypatch.setattr(settings, "recording_segment_seconds", 900)
+    assert wd.stall_threshold_seconds(60) > 2 * 900
+
+
+def _watchdog_db(tmp_path, monkeypatch, *, segment_seconds: int, last_start_age_s: int):
+    """One recording camera whose newest indexed segment STARTED
+    ``last_start_age_s`` ago; nothing on disk. Returns the session factory."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from core.config import settings
+    from models import Camera, CameraConfig, CameraEvent, Recording
+    from services import recording_watchdog as wd, retention_service as rs
+
+    rs.reset_purge_activity()
+    monkeypatch.setattr(settings, "recording_segment_seconds", 60)
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    for model in (Camera, CameraConfig, CameraEvent, Recording):
+        model.__table__.create(engine)
+    make_session = sessionmaker(bind=engine)
+    now = datetime.now(UTC)
+    with make_session() as db:
+        db.add(Camera(id=1, name="Front", ip_address="10.0.0.1", owner_id=1,
+                      is_active=True, created_at=now - timedelta(days=1)))
+        db.add(CameraConfig(camera_id=1, recording_enabled=True,
+                            recording_segment_seconds=segment_seconds))
+        db.add(Recording(filename="a.mp4", file_path="cam-1/a.mp4", file_size=10,
+                         start_time=now - timedelta(seconds=last_start_age_s),
+                         camera_id=1))
+        db.commit()
+    monkeypatch.setattr(wd, "SessionLocal", make_session)
+    monkeypatch.setattr(wd, "get_effective_recordings_base_path",
+                        lambda _db: str(tmp_path))
+    monkeypatch.setattr(wd, "is_publisher", lambda _c: False)
+    monkeypatch.setattr(wd, "_webcam_publishing_ids", lambda _cams, _now: set())
+    return make_session
+
+
+def test_ten_minute_segments_are_not_stalled_between_closes(tmp_path, monkeypatch):
+    """#1443: with 600 s segments the newest indexed segment started 10 to 20
+    minutes ago on a healthy camera. The fixed 4-minute threshold alarmed on
+    every one of them."""
+    from services import recording_watchdog as wd
+
+    # Closed 9 minutes ago; the next segment closes in a minute.
+    _watchdog_db(tmp_path, monkeypatch, segment_seconds=600, last_start_age_s=19 * 60)
+    result = wd.check_recording_health()
+    assert result["stalled"] == 0 and result["transitions"] == []
+    assert result["stalled_cameras"] == []
+
+
+def test_ten_minute_segments_still_alarm_when_one_goes_missing(tmp_path, monkeypatch):
+    from services import recording_watchdog as wd
+
+    _watchdog_db(tmp_path, monkeypatch, segment_seconds=600, last_start_age_s=25 * 60)
+    result = wd.check_recording_health()
+    assert result["stalled"] == 1
+    assert [c["camera_id"] for c in result["stalled_cameras"]] == [1]
+    assert result["stalled_cameras"][0]["segment_seconds"] == 600
+
+
+def test_one_minute_segments_keep_the_four_minute_alarm(tmp_path, monkeypatch):
+    from services import recording_watchdog as wd
+
+    _watchdog_db(tmp_path, monkeypatch, segment_seconds=60, last_start_age_s=5 * 60)
+    assert wd.check_recording_health()["stalled"] == 1
+
+
+def test_a_nonsense_segment_length_cannot_silence_the_alarm(monkeypatch):
+    """The threshold grows with the stored segment length, so that length is
+    bounded: at the API, and here for a row written before the bound."""
+    import pytest
+    from pydantic import ValidationError
+
+    from core.config import settings
+    from schemas import (
+        MAX_RECORDING_SEGMENT_SECONDS,
+        CameraConfigCreate,
+        CameraConfigResponse,
+        CameraConfigUpdate,
+    )
+    from services import recording_watchdog as wd
+
+    monkeypatch.setattr(settings, "recording_segment_seconds", 60)
+    assert wd.MAX_SEGMENT_SECONDS == MAX_RECORDING_SEGMENT_SECONDS == 86_400
+
+    for bad in (0, -5, 86_401, 10**9):
+        with pytest.raises(ValidationError):
+            CameraConfigUpdate(recording_segment_seconds=bad)
+        with pytest.raises(ValidationError):
+            CameraConfigCreate(camera_id=1, recording_segment_seconds=bad)
+    for good in (1, 60, 600, 86_400):
+        assert CameraConfigUpdate(recording_segment_seconds=good).recording_segment_seconds == good
+        assert CameraConfigCreate(camera_id=1, recording_segment_seconds=good)
+    assert CameraConfigUpdate().recording_segment_seconds is None
+
+    # A row from before the bound is still readable...
+    assert "recording_segment_seconds" in CameraConfigResponse.model_fields
+    assert not CameraConfigResponse.model_fields["recording_segment_seconds"].metadata
+    # ...and cannot push the threshold past two days.
+    assert wd.effective_segment_seconds(10**9) == 86_400
+    assert wd.stall_threshold_seconds(10**9) == 2 * 86_400 + 120

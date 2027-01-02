@@ -1606,6 +1606,9 @@ def camera_agent_system_status(
         degraded_ids = set()
         frozen_ids = set()
     now = datetime.now(UTC)
+    from services.recording_watchdog import stall_thresholds
+
+    stall_after = stall_thresholds(db, ids)
     out: list[dict[str, object]] = []
     for cam in cameras:
         last = latest.get(cam.id)
@@ -1622,7 +1625,8 @@ def camera_agent_system_status(
             "online_since": up_since.isoformat() if up_since else None,
             "recording_enabled": enabled,
             "recording_state": _derive_recording_state(
-                cam, enabled, last, now, online, up_since, degraded=cam.id in degraded_ids),
+                cam, enabled, last, now, online, up_since, degraded=cam.id in degraded_ids,
+                stall_after=stall_after.get(cam.id)),
             "last_recording_at": last.isoformat() if last else None,
             # "frozen": the same frame keeps coming back (a stuck stream
             # or relay, a looping file); "live" otherwise. From the
