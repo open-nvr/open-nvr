@@ -41,6 +41,22 @@ Only a definite refusal holds a camera: a 401 to a login we actually sent.
 Anything this probe cannot read (RTSPS, an unknown auth scheme, a timeout,
 a non-RTSP answer) is "unknown" and changes nothing, so a camera this probe
 misunderstands still streams exactly as before.
+
+A refusal is remembered for the ADDRESS it came from, not only the login
+(#1458). Some cameras answer 401 for a stream address they do not serve,
+with the right password: a Reolink whose ONVIF answer gave a main stream
+address with no stream name did. Held by login alone, the corrected address
+was then refused on save without being tried, and the old address renewed
+the hold every ``HOLD_S``. So:
+
+* an address that was not refused before is tried at once, whatever hold the
+  login has (one login, and only when somebody saves a new address);
+* when the camera's other stream accepts the same login, the refusal is
+  about the address (``WRONG_ADDRESS``) and the message says so.
+
+With a password that really is wrong this costs one extra wrong login, once
+(the other stream is asked a single time); after that it is one per
+``HOLD_S``, as before.
 """
 
 from __future__ import annotations
@@ -64,15 +80,28 @@ ACCEPTED_TTL_S = 600.0
 PROBE_TIMEOUT_S = 2.0
 
 REFUSED = "refused"
+#: Refused at this address while the same login works on the camera's other
+#: stream: the address is wrong, not the password.
+WRONG_ADDRESS = "wrong_address"
 ACCEPTED = "accepted"
 UNKNOWN = "unknown"
+#: The verdicts that withhold a path from MediaMTX.
+_WITHHELD = (REFUSED, WRONG_ADDRESS)
 
 #: camera_id -> True while its paths are withheld for a refused login.
 _held: dict[int, bool] = {}
 #: camera_id -> monotonic time of its last offline check.
 _last_check: dict[int, float] = {}
-#: credential key -> monotonic time the login was last accepted.
+#: (credential key, address) -> monotonic time the login was last accepted
+#: there.
 _accepted: dict[tuple, float] = {}
+#: credential key -> the addresses that refused this login. Kept until the
+#: login is accepted somewhere, so that a retry after the hold asks one
+#: address, not every address again.
+_refused_uris: dict[tuple, set[str]] = {}
+#: (credential key, address) -> monotonic time until which an address that
+#: refuses a working login is left alone.
+_address_until: dict[tuple, float] = {}
 _tasks: set[asyncio.Task] = set()
 #: Off only in tests that provision made-up camera URLs (tests/conftest.py).
 _enabled = True
@@ -111,7 +140,18 @@ def refused_detail(left_s: float | None = None) -> str:
     minutes = max(1, round((left_s if left_s is not None else HOLD_S) / 60))
     return text + (
         f" It tries once more in about {minutes} min, or as soon as a different "
-        "password is saved for the camera."
+        "password or stream address is saved for the camera."
+    )
+
+
+def address_detail(left_s: float | None = None) -> str:
+    minutes = max(1, round((left_s if left_s is not None else HOLD_S) / 60))
+    return (
+        "The camera accepts this username and password on its other stream "
+        "but refuses them at this stream address, so the address (RTSP URL) "
+        "is probably wrong. OpenNVR stopped connecting to it. It tries once "
+        f"more in about {minutes} min, or as soon as a different stream "
+        "address is saved for the camera."
     )
 
 
@@ -197,27 +237,98 @@ async def probe_login(url: str | None, timeout: float = PROBE_TIMEOUT_S) -> str:
             await asyncio.wait_for(writer.wait_closed(), timeout)
 
 
-async def _verdict(url: str) -> tuple[str, float | None]:
-    """(verdict, seconds left on a hold), using and updating the memory."""
+def _held_for(url: str | None) -> tuple[str, float] | None:
+    """(verdict, seconds left) while this address is not to be asked; None
+    when it may be asked now. Never touches the network."""
+    parts = _parts(url)
+    if parts is None:
+        return None
+    host, _port, uri, user, pw = parts
+    key = _key(host, user, pw)
+    until = _address_until.get((key, uri))
+    if until is not None:
+        left = until - time.monotonic()
+        if left > 0:
+            return WRONG_ADDRESS, left
+        _address_until.pop((key, uri), None)
+    left = guard.refused_for(guard.RTSP, host, user, pw)
+    if left is not None and uri in _refused_uris.get(key, ()):
+        return REFUSED, left
+    return None
+
+
+def _login_works_elsewhere(key: tuple, uri: str) -> bool:
+    now = time.monotonic()
+    return any(
+        k == key and u != uri and now - seen < ACCEPTED_TTL_S
+        for (k, u), seen in _accepted.items()
+    )
+
+
+async def _vouches(other: str | None, key: tuple, uri: str) -> bool:
+    """True when the camera's other stream accepts the same login, which
+    makes a refusal at ``uri`` a matter of the address.
+
+    Asks the other stream at most once per login: an address that already
+    refused this login is not asked again to vouch for it, so a password
+    that is simply wrong costs one extra wrong login in total.
+    """
+    if _login_works_elsewhere(key, uri):
+        return True
+    parts = _parts(other)
+    if parts is None:
+        return False
+    host, _port, other_uri, user, pw = parts
+    if _key(host, user, pw) != key or other_uri == uri:
+        return False
+    if other_uri in _refused_uris.get(key, ()):
+        return False
+    verdict = await probe_login(other)
+    if verdict == ACCEPTED:
+        _accepted[(key, other_uri)] = time.monotonic()
+        return True
+    if verdict == REFUSED:
+        _refused_uris.setdefault(key, set()).add(other_uri)
+    return False
+
+
+async def _verdict(url: str | None, other: str | None = None) -> tuple[str, float | None]:
+    """(verdict, seconds left on a hold), using and updating the memory.
+
+    ``other`` is the camera's other stream address (its substream), asked
+    only to tell a wrong address from a wrong password.
+    """
     parts = _parts(url)
     if parts is None:
         return UNKNOWN, None
-    host, _port, _uri, user, pw = parts
-    left = guard.refused_for(guard.RTSP, host, user, pw)
-    if left is not None:
-        return REFUSED, left
+    held = _held_for(url)
+    if held is not None:
+        return held
+    host, _port, uri, user, pw = parts
     key = _key(host, user, pw)
-    seen = _accepted.get(key)
+    seen = _accepted.get((key, uri))
     if seen is not None and time.monotonic() - seen < ACCEPTED_TTL_S:
         return ACCEPTED, None
     verdict = await probe_login(url)
-    if verdict == REFUSED:
-        guard.note_refused(guard.RTSP, host, user, pw, hold_s=HOLD_S)
-        _accepted.pop(key, None)
-        return REFUSED, HOLD_S
     if verdict == ACCEPTED:
-        _accepted[key] = time.monotonic()
-    return verdict, None
+        now = time.monotonic()
+        _accepted[(key, uri)] = now
+        # The login works, so whatever refused it before was an address.
+        left = guard.refused_for(guard.RTSP, host, user, pw)
+        for old in _refused_uris.pop(key, ()):
+            if left is not None:
+                _address_until[(key, old)] = now + left
+        guard.note_accepted(guard.RTSP, host, user, pw)
+        return ACCEPTED, None
+    if verdict != REFUSED:
+        return verdict, None
+    _accepted.pop((key, uri), None)
+    if await _vouches(other, key, uri):
+        _address_until[(key, uri)] = time.monotonic() + HOLD_S
+        return WRONG_ADDRESS, HOLD_S
+    _refused_uris.setdefault(key, set()).add(uri)
+    guard.note_refused(guard.RTSP, host, user, pw, hold_s=HOLD_S)
+    return REFUSED, HOLD_S
 
 
 # --- gate / detection / retry ----------------------------------------------
@@ -228,11 +339,25 @@ async def gate(camera_id: int, path_name: str, config: dict[str, Any]) -> dict[s
     if not _enabled:
         return None
     url = config.get("source_url") if isinstance(config, dict) else None
-    verdict, left = await _verdict(url)
-    if verdict != REFUSED:
+    other = config.get("substream_url") if isinstance(config, dict) else None
+    verdict, left = await _verdict(url, other)
+    if verdict not in _WITHHELD:
         _held.pop(camera_id, None)
         return None
     _held[camera_id] = True
+    if verdict == WRONG_ADDRESS:
+        main_logger.warning(
+            "Camera %s: the camera refuses its RTSP login at this stream "
+            "address and accepts it on the other stream; path %s not "
+            "provisioned (held %.0f s)",
+            camera_id, path_name, left or HOLD_S,
+        )
+        return {
+            "status": "error",
+            "path": path_name,
+            "action": "rtsp_address_refused",
+            "details": {"error": address_detail(left)},
+        }
     main_logger.warning(
         "Camera %s: RTSP login refused by the camera; path %s not provisioned "
         "(held %.0f s so the camera does not lock the account)",
@@ -279,15 +404,24 @@ async def check_offline_camera(camera_id: int) -> str:
         if camera is None or not camera.is_active or is_publisher(camera):
             return UNKNOWN
         url, ip = camera.rtsp_url, camera.ip_address
-    verdict, _left = await _verdict(url)
-    if verdict != REFUSED or camera_id in _held:
+        other = getattr(camera, "substream_url", None)
+    verdict, _left = await _verdict(url, other)
+    if verdict not in _WITHHELD or camera_id in _held:
         return verdict
     _held[camera_id] = True
-    main_logger.warning(
-        "Camera %s: RTSP login refused by the camera; removing its MediaMTX "
-        "paths so retries stop locking the account (retry in %.0f s)",
-        camera_id, HOLD_S,
-    )
+    if verdict == WRONG_ADDRESS:
+        main_logger.warning(
+            "Camera %s: the camera refuses its RTSP login at the stored stream "
+            "address and accepts it on the other stream; removing its "
+            "MediaMTX paths so the retries stop (retry in %.0f s)",
+            camera_id, HOLD_S,
+        )
+    else:
+        main_logger.warning(
+            "Camera %s: RTSP login refused by the camera; removing its MediaMTX "
+            "paths so retries stop locking the account (retry in %.0f s)",
+            camera_id, HOLD_S,
+        )
     from services.mediamtx_admin_service import MediaMtxAdminService
 
     with contextlib.suppress(Exception):
@@ -311,8 +445,7 @@ def retry_due() -> None:
             if parts is None or not camera.is_active:
                 _held.pop(camera_id, None)
                 continue
-            host, _port, _uri, user, pw = parts
-            if guard.refused_for(guard.RTSP, host, user, pw) is None:
+            if _held_for(camera.rtsp_url) is None:
                 due.append(camera_id)
     for camera_id in due:
         _held.pop(camera_id, None)
@@ -333,3 +466,5 @@ def reset() -> None:
     _held.clear()
     _last_check.clear()
     _accepted.clear()
+    _refused_uris.clear()
+    _address_until.clear()
