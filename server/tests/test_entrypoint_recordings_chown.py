@@ -129,3 +129,22 @@ def test_the_nas_section_the_messages_point_at_exists():
                     (REPO_ROOT / ".env.example").read_text(encoding="utf-8"),
                     (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")):
         assert "Recordings on a NAS (NFS)" in pointer
+
+
+def test_the_folder_itself_is_chowned_before_the_write_check():
+    """The ownership walk runs in the background. On a folder Docker created
+    as root, the write check raced it and reported "not writable" about one
+    start in twelve (seen on a test server with the real image): the top
+    folder has to be the recorder's before the check, not whenever the walk
+    gets to it."""
+    block = _recordings_block()
+    top = block.index("chown opennvr:opennvr /app/recordings ")
+    walk = block.index("find /app/recordings")
+    assert top < walk
+    sub = re.search(r"^\s*\(\n(.*?)^\s*\) &\s*$", block, re.M | re.S)
+    assert "chown opennvr:opennvr /app/recordings " not in sub.group(1), (
+        "the top-folder chown must be in the foreground, not in the walk"
+    )
+    assert _ENTRYPOINT.index("chown opennvr:opennvr /app/recordings ") < _ENTRYPOINT.index(
+        "\nrecordings_writable_check\n"
+    )
