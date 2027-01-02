@@ -84,6 +84,10 @@ if [ -d "/app/recordings" ]; then
         && chown opennvr:opennvr "$_probe" 2>/dev/null \
         && [ "$(stat -c %U "$_probe" 2>/dev/null)" = "opennvr" ]; then
         rm -f "$_probe"
+        # The folder itself, now: the write check below runs while the walk
+        # is still going, and on a folder Docker created as root it raced
+        # the walk and reported "not writable" about one start in twelve.
+        chown opennvr:opennvr /app/recordings 2>/dev/null || true
         echo "Fixing ownership of non-opennvr files in recordings tree (in the background)..."
         (
             find /app/recordings ! -user opennvr -exec chown opennvr:opennvr {} + 2>/dev/null || true
