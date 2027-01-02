@@ -300,8 +300,9 @@ class Settings(BaseSettings):
 
     # IANA timezone name (e.g. "Asia/Kolkata") governing how NEW-LAYOUT
     # recording paths (cam-N/YYYY-MM-DD/HH/MM-SS-ffffff.mp4) are interpreted.
-    # None = the process's local timezone (the TZ env var, which docker-compose
-    # also passes to MediaMTX so both sides name/parse identically). Legacy
+    # None = the zone of the TZ env var (which docker-compose also passes to
+    # MediaMTX so both sides name/parse identically), read the way MediaMTX
+    # reads it: an IANA name, UTC for anything else (#1446). Legacy
     # layouts (cam-N/YYYY/MM/DD/...) are always parsed as UTC — they were
     # written while the containers ran UTC.
     recording_timezone: str | None = None
