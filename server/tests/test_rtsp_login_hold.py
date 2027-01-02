@@ -300,6 +300,32 @@ async def test_a_camera_that_waited_unasked_is_released_when_the_login_is_accept
 
 
 @pytest.mark.asyncio
+async def test_a_held_camera_reads_address_once_the_login_is_accepted_elsewhere(monkeypatch):
+    """Camera 7 is held for a refused login. When camera 8's corrected address
+    shows that the login works, camera 7's reason is its address, and the
+    camera list must say so at once, not at camera 7's next retry."""
+    now = [1000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(hold.time, "monotonic", lambda: now[0])
+    async with FakeCamera(serves={MAIN}) as cam:
+        await hold.gate(7, "cam-7", {"source_url": cam.url(path=BARE)})
+        await hold.gate(8, "cam-8", {"source_url": cam.url(path="/x")})
+        now[0] += hold.HOLD_S + 1
+        # Camera 8 is the one asked in the next round, and is refused too.
+        await hold.gate(8, "cam-8", {"source_url": cam.url(path="/x")})
+        await hold.gate(7, "cam-7", {"source_url": cam.url(path=BARE)})
+        assert hold.held_reason(7) == hold.held_reason(8) == "login"
+        assert cam.logins == 2
+
+        assert await hold.gate(8, "cam-8", {"source_url": cam.url(path=MAIN)}) is None
+        assert hold.held_reason(8) is None
+        assert hold.held_reason(7) == "address"
+        again = await hold.gate(7, "cam-7", {"source_url": cam.url(path=BARE)})
+        assert again["action"] == "rtsp_address_refused"
+        assert cam.logins == 3
+
+
+@pytest.mark.asyncio
 async def test_another_cameras_login_does_not_vouch():
     """A substream with another login says nothing about this login. (Both
     fakes are 127.0.0.1, and a hold is per device, so the login is what

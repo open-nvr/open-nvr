@@ -124,10 +124,12 @@ export type CamState = 'online' | 'degraded' | 'offline' | 'error'
  */
 export function cameraState(c: CameraItem): CamState {
   if (c.status && ['error', 'failed'].includes(c.status)) return 'error'
-  // Held by OpenNVR itself (refused login or address): a fault somebody has
-  // to fix, not a camera that may come back on its own.
-  if (c.stream_hold) return 'error'
   if (c.live_online === true) return 'online'
+  // Held by OpenNVR itself (refused login or address): a fault somebody has
+  // to fix, not a camera that may come back on its own. After online, as in
+  // the Cameras list: a stream that is up is not held, whatever an older
+  // answer said.
+  if (c.stream_hold) return 'error'
   if (c.live_online === false) return 'offline'
   if (c.status === 'provisioned' || c.status === 'active') return 'degraded'
   return 'offline'
@@ -144,6 +146,17 @@ export function streamHoldText(
   if (hold === 'login') return { label: t('cameras.holdLogin'), hint: t('cameras.holdLoginHint') }
   if (hold === 'address') return { label: t('cameras.holdAddress'), hint: t('cameras.holdAddressHint') }
   return null
+}
+
+/**
+ * ``streamHoldText`` for a camera row, and null while its stream is up: a
+ * hold read before the camera was fixed must not label a working stream.
+ */
+export function cameraHoldText(
+  c: { live_online?: boolean | null; stream_hold?: 'login' | 'address' | null },
+  t: (key: string) => string,
+): { label: string; hint: string } | null {
+  return c.live_online === true ? null : streamHoldText(c.stream_hold, t)
 }
 
 export const STATE_INK: Record<CamState, string> = {

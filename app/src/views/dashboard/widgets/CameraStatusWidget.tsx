@@ -8,7 +8,7 @@ import { useTranslation } from '../../../i18n'
 import { useCameras, useRecordingsByDate } from '../../../lib/queries'
 import { formatDuration } from '../../../lib/time'
 import { Skeleton } from '../../../components/ui'
-import { WidgetFrame, cameraState, shortAge, streamHoldText, STATE_INK, type CamState } from '../WidgetFrame'
+import { WidgetFrame, cameraState, shortAge, cameraHoldText, STATE_INK, type CamState } from '../WidgetFrame'
 
 const STATE_RANK: Record<CamState, number> = { error: 0, offline: 1, degraded: 2, online: 3 }
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -86,7 +86,7 @@ export function CameraStatusWidget({ editing, onRemove }: { editing?: boolean; o
             <tbody className="divide-y divide-[var(--border)]">
               {rows.map((c) => {
                 const st = cameraState(c)
-                const hold = streamHoldText(c.stream_hold, t)
+                const hold = cameraHoldText(c, t)
                 const secs = footage.get(c.id)
                 return (
                   <tr key={c.id} className="hover:bg-[var(--panel)]">
