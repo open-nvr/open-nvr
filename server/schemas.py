@@ -1108,6 +1108,13 @@ class CameraResponse(CameraBase):
     # the camera is paused, or it has never been seen. Rendering unknown as
     # offline would show the whole fleet as down after every restart.
     live_online: bool | None = None
+    # Why OpenNVR itself stopped connecting to the camera, when it did
+    # (services/rtsp_login_hold.py): 'login' (the camera refuses the RTSP
+    # username or password) or 'address' (it accepts them on its other stream
+    # and refuses this stream address). None otherwise. Without it the list
+    # shows only "Stream not receiving data" and the reason is seen only by
+    # whoever tries to edit the camera (#1458).
+    stream_hold: str | None = None
     # Populated only by PUT /cameras/{id}: what this edit did to the camera's
     # MediaMTX path. 'none' | 'deactivate' | 'activate' | 'reprovision' |
     # 'repathed'. None everywhere else.

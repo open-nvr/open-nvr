@@ -50,7 +50,7 @@ import { useSnackbar } from '../components/Snackbar'
 import { Modal } from '../components/Modal'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useCameras, useCameraAudio } from '../lib/queries'
-import { MiniSegment, STATE_INK, type CamState } from './dashboard/WidgetFrame'
+import { MiniSegment, STATE_INK, streamHoldText, type CamState } from './dashboard/WidgetFrame'
 import { clsx } from 'clsx'
 import { firstAvailableLayoutId, PREDEFINED_LAYOUTS, resolveLayout, type LayoutDefinition } from '../lib/liveLayouts'
 import { ToursMenu } from '../components/live/ToursMenu'
@@ -90,7 +90,7 @@ export function LiveView() {
   const { toggle: toggleFs, isFullscreen } = useFullscreen(gridRef as React.RefObject<HTMLDivElement>)
   // FS toolbar visibility — toggled by the bottom-center handle button
   const [fsToolbarVisible, setFsToolbarVisible] = useState(false)
-  const [availableCameras, setAvailableCameras] = useState<Array<{id: number, name: string, live_online?: boolean | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>>([])
+  const [availableCameras, setAvailableCameras] = useState<Array<{id: number, name: string, live_online?: boolean | null, stream_hold?: 'login' | 'address' | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>>([])
   const [camerasLoaded, setCamerasLoaded] = useState(false)
   const { showWarning } = useSnackbar()
 
@@ -218,6 +218,7 @@ export function LiveView() {
         id: cam.id,
         name: cam.name,
         live_online: cam.live_online,
+        stream_hold: cam.stream_hold,
         // The display-aspect override rides along so the tile can render an
         // anamorphic stream at its true shape — see lib/aspect.ts (#354).
         display_aspect_ratio: cam.display_aspect_ratio,
@@ -670,7 +671,7 @@ function Tile({
   onPtzOpenChange,
 }: {
   index: number
-  availableCameras: Array<{id: number, name: string, live_online?: boolean | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>
+  availableCameras: Array<{id: number, name: string, live_online?: boolean | null, stream_hold?: 'login' | 'address' | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>
   assignedCameraId?: number | null
   tileOf: Map<number, number>
   onCameraSelected?: (cameraId: number) => void
@@ -825,8 +826,13 @@ function Tile({
   const listed = cams.data?.cameras?.find((c) => c.id === cameraId)
   const canHear = useCameraAudio()
   const rec = listed?.recording_state
+  // OpenNVR stopped connecting to this camera by itself (refused login or
+  // address): say that, not "waiting to reconnect", which is not true for
+  // up to ten minutes and hides what the operator has to fix (#1458).
+  const hold = streamHoldText(listed?.stream_hold, t)
   const state: CamState =
-    effectiveConnectivity === 'offline' ? 'offline'
+    hold ? 'error'
+    : effectiveConnectivity === 'offline' ? 'offline'
       : connectivity === 'online' || (listed?.live_online ?? assignedCamera?.live_online) === true ? 'online'
         : 'degraded'
 
@@ -923,11 +929,11 @@ function Tile({
           backend camera_status events. Clears itself (and the player
           restarts via the key above) when the camera comes back; no user
           interaction needed. */}
-      {cameraId && effectiveConnectivity === 'offline' && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 text-white/45 text-center" style={{ background: NO_PICTURE_BG }}>
+      {cameraId && (hold || effectiveConnectivity === 'offline') && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 px-3 text-white/45 text-center" style={{ background: NO_PICTURE_BG }}>
           <AlertCircle size={18} className="text-[var(--on-video-warn)]" />
-          <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--on-video-warn)]">{t('live.cameraOffline')}</div>
-          <div className="text-[10px] text-white/35">{t('live.waitingReconnect')}</div>
+          <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--on-video-warn)]">{hold?.label ?? t('live.cameraOffline')}</div>
+          <div className="max-w-[36ch] text-[10px] text-white/35">{hold?.hint ?? t('live.waitingReconnect')}</div>
         </div>
       )}
 
@@ -1201,7 +1207,7 @@ function CameraPicker({
   onPick,
   onClose,
 }: {
-  cameras: Array<{ id: number; name: string; live_online?: boolean | null }>
+  cameras: Array<{ id: number; name: string; live_online?: boolean | null; stream_hold?: 'login' | 'address' | null }>
   currentId: number | null
   tileOf: Map<number, number>
   onPick: (cameraId: number) => void
@@ -1260,10 +1266,13 @@ function CameraPicker({
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ background: STATE_INK[c.live_online === false ? 'offline' : c.live_online ? 'online' : 'degraded'] }}
+                  style={{ background: STATE_INK[c.stream_hold ? 'error' : c.live_online === false ? 'offline' : c.live_online ? 'online' : 'degraded'] }}
                   aria-hidden="true"
                 />
-                <span className="truncate">{c.name}</span>
+                <span className="truncate" title={streamHoldText(c.stream_hold, t)?.hint}>{c.name}</span>
+                {c.stream_hold && (
+                  <span className="shrink-0 text-[10px] text-[var(--danger)]">{streamHoldText(c.stream_hold, t)?.label}</span>
+                )}
                 {tile !== undefined && (
                   <span className="ml-auto shrink-0 text-[10px] font-mono text-[var(--text-dim)]">
                     {t('live.onTile', { n: tile + 1 })}

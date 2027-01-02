@@ -57,8 +57,12 @@ def _md5(s: str) -> str:
 class FakeCamera:
     """RTSP server that wants Digest for ``user``/``password`` (or no login)."""
 
-    def __init__(self, user="admin", password="right", *, auth=True, reply=None):
+    def __init__(self, user="admin", password="right", *, auth=True, reply=None,
+                 serves=None):
         self.user, self.password, self.auth, self.reply = user, password, auth, reply
+        #: Paths this camera serves; None for all. A login at any other path
+        #: is answered 401 even when it is right (#1458).
+        self.serves = serves
         self.connections = 0
         self.logins = 0
         self.server = None
@@ -73,8 +77,9 @@ class FakeCamera:
         self.server.close()
         await self.server.wait_closed()
 
-    def url(self, user="admin", password="right", scheme="rtsp"):
-        return f"{scheme}://{user}:{password}@127.0.0.1:{self.port}/Streaming/Channels/101"
+    def url(self, user="admin", password="right", scheme="rtsp",
+            path="/Streaming/Channels/101"):
+        return f"{scheme}://{user}:{password}@127.0.0.1:{self.port}{path}"
 
     async def _serve(self, reader, writer):
         self.connections += 1
@@ -106,6 +111,9 @@ class FakeCamera:
                     want = _md5(f"{ha1}:{NONCE}:{_md5(f'{method}:{uri}')}")
                     user_ok = f'username="{self.user}"' in auth
                     code = 200 if (got == want and user_ok) else 401
+                    path = "/" + uri.split("/", 3)[3] if uri.count("/") >= 3 else "/"
+                    if self.serves is not None and path not in self.serves:
+                        code = 401
                 body = "Unauthorized" if code == 401 else "v=0\r\n"
                 hdrs = [f"RTSP/1.0 {code} {'OK' if code == 200 else 'Unauthorized'}",
                         "CSeq: 1", f"Content-Length: {len(body)}"]
@@ -164,13 +172,200 @@ async def test_gate_withholds_a_refused_login_and_does_not_ask_again():
         assert again["action"] == "rtsp_login_refused"
         assert cam.logins == 1
         assert hold.is_held(7)
+        assert hold.held_reason(7) == "login"
 
         # A corrected password is tried at once and releases the camera.
         assert await hold.gate(7, "cam-7", {"source_url": cam.url()}) is None
         assert not hold.is_held(7)
+        assert hold.held_reason(7) is None
         # An accepted login is not probed again on the next provision.
         assert await hold.gate(7, "cam-7", {"source_url": cam.url()}) is None
         assert cam.logins == 2
+
+
+# --- a refusal belongs to the address it came from (#1458) --------------------
+
+MAIN, SUB, BARE = "/Preview_01_main", "/h264Preview_01_sub", "/"
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_address_is_tried_during_the_hold():
+    """The report: the stored main address had no stream name, the camera
+    answered it 401, and the corrected address was refused unseen because the
+    hold was on the login."""
+    async with FakeCamera(serves={MAIN}) as cam:
+        refused = await hold.gate(7, "cam-7", {"source_url": cam.url(path=BARE)})
+        assert refused["action"] == "rtsp_login_refused"
+        assert "or stream address is saved" in refused["details"]["error"]
+
+        assert await hold.gate(7, "cam-7", {"source_url": cam.url(path=MAIN)}) is None
+        assert not hold.is_held(7)
+        assert cam.logins == 2
+
+        # The login is now known to work: the old address is an address
+        # problem, and it is still not asked again during its hold.
+        again = await hold.gate(7, "cam-7", {"source_url": cam.url(path=BARE)})
+        assert again["action"] == "rtsp_address_refused"
+        assert cam.logins == 2
+
+
+@pytest.mark.asyncio
+async def test_the_other_stream_tells_a_wrong_address_from_a_wrong_password():
+    async with FakeCamera(serves={MAIN, SUB}) as cam:
+        cfg = {"source_url": cam.url(path=BARE), "substream_url": cam.url(path=SUB)}
+        held = await hold.gate(7, "cam-7", cfg)
+        again = await hold.gate(7, "cam-7", cfg)
+
+        assert held["action"] == again["action"] == "rtsp_address_refused"
+        # The camera list shows this reason (CameraResponse.stream_hold).
+        assert hold.held_reason(7) == "address"
+        assert "address (RTSP URL) is probably wrong" in held["details"]["error"]
+        assert "refused the RTSP username or password" not in held["details"]["error"]
+        assert hold.is_held(7)
+        # One login at the bad address, one at the substream, none after.
+        assert cam.logins == 2
+
+        fixed = {"source_url": cam.url(path=MAIN), "substream_url": cam.url(path=SUB)}
+        assert await hold.gate(7, "cam-7", fixed) is None
+        assert not hold.is_held(7)
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_password_costs_one_extra_login_once(monkeypatch):
+    """Asking the substream must not turn one wrong login per hold into two."""
+    now = [1000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(hold.time, "monotonic", lambda: now[0])
+    async with FakeCamera(serves={MAIN, SUB}) as cam:
+        cfg = {"source_url": cam.url(password="wrong", path=MAIN),
+               "substream_url": cam.url(password="wrong", path=SUB)}
+        first = await hold.gate(7, "cam-7", cfg)
+        assert first["action"] == "rtsp_login_refused"
+        assert cam.logins == 2
+
+        for _round in range(3):
+            now[0] += hold.HOLD_S + 1
+            again = await hold.gate(7, "cam-7", cfg)
+            assert again["action"] == "rtsp_login_refused"
+        assert cam.logins == 2 + 3
+
+
+@pytest.mark.asyncio
+async def test_a_recorders_channels_do_not_each_send_the_wrong_password(monkeypatch):
+    """Sixteen channels of one recorder share a login and each has its own
+    address. Trying every address that was not refused before would send the
+    wrong password once per channel (and once per substream) and lock the
+    account, which is the thing the hold exists to prevent."""
+    now = [1000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(hold.time, "monotonic", lambda: now[0])
+
+    def cfg(cam, ch):
+        return {"source_url": cam.url(password="wrong", path=f"/Streaming/Channels/{ch}01"),
+                "substream_url": cam.url(password="wrong", path=f"/Streaming/Channels/{ch}02")}
+
+    async with FakeCamera() as cam:
+        for ch in range(1, 17):
+            held = await hold.gate(ch, f"cam-{ch}", cfg(cam, ch))
+            assert held["action"] == "rtsp_login_refused"
+            assert hold.held_reason(ch) == "login"
+        # The first channel and its substream, and nothing for the other 15.
+        assert cam.logins == 2
+
+        # Each later round is one wrong login for the whole recorder, and it
+        # does not matter which channel comes first.
+        for _round in range(3):
+            now[0] += hold.HOLD_S + 1
+            for ch in range(16, 0, -1):
+                again = await hold.gate(ch, f"cam-{ch}", cfg(cam, ch))
+                assert again["action"] == "rtsp_login_refused"
+        assert cam.logins == 2 + 3
+
+
+@pytest.mark.asyncio
+async def test_a_camera_that_waited_unasked_is_released_when_the_login_is_accepted():
+    """Camera 8 shares the login with camera 7 and its address is fine. It
+    waits while the login is held, and it is not called a wrong address once
+    camera 7's corrected address shows that the login works."""
+    async with FakeCamera(serves={MAIN, SUB}) as cam:
+        assert (await hold.gate(7, "cam-7", {"source_url": cam.url(path=BARE)}))["action"] == "rtsp_login_refused"
+        waiting = await hold.gate(8, "cam-8", {"source_url": cam.url(path=SUB)})
+        assert waiting["action"] == "rtsp_login_refused"
+        assert cam.logins == 1
+
+        assert await hold.gate(7, "cam-7", {"source_url": cam.url(path=MAIN)}) is None
+        assert await hold.gate(8, "cam-8", {"source_url": cam.url(path=SUB)}) is None
+        assert not hold.is_held(8)
+        assert cam.logins == 3
+
+
+@pytest.mark.asyncio
+async def test_another_cameras_login_does_not_vouch():
+    """A substream with another login says nothing about this login. (Both
+    fakes are 127.0.0.1, and a hold is per device, so the login is what
+    tells them apart here.)"""
+    async with FakeCamera(serves={MAIN}) as cam, FakeCamera(user="viewer") as other:
+        cfg = {"source_url": cam.url(path=BARE),
+               "substream_url": other.url(user="viewer")}
+        held = await hold.gate(7, "cam-7", cfg)
+        assert held["action"] == "rtsp_login_refused"
+        assert other.logins == 0
+
+
+@pytest.mark.asyncio
+async def test_offline_camera_at_a_wrong_address_is_held_as_an_address(monkeypatch):
+    import core.database as cdb
+    from services.mediamtx_admin_service import MediaMtxAdminService as M
+
+    removed = []
+
+    async def _unprovision(camera_id, ip):
+        removed.append(camera_id)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(M, "unprovision_path", staticmethod(_unprovision))
+    async with FakeCamera(serves={MAIN, SUB}) as cam:
+        camera = _camera(cam.url(path=BARE))
+        camera.substream_url = cam.url(path=SUB)
+        monkeypatch.setattr(cdb, "SessionLocal", lambda: _Db(camera))
+
+        assert await hold.check_offline_camera(5) == hold.WRONG_ADDRESS
+        assert await hold.check_offline_camera(5) == hold.WRONG_ADDRESS
+
+    assert removed == [5]
+    assert hold.is_held(5)
+    assert cam.logins == 2
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_address_is_provisioned_again_once_its_hold_runs_out(monkeypatch):
+    import core.database as cdb
+    from services.mediamtx_startup_service import MediaMtxStartupService as S
+
+    now = [1000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(hold.time, "monotonic", lambda: now[0])
+    provisioned = []
+
+    async def _provision(camera_id, force=False):
+        provisioned.append(camera_id)
+        return {"status": "success"}
+
+    monkeypatch.setattr(S, "provision_camera_by_id", staticmethod(_provision))
+    async with FakeCamera(serves={MAIN, SUB}) as cam:
+        url = cam.url(path=BARE)
+        monkeypatch.setattr(cdb, "SessionLocal", lambda: _Db(_camera(url, cid=4)))
+        held = await hold.gate(4, "cam-4", {"source_url": url, "substream_url": cam.url(path=SUB)})
+        assert held["action"] == "rtsp_address_refused"
+
+        hold.retry_due()
+        await asyncio.sleep(0)
+        assert provisioned == []
+
+        now[0] += hold.HOLD_S + 1
+        hold.retry_due()
+        await asyncio.sleep(0)
+        assert provisioned == [4]
 
 
 @pytest.mark.asyncio
