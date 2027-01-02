@@ -427,6 +427,17 @@ async def lifespan(app: FastAPI):
 
                 await asyncio.sleep(2)
 
+                from services.mediamtx_startup_service import (
+                    MediaMtxStartupService as _MtxStartup,
+                )
+
+                # MediaMTX outlives a core restart or update, so a path
+                # whose delete failed is still pulling and recording here.
+                # Remove those before provisioning, so a deleted server
+                # webcam lets go of its device before a replacement starts
+                # (#926). Never raises; a failure is logged and skipped.
+                await _MtxStartup.sweep_orphan_paths()
+
                 db = SessionLocal()
                 try:
                     # Paused (is_active=False) and binned (deleted_at set)
@@ -442,10 +453,6 @@ async def lifespan(app: FastAPI):
                     )
                     provisioned_count = 0
                     failed_count = 0
-
-                    from services.mediamtx_startup_service import (
-                        MediaMtxStartupService as _MtxStartup,
-                    )
 
                     for cfg, cam in rows:
                         try:
