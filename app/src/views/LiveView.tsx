@@ -90,7 +90,7 @@ export function LiveView() {
   const { toggle: toggleFs, isFullscreen } = useFullscreen(gridRef as React.RefObject<HTMLDivElement>)
   // FS toolbar visibility — toggled by the bottom-center handle button
   const [fsToolbarVisible, setFsToolbarVisible] = useState(false)
-  const [availableCameras, setAvailableCameras] = useState<Array<{id: number, name: string, live_online?: boolean | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>>([])
+  const [availableCameras, setAvailableCameras] = useState<Array<{id: number, name: string, live_online?: boolean | null, stream_hold?: 'login' | 'address' | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>>([])
   const [camerasLoaded, setCamerasLoaded] = useState(false)
   const { showWarning } = useSnackbar()
 
@@ -218,6 +218,7 @@ export function LiveView() {
         id: cam.id,
         name: cam.name,
         live_online: cam.live_online,
+        stream_hold: cam.stream_hold,
         // The display-aspect override rides along so the tile can render an
         // anamorphic stream at its true shape — see lib/aspect.ts (#354).
         display_aspect_ratio: cam.display_aspect_ratio,
@@ -670,7 +671,7 @@ function Tile({
   onPtzOpenChange,
 }: {
   index: number
-  availableCameras: Array<{id: number, name: string, live_online?: boolean | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>
+  availableCameras: Array<{id: number, name: string, live_online?: boolean | null, stream_hold?: 'login' | 'address' | null, display_aspect_ratio?: AspectOverride | null, ptz_supported?: boolean | null}>
   assignedCameraId?: number | null
   tileOf: Map<number, number>
   onCameraSelected?: (cameraId: number) => void
@@ -1206,7 +1207,7 @@ function CameraPicker({
   onPick,
   onClose,
 }: {
-  cameras: Array<{ id: number; name: string; live_online?: boolean | null }>
+  cameras: Array<{ id: number; name: string; live_online?: boolean | null; stream_hold?: 'login' | 'address' | null }>
   currentId: number | null
   tileOf: Map<number, number>
   onPick: (cameraId: number) => void
@@ -1265,10 +1266,13 @@ function CameraPicker({
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ background: STATE_INK[c.live_online === false ? 'offline' : c.live_online ? 'online' : 'degraded'] }}
+                  style={{ background: STATE_INK[c.stream_hold ? 'error' : c.live_online === false ? 'offline' : c.live_online ? 'online' : 'degraded'] }}
                   aria-hidden="true"
                 />
-                <span className="truncate">{c.name}</span>
+                <span className="truncate" title={streamHoldText(c.stream_hold, t)?.hint}>{c.name}</span>
+                {c.stream_hold && (
+                  <span className="shrink-0 text-[10px] text-[var(--danger)]">{streamHoldText(c.stream_hold, t)?.label}</span>
+                )}
                 {tile !== undefined && (
                   <span className="ml-auto shrink-0 text-[10px] font-mono text-[var(--text-dim)]">
                     {t('live.onTile', { n: tile + 1 })}

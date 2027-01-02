@@ -69,7 +69,7 @@ from services.app_entitlements import (
     entitlement_view, may_enable, start_trial_on_upgrade, store_license_key, trial_view, verify_soon,
     verify_with_app,
 )
-from services import app_egress
+from services import app_egress, rtsp_login_hold
 from services.app_egress import egress_view
 
 # The one-click install/uninstall endpoints require this RBAC permission
@@ -1782,6 +1782,8 @@ async def get_app_cameras(
             "location": cam.location,
             "is_active": bool(cam.is_active),
             "live_online": live.get(cam.id) if cam.is_active else None,
+            # Why OpenNVR stopped connecting to it, if it did (#1458).
+            "stream_hold": rtsp_login_hold.held_reason(cam.id) if cam.is_active else None,
             "picked": cam.id in picked,
             "can_manage": manageable is None or cam.id in manageable,
             "used_by": sorted(used_by.get(cam.id, ())),

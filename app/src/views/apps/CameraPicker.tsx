@@ -50,6 +50,7 @@ import { StackedDialog } from './StackedDialog'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { rich, useTranslation } from '../../i18n'
 import type { Translate } from '../../locales/types'
+import { streamHoldText } from '../dashboard/WidgetFrame'
 
 export type PickerCamera = {
   id: number
@@ -59,6 +60,8 @@ export type PickerCamera = {
   is_active: boolean
   /** Stream up (true), down (false), or paused / not known yet (null). */
   live_online?: boolean | null
+  /** Why OpenNVR stopped connecting to it: refused login or address. */
+  stream_hold?: 'login' | 'address' | null
   picked: boolean
   can_manage: boolean
   /** Names of the OTHER apps using this camera. */
@@ -361,6 +364,10 @@ function LiveBadge({ cam }: { cam: PickerCamera }) {
   }
   if (cam.live_online === true) {
     return <span className="shrink-0 text-[10px] text-[var(--ok)]">● {t('common.online')}</span>
+  }
+  const hold = streamHoldText(cam.stream_hold, t)
+  if (hold) {
+    return <span className="shrink-0 text-[10px] text-[var(--danger)]" title={hold.hint}>● {hold.label}</span>
   }
   if (cam.live_online === false) {
     return <span className="shrink-0 text-[10px] text-[var(--warn)]">● {t('common.offline')}</span>
