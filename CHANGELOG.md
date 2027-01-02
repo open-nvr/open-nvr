@@ -61,6 +61,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Orphaned camera paths are swept on MediaMTX startup and failed camera
+  delete teardowns warn the user.** Deleting a camera still tombstones it if
+  MediaMTX cannot remove the path, but the response and Cameras UI now warn
+  that the stream may still be running until the next MediaMTX restart, and
+  startup provisioning removes configured camera-prefixed paths that no
+  active, undeleted camera owns (leaving manual non-prefixed paths alone)
+  (#926).
 - **The ROS 2 bridge publishes detections.** Its detections topic stayed
   silent: it listened for `detection.observed.v1`, which nothing
   publishes. It now reads the detector's own messages and sends the same

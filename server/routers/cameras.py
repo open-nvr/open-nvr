@@ -2135,6 +2135,8 @@ async def delete_camera(
             ip_address=request.client.host if request and request.client else None,
         )
 
+        teardown_status = (teardown or {}).get("status", "failed")
+
         # Legacy audit log
         try:
             write_audit_log(
@@ -2146,7 +2148,7 @@ async def delete_camera(
                 details={
                     "camera_name": camera_name,
                     "deleted_at": camera.deleted_at.isoformat(),
-                    "stream_teardown": (teardown or {}).get("status", "failed"),
+                    "stream_teardown": teardown_status,
                     "stream_teardown_http_status": (teardown or {}).get("http_status"),
                     "stream_teardown_sub_http_status": (teardown or {}).get("sub_http_status"),
                     "stream_teardown_details": (teardown or {}).get("details"),
@@ -2166,7 +2168,22 @@ async def delete_camera(
             send_soon(camera.managed_by, "camera.deleted",
                       {"camera_id": camera_id, "external_ref": camera.external_ref})
 
-        return {"message": "Camera deleted successfully"}
+        if teardown_status not in ("ok", "success", "no_admin_api"):
+            return {
+                "message": (
+                    "Camera deleted, but its stream could not be stopped and may "
+                    "still be running until the next MediaMTX restart."
+                ),
+                "stream_teardown": teardown_status,
+                "stream_warning": (
+                    "the stream may still be running and will be stopped on the "
+                    "next MediaMTX restart."
+                ),
+            }
+        return {
+            "message": "Camera deleted successfully",
+            "stream_teardown": teardown_status,
+        }
 
     except HTTPException:
         raise

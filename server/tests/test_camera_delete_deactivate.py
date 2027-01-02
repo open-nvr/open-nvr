@@ -202,6 +202,8 @@ def test_delete_stamps_tombstone_and_unprovisions(env):
     cam = env.make_camera()
     resp = env.client.delete(f"/api/v1/cameras/{cam.id}", headers=_auth())
     assert resp.status_code == 200, resp.text
+    assert resp.json()["stream_teardown"] == "success"
+    assert "stream_warning" not in resp.json()
     env.db.expire_all()
     row = env.db.get(Camera, cam.id)
     assert row.is_active is False
@@ -224,6 +226,10 @@ def test_delete_audit_says_what_mediamtx_answered(env, monkeypatch):
     cam = env.make_camera()
     resp = env.client.delete(f"/api/v1/cameras/{cam.id}", headers=_auth())
     assert resp.status_code == 200, resp.text                  # the tombstone still lands
+    body = resp.json()
+    assert body["stream_teardown"] == "error"
+    assert "MediaMTX restart" in body["stream_warning"]
+    assert "MediaMTX restart" in body["message"]
 
     row = (env.db.query(AuditLog).filter(AuditLog.action == "camera.delete")
            .order_by(AuditLog.id.desc()).first())
@@ -232,6 +238,20 @@ def test_delete_audit_says_what_mediamtx_answered(env, monkeypatch):
     assert details["stream_teardown_http_status"] == 500
     assert details["stream_teardown_sub_http_status"] == 404
     assert details["stream_teardown_details"] == {"error": "reload in progress"}
+
+
+def test_delete_warns_when_unprovision_raises(env, monkeypatch):
+    async def _boom(camera_id, camera_ip):
+        raise RuntimeError("mediamtx down")
+
+    monkeypatch.setattr(MediaMtxAdminService, "unprovision_path", staticmethod(_boom))
+    cam = env.make_camera()
+    resp = env.client.delete(f"/api/v1/cameras/{cam.id}", headers=_auth())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["stream_teardown"] == "failed"
+    assert "may still be running" in body["stream_warning"]
+    assert "MediaMTX restart" in body["stream_warning"]
 
 
 def test_deleted_camera_is_not_editable_or_redeletable(env):
