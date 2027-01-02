@@ -73,7 +73,7 @@ from schemas import (
     DeletedCameraList,
     TransportSecurityUpdate,
 )
-from services import owner
+from services import owner, rtsp_login_hold
 from services.audit_service import audit_request, write_audit_log
 from services.camera_identity import path_name_for_camera, read_marker
 from services.camera_service import CameraService, camera_location_filter, camera_search_filter
@@ -997,6 +997,7 @@ def get_cameras(
         # render them "Disconnected" instead of "paused"; None keeps them in
         # the unknown bucket the UI already has wording for.
         c_resp.live_online = live_status.get(c.id) if c.is_active else None
+        c_resp.stream_hold = rtsp_login_hold.held_reason(c.id) if c.is_active else None
 
         # Derived after live_online, and from it: a dead stream cannot be
         # recording, however recently the last segment landed.

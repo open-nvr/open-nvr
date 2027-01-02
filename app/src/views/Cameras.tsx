@@ -135,6 +135,10 @@ type Camera = {
   // bytes flowing). null/undefined means UNKNOWN — not offline. See
   // streamState below for why that distinction has to survive to the badge.
   live_online?: boolean | null
+  // Why OpenNVR stopped connecting to the camera by itself: the camera
+  // refuses the RTSP login ('login'), or accepts it on its other stream and
+  // refuses this stream address ('address').
+  stream_hold?: 'login' | 'address' | null
   // Configuration intent — always true for a provisioned camera and not
   // switchable, so it says nothing about whether footage is being written.
   recording_enabled?: boolean | null
@@ -422,6 +426,15 @@ export function Cameras() {
       return { variant: 'neutral', label: '—', title: t('cameras.cameraPaused') }
     }
     if (c.live_online === true) return { variant: 'success', label: t('common.online') }
+    // Before the offline and unknown cases: a held camera has no path, so
+    // it would read "Stream not receiving data" or "Checking…" and hide the
+    // one thing the operator can act on (#1458).
+    if (c.stream_hold === 'login') {
+      return { variant: 'destructive', label: t('cameras.holdLogin'), title: t('cameras.holdLoginHint'), icon: true }
+    }
+    if (c.stream_hold === 'address') {
+      return { variant: 'destructive', label: t('cameras.holdAddress'), title: t('cameras.holdAddressHint'), icon: true }
+    }
     if (c.live_online === false) {
       // A browser webcam has no source to dial: it is down because no tab is
       // sending it, or because a tab is and its video cannot get through.

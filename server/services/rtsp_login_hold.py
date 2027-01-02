@@ -88,8 +88,8 @@ UNKNOWN = "unknown"
 #: The verdicts that withhold a path from MediaMTX.
 _WITHHELD = (REFUSED, WRONG_ADDRESS)
 
-#: camera_id -> True while its paths are withheld for a refused login.
-_held: dict[int, bool] = {}
+#: camera_id -> why its paths are withheld (REFUSED or WRONG_ADDRESS).
+_held: dict[int, str] = {}
 #: camera_id -> monotonic time of its last offline check.
 _last_check: dict[int, float] = {}
 #: (credential key, address) -> monotonic time the login was last accepted
@@ -344,7 +344,7 @@ async def gate(camera_id: int, path_name: str, config: dict[str, Any]) -> dict[s
     if verdict not in _WITHHELD:
         _held.pop(camera_id, None)
         return None
-    _held[camera_id] = True
+    _held[camera_id] = verdict
     if verdict == WRONG_ADDRESS:
         main_logger.warning(
             "Camera %s: the camera refuses its RTSP login at this stream "
@@ -373,6 +373,16 @@ async def gate(camera_id: int, path_name: str, config: dict[str, Any]) -> dict[s
 
 def is_held(camera_id: int) -> bool:
     return camera_id in _held
+
+
+def held_reason(camera_id: int) -> str | None:
+    """Why this camera's stream is withheld, for the camera list: ``"login"``
+    (the camera refuses the username or password), ``"address"`` (it accepts
+    them on its other stream and refuses this address) or None."""
+    verdict = _held.get(camera_id)
+    if verdict is None:
+        return None
+    return "address" if verdict == WRONG_ADDRESS else "login"
 
 
 def _spawn(coro) -> None:
@@ -408,7 +418,7 @@ async def check_offline_camera(camera_id: int) -> str:
     verdict, _left = await _verdict(url, other)
     if verdict not in _WITHHELD or camera_id in _held:
         return verdict
-    _held[camera_id] = True
+    _held[camera_id] = verdict
     if verdict == WRONG_ADDRESS:
         main_logger.warning(
             "Camera %s: the camera refuses its RTSP login at the stored stream "

@@ -172,10 +172,12 @@ async def test_gate_withholds_a_refused_login_and_does_not_ask_again():
         assert again["action"] == "rtsp_login_refused"
         assert cam.logins == 1
         assert hold.is_held(7)
+        assert hold.held_reason(7) == "login"
 
         # A corrected password is tried at once and releases the camera.
         assert await hold.gate(7, "cam-7", {"source_url": cam.url()}) is None
         assert not hold.is_held(7)
+        assert hold.held_reason(7) is None
         # An accepted login is not probed again on the next provision.
         assert await hold.gate(7, "cam-7", {"source_url": cam.url()}) is None
         assert cam.logins == 2
@@ -215,6 +217,8 @@ async def test_the_other_stream_tells_a_wrong_address_from_a_wrong_password():
         again = await hold.gate(7, "cam-7", cfg)
 
         assert held["action"] == again["action"] == "rtsp_address_refused"
+        # The camera list shows this reason (CameraResponse.stream_hold).
+        assert hold.held_reason(7) == "address"
         assert "address (RTSP URL) is probably wrong" in held["details"]["error"]
         assert "refused the RTSP username or password" not in held["details"]["error"]
         assert hold.is_held(7)
