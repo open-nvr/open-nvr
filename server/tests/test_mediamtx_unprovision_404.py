@@ -205,3 +205,369 @@ def test_a_delete_that_errors_but_removed_the_path_is_a_success(admin_api):
     result = _unprovision()
     assert result["status"] == "ok"
     assert len(_main_deletes(calls)) == 1 and admin_api.pauses == []
+
+
+def test_delete_orphan_camera_paths_sweeps_only_unmatched_prefixed_paths(admin_api):
+    import asyncio
+
+    admin_api.setattr(settings, "mediamtx_stream_prefix", "cam-")
+    calls: list[tuple[str, str]] = []
+
+    def handler(request):
+        if request.method == "GET" and request.url.path.endswith("/config/paths/list"):
+            page = int(request.url.params.get("page", "0"))
+            items = (
+                [
+                    {"name": "cam-1"},
+                    {"name": "cam-1-sub"},
+                    {"name": "cam-8"},
+                    {"name": "operator-manual"},
+                ]
+                if page == 0
+                else [
+                    {"name": "cam-8-sub"},
+                    {"name": "cam-9"},
+                    {"name": "cam-10"},
+                ]
+            )
+            return httpx.Response(200, json={"pageCount": 2, "items": items})
+        name = request.url.path.rsplit("/", 1)[-1]
+        calls.append((request.method, name))
+        if name == "cam-9":
+            return httpx.Response(404, json=NOT_FOUND)
+        if name == "cam-10":
+            return httpx.Response(500, json={"error": "reload in progress"})
+        return httpx.Response(200, json={})
+
+    _client_with(admin_api, handler)
+    result = asyncio.run(
+        MediaMtxAdminService.delete_orphan_camera_paths({"cam-1", "cam-1-sub"})
+    )
+    assert result == {"deleted": ["cam-8", "cam-8-sub"], "failed": ["cam-10"]}
+    assert calls == [
+        ("DELETE", "cam-8"),
+        ("DELETE", "cam-8-sub"),
+        ("DELETE", "cam-9"),
+        ("DELETE", "cam-10"),
+    ]
+
+
+def test_delete_orphan_camera_paths_noop_when_prefix_empty(admin_api):
+    import asyncio
+
+    admin_api.setattr(settings, "mediamtx_stream_prefix", "")
+    called = False
+
+    def handler(request):
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={"pageCount": 1, "items": [{"name": "cam-1"}]})
+
+    _client_with(admin_api, handler)
+    result = asyncio.run(MediaMtxAdminService.delete_orphan_camera_paths(set()))
+    assert result == {"deleted": [], "failed": []}
+    assert not called
+
+
+def test_auto_provision_sweeps_orphans_before_provisioning(monkeypatch):
+    import asyncio
+    from contextlib import contextmanager
+    from datetime import UTC, datetime
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from core.camera_source import SOURCE_PUBLISHER
+    from core.database import Base
+    from models import Camera, Role, User
+    from services import mediamtx_startup_service as startup
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    test_session = sessionmaker(bind=eng)
+    with test_session() as db:
+        role = Role(name="admin", description="test role")
+        db.add(role)
+        db.flush()
+        owner = User(
+            username="owner",
+            email="owner@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
+            password_set=True,
+            role_id=role.id,
+        )
+        db.add(owner)
+        db.flush()
+        active_rtsp = Camera(
+            name="Active RTSP",
+            ip_address="10.0.0.1",
+            port=554,
+            owner_id=owner.id,
+            rtsp_url="rtsp://10.0.0.1/live",
+            is_active=True,
+            status="unknown",
+        )
+        active_pub = Camera(
+            name="Active Webcam",
+            ip_address="0.0.0.0",
+            port=554,
+            owner_id=owner.id,
+            rtsp_url=None,
+            source_type=SOURCE_PUBLISHER,
+            is_active=True,
+            status="unknown",
+        )
+        inactive = Camera(
+            name="Paused",
+            ip_address="10.0.0.2",
+            port=554,
+            owner_id=owner.id,
+            rtsp_url="rtsp://10.0.0.2/live",
+            is_active=False,
+            status="unknown",
+        )
+        deleted = Camera(
+            name="Deleted",
+            ip_address="10.0.0.3",
+            port=554,
+            owner_id=owner.id,
+            rtsp_url="rtsp://10.0.0.3/live",
+            is_active=False,
+            status="unknown",
+            deleted_at=datetime.now(UTC),
+        )
+        db.add_all([active_rtsp, active_pub, inactive, deleted])
+        db.commit()
+        active_ids = (active_rtsp.id, active_pub.id)
+
+    @contextmanager
+    def fake_session():
+        s = test_session()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    monkeypatch.setattr(settings, "mediamtx_stream_prefix", "cam-")
+    monkeypatch.setattr(settings, "mediamtx_path_mode", "id")
+    monkeypatch.setattr(startup, "SessionLocal", fake_session)
+
+    order: list[tuple[str, object]] = []
+
+    async def fake_defaults():
+        return {"status": "ok"}
+
+    async def fake_sweep(keep_names, *, confirm_keep_names=None):
+        order.append(("sweep", set(keep_names)))
+        assert confirm_keep_names is not None
+        assert confirm_keep_names() == set(keep_names)
+        return {"deleted": ["cam-99"], "failed": []}
+
+    async def fake_prov(db, camera, config, max_retries, retry_delay):
+        order.append(("provision", camera.id))
+        return {"camera_id": camera.id, "status": "success"}
+
+    monkeypatch.setattr(startup.MediaMtxStartupService, "push_path_defaults", staticmethod(fake_defaults))
+    monkeypatch.setattr(MediaMtxAdminService, "delete_orphan_camera_paths", staticmethod(fake_sweep))
+    monkeypatch.setattr(startup.MediaMtxStartupService, "_provision_camera_with_retry", staticmethod(fake_prov))
+    monkeypatch.setattr("services.camera_identity.protect_camera_dir", lambda *a, **k: None)
+
+    result = asyncio.run(startup.MediaMtxStartupService.auto_provision_all_cameras(delay_seconds=0))
+    expected_keep = {
+        f"cam-{active_ids[0]}",
+        f"cam-{active_ids[0]}-sub",
+        f"cam-{active_ids[1]}",
+        f"cam-{active_ids[1]}-sub",
+    }
+    assert order[0] == ("sweep", expected_keep)
+    assert [step for step, _ in order[1:]] == ["provision", "provision"]
+    assert result["orphans"] == {"deleted": ["cam-99"], "failed": []}
+
+
+def test_delete_orphan_camera_paths_handles_timeout_empty_list_and_confirm_hook(admin_api):
+    import asyncio
+
+    admin_api.setattr(settings, "mediamtx_stream_prefix", "cam-")
+    deleted: list[str] = []
+
+    def handler(request):
+        if request.method == "GET" and request.url.path.endswith("/config/paths/list"):
+            return httpx.Response(
+                200,
+                json={
+                    "pageCount": 0,
+                    "items": [
+                        {"name": None},
+                        {},
+                        {"name": "cam-timeout"},
+                        {"name": "cam-new"},
+                        {"name": "cam-gone"},
+                    ],
+                },
+            )
+        name = request.url.path.rsplit("/", 1)[-1]
+        if name == "cam-timeout":
+            raise httpx.ReadTimeout("timed out")
+        deleted.append(name)
+        return httpx.Response(200, json={})
+
+    _client_with(admin_api, handler)
+    result = asyncio.run(
+        MediaMtxAdminService.delete_orphan_camera_paths(
+            set(), confirm_keep_names=lambda: {"cam-new"}
+        )
+    )
+    assert result == {"deleted": ["cam-gone"], "failed": ["cam-timeout"]}
+    assert deleted == ["cam-gone"]
+
+
+def test_active_camera_path_names_ip_mode_keeps_shared_ip_for_active_camera(monkeypatch):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from core.database import Base
+    from models import Camera, Role, User
+    from services.mediamtx_startup_service import MediaMtxStartupService
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    session_factory = sessionmaker(bind=eng)
+    monkeypatch.setattr(settings, "mediamtx_stream_prefix", "cam-")
+    monkeypatch.setattr(settings, "mediamtx_path_mode", "ip")
+    with session_factory() as db:
+        role = Role(name="admin", description="test")
+        db.add(role)
+        db.flush()
+        owner = User(
+            username="owner",
+            email="owner@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
+            password_set=True,
+            role_id=role.id,
+        )
+        db.add(owner)
+        db.flush()
+        db.add_all(
+            [
+                Camera(
+                    name="Live",
+                    ip_address="10.0.0.5",
+                    port=554,
+                    owner_id=owner.id,
+                    is_active=True,
+                    status="unknown",
+                ),
+                Camera(
+                    name="Deleted duplicate",
+                    ip_address="10.0.0.5",
+                    port=554,
+                    owner_id=owner.id,
+                    is_active=False,
+                    status="unknown",
+                    deleted_at=datetime.now(UTC),
+                ),
+                Camera(
+                    name="Deleted alone",
+                    ip_address="10.0.0.6",
+                    port=554,
+                    owner_id=owner.id,
+                    is_active=False,
+                    status="unknown",
+                    deleted_at=datetime.now(UTC),
+                ),
+            ]
+        )
+        db.commit()
+        assert MediaMtxStartupService._active_camera_path_names(db) == {
+            "cam-10_0_0_5",
+            "cam-10_0_0_5-sub",
+        }
+
+
+def test_active_camera_path_names_keeps_null_is_active_camera(monkeypatch):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from core.database import Base
+    from models import Camera, Role, User
+    from services.mediamtx_startup_service import MediaMtxStartupService
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    session_factory = sessionmaker(bind=eng)
+    monkeypatch.setattr(settings, "mediamtx_stream_prefix", "cam-")
+    monkeypatch.setattr(settings, "mediamtx_path_mode", "id")
+    with session_factory() as db:
+        role = Role(name="admin", description="test")
+        db.add(role)
+        db.flush()
+        owner = User(
+            username="owner",
+            email="owner@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
+            password_set=True,
+            role_id=role.id,
+        )
+        db.add(owner)
+        db.flush()
+        null_cam = Camera(
+            name="Legacy NULL active",
+            ip_address="10.0.0.9",
+            port=554,
+            owner_id=owner.id,
+            is_active=True,
+            status="unknown",
+        )
+        paused = Camera(
+            name="Paused",
+            ip_address="10.0.0.10",
+            port=554,
+            owner_id=owner.id,
+            is_active=False,
+            status="unknown",
+        )
+        deleted_null = Camera(
+            name="Deleted NULL active",
+            ip_address="10.0.0.11",
+            port=554,
+            owner_id=owner.id,
+            is_active=True,
+            status="unknown",
+            deleted_at=datetime.now(UTC),
+        )
+        db.add_all([null_cam, paused, deleted_null])
+        db.commit()
+        db.execute(
+            text("UPDATE cameras SET is_active = NULL WHERE id IN (:live_id, :deleted_id)"),
+            {"live_id": null_cam.id, "deleted_id": deleted_null.id},
+        )
+        db.commit()
+        assert MediaMtxStartupService._active_camera_path_names(db) == {
+            f"cam-{null_cam.id}",
+            f"cam-{null_cam.id}-sub",
+        }
