@@ -883,6 +883,65 @@
             - opennvr_internal
     command: docker compose up -d sites
 
+- id: camera-push
+  name: Camera push
+  summary: Cameras at other places (shops, branches, warehouses) that send their own video here over RTMP, so nothing is installed there and no fixed address is needed. The camera is given this server's address and a key. A licensed feature with a free trial; Administration → Camera push starts it once installed. RTMP is not encrypted, so use it where that is acceptable.
+  category: infrastructure
+  version: "0.1.1"
+  image: ghcr.io/open-nvr/camera-push:0.1.1
+  image_digest: sha256:c85fe9891d1df9091fd7025d85dc056089676b425dd3a227b441f8d67f2fb29e
+  # A plugin, not an app: the App Catalog does not list it (its id is in
+  # core's feature table, services/pro_features.py); Administration →
+  # Camera push and Settings → Plugins install it. This entry is what they
+  # and the update runner use.
+  # First-party, closed source (docs/APP_LISTING_TERMS.md §1), like sites:
+  # built and signed by OpenNVR's CI in a private open-nvr repository. It
+  # provides the "camera-push" feature in core's own table
+  # (services/pro_features.py; docs/PLUGIN_FEATURES.md): core forwards
+  # /api/v1/camera-push to it while it is licensed.
+  license: proprietary
+  # Released by that repository; each X.Y.Z tag reaches every site through
+  # the update runner. Only its own release workflow, run for a v* tag, may
+  # sign a release: the installer and the runner check that with cosign,
+  # so an image signed for any other plugin does not pass as this one.
+  updates: registry
+  signing:
+    identity: '^https://github\.com/open-nvr/opennvr-plugin-camera-push/\.github/workflows/release\.yml@refs/tags/v[0-9][A-Za-z0-9_.-]*$'
+  requires_tasks: []
+  emits: []
+  docs_url: https://github.com/open-nvr/open-nvr/blob/main/docs/apps/camera-push.md
+  author: OpenNVR
+  contact: https://github.com/open-nvr/open-nvr/issues
+  network_egress: []
+  # Cameras reach it through camera-push-edge (host port 1935). The
+  # installer starts and removes it with the plugin.
+  edge: true
+  install:
+    compose: |
+      # INFORMATIONAL — this service already ships in
+      # docker-compose.apps.yml (with its data volume and its forwarder
+      # for port 1935); you do NOT paste this anywhere. Run the command
+      # below and compose brings it up from the shipped overlay. It holds
+      # no site key: it registers with its own one-time token
+      # (./data/plugin-keys/camera-push) and gets its own app key.
+      services:
+        camera-push:
+          profiles: [apps, camera-push]
+          image: ${CAMERA_PUSH_IMAGE:-ghcr.io/open-nvr/camera-push:0.1.1}
+          restart: unless-stopped
+          environment:
+            - OPENNVR_CORE_URL=http://opennvr-core:8000
+            - CAMERA_PUSH_SELF_URL=http://camera-push:9410
+            - CAMERA_PUSH_PUBLIC_HOST=${CAMERA_PUSH_PUBLIC_HOST:-${PUBLIC_HOSTNAME:-}}
+            - CAMERA_PUSH_PUBLIC_RTMP_PORT=${CAMERA_PUSH_RTMP_PORT:-1935}
+            - CAMERA_PUSH_CORE_RTSP=rtsp://mediamtx:8554
+          volumes:
+            - opennvr_camera_push_data:/data
+            - ./data/plugin-keys/camera-push:/run/opennvr-plugin:ro
+          networks:
+            - opennvr_apps
+    command: docker compose up -d camera-push camera-push-edge
+
 - id: smart-doorbell
   name: Smart Doorbell
   summary: Recognises faces at the door and keeps the People directory — family, residents, staff, contractors with expiry dates, a watchlist; strangers alert with a snapshot you can enrol from.

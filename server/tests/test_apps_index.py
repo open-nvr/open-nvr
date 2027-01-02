@@ -208,6 +208,7 @@ _EXPECTED_IDS = {
     "stockwise",
     "storewise",
     "sites",
+    "camera-push",
     "gold-bar-desk",
     "xray-screening",
     "seabed-survey",
@@ -262,7 +263,7 @@ def test_apps_released_from_the_registry_are_pinned():
     import re
 
     released = [e for e in _load_apps_index() if e.updates == "registry"]
-    assert {e.id for e in released} >= {"attendly", "guard-scan-compliance", "sites"}
+    assert {e.id for e in released} >= {"attendly", "guard-scan-compliance", "sites", "camera-push"}
     for e in released:
         assert e.image_digest and re.fullmatch(r"sha256:[0-9a-f]{64}", e.image_digest), e.id
         assert e.image.rsplit(":", 1)[-1] == e.version, f"{e.id}: the pinned tag is not the listed version"

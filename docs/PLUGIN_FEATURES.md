@@ -2,7 +2,7 @@
 
 Some OpenNVR features are provided by a separately installed **plugin**. A plugin runs in its own container and talks to core only over HTTP. Core shows the feature in its UI and keeps the feature's API paths. The plugin does the work.
 
-Remote sites (`/sites`) is the first such feature.
+Remote sites (`/sites`) is the first such feature; Camera push (`/camera-push`) is the second.
 
 This page is for whoever writes or reviews a plugin. Admins only see the result: the feature's page in the UI, and while the plugin is missing or not licensed, a panel that says what it takes.
 

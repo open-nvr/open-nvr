@@ -18,7 +18,7 @@
 
 import { Outlet, NavLink, Link, useLocation } from 'react-router-dom'
 import { DeviceBlockedOverlay } from '../components/DeviceBlockedOverlay'
-import { AlertTriangle, Bell, Boxes, Camera, ChevronDown, Cloud, Cpu, Database, FileCheck, KeyRound, Layers, LifeBuoy, LogOut, Maximize, Menu, Minimize, Monitor, MonitorPlay, Moon, Network, Plug, RefreshCcw, Search as SearchIcon, Settings as SettingsIcon, Shield, ShieldCheck, Sun, Globe } from 'lucide-react'
+import { AlertTriangle, Bell, Boxes, Camera, ChevronDown, Cloud, Cpu, Database, FileCheck, KeyRound, Layers, LifeBuoy, LogOut, Maximize, Menu, Minimize, Monitor, MonitorPlay, Moon, Network, Plug, RefreshCcw, Search as SearchIcon, Settings as SettingsIcon, Shield, ShieldCheck, Sun, Globe, Upload } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { apiService } from '../lib/apiService'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -116,6 +116,7 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/updates', label: 'nav.mediaServerConfig', icon: <RefreshCcw size={16} />, perm: '/updates' },
       { to: '/integrations', label: 'nav.integrations', icon: <Plug size={16} />, perm: '/integrations' },
       { to: '/sites', label: 'nav.sites', icon: <Globe size={16} />, perm: '/sites' },
+      { to: '/camera-push', label: 'nav.cameraPush', icon: <Upload size={16} />, perm: '/camera-push' },
       { to: '/cloud', label: 'nav.cloud', icon: <Cloud size={16} />, perm: '/cloud' },
       { to: '/firmware', label: 'nav.firmware', icon: <Cpu size={16} />, perm: '/firmware' },
       { to: '/support', label: 'nav.support', icon: <LifeBuoy size={16} />, perm: '/support' },
@@ -131,7 +132,7 @@ const NAV_LABEL_KEYS: Record<string, string> = {
   Network: 'nav.network', 'Logs & Forensics': 'nav.logsForensics', Governance: 'nav.governance', 'Audit Logs': 'nav.auditLogs',
   'Compliance & Reports': 'nav.complianceReports', 'Alerts & Incidents': 'nav.alertsIncidents', 'Access Control (RBAC)': 'nav.accessControl', 'Footage approvals': 'nav.footageApprovals',
   'Customer Keys (BYOK)': 'nav.customerKeys', Administration: 'nav.administration', Configuration: 'nav.configuration',
-  'Media Server Config': 'nav.mediaServerConfig', Integrations: 'nav.integrations', Sites: 'nav.sites', Cloud: 'nav.cloud', Firmware: 'nav.firmware',
+  'Media Server Config': 'nav.mediaServerConfig', Integrations: 'nav.integrations', Sites: 'nav.sites', 'Camera push': 'nav.cameraPush', Cloud: 'nav.cloud', Firmware: 'nav.firmware',
   Support: 'nav.support', Applications: 'nav.applications', 'App Catalog': 'nav.appCatalog',
   // App pages (lib/appVerticals): the link reads the same as the page title.
   'Vehicles (ANPR)': 'vehicles.title', Occupancy: 'occupancy.title', Tripwires: 'tripwires.title',
