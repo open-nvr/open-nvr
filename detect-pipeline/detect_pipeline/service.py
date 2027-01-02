@@ -428,7 +428,7 @@ class CameraWorker:
         evidence_decode: str = "nokey",          # "nokey": keyframes only while active (default); "full": every main frame
         evidence_nokey_max_gop_s: float = 2.0,   # nokey: measured GOP above this → this camera switches itself to full
         evidence_match_min: float = 0.5,         # a main crop must look this much like the detect crop (0 = no check)
-        sub_min_height: int = 480,               # a shorter sub stream: 'auto' cameras detect on the main instead
+        sub_min_height: int = 360,               # a shorter sub stream: 'auto' cameras detect on the main instead
         evidence_debug_dir: str | None = None,   # DETECT_EVIDENCE_DEBUG_DIR: dump every evidence attempt here
         playback_url_provider=None,              # freshest playback URL for this camera (its token rotates)
         evidence_playback: bool = True,          # fetch the moment's main frame from the recording (playback.py)
@@ -636,9 +636,12 @@ class CameraWorker:
                     log.warning(
                         "tier0 %s: the sub stream is %dx%d, under the %d px floor for "
                         "detection — detecting on the MAIN stream (%dx%d, full-res "
-                        "decode). Raise the camera's sub stream resolution, or set "
-                        "this camera's detect stream to 'sub' to use it anyway.",
+                        "decode, several times the CPU of the sub stream). Raise the "
+                        "camera's sub stream resolution, or set this camera's detect "
+                        "stream to 'sub' to use it anyway, or lower the floor for "
+                        "every camera with DETECT_SUB_MIN_HEIGHT (now %d) in .env.",
                         self.spec.camera_id, w, h, self.sub_min_height, main[0], main[1],
+                        self.sub_min_height,
                     )
                     url = self.spec.evidence_url
                     self._detect_on_main = True
@@ -1474,7 +1477,7 @@ class WorkerManager:
         evidence_decode: str = "nokey",
         evidence_nokey_max_gop_s: float = 2.0,
         evidence_match_min: float = 0.5,
-        sub_min_height: int = 480,
+        sub_min_height: int = 360,
         evidence_debug_dir: str | None = None,
         evidence_playback: bool = True,
         evidence_hold_s: float = 6.0,
