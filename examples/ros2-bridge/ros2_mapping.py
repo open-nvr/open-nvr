@@ -21,18 +21,25 @@ must not miss: reliable, a longer queue.
 **Message.** Phase 1 is JSON on ``std_msgs/String`` (no custom message
 package to build on the robot). The body is the event's envelope plus
 ``stamp``, the time it happened, and ``stamp_source``, which time that is:
-``observed_at`` (capture time, plate and face reads), else the envelope's
-``ts`` (when it was published), or an alert's ``fired_at``.
+``observed_at`` (when the frame was decoded: detections, plate and face
+reads), else the envelope's ``ts``, or an alert's ``fired_at``.
+
+**Detections.** Tier-0 publishes its own frame record, not
+``detection.observed.v1``; ``detection_envelope`` renders one as the other,
+as docs/EVENT_CONTRACTS.md defines it.
 """
 from __future__ import annotations
 
 import json
 import re
+import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
+DETECTION_SCHEMA = "detection.observed.v1"
 #: High-rate schemas: newest wins, losing one is fine.
-BEST_EFFORT_SCHEMAS = frozenset({"detection.observed.v1", "overlay.boxes.v1"})
+BEST_EFFORT_SCHEMAS = frozenset({DETECTION_SCHEMA, "overlay.boxes.v1"})
 
 
 @dataclass(frozen=True)
@@ -77,6 +84,31 @@ def alert_topic(namespace: str, site: str) -> str:
 
 def event_qos(schema: str) -> Qos:
     return FAST_QOS if schema in BEST_EFFORT_SCHEMAS else EVENT_QOS
+
+
+def _iso(epoch: Any) -> str | None:
+    """Epoch seconds as ISO-8601 UTC; None for anything else."""
+    if isinstance(epoch, bool) or not isinstance(epoch, int | float):
+        return None
+    try:
+        return datetime.fromtimestamp(epoch, UTC).isoformat(timespec="milliseconds")
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def detection_envelope(frame: dict[str, Any]) -> dict[str, Any]:
+    """A Tier-0 frame record as a ``detection.observed.v1`` event.
+    ``observed_at`` is when the frame was decoded (``capture_wall_ts``;
+    older pipelines do not send it), ``ts`` when Tier-0 published it."""
+    payload = {"frame": frame.get("frame") or {}, "calibrating": bool(frame.get("calibrating")),
+               "tracks": frame.get("tracks") or []}
+    observed = _iso(frame.get("capture_wall_ts"))
+    if observed:
+        payload["observed_at"] = observed
+    return {"id": f"evt_{uuid.uuid4().hex[:12]}", "schema": DETECTION_SCHEMA,
+            "correlation_id": None, "camera_id": str(frame["camera_id"]),
+            "ts": _iso(frame.get("wall_ts")) or datetime.now(UTC).isoformat(timespec="milliseconds"),
+            "producer": "detect-pipeline", "payload": payload}
 
 
 def event_message(envelope: dict[str, Any], *, frame_id: str | None = None) -> str:
