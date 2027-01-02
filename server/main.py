@@ -1129,6 +1129,24 @@ async def lifespan(app: FastAPI):
 
         spawn_background(watch_clock_jumps(), name="clock-jump-watch")
 
+    # Cloud pushes that were running before the restart start again. They
+    # live only in this process, so without this every push stayed stopped
+    # after an update or a power cut until someone pressed Start.
+    async def _resume_cloud_streams() -> None:
+        try:
+            from core.database import SessionLocal
+            from services.cloud_streaming_service import resume_enabled_streams
+
+            db = SessionLocal()
+            try:
+                await resume_enabled_streams(db)
+            finally:
+                db.close()
+        except Exception as e:
+            main_logger.error(f"Failed to resume cloud streams: {type(e).__name__}")
+
+    spawn_background(_resume_cloud_streams(), name="cloud-stream-resume")
+
     # FFmpeg-based RTSP proxy/recorder startup removed
 
     yield

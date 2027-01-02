@@ -61,6 +61,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Cloud pushes start again after a restart.** A camera being pushed
+  to an RTMP, RTMPS or SRT server (Cloud → Streaming) stopped when the
+  server restarted, after an update or a power cut, and stayed stopped
+  until someone pressed Start. Targets that were on now start again by
+  themselves. Nothing starts in offline mode.
 - **A stream left running by a failed camera delete stops at the next core
   restart.** The sweep for camera paths that no camera owns ran only when
   the media server started, by which point it had already forgotten them.

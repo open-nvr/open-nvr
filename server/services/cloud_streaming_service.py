@@ -497,6 +497,46 @@ def get_cloud_stream_targets(db: Session) -> dict[str, CloudStreamTarget]:
         return {}
 
 
+async def resume_enabled_streams(db: Session) -> dict[str, list[str]]:
+    """Start every saved target that is marked enabled.
+
+    A running push lives only in this process, so a restart of the server
+    (an update, a power cut) used to leave every target stopped until
+    someone pressed Start again. Called once at start-up. A target whose
+    camera is not readable yet is retried by the monitor loop, like any
+    push that drops.
+
+    Nothing is started in offline mode: a push is an outbound connection,
+    and the routes that start one are refused there too.
+    """
+    result: dict[str, list[str]] = {"started": [], "skipped": [], "failed": []}
+    if settings.deployment_mode == "offline":
+        return result
+    service = CloudStreamingService.get_instance()
+    for target_id, target in get_cloud_stream_targets(db).items():
+        if not target.enabled:
+            continue
+        if not target.server_url:
+            result["skipped"].append(target_id)
+            continue
+        try:
+            outcome = await service.start_stream(target_id, target, db)
+        except Exception as exc:  # one bad target must not stop the rest
+            logger.error("Cloud stream target %s could not be resumed: %s", target_id, type(exc).__name__)
+            result["failed"].append(target_id)
+            continue
+        if outcome.get("status") in ("started", "already_running"):
+            result["started"].append(target_id)
+        else:
+            result["failed"].append(target_id)
+    if result["started"] or result["failed"] or result["skipped"]:
+        logger.info(
+            "Cloud streams resumed at start-up: %d started, %d failed, %d skipped (no server URL)",
+            len(result["started"]), len(result["failed"]), len(result["skipped"]),
+        )
+    return result
+
+
 def save_cloud_stream_target(db: Session, target: CloudStreamTarget) -> None:
     """Save a cloud stream target to database."""
     row = db.query(SecuritySetting).filter(SecuritySetting.key == "cloud_stream_targets").first()
