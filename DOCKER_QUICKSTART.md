@@ -266,6 +266,66 @@ RECORDINGS_PATH=D:/opennvr-recordings
 
 Then `docker compose up -d` to remount.
 
+### Recordings on a NAS (NFS)
+
+`RECORDINGS_PATH` can be a folder on a NAS, mounted on the host over NFS.
+One rule decides whether it works: **the recorder and the backend both
+run as user id 1000, and that user must be able to create and delete
+files in the folder.** NFS (version 3 in particular) trusts the numeric
+user id the client sends, so what matters is what the NAS does with id
+1000, not the name of the user you log in with.
+
+1. Mount the share on the host, and make it come back after a reboot
+   (`/etc/fstab`):
+
+   ```
+   nas.lan:/volume1/opennvr  /mnt/opennvr-recordings  nfs  rw,hard,noatime,_netdev,nofail  0  0
+   ```
+
+2. Let id 1000 write there. Any one of these:
+
+   - **Map every client user to one NAS user that owns the folder.**
+     Synology: the share's NFS rule, Squash = "Map all users to admin".
+     TrueNAS: the share's Mapall User and Group. A Linux NFS server:
+     `rw,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000`.
+   - **Give the folder to id 1000 on the NAS** (`chown -R 1000:1000` on
+     the exported folder) and export it without mapping.
+
+   "Map root" options (`no_root_squash`, "Map root to admin") are not
+   enough by themselves: nothing in OpenNVR writes recordings as root.
+
+3. Check it from the host, as id 1000, before starting the stack:
+
+   ```bash
+   sudo -u '#1000' sh -c 'touch /mnt/opennvr-recordings/.probe && rm /mnt/opennvr-recordings/.probe' && echo writable
+   ```
+
+4. Point OpenNVR at it and start:
+
+   ```bash
+   # .env
+   RECORDINGS_PATH=/mnt/opennvr-recordings
+   ```
+
+When the folder is not writable, core says so at every start, in
+`docker logs opennvr_core`: "the recordings folder is not writable".
+Nothing is recorded until that line is gone.
+
+Two things to know:
+
+- **If the NAS is not mounted when the stack starts, Docker uses the
+  empty mount point, which is a folder on the local disk**, and
+  recordings quietly go there. Make the unmounted mount point
+  unwritable so this fails loudly instead:
+  `sudo umount /mnt/opennvr-recordings; sudo chmod 000 /mnt/opennvr-recordings; sudo mount /mnt/opennvr-recordings`.
+- Do not change the compose files to run the recorder or core as root
+  (`user: "0:0"`) to get past a permission error. It works until the
+  two disagree about who owns a file, and then retention and camera
+  deletion cannot remove recordings.
+
+The same applies to any NFS server (QNAP, Proxmox, a Linux box). SMB
+shares work the same way with the mount's `uid=1000,gid=1000` options.
+
 ### Use a different YOLOv8 model
 
 The default is `yolov8n` (nano, ~6 MB). Because Ultralytics retired the pre-built ONNX from its public URLs, the standard stack init container downloads the official `yolov8n.pt` checkpoint and exports it to ONNX with `ultralytics` on first boot — one-time, takes 1–3 min on x86 and 10–15 min on a Raspberry Pi 5, cached on the `opennvr_yolov8_weights` volume thereafter.

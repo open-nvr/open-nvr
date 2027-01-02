@@ -95,6 +95,29 @@ if [ -d "/app/recordings" ]; then
     fi
 fi
 
+# Can the recorder write there at all? MediaMTX and core both run as this
+# uid. On a NAS share that does not let it write (an NFS export whose
+# squash/mapping leaves uid 1000 without rights, #1444) every segment
+# failed one by one with nothing saying why. Say it once, here, where
+# `docker logs` shows it. Checked as the opennvr user, not as root: root
+# writing fine is exactly what hid this. Never stops the start: live view
+# and everything else still work.
+recordings_writable_check() {
+    [ -d "/app/recordings" ] || return 0
+    _wprobe="/app/recordings/.opennvr-write-probe.$$"
+    if gosu opennvr sh -c 'touch "$1" && rm -f "$1"' sh "$_wprobe" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$_wprobe" 2>/dev/null || true
+    _uid="$(id -u opennvr 2>/dev/null || echo 1000)"
+    echo "ERROR: the recordings folder is not writable by uid ${_uid}, the user OpenNVR and its recorder run as." >&2
+    echo "ERROR: nothing can be recorded until it is. RECORDINGS_PATH in .env names the folder on the host." >&2
+    echo "ERROR:   On a local disk:  sudo chown -R ${_uid}:${_uid} <RECORDINGS_PATH>" >&2
+    echo "ERROR:   On a NAS (NFS):   the share must let uid ${_uid} write; see DOCKER_QUICKSTART.md, \"Recordings on a NAS (NFS)\"." >&2
+    return 0
+}
+recordings_writable_check
+
 # ──────────────────────────────────────────────────────────────────────
 # ISSUE-29: Surface the first-time setup token banner to docker logs.
 # ──────────────────────────────────────────────────────────────────────
