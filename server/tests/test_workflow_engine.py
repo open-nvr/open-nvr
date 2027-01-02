@@ -557,3 +557,70 @@ def test_ask_a_person_inside_for_each_is_not_supported_yet(env):
     rows = env.db.query(WorkflowRunStep).filter_by(run_id=run_id, kind="ask_person").all()
     assert {r.outcome for r in rows} == {"skipped"}
     assert env.db.get(WorkflowRun, run_id).status == "done"
+
+
+# --- #1442: the OpenAI-compatible client carries the configured key ---------
+
+
+def _default_client_with(monkeypatch, **values):
+    from core.config import settings
+    from workflows import engine
+
+    for name, value in values.items():
+        monkeypatch.setattr(settings, name, value)
+    return engine.default_client()
+
+
+def test_the_openai_client_sends_the_configured_key(monkeypatch):
+    """A server that wants a key (LiteLLM, vLLM --api-key, a cloud provider)
+    answered every AI step 401: the key was never handed to the client."""
+    import asyncio
+
+    import httpx
+
+    seen: dict[str, str | None] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers.get("authorization")
+        seen["url"] = str(request.url)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"role": "assistant", "content": "OK"}}]})
+
+    client = _default_client_with(
+        monkeypatch, workflows_llm_url="http://litellm:4000",
+        workflows_llm_api="openai", workflows_llm_model="m",
+        workflows_llm_api_key=" sk-site-key ")
+    client._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    result = asyncio.run(client.chat(messages=[{"role": "user", "content": "hi"}]))
+
+    assert result.content == "OK"
+    assert seen["auth"] == "Bearer sk-site-key"
+    assert seen["url"] == "http://litellm:4000/v1/chat/completions"
+
+
+def test_no_key_means_no_authorization_header(monkeypatch):
+    client = _default_client_with(
+        monkeypatch, workflows_llm_url="http://lmstudio:1234",
+        workflows_llm_api="openai", workflows_llm_model="m",
+        workflows_llm_api_key="")
+    assert client._api_key is None
+
+
+def test_an_ollama_behind_a_proxy_gets_the_key_too(monkeypatch):
+    client = _default_client_with(
+        monkeypatch, workflows_llm_url="http://ollama:11434",
+        workflows_llm_api="ollama", workflows_llm_model="m",
+        workflows_llm_api_key="proxy-key")
+    assert client._token == "proxy-key"
+
+
+def test_compose_hands_core_the_workflow_model_settings():
+    """docker-compose.yml has no env_file: a setting core never receives is
+    a setting that silently does nothing."""
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(
+        encoding="utf-8")
+    for name in ("WORKFLOWS_LLM_URL", "WORKFLOWS_LLM_MODEL", "WORKFLOWS_LLM_API",
+                 "WORKFLOWS_LLM_API_KEY"):
+        assert f"- {name}=${{{name}:-" in compose, name
