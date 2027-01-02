@@ -237,7 +237,8 @@ class MediaMtxStartupService:
         prefix = settings.mediamtx_stream_prefix
         rows = (
             db.query(Camera.id, Camera.ip_address)
-            .filter(Camera.is_active.is_(True))
+            # NULL is_active reads as active, matching the cameras list query.
+            .filter(Camera.is_active.isnot(False))
             .filter(Camera.deleted_at.is_(None))
             .all()
         )

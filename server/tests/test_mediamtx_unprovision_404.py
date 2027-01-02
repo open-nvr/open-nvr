@@ -498,3 +498,76 @@ def test_active_camera_path_names_ip_mode_keeps_shared_ip_for_active_camera(monk
             "cam-10_0_0_5",
             "cam-10_0_0_5-sub",
         }
+
+
+def test_active_camera_path_names_keeps_null_is_active_camera(monkeypatch):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from core.database import Base
+    from models import Camera, Role, User
+    from services.mediamtx_startup_service import MediaMtxStartupService
+
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    session_factory = sessionmaker(bind=eng)
+    monkeypatch.setattr(settings, "mediamtx_stream_prefix", "cam-")
+    monkeypatch.setattr(settings, "mediamtx_path_mode", "id")
+    with session_factory() as db:
+        role = Role(name="admin", description="test")
+        db.add(role)
+        db.flush()
+        owner = User(
+            username="owner",
+            email="owner@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
+            password_set=True,
+            role_id=role.id,
+        )
+        db.add(owner)
+        db.flush()
+        null_cam = Camera(
+            name="Legacy NULL active",
+            ip_address="10.0.0.9",
+            port=554,
+            owner_id=owner.id,
+            is_active=True,
+            status="unknown",
+        )
+        paused = Camera(
+            name="Paused",
+            ip_address="10.0.0.10",
+            port=554,
+            owner_id=owner.id,
+            is_active=False,
+            status="unknown",
+        )
+        deleted_null = Camera(
+            name="Deleted NULL active",
+            ip_address="10.0.0.11",
+            port=554,
+            owner_id=owner.id,
+            is_active=True,
+            status="unknown",
+            deleted_at=datetime.now(UTC),
+        )
+        db.add_all([null_cam, paused, deleted_null])
+        db.commit()
+        db.execute(
+            text("UPDATE cameras SET is_active = NULL WHERE id IN (:live_id, :deleted_id)"),
+            {"live_id": null_cam.id, "deleted_id": deleted_null.id},
+        )
+        db.commit()
+        assert MediaMtxStartupService._active_camera_path_names(db) == {
+            f"cam-{null_cam.id}",
+            f"cam-{null_cam.id}-sub",
+        }
