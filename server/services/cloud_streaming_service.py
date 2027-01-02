@@ -34,6 +34,7 @@ import os
 import signal
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -41,6 +42,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core.child_process import parent_death_preexec
 from core.config import settings
 from models import SecuritySetting
 
@@ -99,6 +101,13 @@ class CloudStreamingService:
     _streams: dict[str, StreamProcess] = {}  # Key is target_id
     _ca_temp_files: list[str] = []
     _monitor_task: asyncio.Task | None = None
+    # Set by shutdown(): nothing may start a push after it, or the new
+    # FFmpeg would outlive the server that was meant to track it.
+    _shutting_down: bool = False
+    # How long shutdown() waits for FFmpeg to end by itself before it is
+    # killed. Short: supervisord kills the whole server ten seconds after
+    # asking it to stop.
+    shutdown_grace_seconds: float = 3.0
     
     def __new__(cls):
         if cls._instance is None:
@@ -296,6 +305,14 @@ class CloudStreamingService:
                 "camera_id": target.camera_id,
                 "message": "Stream is already running"
             }
+
+        if self._shutting_down:
+            return {
+                "status": "error",
+                "target_id": target_id,
+                "camera_id": target.camera_id,
+                "message": "The server is shutting down",
+            }
         
         try:
             # For RTMPS, always load BYOK client cert/key if present.
@@ -329,6 +346,11 @@ class CloudStreamingService:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
+                # If the server is killed or crashes, shutdown() never
+                # runs; the kernel ends FFmpeg instead, so the push is not
+                # left running with nothing tracking it (and doubled when
+                # the next server process resumes it).
+                preexec_fn=parent_death_preexec(),
             )
             
             stream_process = StreamProcess(
@@ -465,17 +487,51 @@ class CloudStreamingService:
             await asyncio.sleep(5)  # Check every 5 seconds
     
     async def shutdown(self):
-        """Stop all streams and cleanup."""
+        """Stop every push. Called once, when the server shuts down.
+
+        FFmpeg is a child of this process and does not end with it, so a
+        push left running here would carry on with nothing tracking it.
+        All pushes are asked to stop at once and share one wait, so many
+        targets take no longer to stop than one.
+        """
         logger.info("Shutting down cloud streaming service...")
-        for target_id in list(self._streams.keys()):
-            await self.stop_stream(target_id)
-        
-        if self._monitor_task and not self._monitor_task.done():
-            self._monitor_task.cancel()
+        self._shutting_down = True
+
+        # The monitor first: it restarts a push that has ended.
+        task = self._monitor_task
+        self._monitor_task = None
+        if task is not None and not task.done():
+            task.cancel()
             try:
-                await self._monitor_task
-            except asyncio.CancelledError:
+                await task
+            except (asyncio.CancelledError, Exception):
                 pass
+
+        streams = list(self._streams.values())
+        self._streams.clear()
+        processes = [s.process for s in streams if s.process and s.process.poll() is None]
+        for process in processes:
+            try:
+                process.terminate()
+            except Exception as e:
+                logger.error(f"Error stopping cloud stream process {process.pid}: {type(e).__name__}")
+
+        deadline = time.monotonic() + self.shutdown_grace_seconds
+        while time.monotonic() < deadline and any(p.poll() is None for p in processes):
+            await asyncio.sleep(0.05)
+
+        for process in processes:
+            try:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=1)
+            except Exception as e:
+                logger.error(f"Error killing cloud stream process {process.pid}: {type(e).__name__}")
+
+        for stream in streams:
+            stream.status = StreamStatus.STOPPED
+            stream.process = None
+        self._cleanup_ca_files()
 
 
 # Database helpers for persisting cloud stream configurations

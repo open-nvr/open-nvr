@@ -1154,6 +1154,16 @@ async def lifespan(app: FastAPI):
     # Shutdown
     main_logger.info("Shutting down FastAPI application...")
 
+    # Stop the cloud pushes. Each is an FFmpeg child that does not end with
+    # this process: left alone it keeps pushing with nothing tracking it,
+    # and the next start would run a second one beside it (issue #1468).
+    try:
+        from services.cloud_streaming_service import CloudStreamingService
+
+        await CloudStreamingService.get_instance().shutdown()
+    except Exception as e:
+        main_logger.error(f"Error stopping cloud streams: {type(e).__name__}")
+
     try:
         from services.ha_mqtt_discovery import manager as mqtt_manager
 
