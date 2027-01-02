@@ -134,6 +134,8 @@ services:
     # are >1024 and the config mounts are read-only, so nothing here needs
     # root. Pre-existing root-owned trees are migrated by opennvr-core's
     # entrypoint chown at its next start.
+    # Recordings on a NAS: the share must let uid 1000 write; do not switch
+    # this to root instead (DOCKER_QUICKSTART.md, "Recordings on a NAS (NFS)").
     user: "1000:1000"
     depends_on:
       db:
