@@ -341,6 +341,9 @@ jobs:
       # prober built from another core than the one it starts (refresh_lan_probe).
       - name: A stale LAN prober is rebuilt on start
         run: bash tests/host-hardening/test_lan_probe_refresh.sh
+      # The recorder falls back to UTC on a TZ such as UTC+8 without a word.
+      - name: start.sh warns on a TZ that is not an IANA name
+        run: bash tests/host-hardening/test_timezone_warning.sh
       # An unchanged build must keep its image id, or Compose 2.24 replaces
       # MediaMTX, core and the detector on every start.
       - name: A build that changed nothing does not replace containers

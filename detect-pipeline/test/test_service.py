@@ -1103,6 +1103,62 @@ def _probe_for(answers):
     return probe
 
 
+def test_the_floor_warning_names_the_setting_that_moves_it(monkeypatch, caplog):
+    """#1445: nine cameras with 768x432 subs went to their main streams and
+    23 cores, and the log line named the symptom but not the site-wide
+    setting that decides it."""
+    import logging
+
+    import detect_pipeline.service as svc
+    monkeypatch.setattr(svc, "probe_stream", _probe_for({"-sub": (768, 432, 7.0), "/cam-mid?": (2560, 1440, 15.0)}))
+    spec = CameraSpec("cam-mid", "mid", "rtsp://m/cam-mid-sub?jwt=a",
+                      evidence_url="rtsp://m/cam-mid?jwt=b")
+    with caplog.at_level(logging.WARNING):
+        CameraWorker(spec, _FakeSink(), sub_min_height=480)._make_source()
+    line = next(r.getMessage() for r in caplog.records if "px floor" in r.getMessage())
+    assert "768x432" in line and "2560x1440" in line
+    assert "DETECT_SUB_MIN_HEIGHT (now 480)" in line
+
+
+def test_the_default_floor_keeps_common_sub_streams_and_still_refuses_cif(monkeypatch):
+    """#1445: 640x360 and 768x432 are the common sub streams. The default
+    floor takes them and still sends a 352x288 camera to its main stream."""
+    import detect_pipeline.service as svc
+    monkeypatch.setattr(svc, "probe_stream", _probe_for({
+        "cam-a-sub": (640, 360, 7.0), "cam-b-sub": (768, 432, 7.0),
+        "cam-c-sub": (352, 288, 7.0), "?jwt=m": (1920, 1080, 15.0)}))
+    on_main = {}
+    for cam in ("cam-a", "cam-b", "cam-c"):
+        spec = CameraSpec(cam, cam, f"rtsp://m/{cam}-sub?jwt=a", evidence_url=f"rtsp://m/{cam}?jwt=m")
+        w = CameraWorker(spec, _FakeSink())
+        w._make_source()
+        on_main[cam] = w._detect_on_main
+    assert on_main == {"cam-a": False, "cam-b": False, "cam-c": True}
+
+
+def test_the_floor_is_360_wherever_it_is_stated():
+    """One number in five places: the pipeline's two defaults, compose,
+    .env.example and the acceptance tool must not drift apart."""
+    import re
+    from pathlib import Path
+
+    import dataclasses
+
+    from detect_pipeline.run import ServiceConfig, config_from_env
+
+    root = Path(__file__).resolve().parents[2]
+    field = {f.name: f.default for f in dataclasses.fields(ServiceConfig)}
+    assert field["sub_min_height"] == 360
+    assert config_from_env({}).sub_min_height == 360
+    assert CameraWorker(CameraSpec("c", "c", "rtsp://m/c-sub"), _FakeSink()).sub_min_height == 360
+    assert "DETECT_SUB_MIN_HEIGHT=${DETECT_SUB_MIN_HEIGHT:-360}" in (
+        root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert re.search(r"^DETECT_SUB_MIN_HEIGHT=360$",
+                     (root / ".env.example").read_text(encoding="utf-8"), re.M)
+    assert re.search(r"^SUB_MIN_HEIGHT = 360$",
+                     (root / "tools" / "acceptance.py").read_text(encoding="utf-8"), re.M)
+
+
 def test_a_sub_stream_under_the_floor_moves_detection_to_the_main_stream(monkeypatch):
     """A 352x288 sub shows a person at 10 m as ~15 px: on 'auto' the worker
     detects on the main stream instead, says why in the metric, and runs no

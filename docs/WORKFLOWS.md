@@ -42,8 +42,18 @@ WORKFLOWS_LLM_URL=http://ollama:11434
 WORKFLOWS_LLM_MODEL=qwen3-vl:2b-instruct
 ```
 
-then pull the model (`ollama pull qwen3-vl:2b-instruct`) and recreate
-core. A Look step sees pictures, so the model must be a vision model.
+For an OpenAI-compatible server (LiteLLM, vLLM, LM Studio, a cloud
+provider) instead of Ollama:
+
+```bash
+WORKFLOWS_LLM_API=openai
+WORKFLOWS_LLM_URL=http://litellm:4000      # the server root, or its /v1
+WORKFLOWS_LLM_MODEL=<a vision model that server offers>
+WORKFLOWS_LLM_API_KEY=<its key, if it asks for one>
+```
+
+then pull the model (`ollama pull qwen3-vl:2b-instruct`, on Ollama) and
+recreate core. A Look step sees pictures, so the model must be a vision model.
 With `WORKFLOWS_LLM_URL` empty, every AI step answers `unsure` and
 workflows built from rules alone still run.
 

@@ -82,7 +82,8 @@ from services.camera_status_service import get_camera_status_service
 from services.mediamtx_admin_service import MediaMtxAdminService
 from services.recording_watchdog import (
     GRACE_PERIOD_SECONDS,
-    STALL_THRESHOLD_SECONDS,
+    stall_threshold_seconds,
+    stall_thresholds,
 )
 from services.storage_service import get_effective_recordings_base_path
 from services.stream_service import _build_stream_name, build_secure_whep_url_for_user
@@ -100,8 +101,13 @@ def _derive_recording_state(
     live_online: bool | None = None,
     online_since: datetime | None = None,
     degraded: bool = False,
+    stall_after: float | None = None,
 ) -> str:
     """Observed recording health for one camera.
+
+    ``stall_after``: this camera's stall threshold in seconds, from
+    ``recording_watchdog.stall_thresholds`` — it grows with the camera's
+    segment length. None means the threshold for the global segment length.
 
     ``degraded``: the segment-health check (services.segment_health) has an
     active ``recording_degraded`` alarm on this camera — segments keep
@@ -145,6 +151,9 @@ def _derive_recording_state(
     if not recording_enabled:
         return "off"
 
+    if stall_after is None:
+        stall_after = stall_threshold_seconds()
+
     stream_down = live_online is False
 
     # A camera added moments ago has not had time to close its first segment,
@@ -159,7 +168,7 @@ def _derive_recording_state(
     if stream_down:
         if latest_recording is None:
             return "never"
-        if (now - latest_recording).total_seconds() > STALL_THRESHOLD_SECONDS:
+        if (now - latest_recording).total_seconds() > stall_after:
             return "stalled"
         return "not_recording"
 
@@ -175,7 +184,7 @@ def _derive_recording_state(
 
     if reference is None:
         return "never"
-    if (now - reference).total_seconds() > STALL_THRESHOLD_SECONDS:
+    if (now - reference).total_seconds() > stall_after:
         # Past the threshold with the stream up is a genuine recorder failure,
         # which is exactly what the watchdog alarms on. "never" stays "never":
         # nothing was ever written, and saying so is more use than "stalled".
@@ -910,6 +919,8 @@ def get_cameras(
     online_since = _status_svc.online_since(camera_ids)
     latest_recordings: dict[int, datetime] = {}
     recording_configs: dict[int, bool] = {}
+    # Each camera's own stall threshold: it grows with its segment length.
+    stall_after = stall_thresholds(db, camera_ids)
     if camera_ids:
         # Newest indexed segment per camera, for the observed state below.
         # Same shape the recording watchdog uses, narrowed to this page and
@@ -1003,6 +1014,7 @@ def get_cameras(
         c_resp.recording_state = _derive_recording_state(
             c, c_resp.recording_enabled, latest, now, c_resp.live_online,
             online_since.get(c.id), degraded=c.id in degraded_ids,
+            stall_after=stall_after.get(c.id),
         )
         c_resp.recording_pause = pauses.get(str(c.id))
         c_resp.escalation = escalations.get(c.id)
@@ -2606,10 +2618,21 @@ async def provision_camera_mediamtx(
     still provisions with recording enabled. Enforcement also lives at the
     service choke point (push_rtsp_stream); this keeps the response/logs honest.
     """
+    from schemas import MAX_RECORDING_SEGMENT_SECONDS
     from services.mediamtx_admin_service import MediaMtxAdminService
 
     # Recording cannot be opted out of on an NVR. See docstring.
     enable_recording = True
+    # The stall threshold grows with the segment length: a nonsense value
+    # here would hold the recording_stalled alarm back for as long.
+    if not 1 <= recording_segment_seconds <= MAX_RECORDING_SEGMENT_SECONDS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "recording_segment_seconds must be between 1 and "
+                f"{MAX_RECORDING_SEGMENT_SECONDS}"
+            ),
+        )
 
     _log_provision_start(
         current_user.id,

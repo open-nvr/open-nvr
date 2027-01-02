@@ -38,6 +38,8 @@ the filesystem-naming and presentation boundaries.
 
 from __future__ import annotations
 
+import logging
+import os
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -49,21 +51,107 @@ from core.config import settings
 NEW_LAYOUT_RECORD_PATH = "%path/%Y-%m-%d/%H/%M-%S-%f"
 
 
+_log = logging.getLogger(__name__)
+
+#: TZ value -> (zone, why it is not the zone that was asked for, or "").
+_tz_env_cache: dict[str, tuple[tzinfo | None, str]] = {}
+_zoneinfo_works: bool | None = None
+
+
+def _zoneinfo_available() -> bool:
+    """Whether this host has a timezone database at all. Without one no name
+    resolves, and that says nothing about the name."""
+    global _zoneinfo_works
+    if _zoneinfo_works is None:
+        try:
+            ZoneInfo("Asia/Kolkata")
+            _zoneinfo_works = True
+        except Exception:
+            _zoneinfo_works = False
+    return _zoneinfo_works
+
+
+def _zone_of_tz_env(raw: str) -> tuple[tzinfo | None, str]:
+    """The zone MediaMTX names recordings in for this ``TZ`` value.
+
+    MediaMTX is a Go program: it takes ``TZ`` as an IANA name and, when the
+    name does not load, uses UTC. This process's C library reads the same
+    value as a POSIX string instead, where ``UTC+8`` means eight hours WEST
+    of UTC. Following the C library there stored every recording eight hours
+    off and playback found nothing (#1446). So ``TZ`` is read here the way
+    the writer reads it. ``(None, "")`` means "no opinion, use the process's
+    own zone": a file path in TZ, or a host with no timezone database.
+    """
+    value = raw.strip().removeprefix(":")
+    if value in ("", "UTC"):
+        return UTC, ""
+    if value.startswith("/") or not _zoneinfo_available():
+        return None, ""
+    try:
+        return ZoneInfo(value), ""
+    except Exception:
+        return UTC, (
+            f"TZ={raw!r} is not an IANA timezone name (such as Asia/Shanghai or "
+            "Europe/Berlin), so MediaMTX names recordings in UTC and they are "
+            "read as UTC. Set TZ to an IANA name in .env and recreate the stack"
+        )
+
+
+def _tz_env_zone() -> tuple[tzinfo | None, str]:
+    raw = os.environ.get("TZ")
+    if raw is None:
+        return None, ""
+    hit = _tz_env_cache.get(raw)
+    if hit is None:
+        hit = _tz_env_cache[raw] = _zone_of_tz_env(raw)
+        if hit[1]:
+            _log.error(hit[1])
+    return hit
+
+
 def get_recording_tz() -> tzinfo:
     """Timezone that names NEW-layout files.
 
-    ``settings.recording_timezone`` (IANA name) when set; otherwise the
-    process-local timezone — which docker-compose sets identically (TZ env)
-    on this container and the MediaMTX container that writes the files.
+    ``settings.recording_timezone`` (IANA name) when set; otherwise the zone
+    of the ``TZ`` variable, which docker-compose sets identically on this
+    container and the MediaMTX container that writes the files, read the way
+    MediaMTX reads it (see ``_zone_of_tz_env``); otherwise the process-local
+    timezone.
     """
-    name = settings.recording_timezone
+    name = (settings.recording_timezone or "").strip()
     if name:
         try:
             return ZoneInfo(name)
         except Exception:
             pass
+    zone, _problem = _tz_env_zone()
+    if zone is not None:
+        return zone
     local = datetime.now().astimezone().tzinfo
     return local if local is not None else UTC
+
+
+def recording_tz_report() -> tuple[str, list[str]]:
+    """One line saying which zone recordings are read in and where it comes
+    from, plus what is wrong with the configuration, for the startup log: a
+    wrong zone otherwise shows only as playback that finds no footage."""
+    problems: list[str] = []
+    name = (settings.recording_timezone or "").strip()
+    if name:
+        try:
+            ZoneInfo(name)
+            return f"Recording timezone: {name} (RECORDING_TIMEZONE)", problems
+        except Exception:
+            problems.append(
+                f"RECORDING_TIMEZONE={name!r} is not an IANA timezone name; ignoring it"
+            )
+    zone, problem = _tz_env_zone()
+    if problem:
+        problems.append(problem)
+    raw = os.environ.get("TZ")
+    if zone is not None:
+        return f"Recording timezone: {zone} (TZ={raw!r})", problems
+    return f"Recording timezone: {get_recording_tz()} (this process's own zone)", problems
 
 
 def _fold_disambiguate(naive: datetime, tz: tzinfo, mtime: float | None) -> datetime:
