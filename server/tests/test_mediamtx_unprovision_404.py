@@ -571,3 +571,71 @@ def test_active_camera_path_names_keeps_null_is_active_camera(monkeypatch):
             f"cam-{null_cam.id}",
             f"cam-{null_cam.id}-sub",
         }
+
+
+def test_sweep_deletes_nothing_when_the_live_cameras_cannot_be_read(monkeypatch):
+    """An unreadable database must not look like "no cameras": with an empty
+    keep-list the sweep would take every camera's path down (#926)."""
+    import asyncio
+
+    from services import mediamtx_startup_service as startup
+
+    def broken_session():
+        raise RuntimeError("database is starting up")
+
+    swept: list[set[str]] = []
+
+    async def fake_sweep(keep_names, *, confirm_keep_names=None):
+        swept.append(set(keep_names))
+        return {"deleted": [], "failed": []}
+
+    monkeypatch.setattr(startup, "SessionLocal", broken_session)
+    monkeypatch.setattr(
+        MediaMtxAdminService, "delete_orphan_camera_paths", staticmethod(fake_sweep)
+    )
+
+    result = asyncio.run(startup.MediaMtxStartupService.sweep_orphan_paths())
+    assert result == {"deleted": [], "failed": [], "error": "database is starting up"}
+    assert swept == []
+
+
+def test_sweep_reports_a_mediamtx_that_does_not_answer(monkeypatch):
+    """Core's boot loop calls the sweep before MediaMTX is known to be up;
+    the failure is returned, not raised, so provisioning still runs."""
+    import asyncio
+    from contextlib import contextmanager
+
+    from services import mediamtx_startup_service as startup
+
+    @contextmanager
+    def fake_session():
+        yield object()
+
+    async def unreachable(keep_names, *, confirm_keep_names=None):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(startup, "SessionLocal", fake_session)
+    monkeypatch.setattr(
+        startup.MediaMtxStartupService,
+        "_active_camera_path_names",
+        staticmethod(lambda db: {"cam-1", "cam-1-sub"}),
+    )
+    monkeypatch.setattr(
+        MediaMtxAdminService, "delete_orphan_camera_paths", staticmethod(unreachable)
+    )
+
+    result = asyncio.run(startup.MediaMtxStartupService.sweep_orphan_paths())
+    assert result == {"deleted": [], "failed": [], "error": "connection refused"}
+
+
+def test_cores_boot_loop_sweeps_orphans_before_it_provisions():
+    """MediaMTX outlives a core restart, so an orphan left by a failed delete
+    is only found by core's own boot loop, and it has to go before a
+    replacement webcam's path is added (#926). The loop is a closure inside
+    the lifespan, so this reads the source."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+    boot = source[source.index("async def background_mediamtx_provisioning"):]
+    sweep = boot.index("await _MtxStartup.sweep_orphan_paths()")
+    assert sweep < boot.index("_MtxAdmin.upsert_path(")

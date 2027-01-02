@@ -139,30 +139,7 @@ class MediaMtxStartupService:
         try:
             # Sweep orphaned camera paths before provisioning so a deleted
             # server webcam releases its video device before a replacement starts (#926).
-            # Keep DB sessions short and closed across MediaMTX HTTP calls so a
-            # slow reload cannot hit PostgreSQL's idle_in_transaction timeout.
-            def _load_active_names() -> set[str]:
-                with SessionLocal() as snap_db:
-                    return MediaMtxStartupService._active_camera_path_names(snap_db)
-
-            keep_names = _load_active_names()
-            try:
-                results["orphans"] = (
-                    await MediaMtxAdminService.delete_orphan_camera_paths(
-                        keep_names, confirm_keep_names=_load_active_names
-                    )
-                )
-            except Exception as exc:
-                mediamtx_logger.warning(
-                    f"Orphan camera path sweep failed: {exc!s}",
-                    extra={"action": "mediamtx.startup.orphan_sweep_error"},
-                    exc_info=True,
-                )
-                results["orphans"] = {
-                    "deleted": [],
-                    "failed": [],
-                    "error": str(exc),
-                }
+            results["orphans"] = await MediaMtxStartupService.sweep_orphan_paths()
 
             with SessionLocal() as db:
                 # Get all active cameras that have configurations
@@ -230,6 +207,39 @@ class MediaMtxStartupService:
             results["error"] = str(e)
 
         return results
+
+    @staticmethod
+    async def sweep_orphan_paths() -> dict[str, Any]:
+        """Delete camera paths MediaMTX still holds that no live camera owns (#926).
+
+        Called before provisioning by both entry points: MediaMTX's startup
+        hook and core's own boot loop. The second is the one that finds
+        something: MediaMTX forgets its paths when it restarts, but it
+        outlives a core restart or update, and a path whose delete failed
+        would otherwise keep pulling and recording until MediaMTX itself
+        restarted.
+
+        Never raises. If the live cameras cannot be read, nothing is
+        deleted: an empty keep-list would take every camera's path down.
+        DB sessions are short and closed across the MediaMTX calls, so a
+        slow reload cannot hit PostgreSQL's idle_in_transaction timeout.
+        """
+
+        def _load_active_names() -> set[str]:
+            with SessionLocal() as snap_db:
+                return MediaMtxStartupService._active_camera_path_names(snap_db)
+
+        try:
+            return await MediaMtxAdminService.delete_orphan_camera_paths(
+                _load_active_names(), confirm_keep_names=_load_active_names
+            )
+        except Exception as exc:
+            mediamtx_logger.warning(
+                f"Orphan camera path sweep failed: {exc!s}",
+                extra={"action": "mediamtx.startup.orphan_sweep_error"},
+                exc_info=True,
+            )
+            return {"deleted": [], "failed": [], "error": str(exc)}
 
     @staticmethod
     def _active_camera_path_names(db: Session) -> set[str]:

@@ -61,6 +61,12 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A stream left running by a failed camera delete stops at the next core
+  restart.** The sweep for camera paths that no camera owns ran only when
+  the media server started, by which point it had already forgotten them.
+  Core now runs it at its own start too, so a restart or an update stops
+  the leftover stream and its recording, and frees a USB webcam for the
+  camera that replaces it (#926).
 - **Orphaned camera paths are swept on MediaMTX startup and failed camera
   delete teardowns warn the user.** Deleting a camera still tombstones it if
   MediaMTX cannot remove the path, but the response and Cameras UI now warn
