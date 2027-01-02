@@ -43,9 +43,10 @@ custom message package for phase 1:
 ```
 
 `stamp` is when it happened, and `stamp_source` says which time that is:
-`observed_at` (the capture time plate and face reads carry), else `ts`
-(when the event was published, which is all a detection carries), or an
-alert's `fired_at`. Keep the box and the robots on NTP (or PTP) so the
+`observed_at` (when OpenNVR decoded the frame: detections, plate and face
+reads), else the event's `ts`, or an alert's `fired_at`. It is the box's
+clock, not the camera's, so the camera's own encoding and network delay
+are not in it. Keep the box and the robots on NTP (or PTP) so the
 two clocks agree. `frame_id` is the camera's frame on the robot's side
 (`frame_ids` in config), default the camera's topic name.
 
@@ -105,4 +106,4 @@ From the RFC, in order:
 |---|---|
 | Pattern | domain-event and alert subscriber → rclpy publisher |
 | Files | `ros2_bridge.py` (app), `ros2_mapping.py` (names, QoS, bodies; no ROS), `ros2_publisher.py` (the only rclpy code) |
-| Tests | 24, without ROS 2 |
+| Tests | 27, without ROS 2 |

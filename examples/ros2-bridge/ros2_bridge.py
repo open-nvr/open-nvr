@@ -12,7 +12,10 @@ to. Nothing comes back, so nothing on the robot can be moved by it.
 
 * **In:** the apps bus, as this app: the schemas in ``events`` (each a
   declared, granted ``events:`` scope) and, with ``alerts`` on,
-  ``opennvr.alerts.>``. NATS never leaves the box: the bridge runs on it.
+  ``opennvr.alerts.>``. Detections are read where Tier-0 publishes them,
+  ``opennvr.inference.tier0.<camera>.completed``: nothing publishes
+  ``detection.observed.v1`` itself (docs/EVENT_CONTRACTS.md). NATS never
+  leaves the box: the bridge runs on it.
 * **Out:** ``std_msgs/String`` JSON on ``/<namespace>/<site>/<camera>/<schema>``
   and ``/<namespace>/<site>/alerts`` (``ros2_mapping.py`` has the names,
   QoS and body). Towards the robot it is plain ROS 2 networking: host
@@ -40,12 +43,15 @@ from opennvr_app_sdk.domain_subscriber import (
     DomainEventSubscriber,
     domain_event_app,
 )
+from opennvr_app_sdk.tier0 import TIER0_FRAMES_SUBJECT, is_tier0_frame, is_tier0_subject
 
 from ros2_mapping import (
     ALERT_QOS,
     alert_message,
     alert_topic,
+    DETECTION_SCHEMA,
     camera_token,
+    detection_envelope,
     event_message,
     event_qos,
     event_topic,
@@ -56,7 +62,7 @@ logger = logging.getLogger("ros2-bridge")
 
 #: What phase 1 bridges by default: what a robot can act on. Faces are
 #: left out (biometric; add face.recognized.v1 deliberately if wanted).
-DEFAULT_EVENTS = ["detection.observed.v1", "plate.recognized.v1",
+DEFAULT_EVENTS = [DETECTION_SCHEMA, "plate.recognized.v1",
                   "visit.recorded.v1", "occupancy.changed.v1"]
 ALERT_SUBJECT = "opennvr.alerts.>"
 
@@ -73,7 +79,9 @@ MANIFEST = AppManifest(
     requires_tasks=[],
     # Each default event, as a granted and audited scope; an event added
     # in config needs its scope too, or the bus refuses the subscription.
-    requires_scopes=[f"events:{s.rsplit('.', 1)[0]}" for s in DEFAULT_EVENTS],
+    # Detections come from Tier-0's own subject, which every app may read.
+    requires_scopes=[f"events:{s.rsplit('.', 1)[0]}" for s in DEFAULT_EVENTS
+                     if s != DETECTION_SCHEMA],
     subscribes=ALERT_SUBJECT,
     params=[
         Param("site", str, default="site",
@@ -161,7 +169,8 @@ class Ros2Bridge(DomainEventSubscriber):
         super().__init__(config)
 
     def setup(self) -> None:
-        self.subscriptions = list(self.cfg.events)
+        self.subscriptions = [TIER0_FRAMES_SUBJECT if s == DETECTION_SCHEMA else s
+                              for s in self.cfg.events]
         self._cameras = {camera_token(c) for c in self.cfg.cameras}
         self.counts = {"published": 0, "skipped_camera": 0, "failed": 0}
         self.topics: dict[str, int] = {}
@@ -187,6 +196,8 @@ class Ros2Bridge(DomainEventSubscriber):
         return subjects
 
     def _handle_raw(self, data: bytes, *, subject: str = "") -> bool:
+        if is_tier0_subject(subject):
+            return self._handle_tier0(data, subject=subject)
         if not subject.startswith("opennvr.alerts."):
             return super()._handle_raw(data, subject=subject)
         try:
@@ -198,6 +209,18 @@ class Ros2Bridge(DomainEventSubscriber):
             return False
         self._contract_note_event()
         return self.on_alert(alert)
+
+    def _handle_tier0(self, data: bytes, *, subject: str) -> bool:
+        """A Tier-0 frame, bridged as ``detection.observed.v1``."""
+        try:
+            frame = json.loads(data)
+        except (ValueError, UnicodeDecodeError):
+            logger.warning("skipping non-JSON detection on %r", subject)
+            return False
+        if not is_tier0_frame(frame) or not frame.get("camera_id"):
+            return False
+        return super()._handle_raw(json.dumps(detection_envelope(frame)).encode(),
+                                   subject=subject)
 
     # ── Sinks ─────────────────────────────────────────────────────
 
