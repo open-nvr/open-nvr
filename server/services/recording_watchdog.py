@@ -21,8 +21,9 @@ before this watchdog, nothing surfaced it and the gap was only discovered when
 someone went looking for footage days later.
 
 Every couple of minutes: one indexed query for the newest segment per active
-recording-enabled camera. A camera whose latest segment is older than the
-stall threshold (a few missed 1-minute segments) gets a ``recording_stalled``
+recording-enabled camera. A camera whose latest segment is older than its
+stall threshold (a few missed segments, scaled to the camera's segment
+length: see ``stall_threshold_seconds``) gets a ``recording_stalled``
 CameraEvent (state ``active``); recovery writes state ``inactive``. Events
 land in the existing camera_events store, so they show up wherever camera
 events do and are pruned by the normal retention housekeeping.
@@ -49,12 +50,68 @@ from services.storage_service import get_effective_recordings_base_path
 
 EVENT_TYPE = "recording_stalled"
 
-# 3 missed 1-minute segments + one segment length of slack for webhook lag.
+# The threshold at the default 1-minute segments, and the floor for every
+# other length: 3 missed segments + one segment length of slack for webhook
+# lag. Compare against ``stall_threshold_seconds``, not this, wherever the
+# camera is known: a longer segment needs a longer threshold.
 STALL_THRESHOLD_SECONDS = 4 * 60
+# MediaMTX's limit for recordSegmentDuration (schemas.MAX_RECORDING_SEGMENT_SECONDS).
+MAX_SEGMENT_SECONDS = 86_400
 # Don't flag cameras that were only just created/enabled.
 GRACE_PERIOD_SECONDS = 5 * 60
 
 CHECK_INTERVAL_SECONDS = 2 * 60
+
+
+def effective_segment_seconds(per_camera: int | None) -> int:
+    """The longest segment this camera's recorder may be writing: its own
+    configured length or the global one. The pause/resume path writes the
+    global length, so the running recorder may use either.
+
+    Never more than a day, which is the longest segment MediaMTX cuts: the
+    stall threshold grows with this, and a row holding a nonsense value
+    (written before the API bounded it) must not silence the alarm."""
+    longest = max(int(per_camera or 0), int(settings.recording_segment_seconds or 60))
+    return min(longest, MAX_SEGMENT_SECONDS)
+
+
+def stall_threshold_seconds(segment_seconds: int | None = None) -> int:
+    """How old the newest segment's START may be before the camera counts as
+    stalled, for a recorder cutting ``segment_seconds`` segments (None: the
+    global length).
+
+    A segment is indexed only when it closes, so on a healthy camera the
+    newest indexed segment started up to two segment lengths ago: one for
+    itself, one for the segment still being written. Past that, plus slack
+    for webhook lag and the wait for a keyframe, a segment is missing. At
+    the default 60 s this is ``STALL_THRESHOLD_SECONDS``. A fixed 4 minutes
+    flagged every camera with segments longer than about two minutes as
+    stalled between closes (#1443).
+    """
+    seg = effective_segment_seconds(segment_seconds)
+    return max(STALL_THRESHOLD_SECONDS, 2 * seg + 120)
+
+
+def stall_thresholds(db, camera_ids) -> dict[int, int]:
+    """``stall_threshold_seconds`` for each of ``camera_ids``, in one query.
+
+    For every reader of recording state (the camera list, the metrics, the
+    agent status): they must judge a camera by the threshold the watchdog
+    uses for it, or the badge and the ``recording_stalled`` alarm disagree.
+    """
+    from models import CameraConfig
+
+    ids = [int(i) for i in camera_ids]
+    out = dict.fromkeys(ids, stall_threshold_seconds())
+    if ids:
+        rows = (
+            db.query(CameraConfig.camera_id, CameraConfig.recording_segment_seconds)
+            .filter(CameraConfig.camera_id.in_(ids))
+            .all()
+        )
+        for cid, seg in rows:
+            out[int(cid)] = stall_threshold_seconds(seg)
+    return out
 
 
 def _still_stalled_on_disk(
@@ -102,16 +159,18 @@ def _purged_since(camera_id: int, since: datetime) -> bool:
 
 
 def _webcam_publishing_ids(cameras, now: datetime) -> set[int]:
-    """Webcams that have had a publisher for at least the stall threshold.
+    """Webcams that have had a publisher for at least their stall threshold.
 
     A webcam records only while something publishes into its path, and a
     closed browser tab is a normal state, not a recording failure: status
     already shows it offline. So a webcam is judged only once its publisher
     has been up long enough for a segment to have closed.
     """
-    ids = [c.id for c in cameras if is_publisher(c)]
+    webcams = [c for c in cameras if is_publisher(c)]
+    ids = [c.id for c in webcams]
     if not ids:
         return set()
+    limits = {c.id: stall_threshold_seconds(segment_seconds_for(c)) for c in webcams}
     from services.camera_status_service import get_camera_status_service
 
     svc = get_camera_status_service()
@@ -122,7 +181,7 @@ def _webcam_publishing_ids(cameras, now: datetime) -> set[int]:
         up = since.get(cid)
         if up is not None and up.tzinfo is None:
             up = up.replace(tzinfo=UTC)
-        if live.get(cid) and up is not None and (now - up).total_seconds() >= STALL_THRESHOLD_SECONDS:
+        if live.get(cid) and up is not None and (now - up).total_seconds() >= limits[cid]:
             out.add(cid)
     return out
 
@@ -142,7 +201,6 @@ def check_recording_health() -> dict:
     transitions: list[dict] = []
     stalled_cameras: list[dict] = []
     now = datetime.now(UTC)
-    threshold = now - timedelta(seconds=STALL_THRESHOLD_SECONDS)
 
     db = SessionLocal()
     try:
@@ -173,6 +231,11 @@ def check_recording_health() -> dict:
                 if (now - created).total_seconds() < GRACE_PERIOD_SECONDS:
                     continue
 
+            # Per camera: a camera cutting 10-minute segments is not stalled
+            # four minutes after its last one.
+            threshold = now - timedelta(
+                seconds=stall_threshold_seconds(segment_seconds_for(cam))
+            )
             latest = latest_rows.get(cam.id)
             if latest is not None and latest.tzinfo is None:
                 latest = latest.replace(tzinfo=UTC)
@@ -232,9 +295,7 @@ def check_recording_health() -> dict:
                     "ip_address": cam.ip_address,
                     # The pause/resume path writes the global length, so the
                     # running recorder may use either.
-                    "segment_seconds": max(
-                        segment_seconds_for(cam), settings.recording_segment_seconds or 60
-                    ),
+                    "segment_seconds": effective_segment_seconds(segment_seconds_for(cam)),
                 })
 
             if is_stalled and not alarm_active:
