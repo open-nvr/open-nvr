@@ -689,8 +689,12 @@ services:
       - ./data/plugin-keys:/app/plugin-keys
     environment:
       # Must match the mediamtx service's TZ — recording directories are
-      # named in local time and parsed with the same zone.
+      # named in local time and parsed with the same zone. An IANA name
+      # (Asia/Kolkata); MediaMTX falls back to UTC on anything else, and
+      # core then reads the names as UTC too and says so in its log.
       - TZ=${TZ:-UTC}
+      # Only when recordings on disk were named in another zone than TZ.
+      - RECORDING_TIMEZONE=${RECORDING_TIMEZONE:-}
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       - MEDIAMTX_BASE_URL=http://mediamtx:8889
       - MEDIAMTX_ADMIN_API=http://mediamtx:9997/v3

@@ -432,6 +432,34 @@ webcams_usable() {
         && -f docker-compose.webcams.yml ]]
 }
 
+# TZ must be an IANA name. The recorder (MediaMTX, a Go program) falls back
+# to UTC for anything else, e.g. the common "UTC+8", and recordings are then
+# named in UTC while the operator expects local time (#1446). Core reads the
+# names as UTC in that case, so playback works, but the clock is not the one
+# that was asked for: say so here, where the operator is looking.
+tz_is_iana() {
+    local tz="$1"
+    [[ -z "$tz" || "$tz" == "UTC" ]] && return 0
+    [[ "$tz" == /* || "$tz" == *..* ]] && return 1
+    if [[ -d /usr/share/zoneinfo ]]; then
+        [[ -f "/usr/share/zoneinfo/$tz" ]]
+    else
+        # No database on this host to check against (macOS keeps it
+        # elsewhere): a Region/City shape is the best that can be said.
+        [[ "$tz" == */* ]]
+    fi
+}
+
+warn_bad_timezone() {
+    # As compose resolves it: the shell's TZ wins over the one in .env.
+    local tz="${TZ:-$(get_env_var TZ)}"
+    tz_is_iana "$tz" && return 0
+    echo -e "${YELLOW}Timezone:${NC} TZ=${tz} is not an IANA timezone name (such as Asia/Shanghai or Europe/Berlin)." >&2
+    echo -e "  ${GRAY}The recorder falls back to UTC for it, so recordings and the playback day run on UTC.${NC}" >&2
+    echo -e "  ${GRAY}Set TZ to an IANA name in .env and run ./start.sh up again. For a bare offset, Etc/GMT-8 is UTC+8.${NC}" >&2
+    return 0
+}
+
 # What core needs to know about the host, persisted to .env for the same
 # reason as apply_accel_env's values (every compose entry point must see
 # them). Runs in the PARENT shell: compose_args is a subshell.
@@ -441,6 +469,7 @@ webcams_usable() {
 #   VIDEO_GID        the host's `video` group, which MediaMTX joins to open
 #                    /dev/video* (the overlay's default is Debian's 44).
 apply_host_env() {
+    warn_bad_timezone
     local host_os=""
     case "$(uname -s)" in Linux*) host_os=linux ;; Darwin*) host_os=darwin ;; esac
     [[ -n "$host_os" && "$(get_env_var OPENNVR_HOST_OS)" != "$host_os" ]] && set_env_var OPENNVR_HOST_OS "$host_os"
