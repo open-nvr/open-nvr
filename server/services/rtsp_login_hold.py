@@ -348,9 +348,18 @@ async def _verdict(
             _camera_uri.pop(camera_id, None)
         # The login works, so whatever refused it before was an address.
         left = guard.refused_for(guard.RTSP, host, user, pw)
-        for old in _refused_uris.pop(key, ()):
+        refused = _refused_uris.pop(key, set())
+        for old in refused:
             if left is not None:
                 _address_until[(key, old)] = now + left
+        # A camera held at one of those addresses is held for its address
+        # from now on, and the camera list says so without waiting for the
+        # next retry.
+        for cid, (k, u) in list(_camera_uri.items()):
+            if k == key and u in refused:
+                _camera_uri.pop(cid, None)
+                if left is not None and _held.get(cid) == REFUSED:
+                    _held[cid] = WRONG_ADDRESS
         guard.note_accepted(guard.RTSP, host, user, pw)
         return ACCEPTED, None
     if verdict != REFUSED:

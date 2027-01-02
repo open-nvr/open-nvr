@@ -50,7 +50,7 @@ import { useSnackbar } from '../components/Snackbar'
 import { Modal } from '../components/Modal'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useCameras, useCameraAudio } from '../lib/queries'
-import { MiniSegment, STATE_INK, streamHoldText, type CamState } from './dashboard/WidgetFrame'
+import { MiniSegment, STATE_INK, cameraHoldText, type CamState } from './dashboard/WidgetFrame'
 import { clsx } from 'clsx'
 import { firstAvailableLayoutId, PREDEFINED_LAYOUTS, resolveLayout, type LayoutDefinition } from '../lib/liveLayouts'
 import { ToursMenu } from '../components/live/ToursMenu'
@@ -829,7 +829,10 @@ function Tile({
   // OpenNVR stopped connecting to this camera by itself (refused login or
   // address): say that, not "waiting to reconnect", which is not true for
   // up to ten minutes and hides what the operator has to fix (#1458).
-  const hold = streamHoldText(listed?.stream_hold, t)
+  // Not while the stream is up: the status event arrives at once and the
+  // list is up to a minute old, so a camera that was just fixed would keep
+  // the notice over its picture.
+  const hold = connectivity === 'online' || !listed ? null : cameraHoldText(listed, t)
   const state: CamState =
     hold ? 'error'
     : effectiveConnectivity === 'offline' ? 'offline'
@@ -1266,12 +1269,12 @@ function CameraPicker({
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ background: STATE_INK[c.stream_hold ? 'error' : c.live_online === false ? 'offline' : c.live_online ? 'online' : 'degraded'] }}
+                  style={{ background: STATE_INK[c.live_online === true ? 'online' : c.stream_hold ? 'error' : c.live_online === false ? 'offline' : 'degraded'] }}
                   aria-hidden="true"
                 />
-                <span className="truncate" title={streamHoldText(c.stream_hold, t)?.hint}>{c.name}</span>
-                {c.stream_hold && (
-                  <span className="shrink-0 text-[10px] text-[var(--danger)]">{streamHoldText(c.stream_hold, t)?.label}</span>
+                <span className="truncate" title={cameraHoldText(c, t)?.hint}>{c.name}</span>
+                {cameraHoldText(c, t) && (
+                  <span className="shrink-0 text-[10px] text-[var(--danger)]">{cameraHoldText(c, t)?.label}</span>
                 )}
                 {tile !== undefined && (
                   <span className="ml-auto shrink-0 text-[10px] font-mono text-[var(--text-dim)]">

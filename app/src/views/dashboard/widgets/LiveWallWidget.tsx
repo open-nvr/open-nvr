@@ -14,7 +14,7 @@ import { useCameraStatus } from '../../../hooks/useCameraStatus'
 import { usePageVisible } from '../../../hooks/usePageVisible'
 import { VideoPlayer } from '../../../components/VideoPlayer'
 import { detectionsPreferred } from '../../../lib/detectionFeed'
-import { WidgetFrame, MiniSegment, cameraState, shortAge, streamHoldText, STATE_INK, type CamState } from '../WidgetFrame'
+import { WidgetFrame, MiniSegment, cameraState, shortAge, cameraHoldText, STATE_INK, type CamState } from '../WidgetFrame'
 import { webcamOfflineLabel } from '../../../lib/hostAgent'
 import { OverlayLayersButton } from '../../../components/live/OverlayLayersButton'
 import { useLiveViewDenied } from '../../../hooks/usePermissions'
@@ -65,7 +65,7 @@ function LiveTile({ cam, spotlit, onSpotlight, playing }: {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const state = cameraState(cam)
-  const hold = streamHoldText(cam.stream_hold, t)
+  const hold = cameraHoldText(cam, t)
   const { version } = useCameraStatus(cam.id)
   const [preferSub, setPreferSub] = useState(true)
 
