@@ -251,6 +251,55 @@ async def test_a_wrong_password_costs_one_extra_login_once(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_recorders_channels_do_not_each_send_the_wrong_password(monkeypatch):
+    """Sixteen channels of one recorder share a login and each has its own
+    address. Trying every address that was not refused before would send the
+    wrong password once per channel (and once per substream) and lock the
+    account, which is the thing the hold exists to prevent."""
+    now = [1000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(hold.time, "monotonic", lambda: now[0])
+
+    def cfg(cam, ch):
+        return {"source_url": cam.url(password="wrong", path=f"/Streaming/Channels/{ch}01"),
+                "substream_url": cam.url(password="wrong", path=f"/Streaming/Channels/{ch}02")}
+
+    async with FakeCamera() as cam:
+        for ch in range(1, 17):
+            held = await hold.gate(ch, f"cam-{ch}", cfg(cam, ch))
+            assert held["action"] == "rtsp_login_refused"
+            assert hold.held_reason(ch) == "login"
+        # The first channel and its substream, and nothing for the other 15.
+        assert cam.logins == 2
+
+        # Each later round is one wrong login for the whole recorder, and it
+        # does not matter which channel comes first.
+        for _round in range(3):
+            now[0] += hold.HOLD_S + 1
+            for ch in range(16, 0, -1):
+                again = await hold.gate(ch, f"cam-{ch}", cfg(cam, ch))
+                assert again["action"] == "rtsp_login_refused"
+        assert cam.logins == 2 + 3
+
+
+@pytest.mark.asyncio
+async def test_a_camera_that_waited_unasked_is_released_when_the_login_is_accepted():
+    """Camera 8 shares the login with camera 7 and its address is fine. It
+    waits while the login is held, and it is not called a wrong address once
+    camera 7's corrected address shows that the login works."""
+    async with FakeCamera(serves={MAIN, SUB}) as cam:
+        assert (await hold.gate(7, "cam-7", {"source_url": cam.url(path=BARE)}))["action"] == "rtsp_login_refused"
+        waiting = await hold.gate(8, "cam-8", {"source_url": cam.url(path=SUB)})
+        assert waiting["action"] == "rtsp_login_refused"
+        assert cam.logins == 1
+
+        assert await hold.gate(7, "cam-7", {"source_url": cam.url(path=MAIN)}) is None
+        assert await hold.gate(8, "cam-8", {"source_url": cam.url(path=SUB)}) is None
+        assert not hold.is_held(8)
+        assert cam.logins == 3
+
+
+@pytest.mark.asyncio
 async def test_another_cameras_login_does_not_vouch():
     """A substream with another login says nothing about this login. (Both
     fakes are 127.0.0.1, and a hold is per device, so the login is what

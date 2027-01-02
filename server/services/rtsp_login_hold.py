@@ -49,14 +49,19 @@ address with no stream name did. Held by login alone, the corrected address
 was then refused on save without being tried, and the old address renewed
 the hold every ``HOLD_S``. So:
 
-* an address that was not refused before is tried at once, whatever hold the
-  login has (one login, and only when somebody saves a new address);
+* when a camera that was refused gets another address, that address is tried
+  at once, whatever hold the login has (one login, and only when somebody
+  saves a new address for that camera);
+* another camera with the same login on the same device is NOT tried during
+  the hold. The channels of a recorder are such cameras: each has its own
+  address, and trying each one would send a wrong password once per channel
+  and lock the account, which is what the hold is for;
 * when the camera's other stream accepts the same login, the refusal is
   about the address (``WRONG_ADDRESS``) and the message says so.
 
 With a password that really is wrong this costs one extra wrong login, once
-(the other stream is asked a single time); after that it is one per
-``HOLD_S``, as before.
+per device and login (one other stream is asked, a single time); after that
+it is one per ``HOLD_S``, as before, however many cameras share the login.
 """
 
 from __future__ import annotations
@@ -102,6 +107,14 @@ _refused_uris: dict[tuple, set[str]] = {}
 #: (credential key, address) -> monotonic time until which an address that
 #: refuses a working login is left alone.
 _address_until: dict[tuple, float] = {}
+#: credential key -> addresses held without being asked, because the login
+#: was refused at another camera's address. They are not known to be wrong,
+#: so they are released, not held as addresses, when the login is accepted.
+_waiting: dict[tuple, set[str]] = {}
+#: camera_id -> (credential key, address) of its last refusal. A camera that
+#: comes back with the same login and another address was edited by somebody,
+#: and only that lets an address through during the login's hold.
+_camera_uri: dict[int, tuple] = {}
 _tasks: set[asyncio.Task] = set()
 #: Off only in tests that provision made-up camera URLs (tests/conftest.py).
 _enabled = True
@@ -252,7 +265,9 @@ def _held_for(url: str | None) -> tuple[str, float] | None:
             return WRONG_ADDRESS, left
         _address_until.pop((key, uri), None)
     left = guard.refused_for(guard.RTSP, host, user, pw)
-    if left is not None and uri in _refused_uris.get(key, ()):
+    if left is not None and (
+        uri in _refused_uris.get(key, ()) or uri in _waiting.get(key, ())
+    ):
         return REFUSED, left
     return None
 
@@ -269,9 +284,9 @@ async def _vouches(other: str | None, key: tuple, uri: str) -> bool:
     """True when the camera's other stream accepts the same login, which
     makes a refusal at ``uri`` a matter of the address.
 
-    Asks the other stream at most once per login: an address that already
-    refused this login is not asked again to vouch for it, so a password
-    that is simply wrong costs one extra wrong login in total.
+    Asks at most once per login: once any address has refused this login,
+    no other stream is asked to vouch for it, so a password that is simply
+    wrong costs one extra wrong login in total, whichever camera retries.
     """
     if _login_works_elsewhere(key, uri):
         return True
@@ -281,7 +296,7 @@ async def _vouches(other: str | None, key: tuple, uri: str) -> bool:
     host, _port, other_uri, user, pw = parts
     if _key(host, user, pw) != key or other_uri == uri:
         return False
-    if other_uri in _refused_uris.get(key, ()):
+    if _refused_uris.get(key):
         return False
     verdict = await probe_login(other)
     if verdict == ACCEPTED:
@@ -292,11 +307,15 @@ async def _vouches(other: str | None, key: tuple, uri: str) -> bool:
     return False
 
 
-async def _verdict(url: str | None, other: str | None = None) -> tuple[str, float | None]:
+async def _verdict(
+    url: str | None, other: str | None = None, camera_id: int | None = None
+) -> tuple[str, float | None]:
     """(verdict, seconds left on a hold), using and updating the memory.
 
     ``other`` is the camera's other stream address (its substream), asked
-    only to tell a wrong address from a wrong password.
+    only to tell a wrong address from a wrong password. ``camera_id`` tells
+    a camera whose address somebody changed from another camera that shares
+    the login.
     """
     parts = _parts(url)
     if parts is None:
@@ -309,10 +328,24 @@ async def _verdict(url: str | None, other: str | None = None) -> tuple[str, floa
     seen = _accepted.get((key, uri))
     if seen is not None and time.monotonic() - seen < ACCEPTED_TTL_S:
         return ACCEPTED, None
+    left = guard.refused_for(guard.RTSP, host, user, pw)
+    if left is not None:
+        # The login is on hold and this address was not asked yet. Ask it
+        # only for a camera that was refused at another address: somebody
+        # corrected it (#1458). Any other camera waits, unasked.
+        last = _camera_uri.get(camera_id) if camera_id is not None else None
+        if last is None or last[0] != key or last[1] == uri:
+            _waiting.setdefault(key, set()).add(uri)
+            if camera_id is not None:
+                _camera_uri[camera_id] = (key, uri)
+            return REFUSED, left
     verdict = await probe_login(url)
     if verdict == ACCEPTED:
         now = time.monotonic()
         _accepted[(key, uri)] = now
+        _waiting.pop(key, None)
+        if camera_id is not None:
+            _camera_uri.pop(camera_id, None)
         # The login works, so whatever refused it before was an address.
         left = guard.refused_for(guard.RTSP, host, user, pw)
         for old in _refused_uris.pop(key, ()):
@@ -327,6 +360,8 @@ async def _verdict(url: str | None, other: str | None = None) -> tuple[str, floa
         _address_until[(key, uri)] = time.monotonic() + HOLD_S
         return WRONG_ADDRESS, HOLD_S
     _refused_uris.setdefault(key, set()).add(uri)
+    if camera_id is not None:
+        _camera_uri[camera_id] = (key, uri)
     guard.note_refused(guard.RTSP, host, user, pw, hold_s=HOLD_S)
     return REFUSED, HOLD_S
 
@@ -340,7 +375,7 @@ async def gate(camera_id: int, path_name: str, config: dict[str, Any]) -> dict[s
         return None
     url = config.get("source_url") if isinstance(config, dict) else None
     other = config.get("substream_url") if isinstance(config, dict) else None
-    verdict, left = await _verdict(url, other)
+    verdict, left = await _verdict(url, other, camera_id)
     if verdict not in _WITHHELD:
         _held.pop(camera_id, None)
         return None
@@ -415,7 +450,7 @@ async def check_offline_camera(camera_id: int) -> str:
             return UNKNOWN
         url, ip = camera.rtsp_url, camera.ip_address
         other = getattr(camera, "substream_url", None)
-    verdict, _left = await _verdict(url, other)
+    verdict, _left = await _verdict(url, other, camera_id)
     if verdict not in _WITHHELD or camera_id in _held:
         return verdict
     _held[camera_id] = verdict
@@ -478,3 +513,5 @@ def reset() -> None:
     _accepted.clear()
     _refused_uris.clear()
     _address_until.clear()
+    _waiting.clear()
+    _camera_uri.clear()
