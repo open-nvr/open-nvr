@@ -1313,7 +1313,7 @@ export const translations: TranslationCatalog = {
   'deliveries.vehicleOutside.car': 'Gerade steht ein Auto draußen',
   'deliveries.vehicleOutside.van': 'Gerade steht ein Transporter draußen',
   'deliveries.vehicleOutside.other': 'Gerade steht ein Fahrzeug draußen',
-  'deliveries.noAppDescription': 'Installieren und aktivieren Sie Package Delivery aus dem App-Katalog. Die App beobachtet den Eingangsbereich, die Sie an jeder Türkamera zeichnen, zählt die Pakete, sobald jemand weggeht, unterscheidet Boten, Bewohner und Fremde, erinnert Sie, solange ein Paket draußen liegt, und hält fest, wer es mitgenommen hat.',
+  'deliveries.noAppDescription': 'Installieren und aktivieren Sie Package Delivery aus dem App-Katalog. Die App beobachtet den Eingangsbereich, den Sie an jeder Türkamera zeichnen, zählt die Pakete, sobald jemand weggeht, unterscheidet Boten, Bewohner und Fremde, erinnert Sie, solange ein Paket draußen liegt, und hält fest, wer es mitgenommen hat.',
   'deliveries.since': 'seit {{time}}',
   'deliveries.takenHint': 'Pakete, die mit jemandem verschwunden sind, den wir nicht erkannt haben',
   'deliveries.needsZone.one': 'An einer Tür ist kein Eingangsbereich gezeichnet: <doors/>. Dort wird das ganze Bild gezählt, sodass ein Blumentopf oder eine Fußmatte als Paket zählt. Zeichnen Sie die Zone um die Stufe, auf der Pakete tatsächlich abgelegt werden.',
