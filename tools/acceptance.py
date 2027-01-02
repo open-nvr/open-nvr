@@ -90,7 +90,9 @@ OSD_CELL_SHARE = 0.8
 #: person at mid-distance (a 352x288 sub shows one at 10 m as ~15 px),
 #: and run at least DETECT_FPS. The same floor the pipeline applies
 #: (DETECT_SUB_MIN_HEIGHT): below it an 'auto' camera detects on the main.
-SUB_MIN_HEIGHT = 480
+#: 360 since #1445: 640x360 and 768x432 sub streams are the common ones,
+#: and sending those cameras to their main stream cost a core each.
+SUB_MIN_HEIGHT = 360
 #: Main-stream evidence crops the pipeline refused because they did not
 #: match the detect crop (tier0_evidence_mismatch_total over crops used + refused).
 EVIDENCE_MISMATCH_WARN, EVIDENCE_MISMATCH_FAIL = 0.10, 0.30
