@@ -124,10 +124,26 @@ export type CamState = 'online' | 'degraded' | 'offline' | 'error'
  */
 export function cameraState(c: CameraItem): CamState {
   if (c.status && ['error', 'failed'].includes(c.status)) return 'error'
+  // Held by OpenNVR itself (refused login or address): a fault somebody has
+  // to fix, not a camera that may come back on its own.
+  if (c.stream_hold) return 'error'
   if (c.live_online === true) return 'online'
   if (c.live_online === false) return 'offline'
   if (c.status === 'provisioned' || c.status === 'active') return 'degraded'
   return 'offline'
+}
+
+/**
+ * The words for a camera OpenNVR stopped connecting to, or null. One place,
+ * so the Cameras list, Live View and the dashboard say the same thing.
+ */
+export function streamHoldText(
+  hold: 'login' | 'address' | null | undefined,
+  t: (key: string) => string,
+): { label: string; hint: string } | null {
+  if (hold === 'login') return { label: t('cameras.holdLogin'), hint: t('cameras.holdLoginHint') }
+  if (hold === 'address') return { label: t('cameras.holdAddress'), hint: t('cameras.holdAddressHint') }
+  return null
 }
 
 export const STATE_INK: Record<CamState, string> = {

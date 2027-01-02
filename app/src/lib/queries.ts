@@ -53,6 +53,12 @@ export type CameraItem = {
    * not re-seeded yet, or the camera is paused. Render it distinctly.
    */
   live_online?: boolean | null
+  /**
+   * Why OpenNVR stopped connecting to the camera by itself: the camera
+   * refuses the RTSP login ('login'), or accepts it on its other stream and
+   * refuses this stream address ('address').
+   */
+  stream_hold?: 'login' | 'address' | null
   /** Observed recording health: 'recording' | 'stalled' | 'never' | 'off'. */
   recording_state?: string | null
   last_recording_at?: string | null

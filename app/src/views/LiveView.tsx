@@ -50,7 +50,7 @@ import { useSnackbar } from '../components/Snackbar'
 import { Modal } from '../components/Modal'
 import { useConfirm } from '../components/ui/ConfirmDialog'
 import { useCameras, useCameraAudio } from '../lib/queries'
-import { MiniSegment, STATE_INK, type CamState } from './dashboard/WidgetFrame'
+import { MiniSegment, STATE_INK, streamHoldText, type CamState } from './dashboard/WidgetFrame'
 import { clsx } from 'clsx'
 import { firstAvailableLayoutId, PREDEFINED_LAYOUTS, resolveLayout, type LayoutDefinition } from '../lib/liveLayouts'
 import { ToursMenu } from '../components/live/ToursMenu'
@@ -825,8 +825,13 @@ function Tile({
   const listed = cams.data?.cameras?.find((c) => c.id === cameraId)
   const canHear = useCameraAudio()
   const rec = listed?.recording_state
+  // OpenNVR stopped connecting to this camera by itself (refused login or
+  // address): say that, not "waiting to reconnect", which is not true for
+  // up to ten minutes and hides what the operator has to fix (#1458).
+  const hold = streamHoldText(listed?.stream_hold, t)
   const state: CamState =
-    effectiveConnectivity === 'offline' ? 'offline'
+    hold ? 'error'
+    : effectiveConnectivity === 'offline' ? 'offline'
       : connectivity === 'online' || (listed?.live_online ?? assignedCamera?.live_online) === true ? 'online'
         : 'degraded'
 
@@ -923,11 +928,11 @@ function Tile({
           backend camera_status events. Clears itself (and the player
           restarts via the key above) when the camera comes back; no user
           interaction needed. */}
-      {cameraId && effectiveConnectivity === 'offline' && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 text-white/45 text-center" style={{ background: NO_PICTURE_BG }}>
+      {cameraId && (hold || effectiveConnectivity === 'offline') && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 px-3 text-white/45 text-center" style={{ background: NO_PICTURE_BG }}>
           <AlertCircle size={18} className="text-[var(--on-video-warn)]" />
-          <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--on-video-warn)]">{t('live.cameraOffline')}</div>
-          <div className="text-[10px] text-white/35">{t('live.waitingReconnect')}</div>
+          <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--on-video-warn)]">{hold?.label ?? t('live.cameraOffline')}</div>
+          <div className="max-w-[36ch] text-[10px] text-white/35">{hold?.hint ?? t('live.waitingReconnect')}</div>
         </div>
       )}
 
